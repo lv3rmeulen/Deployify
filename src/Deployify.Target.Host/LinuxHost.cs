@@ -1,15 +1,14 @@
 using System;
 using System.Collections.Generic;
-using System.Formats.Tar;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.FileTransfer;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Processes;
 using Deployify.Core.ServiceLogs;
@@ -20,7 +19,8 @@ namespace Deployify.Target.Host;
 /// <summary>
 /// A Linux host with systemd. Every action sends deployify-host.sh to bash on standard input,
 /// through <c>ssh host bash -s</c> or, with no host, to bash on this machine; packages go over
-/// with <c>scp</c>. Nothing is installed on the host besides the services themselves.
+/// with <c>scp</c>, or with the upload <see cref="HostTargetConfig.Files"/> sets. Nothing is
+/// installed on the host besides the services themselves.
 /// </summary>
 internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger logger, IProcessRunner processes) : IHostDriver
 {
@@ -33,6 +33,13 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
 
     private string Root => config.EffectiveRoot;
 
+    /// <summary>The upload host.files sets, or null to copy with scp; replaceable in tests.</summary>
+    internal IFileTransfer? Transfer { get; init; } = host is null
+        ? null
+        : FileTransfers.Create(config.Files,
+            new FileTransferContext("host.files", config.EffectiveRoot, WindowsServer: false, host, config.UserName, config.KeyFilePath, "HOST_FILES_PASSWORD"),
+            processes, logger);
+
     public async Task<string?> UnavailableReasonAsync(CancellationToken ct)
     {
         if (host is null)
@@ -43,9 +50,12 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         }
 
         // ssh -V prints its version on stderr and exits 0.
-        return await processes.IsAvailableAsync("ssh", ["-V"], TimeSpan.FromSeconds(30), ct)
-            ? null
-            : "ssh was not found: install the OpenSSH client to deploy to Linux hosts.";
+        if (!await processes.IsAvailableAsync("ssh", ["-V"], TimeSpan.FromSeconds(30), ct))
+        {
+            return "ssh was not found: install the OpenSSH client to deploy to Linux hosts.";
+        }
+
+        return Transfer is null ? null : await Transfer.UnavailableReasonAsync(ct);
     }
 
     public async Task<IReadOnlyList<string>> CheckAsync(CancellationToken ct)
@@ -86,6 +96,11 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         if (One(info, "curl") != "yes")
         {
             logger.LogWarning("{Host}: curl is not installed, so the health gate only checks that services keep running.", Where);
+        }
+
+        if (Transfer is not null)
+        {
+            problems.AddRange(await Transfer.CheckAsync(ct));
         }
 
         return problems;
@@ -331,11 +346,17 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
     }
 
     /// <summary>
-    /// Copies the archive with scp. The local side is passed as a file name in its own folder:
-    /// scp would read a Windows drive letter (C:) as a host name.
+    /// Copies the archive with the host.files upload, or with scp. For scp, the local side is
+    /// passed as a file name in its own folder: scp would read a Windows drive letter (C:) as a host name.
     /// </summary>
     private async Task UploadAsync(string localArchive, string remotePath, CancellationToken ct)
     {
+        if (Transfer is not null)
+        {
+            await Transfer.UploadAsync(localArchive, remotePath, ct);
+            return;
+        }
+
         List<string> args = ["-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20"];
         if (config.Port is { } port)
         {
@@ -412,27 +433,6 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
 /// <summary>The package as a .tar.gz, for copying to Linux hosts.</summary>
 internal static class PackageArchive
 {
-    public static async Task<string> EnsureAsync(HostRelease release, CancellationToken ct)
-    {
-        var path = release.ArchivePath;
-        if (File.Exists(path))
-        {
-            return path;
-        }
-
-        foreach (var old in Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "package-*.tar.gz"))
-        {
-            File.Delete(old); // an earlier build's
-        }
-
-        var temp = path + "." + Guid.NewGuid().ToString("N");
-        await using (var file = File.Create(temp))
-        await using (var gzip = new GZipStream(file, CompressionLevel.Optimal))
-        {
-            await TarFile.CreateFromDirectoryAsync(release.PackageDirectory, gzip, includeBaseDirectory: false, ct);
-        }
-
-        File.Move(temp, path, overwrite: true);
-        return path;
-    }
+    public static Task<string> EnsureAsync(HostRelease release, CancellationToken ct)
+        => PackageArchives.EnsureAsync(release.PackageDirectory, release.ArchivePath, ct);
 }

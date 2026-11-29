@@ -13,6 +13,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- The host and IIS targets can upload packages with SFTP, FTPS or a file share instead of over
+  their own connection, with `host.files` and `iis.files`. Commands still go over SSH or PowerShell
+  remoting; the package goes as one archive to `{root}/{service}/incoming` and is unpacked there.
+  `Sftp` uses the OpenSSH client, `Ftps` and `Ftp` use `curl` (the password goes on its standard
+  input), and `Share` copies to a UNC path or a mounted folder, with `{host}` standing for the
+  machine being deployed to. Plain `Ftp` needs `allowInsecure` and warns on every deploy.
+  `validate` checks the settings, and `ping` checks that the upload reaches its root.
+
 - The host target (`Host`) deploys each project to plain machines as an operating-system service:
   a systemd unit on Linux, reached over SSH, or a Windows service on Windows, reached over
   PowerShell remoting, on one or more hosts or on this machine. Projects are published

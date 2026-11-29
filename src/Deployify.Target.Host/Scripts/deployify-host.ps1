@@ -7,10 +7,15 @@
 # machine, and prints one result line:
 #   ##deployify {json}
 #
+# Apply copies the package over that session. With host.files, Deployify runs Prepare first,
+# uploads the package as a .zip to the incoming path it returns, and runs Apply with
+# externalCopy, which unpacks it instead.
+#
 # Layout on the host, under the root (host.root, C:\deployify by default):
 #   {name}\deployify.json              ownership marker: service, environment, release, ...
 #   {name}\releases\{release}\app\     the published app; the Windows service runs its .exe
 #   {name}\settings\{release}.json     that release's variables, secrets included (Administrators only)
+#   {name}\incoming\{release}.zip       a package uploaded with host.files, until Apply unpacks it
 #
 # The service's environment variables live in its registry key, which is closed to everyone
 # but Administrators and SYSTEM.
@@ -20,7 +25,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Ping', 'List', 'Apply', 'Activate', 'Health', 'Delete', 'Logs')]
+    [ValidateSet('Ping', 'List', 'Prepare', 'Apply', 'Activate', 'Health', 'Delete', 'Logs')]
     [string]$Action
 )
 
@@ -51,6 +56,31 @@ $server = {
 
     function Get-ReleasePath([string]$serviceDir, [string]$release) {
         return Join-Path (Join-Path $serviceDir 'releases') $release
+    }
+
+    # Where a package uploaded with host.files waits for Apply.
+    function Get-IncomingPath([string]$serviceDir, [string]$release) {
+        return Join-Path (Join-Path $serviceDir 'incoming') "$release.zip"
+    }
+
+    # Unpacks an uploaded package into an empty folder, then removes it.
+    function Expand-Package([string]$archive, [string]$destination) {
+        if (-not (Test-Path -LiteralPath $archive)) {
+            throw "The package is not on $env:COMPUTERNAME ($archive); the upload failed."
+        }
+        if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $destination | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $destination)
+        Remove-Item -LiteralPath $archive -Force
+    }
+
+    # Removes uploads older than an hour that no Apply picked up.
+    function Clear-Incoming([string]$serviceDir) {
+        $dir = Join-Path $serviceDir 'incoming'
+        if (-not (Test-Path -LiteralPath $dir)) { return }
+        Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-1) } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
     }
 
     function Get-Win32Service([string]$name) {
@@ -271,7 +301,7 @@ $server = {
             $svc = $request.service
             $serviceDir = Join-Path $root $svc.name
             if ((Test-Path $serviceDir) -and $null -eq (Read-Marker $serviceDir) -and
-                @(Get-ChildItem -Path $serviceDir | Where-Object { $_.Name -ne 'releases' }).Count -gt 0) {
+                @(Get-ChildItem -Path $serviceDir | Where-Object { $_.Name -ne 'releases' -and $_.Name -ne 'incoming' }).Count -gt 0) {
                 throw "$serviceDir on $env:COMPUTERNAME already exists and was not deployed by Deployify; remove it or set host.namePrefix."
             }
             if ($null -eq (Read-Marker $serviceDir) -and $null -ne (Get-Service -Name $svc.unitName -ErrorAction SilentlyContinue)) {
@@ -284,13 +314,19 @@ $server = {
             }
             if (Test-Path $release) { Remove-Item -Path $release -Recurse -Force }
             New-Item -ItemType Directory -Force -Path $app | Out-Null
-            return Out-Result ([pscustomobject]@{ appPath = $app; needsCopy = $true })
+            $incoming = Get-IncomingPath $serviceDir $svc.release
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $incoming) | Out-Null
+            Clear-Incoming $serviceDir
+            return Out-Result ([pscustomobject]@{ appPath = $app; needsCopy = $true; incoming = $incoming })
         }
 
         'Apply' {
             $svc = $request.service
             $serviceDir = Join-Path $root $svc.name
             $release = Get-ReleasePath $serviceDir $svc.release
+            if ($request.externalCopy -and $request.uploaded) {
+                Expand-Package (Get-IncomingPath $serviceDir $svc.release) (Join-Path $release 'app')
+            }
             if (-not (Test-Path (Join-Path $release 'app\*'))) { throw "Release folder $release is empty; the package was not copied." }
             Set-Content -Path (Join-Path $release '.complete') -Value $svc.fingerprint
 
@@ -500,7 +536,7 @@ try {
         return $line.Substring(9)
     }
 
-    if ($Action -eq 'Apply') {
+    if ($Action -eq 'Apply' -and -not $request.externalCopy) {
         $prepared = Invoke-Server 'Prepare' | ConvertFrom-Json
         if ($prepared.needsCopy) {
             $source = Join-Path $packagePath '*'

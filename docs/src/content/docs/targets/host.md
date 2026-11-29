@@ -59,6 +59,8 @@ workers on Windows, which the [IIS target](/Deployify/targets/iis/) can't host.
   [health checks](#health-checks-and-rollback).
 - `powerShell`: Windows hosts, the local PowerShell to run. Default `pwsh`, then Windows PowerShell
   on Windows.
+- `files`: upload packages with SFTP, FTPS or a file share instead of over the connection. See
+  [copying packages another way](#copying-packages-another-way).
 
 Init flags: `--host-hosts`, `--host-os`, `--host-transport`, `--host-user` and `--host-root`.
 
@@ -113,6 +115,51 @@ builder.Services.AddWindowsService(); // does nothing when the app isn't started
 
 `deployify publish` checks the published app for the package and stops with this advice when it's
 missing, instead of deploying a service that Windows kills after 30 seconds (error 1053).
+
+## Copying packages another way
+
+By default the package travels over the connection the commands use: `scp` to Linux hosts and the
+PowerShell remoting session to Windows hosts. Set `files` to upload it some other way, for example
+when copies over WinRM are slow, or when a firewall lets file transfers through but not remoting
+copies. The commands still go over SSH or remoting; only the copy changes.
+
+```json
+"host": {
+  "hosts": ["app01", "app02"],
+  "os": "Windows",
+  "files": { "method": "Share", "root": "\\\\{host}\\deployify$" }
+}
+```
+
+- `method`: `Session` (default, the connection above), `Sftp`, `Ftps`, `Ftp` or `Share`.
+  - `Sftp` uses the OpenSSH `sftp` client with key authentication, like `ssh`.
+  - `Ftps` and `Ftp` use `curl`, which ships with Windows 10 and later and most Linux distributions.
+    `Ftps` is FTP over explicit TLS. `Ftp` sends the password and the package unencrypted, so it
+    only works with `"allowInsecure": true`, and every deploy that uses it prints a warning.
+  - `Share` copies to a network share or a mounted folder, with the access this machine already
+    has to it (your Windows sign-in, `net use`, a mount).
+- `host`: the server to upload to. Default: the host being deployed to. `{host}` stands for that
+  host, so one setting covers every host in `hosts`. An SSH config alias in `hosts` works for `Sftp`;
+  for FTP and shares, `{host}` has to be a name the network knows.
+- `root`: where `host.root` is, as the upload sees it. For `Ftps` and `Ftp`, a path from the login
+  folder, or from the top of the server with a leading `/`. For `Share`, a UNC path or a local
+  folder, such as `\\{host}\deployify$`. Required for both. `Sftp` defaults to `host.root` itself,
+  written `/C:/deployify` for Windows hosts.
+- `userName` / `keyFilePath` / `port`: the upload's own login. For `Sftp`, they default to the
+  host target's `userName` and `keyFilePath`. FTP without `userName` logs in anonymously.
+- `password`: `Ftps` and `Ftp` only. Falls back to `HOST_FILES_PASSWORD`; use an `"env:NAME"`
+  reference rather than storing it. curl gets it on standard input, never on its command line.
+- `caCertificateFile`: `Ftps` only, a PEM file with the certificate authority to trust, for a server
+  with a private or self-signed certificate.
+
+With `files` set, `apply` asks the host to prepare the release, uploads the package as one archive
+(`.tar.gz` for Linux, `.zip` for Windows) to `{root}/{name}/incoming/{release}`, and then has the
+host unpack it into the release folder. The file is uploaded under a `.part` name and renamed once
+it's complete, so a broken upload is never unpacked. The upload account needs write access to the
+`incoming` folders; uploads left there for more than an hour are removed on the next deploy.
+
+`files` only applies to remote hosts: with an empty `hosts`, the package is copied directly.
+`deployify ping` also checks that the upload can reach its `root`.
 
 ## Publish, plan, apply
 

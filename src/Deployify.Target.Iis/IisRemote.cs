@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.FileTransfer;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
 using Microsoft.Extensions.Logging;
@@ -33,6 +34,16 @@ internal sealed class IisRemote(IisTargetConfig iis, ILogger logger, IProcessRun
     /// <summary>Where the work happens, for messages.</summary>
     public string Where => string.IsNullOrWhiteSpace(iis.Host) ? "this machine" : iis.Host;
 
+    /// <summary>
+    /// The upload iis.files sets, or null when packages go over the remoting session (or are
+    /// copied directly, with no iis.host).
+    /// </summary>
+    public IFileTransfer? Transfer { get; } = string.IsNullOrWhiteSpace(iis.Host)
+        ? null
+        : FileTransfers.Create(iis.Files,
+            new FileTransferContext("iis.files", iis.SitesRoot, WindowsServer: true, iis.Host.Trim(), iis.UserName, iis.KeyFilePath, "IIS_FILES_PASSWORD"),
+            processes, logger);
+
     /// <summary>Why the target can't be used from here, or null when it can.</summary>
     public async Task<string?> UnavailableReasonAsync(CancellationToken ct)
     {
@@ -41,9 +52,12 @@ internal sealed class IisRemote(IisTargetConfig iis, ILogger logger, IProcessRun
             return "IIS runs on Windows: set iis.host to the server to deploy to it from this machine.";
         }
 
-        return await ResolveShellAsync(ct) is null
-            ? "PowerShell was not found: install PowerShell 7 (pwsh) or set iis.powerShell."
-            : null;
+        if (await ResolveShellAsync(ct) is null)
+        {
+            return "PowerShell was not found: install PowerShell 7 (pwsh) or set iis.powerShell.";
+        }
+
+        return Transfer is null ? null : await Transfer.UnavailableReasonAsync(ct);
     }
 
     public async Task<JsonElement> RunAsync(string action, JsonObject request, bool sensitive, CancellationToken ct)

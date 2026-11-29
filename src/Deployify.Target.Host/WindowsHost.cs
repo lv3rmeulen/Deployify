@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.FileTransfer;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
@@ -17,7 +18,8 @@ namespace Deployify.Target.Host;
 /// <summary>
 /// A Windows host. Deployify runs deployify-host.ps1 locally, which opens a PowerShell remoting
 /// session to the host (WinRM or SSH) or, with no host, works on this machine, and manages the
-/// services through the Windows service manager.
+/// services through the Windows service manager. Packages go over that session, or with the
+/// upload <see cref="HostTargetConfig.Files"/> sets, as a .zip the script unpacks on the host.
 /// </summary>
 internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger logger, IProcessRunner processes) : IHostDriver
 {
@@ -36,6 +38,13 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
 
     public string Where => host ?? "this machine";
 
+    /// <summary>The upload host.files sets, or null to copy over the remoting session; replaceable in tests.</summary>
+    internal IFileTransfer? Transfer { get; init; } = host is null
+        ? null
+        : FileTransfers.Create(config.Files,
+            new FileTransferContext("host.files", config.EffectiveRoot, WindowsServer: true, host, config.UserName, config.KeyFilePath, "HOST_FILES_PASSWORD"),
+            processes, logger);
+
     public async Task<string?> UnavailableReasonAsync(CancellationToken ct)
     {
         if (host is null && !OperatingSystem.IsWindows())
@@ -43,9 +52,12 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
             return "host.os is Windows: list the machines to deploy to in host.hosts to deploy to them from this machine.";
         }
 
-        return await ResolveShellAsync(ct) is null
-            ? "PowerShell was not found: install PowerShell 7 (pwsh) or set host.powerShell."
-            : null;
+        if (await ResolveShellAsync(ct) is null)
+        {
+            return "PowerShell was not found: install PowerShell 7 (pwsh) or set host.powerShell.";
+        }
+
+        return Transfer is null ? null : await Transfer.UnavailableReasonAsync(ct);
     }
 
     public async Task<IReadOnlyList<string>> CheckAsync(CancellationToken ct)
@@ -60,6 +72,11 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
         if (!Flag(info, "admin"))
         {
             problems.Add("the account is not an administrator, which installing Windows services requires");
+        }
+
+        if (Transfer is not null)
+        {
+            problems.AddRange(await Transfer.CheckAsync(ct));
         }
 
         return problems;
@@ -115,6 +132,23 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
             ["packagePath"] = System.IO.Path.GetFullPath(release.PackageDirectory)
         };
         AddAccount(request);
+
+        if (Transfer is not null)
+        {
+            // Prepare makes the release folder and says where the upload goes; Apply unpacks it.
+            var prepared = await RunAsync("Prepare", request, ct);
+            string? archive = null;
+            if (Flag(prepared, "needsCopy"))
+            {
+                archive = Str(prepared, "incoming") ?? throw new InvalidOperationException($"{Where} gave no upload path.");
+                var local = await PackageArchives.EnsureAsync(release.PackageDirectory, release.ZipPath, ct);
+                await Transfer.UploadAsync(local, archive, ct);
+            }
+
+            // The script unpacks the upload from where Prepare said, never from a path in the request.
+            request["externalCopy"] = true;
+            request["uploaded"] = archive is not null;
+        }
 
         var result = await RunAsync("Apply", request, ct);
         return !(result.TryGetProperty("changed", out var c) && c.ValueKind == JsonValueKind.False);

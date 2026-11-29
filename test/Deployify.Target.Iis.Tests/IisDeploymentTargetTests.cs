@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.FileTransfer;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
@@ -116,6 +117,47 @@ public sealed class IisDeploymentTargetTests
         request.GetProperty("connection").GetProperty("host").GetString().ShouldBe("web01");
         request.GetProperty("sitesRoot").GetString().ShouldBe(@"C:\inetpub\deployify");
         results[0].DeploymentId!.ShouldStartWith("web01/prod-api@v1-");
+    }
+
+    [Fact]
+    public async Task Apply_WithIisFiles_UploadsAZip_ToWherePrepareSays_AndUnpacksIt()
+    {
+        var output = Fixtures.TempDir();
+        Fixtures.FakePackage(output, "api");
+        Fixtures.FakePackage(output, "web");
+        Fixtures.FakePackage(output, "worker");
+        var fake = new FakeProcessRunner()
+            .When(spec => Fixtures.IsAction(spec, "Prepare"), spec =>
+            {
+                var site = JsonDocument.Parse(spec.Stdin!).RootElement.GetProperty("site");
+                var incoming = $@"C:\inetpub\deployify\{site.GetProperty("siteName").GetString()}\incoming\{site.GetProperty("release").GetString()}.zip";
+                return new ProcessResult(0, "##deployify " + JsonSerializer.Serialize(new { needsCopy = true, incoming }), "");
+            })
+            .When(spec => Fixtures.IsAction(spec, "Apply"), _ => new ProcessResult(0, "##deployify {\"changed\":true}", ""));
+        var config = Fixtures.Config(i => i.Files = new FileTransferConfig { Method = FileTransferMethod.Sftp, UserName = "uploader" });
+
+        var results = await Fixtures.Target(fake).ApplyAsync(Fixtures.Manifest(), config, output, Ct);
+
+        results.ShouldAllBe(r => r.Success);
+        var sftp = fake.Calls.Where(c => c.FileName == "sftp" && c.Stdin is not null).ToList();
+        sftp.Count.ShouldBe(3);
+        sftp[0].Args[^1].ShouldBe("web01");
+        sftp[0].Stdin!.ShouldContain("\"/C:/inetpub/deployify/prod-api/incoming/v1-");
+        sftp[0].WorkingDirectory.ShouldBe(Path.GetFullPath(Path.Combine(output, "api")));
+        Directory.EnumerateFiles(Path.Combine(output, "api"), "package-*.zip").ShouldHaveSingleItem();
+        var apply = JsonDocument.Parse(fake.Calls.First(c => Fixtures.IsAction(c, "Apply")).Stdin!).RootElement;
+        apply.GetProperty("externalCopy").GetBoolean().ShouldBeTrue();
+        apply.GetProperty("uploaded").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Validate_ChecksIisFiles()
+    {
+        var config = Fixtures.Config(i => i.Files = new FileTransferConfig { Method = FileTransferMethod.Ftp, Root = "sites" });
+
+        var results = await Fixtures.Target(new FakeProcessRunner()).ValidateAsync(Fixtures.Manifest(), config, Fixtures.TempDir(), Ct);
+
+        results.Single(r => r.ArtifactName == "iis.files").Errors.ShouldHaveSingleItem().ShouldContain("allowInsecure");
     }
 
     [Fact]

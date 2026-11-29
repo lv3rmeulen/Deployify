@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.FileTransfer;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
@@ -342,6 +343,21 @@ public sealed class HostDeploymentTargetTests
         var results = await Fixtures.Target([]).ValidateAsync(Fixtures.Manifest(), config, Fixtures.TempDir(), Ct);
 
         results.Single(r => r.ArtifactName == "host.hosts").IsValid.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Validate_ChecksHostFiles()
+    {
+        var remote = Fixtures.Config(h => h.Files = new FileTransferConfig { Method = FileTransferMethod.Share });
+        var local = Fixtures.Config(h => { h.Hosts = []; h.Files = new FileTransferConfig { Method = FileTransferMethod.Sftp }; });
+
+        var remoteErrors = (await Fixtures.Target([]).ValidateAsync(Fixtures.Manifest(), remote, Fixtures.TempDir(), Ct))
+            .Single(r => r.ArtifactName == "host.files").Errors;
+        var localErrors = (await Fixtures.Target([]).ValidateAsync(Fixtures.Manifest(), local, Fixtures.TempDir(), Ct))
+            .Single(r => r.ArtifactName == "host.files").Errors;
+
+        remoteErrors.ShouldHaveSingleItem().ShouldContain("host.files.root is needed");
+        localErrors.ShouldHaveSingleItem().ShouldContain("machine Deployify runs on");
     }
 
     // ── Ping ─────────────────────────────────────────────────────────────────

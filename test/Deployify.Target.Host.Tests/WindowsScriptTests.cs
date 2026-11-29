@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.FileTransfer;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Processes;
 using Deployify.Core.ServiceLogs;
@@ -79,11 +80,12 @@ public sealed class WindowsScriptTests : IDisposable
         return path;
     }
 
-    private WindowsHost Host(int keep = 3)
+    private WindowsHost Host(int keep = 3, IFileTransfer? transfer = null)
         => new(new HostTargetConfig { Os = HostOs.Windows, Root = Root, PowerShell = s_pwsh, KeepReleases = keep, StartupSeconds = 0 },
             null, NullLogger.Instance, new MockedRunner(StateFile))
         {
-            ScriptPath = MockedScript()
+            ScriptPath = MockedScript(),
+            Transfer = transfer
         };
 
     private static readonly HostService Api = new()
@@ -135,6 +137,28 @@ public sealed class WindowsScriptTests : IDisposable
         calls.ShouldContain("protect deployify-prod-api");
         calls.ShouldContain("event source Api");
         calls.ShouldContain(c => c.StartsWith("sc failure deployify-prod-api reset= 86400", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Apply_WithAnUpload_UnpacksItFromIncoming()
+    {
+        RequirePwsh();
+        var release = Release("aaaa");
+        var transfer = FileTransfers.Create(new FileTransferConfig { Method = FileTransferMethod.Share, Root = Root },
+            new FileTransferContext("host.files", Root, WindowsServer: true, "localhost", null, null, "HOST_FILES_PASSWORD"),
+            ProcessRunner.Default, NullLogger.Instance)!;
+
+        (await Host(transfer: transfer).ApplyAsync(release, Ct)).ShouldBeTrue();
+
+        Service()["state"]!.GetValue<string>().ShouldBe("Running");
+        (await File.ReadAllTextAsync(Path.Combine(ServiceDir, "releases", release.Release, "app", "Api.dll"), Ct)).ShouldBe("aaaa");
+        Directory.EnumerateFileSystemEntries(Path.Combine(ServiceDir, "incoming")).ShouldBeEmpty();
+        File.Exists(release.ZipPath).ShouldBeTrue();
+
+        // The same release again: nothing to upload, nothing changes.
+        File.Delete(release.ZipPath);
+        (await Host(transfer: transfer).ApplyAsync(release, Ct)).ShouldBeFalse();
+        File.Exists(release.ZipPath).ShouldBeFalse();
     }
 
     [Fact]

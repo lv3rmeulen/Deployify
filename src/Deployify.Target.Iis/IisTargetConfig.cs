@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Deployify.Core.FileTransfer;
 
 namespace Deployify.Target.Iis;
 
@@ -44,6 +45,14 @@ public sealed class IisTargetConfig
     /// <c>pwsh</c>, falling back to Windows PowerShell (<c>powershell</c>) on Windows.
     /// </summary>
     public string? PowerShell { get; set; }
+
+    /// <summary>
+    /// How packages get to <see cref="Host"/>. Unset, they go over the PowerShell remoting
+    /// session; set <c>files.method</c> to upload them with SFTP, FTPS or a file share instead, for
+    /// instance when remoting copies are slow or blocked. The upload account needs write access to
+    /// <c>{sitesRoot}\{site}\incoming</c>.
+    /// </summary>
+    public FileTransferConfig? Files { get; set; }
 
     /// <summary>Folder on the server that holds one folder per service, with its releases.</summary>
     public string SitesRoot { get; set; } = @"C:\inetpub\deployify";

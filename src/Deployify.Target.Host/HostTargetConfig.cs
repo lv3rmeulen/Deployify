@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
+using Deployify.Core.FileTransfer;
 
 namespace Deployify.Target.Host;
 
@@ -62,6 +63,14 @@ public sealed class HostTargetConfig
     /// Defaults to <c>pwsh</c>, falling back to Windows PowerShell (<c>powershell</c>) on Windows.
     /// </summary>
     public string? PowerShell { get; set; }
+
+    /// <summary>
+    /// How packages get to remote hosts. Unset, they go over the connection the commands use
+    /// (scp on Linux, PowerShell remoting on Windows); set <c>files.method</c> to upload them with
+    /// SFTP, FTPS or a file share instead, for instance when remoting copies are slow or blocked.
+    /// The upload account needs write access to <c>{root}/{service}/incoming</c>.
+    /// </summary>
+    public FileTransferConfig? Files { get; set; }
 
     /// <summary>
     /// Folder on each host that holds one folder per service, with its releases. Defaults to

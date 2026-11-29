@@ -84,4 +84,7 @@ internal sealed record HostRelease(
 
     /// <summary>The package as a .tar.gz next to the package folder, made once per build.</summary>
     public string ArchivePath => Path.Combine(Path.GetDirectoryName(PackageDirectory)!, $"package-{PackageHash[..12]}.tar.gz");
+
+    /// <summary>The package as a .zip next to the package folder, for uploads to Windows hosts with host.files.</summary>
+    public string ZipPath => Path.Combine(Path.GetDirectoryName(PackageDirectory)!, $"package-{PackageHash[..12]}.zip");
 }

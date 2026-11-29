@@ -6,12 +6,16 @@
 # server (WinRM or SSH) or, with no host, works on this machine, and prints one result line:
 #   ##deployify {json}
 #
+# Apply copies the package over that session. With iis.files, Deployify runs Prepare first,
+# uploads the package as a .zip to the incoming path it returns ({site}\incoming\{release}.zip),
+# and runs Apply with externalCopy, which unpacks it instead.
+#
 # Compatible with Windows PowerShell 5.1 and PowerShell 7.
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Ping', 'List', 'Apply', 'Activate', 'Health', 'Delete', 'Logs')]
+    [ValidateSet('Ping', 'List', 'Prepare', 'Apply', 'Activate', 'Health', 'Delete', 'Logs')]
     [string]$Action
 )
 
@@ -63,6 +67,31 @@ $server = {
 
     function Get-ReleasePath([string]$serviceDir, [string]$release) {
         return Join-Path (Join-Path $serviceDir 'releases') $release
+    }
+
+    # Where a package uploaded with iis.files waits for Apply.
+    function Get-IncomingPath([string]$serviceDir, [string]$release) {
+        return Join-Path (Join-Path $serviceDir 'incoming') "$release.zip"
+    }
+
+    # Unpacks an uploaded package into an empty folder, then removes it.
+    function Expand-Package([string]$archive, [string]$destination) {
+        if (-not (Test-Path -LiteralPath $archive)) {
+            throw "The package is not on $env:COMPUTERNAME ($archive); the upload failed."
+        }
+        if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $destination | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $destination)
+        Remove-Item -LiteralPath $archive -Force
+    }
+
+    # Removes uploads older than an hour that no Apply picked up.
+    function Clear-Incoming([string]$serviceDir) {
+        $dir = Join-Path $serviceDir 'incoming'
+        if (-not (Test-Path -LiteralPath $dir)) { return }
+        Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-1) } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
     }
 
     # Points the site at $releasePath with the given settings, creating the pool and site when
@@ -364,13 +393,20 @@ $server = {
             }
             if (Test-Path $release) { Remove-Item -Path $release -Recurse -Force }
             New-Item -ItemType Directory -Force -Path $release | Out-Null
-            return Out-Result ([pscustomobject]@{ releasePath = $release; needsCopy = $true })
+            $serviceDir = Join-Path $root $site.siteName
+            $incoming = Get-IncomingPath $serviceDir $site.release
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $incoming) | Out-Null
+            Clear-Incoming $serviceDir
+            return Out-Result ([pscustomobject]@{ releasePath = $release; needsCopy = $true; incoming = $incoming })
         }
 
         'Apply' {
             $site = $request.site
             $serviceDir = Join-Path $root $site.siteName
             $release = Get-ReleasePath $serviceDir $site.release
+            if ($request.externalCopy -and $request.uploaded) {
+                Expand-Package (Get-IncomingPath $serviceDir $site.release) $release
+            }
             if (-not (Test-Path (Join-Path $release '*'))) { throw "Release folder $release is empty; the package was not copied." }
 
             $existing = Read-Marker $serviceDir
@@ -635,7 +671,7 @@ try {
         return $line.Substring(9)
     }
 
-    if ($Action -eq 'Apply') {
+    if ($Action -eq 'Apply' -and -not $request.externalCopy) {
         $prepared = Invoke-Server 'Prepare' | ConvertFrom-Json
         if ($prepared.needsCopy) {
             $source = Join-Path $packagePath '*'

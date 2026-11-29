@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Expressions;
+using Deployify.Core.FileTransfer;
 using Deployify.Core.Interfaces;
 using Deployify.Core.ServiceLogs;
 using Deployify.Core.Models;
@@ -111,6 +112,18 @@ public sealed class IisDeploymentTarget(ILogger<IisDeploymentTarget> logger) : I
             problems.Add("the account is not an administrator, which changing IIS requires");
         }
 
+        if (remote.Transfer is not null)
+        {
+            try
+            {
+                problems.AddRange(await remote.Transfer.CheckAsync(ct));
+            }
+            catch (InvalidOperationException ex)
+            {
+                problems.Add(ex.Message);
+            }
+        }
+
         return problems.Count == 0
             ? (true, null)
             : (false, $"{remote.Where}: {string.Join("; ", problems)}.");
@@ -202,6 +215,11 @@ public sealed class IisDeploymentTarget(ILogger<IisDeploymentTarget> logger) : I
                 ArtifactName = "iis.hostNames",
                 Errors = [.. unknown.Select(u => $"'{u}' is not a project in the manifest")]
             });
+        }
+
+        if (FileTransfers.Validate(iis.Files, "iis.files", remote: !string.IsNullOrWhiteSpace(iis.Host)) is { Count: > 0 } fileErrors)
+        {
+            results.Add(new ValidationResult { ArtifactName = "iis.files", Errors = [.. fileErrors] });
         }
 
         return results;
@@ -324,6 +342,27 @@ public sealed class IisDeploymentTarget(ILogger<IisDeploymentTarget> logger) : I
                     .Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value.ToString())))),
                 ["packagePath"] = Path.GetFullPath(IisPublisher.PackageDirectory(outputDirectory, site.Service))
             };
+
+            if (remote.Transfer is { } transfer)
+            {
+                // Prepare makes the release folder and says where the upload goes; Apply unpacks
+                // it from there, never from a path in the request.
+                var prepared = await remote.RunAsync("Prepare", request, sensitive: true, ct);
+                var uploaded = false;
+                if (Flag(prepared, "needsCopy"))
+                {
+                    var incoming = prepared.TryGetProperty("incoming", out var i) && i.ValueKind == JsonValueKind.String
+                        ? i.GetString()!
+                        : throw new InvalidOperationException($"{remote.Where} gave no upload path.");
+                    var packageDir = IisPublisher.PackageDirectory(outputDirectory, site.Service);
+                    var zip = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(packageDir))!, $"package-{packageHash[..12]}.zip");
+                    await transfer.UploadAsync(await PackageArchives.EnsureAsync(packageDir, zip, ct), incoming, ct);
+                    uploaded = true;
+                }
+
+                request["externalCopy"] = true;
+                request["uploaded"] = uploaded;
+            }
 
             var result = await remote.RunAsync("Apply", request, sensitive: true, ct);
             var changed = !result.TryGetProperty("changed", out var c) || c.ValueKind != JsonValueKind.False;

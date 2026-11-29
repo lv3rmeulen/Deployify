@@ -21,5 +21,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\FakeProcessRunner.cs" Link="Shared\FakeProcessRunner.cs" />
+    <Compile Include="..\Shared\RecordingFileTransfer.cs" Link="Shared\RecordingFileTransfer.cs" />
   </ItemGroup>
 </Project>

@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Expressions;
+using Deployify.Core.FileTransfer;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
@@ -211,6 +212,11 @@ public sealed class HostDeploymentTarget(ILogger<HostDeploymentTarget> logger)
                 ArtifactName = "host.runtime",
                 Errors = [$"{host.EffectiveRuntime} doesn't run on {host.EffectiveOs} hosts"]
             });
+        }
+
+        if (FileTransfers.Validate(host.Files, "host.files", remote: host.Hosts.Count > 0) is { Count: > 0 } fileErrors)
+        {
+            results.Add(new ValidationResult { ArtifactName = "host.files", Errors = [.. fileErrors] });
         }
 
         return results;

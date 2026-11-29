@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.FileTransfer;
 using Deployify.Core.Processes;
 using Deployify.Core.Services;
 using Deployify.Tests.Shared;
@@ -122,5 +123,65 @@ public sealed class WindowsHostTests
         {
             reason!.ShouldContain("host.hosts");
         }
+    }
+    [Fact]
+    public async Task Apply_WithHostFiles_Prepares_Uploads_ThenUnpacks()
+    {
+        var output = Fixtures.TempDir();
+        var hash = Fixtures.FakePackage(output, "api");
+        var release = new HostRelease(
+            new HostService { Service = "api", Name = "prod-api", UnitName = "deployify-prod-api" },
+            "f".PadRight(64, '0'), "v1-f", "Api", FolderPackage.PackageDirectory(output, "api"), hash, new Dictionary<string, string>());
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args[^1] == "Prepare",
+                _ => new ProcessResult(0, """##deployify {"needsCopy":true,"incoming":"C:\\deployify\\prod-api\\incoming\\v1-f.zip"}""", ""))
+            .When(s => s.Args[^1] == "Apply", _ => new ProcessResult(0, """##deployify {"changed":true}""", ""));
+        var transfer = new RecordingFileTransfer();
+
+        var host = new WindowsHost(new HostTargetConfig { Hosts = ["app01"], Os = HostOs.Windows, PowerShell = "pwsh" }, "app01",
+            NullLogger.Instance, fake) { Transfer = transfer };
+        (await host.ApplyAsync(release, Ct)).ShouldBeTrue();
+
+        fake.Calls.Select(c => c.Args[^1]).ShouldBe(["Prepare", "Apply"]);
+        var upload = transfer.Uploads.ShouldHaveSingleItem();
+        upload.LocalFile.ShouldBe(release.ZipPath);
+        upload.RemotePath.ShouldBe(@"C:\deployify\prod-api\incoming\v1-f.zip");
+        var apply = Request(fake, "Apply");
+        apply.GetProperty("externalCopy").GetBoolean().ShouldBeTrue();
+        apply.GetProperty("uploaded").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Apply_WithHostFiles_SkipsTheUpload_ForAReleaseTheHostHas()
+    {
+        var output = Fixtures.TempDir();
+        var hash = Fixtures.FakePackage(output, "api");
+        var release = new HostRelease(
+            new HostService { Service = "api", Name = "prod-api", UnitName = "deployify-prod-api" },
+            "f".PadRight(64, '0'), "v1-f", "Api", FolderPackage.PackageDirectory(output, "api"), hash, new Dictionary<string, string>());
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args[^1] == "Prepare", _ => new ProcessResult(0, """##deployify {"needsCopy":false}""", ""))
+            .When(s => s.Args[^1] == "Apply", _ => new ProcessResult(0, """##deployify {"changed":false}""", ""));
+        var transfer = new RecordingFileTransfer();
+
+        var host = new WindowsHost(new HostTargetConfig { Hosts = ["app01"], Os = HostOs.Windows, PowerShell = "pwsh" }, "app01",
+            NullLogger.Instance, fake) { Transfer = transfer };
+        (await host.ApplyAsync(release, Ct)).ShouldBeFalse();
+
+        transfer.Uploads.ShouldBeEmpty();
+        Request(fake, "Apply").GetProperty("uploaded").GetBoolean().ShouldBeFalse();
+    }
+
+    [Fact]
+    public void HostFiles_MakesTheTransfer_ForRemoteHostsOnly()
+    {
+        var config = new HostTargetConfig
+        {
+            Hosts = ["app01"], Os = HostOs.Windows, Files = new FileTransferConfig { Method = FileTransferMethod.Share, Root = @"\\{host}\deployify$" }
+        };
+
+        new WindowsHost(config, "app01", NullLogger.Instance, new FakeProcessRunner()).Transfer.ShouldNotBeNull()
+            .Describe.ShouldBe(@"a copy to \\app01\deployify$");
+        new WindowsHost(config, null, NullLogger.Instance, new FakeProcessRunner()).Transfer.ShouldBeNull();
     }
 }

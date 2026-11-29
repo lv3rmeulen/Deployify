@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Deployify.Core.FileTransfer;
 using Deployify.Core.Processes;
 using Deployify.Core.ServiceLogs;
 using Deployify.Core.Services;
@@ -187,5 +188,42 @@ public sealed class LinuxHostTests
         var env = SystemdUnit.RenderEnvironment([new("B", "say \"hi\" $HOME `x` \\n"), new("A", "plain")]);
 
         env.ShouldBe("A=\"plain\"\nB=\"say \\\"hi\\\" \\$HOME \\`x\\` \\\\n\"\n");
+    }
+    [Fact]
+    public async Task Apply_UploadsWithHostFiles_InsteadOfScp()
+    {
+        var output = Fixtures.TempDir();
+        var hash = Fixtures.FakePackage(output, "api");
+        var release = new HostRelease(
+            new HostService { Service = "api", Name = "prod-api", UnitName = "deployify-prod-api" },
+            "f".PadRight(64, '0'), "v1-f", "Api", FolderPackage.PackageDirectory(output, "api"), hash, new Dictionary<string, string>());
+        var fake = new FakeProcessRunner()
+            .When(s => s.Stdin?.Contains("DEPLOYIFY_ACTION=prepare") == true,
+                _ => new ProcessResult(0, Answer(("upload", "yes"), ("incoming", "/opt/deployify/prod-api/incoming/v1-f.tar.gz")), ""))
+            .When(s => s.Stdin?.Contains("DEPLOYIFY_ACTION=apply") == true, _ => new ProcessResult(0, Answer(("changed", "yes")), ""));
+
+        (await Host(fake, c => c.Files = new FileTransferConfig { Method = FileTransferMethod.Sftp, UserName = "uploader" })
+            .ApplyAsync(release, Ct)).ShouldBeTrue();
+
+        fake.Calls.ShouldNotContain(c => c.FileName == "scp");
+        var sftp = fake.Calls.Single(c => c.FileName == "sftp");
+        sftp.Args.ShouldContain("User=uploader");
+        sftp.Args[^1].ShouldBe("web01");
+        sftp.Stdin!.ShouldContain($"put \"{Path.GetFileName(release.ArchivePath)}\" \"/opt/deployify/prod-api/incoming/v1-f.tar.gz.part\"");
+        fake.Calls.ShouldContain(c => c.FileName == "ssh" && c.Stdin!.Contains("DEPLOYIFY_ACTION=apply"));
+    }
+
+    [Fact]
+    public async Task Check_IncludesTheUpload()
+    {
+        var fake = new FakeProcessRunner()
+            .When(s => s.FileName == "ssh", _ => new ProcessResult(0, Answer(("os", "Linux"), ("systemd", "yes"), ("sudo", "yes"), ("root", "yes"),
+                ("tar", "yes"), ("curl", "yes")), ""))
+            .When(s => s.FileName == "sftp", _ => new ProcessResult(1, "", "Couldn't stat remote file: No such file or directory"));
+
+        var problems = await Host(fake, c => c.Files = new FileTransferConfig { Method = FileTransferMethod.Sftp, Root = "/srv/upload" })
+            .CheckAsync(Ct);
+
+        problems.ShouldHaveSingleItem().ShouldContain("SFTP to web01 can't open /srv/upload");
     }
 }
