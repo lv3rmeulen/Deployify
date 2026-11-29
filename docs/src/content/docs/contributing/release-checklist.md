@@ -1,11 +1,11 @@
 ---
 title: "Release checklist for the cloud targets"
-description: "Manual checks to run against AWS ECS, Azure Container Apps, OVHcloud, IIS, the host target and Cloud Run before a release, since CI can't deploy to them."
+description: "Manual checks to run against AWS ECS, Azure Container Apps, OVHcloud, OpenShift, IIS, the host target and Cloud Run before a release, since CI can't deploy to them."
 ---
 
 CI builds every sample and deploys `hello-aspire` to Docker Compose and to kind, but it can't
 deploy to the targets that need a paid account, a Windows server or machines with systemd: **AWS
-ECS**, **Azure Container Apps**, **OVHcloud Managed Kubernetes**, **IIS**, the **host target** and
+ECS**, **Azure Container Apps**, **OVHcloud Managed Kubernetes**, **OpenShift**, **IIS**, the **host target** and
 **Google Cloud Run**. The host target's scripts also run in CI against stand-ins: the Linux one
 for `systemctl`, `sudo` and `journalctl`, the Windows one (with PowerShell 7) for the service
 manager, the registry and the event log. Neither meets a real systemd or Windows there. Their unit and snapshot
@@ -24,7 +24,7 @@ To see what changed since the last release:
 ```bash
 git diff --stat v1.2.0..HEAD -- src/Deployify.Core src/Deployify.Targets \
   src/Deployify.Target.AwsEcs src/Deployify.Target.AzureContainerApps \
-  src/Deployify.Target.OvhCloud src/Deployify.Target.Iis src/Deployify.Target.Host \
+  src/Deployify.Target.OvhCloud src/Deployify.Target.OpenShift src/Deployify.Target.Iis src/Deployify.Target.Host \
   src/Deployify.Target.CloudRun
 ```
 
@@ -166,6 +166,29 @@ ingress-nginx) if you test ingress, a Managed Private Registry project, `kubectl
   the Kubernetes target.
 - [ ] After `destroy`: the service namespaces are gone; the cluster and node pools are untouched.
   Delete the cluster yourself if you made it for this run.
+
+## OpenShift
+
+Needs: an OpenShift cluster you can create namespaces on. [OpenShift Local](https://developers.redhat.com/products/openshift-local/overview)
+(CRC) on a workstation is enough and costs nothing; check a managed one (ROSA, ARO) for a major
+release. `kubectl` on `PATH`. In `hello-aspire`, point `cache` and `postgres` at images that run
+with an arbitrary user ID (for example `registry.redhat.io/rhel9/redis-7` and
+`registry.redhat.io/rhel9/postgresql-16`), or ignore them and use external ones.
+
+- [ ] After `oc login`, with no `openshift.server`, `apply` deploys with the current context.
+- [ ] With only `OPENSHIFT_SERVER` and `OPENSHIFT_TOKEN` set (a service account token, the
+  permissions from the target page), `apply` writes its kubeconfig owner-only to the default path
+  and leaves `~/.kube/config` alone.
+- [ ] Pods start under the `restricted-v2` SCC (`oc get pod -o yaml` shows
+  `openshift.io/scc: restricted-v2`) with no SCC grants.
+- [ ] The external service's Route has a host OpenShift assigned, answers over HTTPS and redirects
+  HTTP; with `routes.baseDomain`, the host is `{service}.{baseDomain}`. `dashboard` shows it.
+- [ ] `routes.termination: passthrough` against a service that serves TLS itself works.
+- [ ] Pointed at a plain Kubernetes cluster (kind), `plan` and `ping` say it isn't OpenShift and
+  nothing is applied; with `routes.enabled: false` it deploys there with Ingresses.
+- [ ] Canary creates `<service>-canary` and the Route spreads requests over both; blue-green's
+  switch moves the Service selector and the Route follows.
+- [ ] After `destroy`: the service namespaces are gone; the cluster is untouched.
 
 ## IIS
 

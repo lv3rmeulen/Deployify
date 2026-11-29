@@ -5,7 +5,7 @@
 --env-name : String = local
     Environment name.
 --target : DeploymentTargetType?
-    Deployment target: nomad | kubernetes | helm | argocd | flux | ovhcloud | compose | awsecs | azurecontainerapps | nomadconsul | iis | cloudrun | host, or the ID of a plugin target.
+    Deployment target: nomad | kubernetes | helm | argocd | flux | ovhcloud | compose | awsecs | azurecontainerapps | nomadconsul | iis | cloudrun | host | openshift, or the ID of a plugin target.
 --container-registry : String
     Container registry URL.
 --image-tag : String = latest
@@ -80,6 +80,12 @@
     OVHcloud Public Cloud project ID. Default: OVH_CLOUD_PROJECT_SERVICE at run time.
 --ovh-cluster : String
     OVHcloud Managed Kubernetes cluster ID.
+--openshift-server : String
+    OpenShift API server URL, to log in with a token. Default: the kubeconfig 'oc login' wrote.
+--openshift-token : String
+    OpenShift token for --openshift-server, as env:NAME. Default: OPENSHIFT_TOKEN at run time.
+--openshift-route-domain : String
+    Base domain for Route hosts. Default: hosts assigned by OpenShift.
 --iis-host : String
     Windows server running IIS. Default: this machine.
 --iis-transport : IisTransport = WinRm

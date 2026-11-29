@@ -60,7 +60,11 @@ internal static class KubernetesManifestBuilder
             files.Add(("service.yaml", Service(svc)));
         }
 
-        if (svc.HasIngress)
+        if (svc.HasRoute)
+        {
+            files.Add(("route.yaml", Route(svc)));
+        }
+        else if (svc.HasIngress)
         {
             files.Add(("ingress.yaml", Ingress(svc)));
         }
@@ -275,6 +279,9 @@ internal static class KubernetesManifestBuilder
                                     }
                                 }
                             ]
+                            : null,
+                        SecurityContext = svc.RestrictedPodSecurity
+                            ? new PodSecurityContext { RunAsNonRoot = true, SeccompProfile = new SeccompProfile { Type = "RuntimeDefault" } }
                             : null
                     }
                 }
@@ -355,6 +362,10 @@ internal static class KubernetesManifestBuilder
             // Secret the env vars read, so it's needed even though the app reads env vars.
             VolumeMounts = svc.UsesKeyVaultCsi
                 ? [new VolumeMount { Name = "keyvault-secrets", MountPath = KubernetesManifestGenerator.KeyVaultMountPath, ReadOnly = true }]
+                : null,
+            // No runAsUser: OpenShift assigns each namespace its own UID range and rejects any other.
+            SecurityContext = svc.RestrictedPodSecurity
+                ? new ContainerSecurityContext { AllowPrivilegeEscalation = false, Capabilities = new Capabilities { Drop = ["ALL"] } }
                 : null
         };
     }
@@ -407,6 +418,33 @@ internal static class KubernetesManifestBuilder
                         }
                     }
                 ]
+            }
+        };
+    }
+
+    /// <summary>
+    /// An OpenShift Route to the service's HTTP port. Without a host, OpenShift assigns
+    /// <c>{service}-{namespace}.{apps domain}</c>; an apply leaves that assigned host alone.
+    /// </summary>
+    private static RouteManifest Route(KubernetesServiceManifest svc)
+    {
+        var httpPort = svc.Ports.First(p => p.IsHttp);
+        var termination = svc.RouteTermination.Trim().ToLowerInvariant();
+        return new RouteManifest
+        {
+            Metadata = Meta(svc),
+            Spec = new RouteSpec
+            {
+                Host = svc.RouteHost is null ? null : new Quoted(svc.RouteHost),
+                To = new RouteTargetReference { Name = svc.ServiceName },
+                Port = new RoutePort { TargetPort = httpPort.Name },
+                Tls = termination == "none"
+                    ? null
+                    : new RouteTls
+                    {
+                        Termination = termination,
+                        InsecureEdgeTerminationPolicy = svc.RouteInsecurePolicy
+                    }
             }
         };
     }

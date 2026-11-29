@@ -70,6 +70,10 @@ Smaller limitations are described on the page they apply to:
   Platform or plugin targets, and Helm has no blue-green. On Kubernetes, canary weights are rounded to whole
   pods; on Nomad, the canaries' share is fixed for the whole rollout.
   ([Canary and blue-green](/Deployify/guides/rollout-strategies/))
+- On OpenShift, the deploy account must be able to create and label namespaces (one per service),
+  so an account that can only request projects can't deploy. Container images that need root or a
+  fixed user ID don't start under the default `restricted-v2` SCC.
+  ([OpenShift](/Deployify/targets/openshift/))
 - Cloud Run runs only HTTP services; containers such as databases have to run elsewhere.
   ([Google Cloud Run](/Deployify/targets/cloud-run/))
 - Argo CD and Flux, and DigitalOcean App Platform, have no Deployify health gate or `rollback`.

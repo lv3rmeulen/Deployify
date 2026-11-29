@@ -57,7 +57,7 @@ deploy.
 
 | Target | Canary | Blue-green | Who moves the traffic | Traffic precision |
 |---|---|---|---|---|
-| Kubernetes, OVHcloud | ✓ | ✓ | Deployify | by number of pods |
+| Kubernetes, OVHcloud, OpenShift | ✓ | ✓ | Deployify | by number of pods |
 | Helm | ✓ | — | Deployify | by number of pods |
 | Nomad, Nomad + Consul | ✓ | ✓ | Deployify (Nomad canaries) | set once, by number of canaries |
 | Azure Container Apps | ✓ | ✓ | Deployify | exact |
@@ -72,7 +72,7 @@ traffic between its hosts to your load balancer; DigitalOcean App Platform has n
 
 ### Strategies Deployify runs
 
-On Kubernetes, OVHcloud, Helm, Nomad, Container Apps and Cloud Run, Deployify runs the steps
+On Kubernetes, OVHcloud, OpenShift, Helm, Nomad, Container Apps and Cloud Run, Deployify runs the steps
 itself, as part of the [health-gated rollout](/Deployify/guides/rollouts/):
 
 1. It starts the new version (the **candidate**) next to the running one and waits for it to be
@@ -104,7 +104,7 @@ api: promoting the candidate
 last, and `--output json` adds `strategy`, `candidate`, `trafficPercent` and `previewUrl` to each
 service.
 
-**Kubernetes and OVHcloud.** No service mesh is needed. A canary is a second Deployment,
+**Kubernetes, OVHcloud and OpenShift.** No service mesh is needed. A canary is a second Deployment,
 `<service>-canary`, with the same `app` label, so the service's Service spreads requests over the
 old and new pods. Its share follows from the number of pods: with N pods running, c canary pods
 get c / (N + c) of the requests, so weights are rounded, and the first canary pod gets traffic as

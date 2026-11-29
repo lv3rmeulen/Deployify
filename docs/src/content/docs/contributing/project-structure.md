@@ -92,6 +92,7 @@ src/
   Deployify.Target.Helm/                  Kubernetes via helm upgrade --install
   Deployify.Target.GitOps/                Kubernetes via a config repository: Argo CD and Flux
   Deployify.Target.OvhCloud/              Kubernetes on OVHcloud, cluster reached via the OVHcloud API
+  Deployify.Target.OpenShift/             Kubernetes on OpenShift: Routes, restricted pods, token login
   Deployify.Target.Compose/
   Deployify.Target.AwsEcs/
   Deployify.Target.AzureContainerApps/

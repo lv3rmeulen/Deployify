@@ -82,7 +82,7 @@ public sealed class InitCommandSnapshotTests : IDisposable
 
     public static TheoryData<string> Targets => new(
         "Nomad", "Kubernetes", "Compose", "AwsEcs", "AzureContainerApps", "NomadConsul",
-        "Helm", "ArgoCd", "Flux", "OvhCloud", "Iis", "CloudRun", "Host");
+        "Helm", "ArgoCd", "Flux", "OvhCloud", "Iis", "CloudRun", "Host", "OpenShift");
 
     /// <summary>Every flag set to a value other than its default, so each one shows up in the snapshot.</summary>
     private const string AllFlags =
@@ -99,6 +99,8 @@ public sealed class InitCommandSnapshotTests : IDisposable
         "--kubernetes-context prod-ctx --kubernetes-namespace-prefix shop --kubernetes-ingress-domain apps.example.com " +
         "--gitops-repo https://git.example.com/config.git --gitops-branch deploy --gitops-path envs/prod " +
         "--ovh-endpoint ovh-ca --ovh-project proj-1 --ovh-cluster cluster-1 " +
+        "--openshift-server https://api.ocp.example.com:6443 --openshift-token env:OCP_TOKEN " +
+        "--openshift-route-domain apps.ocp.example.com " +
         "--iis-host web01 --iis-transport Ssh --iis-user deploy --iis-sites-root D:\\sites " +
         "--host-hosts \"app01, app02\" --host-os Windows --host-transport Ssh --host-user deploy --host-root D:\\apps " +
         "--compose-project shopapp --compose-restart always " +
@@ -153,7 +155,7 @@ public sealed class InitCommandSnapshotTests : IDisposable
     private static readonly string[] s_choices =
     [
         "Nomad", "Kubernetes", "Compose", "AwsEcs", "AzureContainerApps", "NomadConsul",
-        "Helm", "ArgoCd", "Flux", "OvhCloud", "Iis", "CloudRun", "Host"
+        "Helm", "ArgoCd", "Flux", "OvhCloud", "Iis", "CloudRun", "Host", "OpenShift"
     ];
 
     [Theory]
@@ -215,6 +217,13 @@ public sealed class InitCommandSnapshotTests : IDisposable
                 Text("cluster-1");
                 Text("shop");
                 Text("apps.example.com");
+                break;
+
+            case "OpenShift":
+                Text("https://api.ocp.example.com:6443");
+                EnvReference("OCP_TOKEN");
+                Text("shop");
+                Text("apps.ocp.example.com");
                 break;
 
             case "Iis":
@@ -306,6 +315,7 @@ public sealed class InitCommandSnapshotTests : IDisposable
             "ArgoCd" or "Flux" => 6,
             "Iis" => 2,
             "Host" => 2, // hosts (this machine), folder
+            "OpenShift" => 4, // server (oc login's kubeconfig), context, namespace prefix, route domain
             "Compose" => 2,
             "AwsEcs" => 6,
             "AzureContainerApps" => 5,

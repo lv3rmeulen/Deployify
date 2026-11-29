@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace Deployify.Target.Kubernetes;
 
@@ -71,6 +72,48 @@ public sealed class KubernetesTargetConfig
     /// the pods' <c>imagePullSecrets</c>.
     /// </summary>
     public RegistryCredentialsConfig? RegistryCredentials { get; set; }
+
+    /// <summary>
+    /// Expose external HTTP bindings as OpenShift Routes instead of Ingresses. Null (the default)
+    /// generates Ingresses. The OpenShift target fills this in from <c>openshift.routes</c>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KubernetesRouteConfig? Routes { get; set; }
+
+    /// <summary>
+    /// Give every pod the security context of the "restricted" Pod Security Standard: non-root,
+    /// no privilege escalation, every capability dropped and the RuntimeDefault seccomp profile,
+    /// with no fixed user ID, so OpenShift's restricted-v2 SCC admits it unchanged. Null or false
+    /// leaves the security context to the cluster. The OpenShift target turns it on.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? RestrictedPodSecurity { get; set; }
+}
+
+/// <summary>OpenShift Route settings, under targetConfig["kubernetes"].routes or targetConfig["openshift"].routes.</summary>
+public sealed class KubernetesRouteConfig
+{
+    /// <summary>Generate a Route for every service with an external HTTP binding.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// Base domain for Route hosts: <c>example.com</c> gives <c>api.example.com</c>. Null leaves the
+    /// host to OpenShift, which assigns <c>{service}-{namespace}.{cluster apps domain}</c>. When null,
+    /// kubernetes.ingressBaseDomain is used if it is set.
+    /// </summary>
+    public string? BaseDomain { get; set; }
+
+    /// <summary>
+    /// TLS termination: <c>edge</c> (default: the router terminates TLS with its own certificate),
+    /// <c>passthrough</c> (the pod terminates TLS), <c>reencrypt</c>, or <c>none</c> for plain HTTP.
+    /// </summary>
+    public string Termination { get; set; } = "edge";
+
+    /// <summary>
+    /// What the router does with plain HTTP when TLS is on: <c>Redirect</c> (default), <c>Allow</c>
+    /// or <c>None</c>. Not used with <c>none</c> termination.
+    /// </summary>
+    public string InsecureEdgeTerminationPolicy { get; set; } = "Redirect";
 }
 
 /// <summary>A private registry's login, stored under targetConfig["kubernetes"].registryCredentials.</summary>

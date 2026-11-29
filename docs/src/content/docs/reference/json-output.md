@@ -142,7 +142,7 @@ changed field. `field` says what changed when the target reports it, and `reason
 
 | Target | `field` | `oldValue` / `newValue` |
 |---|---|---|
-| Kubernetes, OVHcloud | `manifest` | `newValue` is the output of `kubectl diff`; `oldValue` is `null`. |
+| Kubernetes, OVHcloud, OpenShift | `manifest` | `newValue` is the output of `kubectl diff`; `oldValue` is `null`. |
 | Helm | `release` | `newValue` is the output of `helm diff upgrade`; `oldValue` is `null`. |
 | GitOps (Argo CD, Flux) | `files` | `newValue` lists the changed files. |
 | DigitalOcean | the component's changed setting, e.g. `instance_count` or `env.DB_URL` | The live and the desired value. Secret environment values read `(secret)`. |

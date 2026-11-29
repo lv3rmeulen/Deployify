@@ -58,6 +58,7 @@ export default defineConfig({
 						'targets/helm',
 						'targets/gitops',
 						'targets/ovhcloud',
+						'targets/openshift',
 						'targets/nomad',
 						'targets/nomad-consul',
 						'targets/aws-ecs',

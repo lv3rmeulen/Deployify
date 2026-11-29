@@ -1,0 +1,374 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Deployify.Core.Interfaces;
+using Deployify.Core.Models;
+using Deployify.Core.Processes;
+using Deployify.Tests.Shared;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Shouldly;
+using Xunit;
+
+namespace Deployify.Target.OpenShift.Tests;
+
+/// <summary>OpenShift is the Kubernetes target with Routes, restricted pods and a token login.</summary>
+public sealed class OpenShiftDeploymentTargetTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static OpenShiftDeploymentTarget Target(FakeProcessRunner kubectl)
+        => new(Substitute.For<IPublisher>(), NullLoggerFactory.Instance, kubectl);
+
+    private static FakeProcessRunner NotOpenShift() => new FakeProcessRunner().When(
+        ["get", "--raw", "/apis/route.openshift.io/v1"],
+        new ProcessResult(1, "", "Error from server (NotFound): the server could not find the requested resource"));
+
+    private static string? ArgAfter(ProcessSpec call, string flag)
+    {
+        var args = call.Args.ToList();
+        var i = args.IndexOf(flag);
+        return i >= 0 && i + 1 < args.Count ? args[i + 1] : null;
+    }
+
+    [Fact]
+    public void TheTargetId_IsBuiltIn()
+    {
+        DeploymentTargetType.Parse("openshift").ShouldBe(DeploymentTargetType.OpenShift);
+        DeploymentTargetType.OpenShift.IsBuiltIn.ShouldBeTrue();
+        DeploymentTargetType.OpenShift.Value.ShouldBe("OpenShift");
+    }
+
+    // ── Manifests ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AnExternalHttpService_GetsARoute_WithEdgeTls_AndAHostOpenShiftAssigns()
+    {
+        using var dir = new TempDir();
+
+        await Target(new FakeProcessRunner()).GenerateAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
+
+        File.Exists(dir.File("api", "ingress.yaml")).ShouldBeFalse();
+        File.ReadAllText(dir.File("api", "route.yaml")).ReplaceLineEndings("\n").ShouldBe("""
+            apiVersion: route.openshift.io/v1
+            kind: Route
+            metadata:
+              name: api
+              namespace: shop-api
+              labels:
+                app: api
+                app.kubernetes.io/managed-by: deployify
+            spec:
+              to:
+                kind: Service
+                name: api
+                weight: 100
+              port:
+                targetPort: http
+              tls:
+                termination: edge
+                insecureEdgeTerminationPolicy: Redirect
+
+            """.ReplaceLineEndings("\n"));
+        File.Exists(dir.File("redis", "route.yaml")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ARouteBaseDomain_SetsTheHost_AndTheTlsSettingsAreUsed()
+    {
+        using var dir = new TempDir();
+        var config = Fixtures.Config(new
+        {
+            routes = new { baseDomain = "apps.shop.example.com", termination = "Passthrough", insecureEdgeTerminationPolicy = "none" }
+        });
+
+        await Target(new FakeProcessRunner()).GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        var route = File.ReadAllText(dir.File("api", "route.yaml"));
+        route.ShouldContain("host: \"api.apps.shop.example.com\"");
+        route.ShouldContain("termination: passthrough");
+        route.ShouldContain("insecureEdgeTerminationPolicy: None");
+    }
+
+    [Fact]
+    public async Task NoneTermination_IsPlainHttp()
+    {
+        using var dir = new TempDir();
+
+        await Target(new FakeProcessRunner()).GenerateAsync(
+            Fixtures.Manifest(), Fixtures.Config(new { routes = new { termination = "none" } }), dir.Path, Ct);
+
+        File.ReadAllText(dir.File("api", "route.yaml")).ShouldNotContain("tls:");
+    }
+
+    [Fact]
+    public async Task AnUnknownTermination_SaysWhatIsValid()
+    {
+        using var dir = new TempDir();
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Target(new FakeProcessRunner()).GenerateAsync(
+            Fixtures.Manifest(), Fixtures.Config(new { routes = new { termination = "tls" } }), dir.Path, Ct));
+
+        ex.Message.ShouldContain("edge, passthrough, reencrypt, none");
+    }
+
+    [Fact]
+    public async Task WithRoutesOff_TheKubernetesIngressSettingsApply()
+    {
+        using var dir = new TempDir();
+        var config = Fixtures.Config(
+            new { routes = new { enabled = false } },
+            new { namespacePrefix = "shop", ingressBaseDomain = "example.com", ingressClassName = "openshift-default" });
+
+        await Target(new FakeProcessRunner()).GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        File.Exists(dir.File("api", "route.yaml")).ShouldBeFalse();
+        File.ReadAllText(dir.File("api", "ingress.yaml")).ShouldContain("openshift-default");
+    }
+
+    [Fact]
+    public async Task Pods_CarryTheRestrictedSecurityContext_WithoutAFixedUser()
+    {
+        using var dir = new TempDir();
+
+        await Target(new FakeProcessRunner()).GenerateAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
+
+        foreach (var service in new[] { "api", "redis" })
+        {
+            var deployment = File.ReadAllText(dir.File(service, "deployment.yaml")).ReplaceLineEndings("\n");
+            deployment.ShouldContain(
+                "          securityContext:\n" +
+                "            allowPrivilegeEscalation: false\n" +
+                "            capabilities:\n" +
+                "              drop:\n" +
+                "                - ALL\n");
+            deployment.ShouldContain(
+                "      securityContext:\n" +
+                "        runAsNonRoot: true\n" +
+                "        seccompProfile:\n" +
+                "          type: RuntimeDefault\n");
+            deployment.ShouldNotContain("runAsUser");
+        }
+    }
+
+    [Fact]
+    public async Task RestrictedPodSecurity_CanBeTurnedOff()
+    {
+        using var dir = new TempDir();
+
+        await Target(new FakeProcessRunner()).GenerateAsync(
+            Fixtures.Manifest(), Fixtures.Config(new { restrictedPodSecurity = false }), dir.Path, Ct);
+
+        File.ReadAllText(dir.File("api", "deployment.yaml")).ShouldNotContain("securityContext");
+    }
+
+    [Fact]
+    public async Task Generate_AndExplain_NeedNoCluster()
+    {
+        using var dir = new TempDir();
+        var kubectl = new FakeProcessRunner();
+        var target = Target(kubectl);
+        var config = Fixtures.TokenConfig(dir.File("k.kubeconfig"));
+
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+        var explained = await target.ExplainAsync(Fixtures.Manifest(), config, Ct);
+
+        kubectl.Calls.ShouldBeEmpty();
+        File.Exists(dir.File("k.kubeconfig")).ShouldBeFalse();
+        var api = explained.Single(s => s.Name == "api");
+        api.AdditionalInfo["route"].ShouldBe("host assigned by OpenShift");
+        api.AdditionalInfo["pod security"].ShouldBe("restricted");
+        explained.Single(s => s.Name == "redis").AdditionalInfo.ShouldNotContainKey("route");
+    }
+
+    // ── Logging in ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task WithAServerAndToken_KubectlUsesAKubeconfigOfItsOwn()
+    {
+        using var dir = new TempDir();
+        var kubeconfig = dir.File("kube", "ocp.kubeconfig");
+        var kubectl = new FakeProcessRunner();
+        var target = Target(kubectl);
+        var config = Fixtures.TokenConfig(kubeconfig);
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        results.ShouldAllBe(r => r.Success);
+        var text = File.ReadAllText(kubeconfig);
+        text.ShouldContain("server: \"https://api.ocp.example.com:6443\"");
+        text.ShouldContain("token: \"sha256~secret\"");
+        text.ShouldContain("current-context: deployify-openshift");
+        var applies = kubectl.Calls.Where(c => c.FileName == "kubectl" && c.Args.Contains("apply")).ToList();
+        applies.ShouldNotBeEmpty();
+        applies.ShouldAllBe(c => ArgAfter(c, "--kubeconfig") == kubeconfig && ArgAfter(c, "--context") == "deployify-openshift");
+    }
+
+    [Fact]
+    public async Task TheKubeconfig_IsReadableByItsOwnerOnly()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var dir = new TempDir();
+
+        await Target(new FakeProcessRunner()).ConnectAsync(Fixtures.TokenConfig(dir.File("k.kubeconfig")), Ct);
+
+        File.GetUnixFileMode(dir.File("k.kubeconfig")).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    }
+
+    [Fact]
+    public async Task ACertificateAuthority_OrSkippingVerification_GoesInTheKubeconfig()
+    {
+        using var dir = new TempDir();
+        var target = Target(new FakeProcessRunner());
+
+        await target.ConnectAsync(Fixtures.Config(new
+        {
+            server = "https://api.a:6443", token = "t", kubeconfigPath = dir.File("a"), certificateAuthority = dir.File("ca.pem")
+        }), Ct);
+        await target.ConnectAsync(Fixtures.Config(new
+        {
+            server = "https://api.b:6443", token = "t", kubeconfigPath = dir.File("b"), insecureSkipTlsVerify = true
+        }), Ct);
+
+        File.ReadAllText(dir.File("a")).ShouldContain($"certificate-authority: {JsonSerializer.Serialize(dir.File("ca.pem"))}");
+        File.ReadAllText(dir.File("b")).ShouldContain("insecure-skip-tls-verify: true");
+    }
+
+    [Fact]
+    public async Task AServerWithoutAToken_FailsEveryService_WithWhatToSet()
+    {
+        using var dir = new TempDir();
+        var kubectl = new FakeProcessRunner();
+        var target = Target(kubectl);
+        var config = Fixtures.Config(new { server = "https://api.ocp.example.com:6443", token = "env:DEPLOYIFY_TEST_UNSET_TOKEN" });
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        results.Select(r => r.ServiceName).ShouldBe(["api", "redis"], ignoreOrder: true);
+        results.ShouldAllBe(r => !r.Success && r.Error!.Contains("OPENSHIFT_TOKEN"));
+        kubectl.Calls.ShouldNotContain(c => c.Args.Contains("apply"));
+    }
+
+    [Fact]
+    public async Task WithoutAServer_TheConfiguredKubeconfigAndContextAreUsedAsTheyAre()
+    {
+        using var dir = new TempDir();
+        var kubectl = new FakeProcessRunner();
+        var target = Target(kubectl);
+        var config = Fixtures.Config(kubernetes: new { namespacePrefix = "shop", kubeConfigPath = dir.File("oc-login"), context = "shop/api-ocp:6443/dev" });
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        await target.ApplyAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        var apply = kubectl.Calls.First(c => c.Args.Contains("apply"));
+        ArgAfter(apply, "--kubeconfig").ShouldBe(dir.File("oc-login"));
+        ArgAfter(apply, "--context").ShouldBe("shop/api-ocp:6443/dev");
+    }
+
+    [Fact]
+    public async Task TheStateConfig_IsLeftAlone()
+    {
+        using var dir = new TempDir();
+        var config = Fixtures.TokenConfig(dir.File("k.kubeconfig"));
+        var before = JsonSerializer.Serialize(config.TargetConfig["kubernetes"]);
+
+        var effective = await Target(new FakeProcessRunner()).ConnectAsync(config, Ct);
+
+        JsonSerializer.Serialize(config.TargetConfig["kubernetes"]).ShouldBe(before);
+        var kubernetes = Kubernetes.KubernetesDeploymentTarget.GetConfig(effective);
+        kubernetes.KubeConfigPath.ShouldBe(dir.File("k.kubeconfig"));
+        kubernetes.NamespacePrefix.ShouldBe("shop");
+        kubernetes.Routes.ShouldNotBeNull();
+        kubernetes.RestrictedPodSecurity.ShouldBe(true);
+        effective.Secrets.ShouldBeSameAs(config.Secrets);
+    }
+
+    [Fact]
+    public void TheDefaultKubeconfigPath_IsPerServer_AndSafeAsAFileName()
+    {
+        var path = OpenShiftKubeconfig.DefaultPath("https://api.ocp.example.com:6443/");
+
+        Path.GetFileName(path).ShouldBe("api.ocp.example.com_6443.kubeconfig");
+        path.ShouldContain(Path.Combine("deployify", "openshift"));
+    }
+
+    [Fact]
+    public void ALiteralToken_IsFlaggedInTheStateFile()
+    {
+        var state = new DeployifyStateFile { Environments = { ["prod"] = Fixtures.TokenConfig("k") } };
+
+        StateFileSecrets.FindLiteral(state).ShouldContain("prod.openshift.token");
+    }
+
+    // ── Is it OpenShift? ──────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AClusterWithoutRoutes_IsRefused_BeforeAnythingIsApplied()
+    {
+        using var dir = new TempDir();
+        var kubectl = NotOpenShift();
+        var target = Target(kubectl);
+        var config = Fixtures.Config();
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+        var ping = await target.PingAsync(config, Ct);
+
+        results.ShouldAllBe(r => !r.Success && r.Error!.Contains("isn't an OpenShift cluster"));
+        kubectl.Calls.ShouldNotContain(c => c.Args.Contains("apply"));
+        ping.Ok.ShouldBeFalse();
+        ping.Error!.ShouldContain("kubernetes target");
+    }
+
+    [Fact]
+    public async Task WithRoutesOff_AnyClusterWillDo()
+    {
+        using var dir = new TempDir();
+        var kubectl = NotOpenShift();
+        var target = Target(kubectl);
+        var config = Fixtures.Config(new { routes = new { enabled = false } });
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        results.ShouldAllBe(r => r.Success);
+        kubectl.Calls.ShouldNotContain(c => c.Args.Contains("--raw"));
+    }
+
+    [Fact]
+    public async Task TheRouteApi_IsCheckedOncePerRun()
+    {
+        using var dir = new TempDir();
+        var kubectl = new FakeProcessRunner();
+        var target = Target(kubectl);
+        var config = Fixtures.Config();
+
+        await target.PlanAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+        await target.ApplyAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+        await target.ListManagedAsync(config, Ct);
+
+        kubectl.Calls.Count(c => c.Args.Contains("/apis/route.openshift.io/v1")).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AnUnreachableCluster_IsReportedByKubectl_NotAsMissingRoutes()
+    {
+        var kubectl = new FakeProcessRunner()
+            .When(["get", "--raw"], new ProcessResult(1, "", "Unable to connect to the server: dial tcp: i/o timeout"))
+            .When(["cluster-info"], new ProcessResult(1, "", "Unable to connect to the server: dial tcp: i/o timeout"));
+
+        var ping = await Target(kubectl).PingAsync(Fixtures.Config(), Ct);
+
+        ping.Ok.ShouldBeFalse();
+        ping.Error!.ShouldContain("Unable to connect");
+    }
+}

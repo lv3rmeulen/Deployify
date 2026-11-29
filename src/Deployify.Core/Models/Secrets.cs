@@ -218,7 +218,8 @@ public static class StateFileSecrets
         ["host.serviceAccountPassword"] = "HOST_SERVICE_PASSWORD",
         ["ovhcloud.applicationSecret"] = "OVH_APPLICATION_SECRET",
         ["ovhcloud.consumerKey"] = "OVH_CONSUMER_KEY",
-        ["ovhcloud.clientSecret"] = "OVH_CLIENT_SECRET"
+        ["ovhcloud.clientSecret"] = "OVH_CLIENT_SECRET",
+        ["openshift.token"] = "OPENSHIFT_TOKEN"
     };
 
     private static string Sanitize(string s)

@@ -59,7 +59,7 @@ deploy. What the platform keeps decides how far back you can go and whether line
 
 | Target | Where the lines come from | Needs | Notes |
 |---|---|---|---|
-| Kubernetes, Helm, Argo CD, Flux, OVHcloud | `kubectl logs` of every pod labelled `app=<service>` in the service's namespace, all containers | `kubectl`, with the environment's kubeconfig and context | Sidecars and init containers show as `[pod/container]`. OVHcloud fetches the cluster's kubeconfig first. |
+| Kubernetes, Helm, Argo CD, Flux, OVHcloud, OpenShift | `kubectl logs` of every pod labelled `app=<service>` in the service's namespace, all containers | `kubectl`, with the environment's kubeconfig and context | Sidecars and init containers show as `[pod/container]`. OVHcloud fetches the cluster's kubeconfig first. |
 | Docker Compose | `docker logs` of the service's containers in the Compose project | `docker` | When no container is running, the most recent one is read, so a crashed service's output is still there. stdout and stderr are kept apart. |
 | Nomad, Nomad + Consul | The job's main task in each running allocation, through Nomad's client filesystem API | Nomad's address and token | Nomad stores no times with log lines, so `--since` is refused and `--timestamps` has nothing to show. Without a running allocation, the newest one is read. |
 | AWS ECS | The CloudWatch Logs streams the tasks write (`<service>/<service>/<task>` in the environment's log group) | `aws` | The tail comes from each running task's stream, at most 10,000 lines per task. Following uses `aws logs tail --follow` on all of the service's streams, so tasks that start later are followed too. |

@@ -39,6 +39,28 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         return result.ExitCode == 0 ? (true, null) : (false, result.Stderr.Trim());
     }
 
+    /// <summary>
+    /// True when the cluster serves <paramref name="groupVersion"/> (e.g. <c>route.openshift.io/v1</c>),
+    /// false when it doesn't. Throws when kubectl can't reach the cluster at all.
+    /// </summary>
+    public async Task<bool> ServesApiAsync(string groupVersion, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, "get", "--raw", $"/apis/{groupVersion}");
+        if (result.ExitCode == 0)
+        {
+            return true;
+        }
+
+        if (result.Stderr.Contains("NotFound", StringComparison.OrdinalIgnoreCase) ||
+            result.Stderr.Contains("could not find the requested resource", StringComparison.OrdinalIgnoreCase) ||
+            result.Stderr.Contains("404", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        throw new InvalidOperationException($"kubectl could not ask the cluster for {groupVersion}: {result.Stderr.Trim()}");
+    }
+
     /// <summary>Applies a YAML file. Returns (success, output).</summary>
     public async Task<(bool Ok, string Output)> ApplyFileAsync(string yamlPath, CancellationToken ct = default)
     {
@@ -385,13 +407,17 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     // ── Resource server ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// Every namespace, Deployment, Service, Ingress and ConfigMap Deployify manages, across all
+    /// Every namespace, Deployment, Service, Ingress (or Route) and ConfigMap Deployify manages, across all
     /// namespaces, as one <c>List</c> (each item carries its <c>kind</c>). Throws when kubectl
     /// can't ask the cluster.
     /// </summary>
     public async Task<string> GetManagedObjectsJsonAsync(CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, "get", "namespaces,deployments,services,ingresses,configmaps",
+        // Routes only exist on OpenShift: asking another cluster for them fails the whole get.
+        var kinds = config.Routes is { Enabled: true }
+            ? "namespaces,deployments,services,ingresses,routes,configmaps"
+            : "namespaces,deployments,services,ingresses,configmaps";
+        var result = await RunAsync(ct, "get", kinds,
             "--all-namespaces", "-l", ManagedBySelector, "-o", "json");
         if (!result.Ok)
         {

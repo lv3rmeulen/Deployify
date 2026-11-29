@@ -21,6 +21,8 @@
     <InternalsVisibleTo Include="Deployify.Target.GitOps.Tests" />
     <InternalsVisibleTo Include="Deployify.Target.OvhCloud" />
     <InternalsVisibleTo Include="Deployify.Target.OvhCloud.Tests" />
+    <InternalsVisibleTo Include="Deployify.Target.OpenShift" />
+    <InternalsVisibleTo Include="Deployify.Target.OpenShift.Tests" />
   </ItemGroup>
   <ItemGroup>
     <!-- Shared with the other targets that write YAML. -->

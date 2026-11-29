@@ -242,6 +242,7 @@ public sealed record DeploymentSession(
                 DeploymentTargetType.Names.Iis => "iis",
                 DeploymentTargetType.Names.CloudRun => "cloudrun",
                 DeploymentTargetType.Names.Host => "host",
+                DeploymentTargetType.Names.OpenShift => "openshift",
                 _ => Config.Target.ToString().ToLower()
             };
             if (!Config.TargetConfig.TryGetValue(key, out var raw) ||
@@ -273,6 +274,8 @@ public sealed record DeploymentSession(
                 DeploymentTargetType.Names.CloudRun =>
                     el.TryGetProperty("region", out var cr) || el.TryGetProperty("Region", out cr) ? cr.GetString() ?? "-" : "-",
                 DeploymentTargetType.Names.Host => HostList(el),
+                DeploymentTargetType.Names.OpenShift =>
+                    el.TryGetProperty("server", out var os) || el.TryGetProperty("Server", out os) ? os.GetString() ?? "(kubeconfig)" : "(kubeconfig)",
                 _ => "-"
             };
         }

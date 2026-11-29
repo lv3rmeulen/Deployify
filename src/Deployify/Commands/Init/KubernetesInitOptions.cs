@@ -8,7 +8,7 @@ namespace Deployify.Commands.Init;
 
 /// <summary>
 /// The <c>kubernetes</c> settings shared by every target that deploys the Kubernetes target's
-/// manifests: Kubernetes, Helm, Argo CD, Flux and OVHcloud.
+/// manifests: Kubernetes, Helm, Argo CD, Flux, OVHcloud and OpenShift.
 /// </summary>
 internal sealed class KubernetesInitOptions
 {

@@ -86,6 +86,29 @@ internal sealed class PodSpec
     public List<PullSecretReference>? ImagePullSecrets { get; init; }
     public required List<Container> Containers { get; init; }
     public List<Volume>? Volumes { get; init; }
+    public PodSecurityContext? SecurityContext { get; init; }
+}
+
+internal sealed class PodSecurityContext
+{
+    public required bool RunAsNonRoot { get; init; }
+    public required SeccompProfile SeccompProfile { get; init; }
+}
+
+internal sealed class SeccompProfile
+{
+    public required string Type { get; init; }
+}
+
+internal sealed class ContainerSecurityContext
+{
+    public required bool AllowPrivilegeEscalation { get; init; }
+    public required Capabilities Capabilities { get; init; }
+}
+
+internal sealed class Capabilities
+{
+    public required List<string> Drop { get; init; }
 }
 
 internal sealed class PullSecretReference
@@ -105,6 +128,7 @@ internal sealed class Container
     public Probe? LivenessProbe { get; init; }
     public Probe? ReadinessProbe { get; init; }
     public List<VolumeMount>? VolumeMounts { get; init; }
+    public ContainerSecurityContext? SecurityContext { get; init; }
 }
 
 internal sealed class NamedContainerPort
@@ -265,6 +289,42 @@ internal sealed class IngressServiceBackend
 internal sealed class ServiceBackendPort
 {
     public required string Name { get; init; }
+}
+
+/// <summary>An OpenShift Route (route.openshift.io/v1).</summary>
+internal sealed class RouteManifest
+{
+    public string ApiVersion => "route.openshift.io/v1";
+    public string Kind => "Route";
+    public required ObjectMeta Metadata { get; init; }
+    public required RouteSpec Spec { get; init; }
+}
+
+internal sealed class RouteSpec
+{
+    /// <summary>Null lets OpenShift assign the host.</summary>
+    public Quoted? Host { get; init; }
+    public required RouteTargetReference To { get; init; }
+    public required RoutePort Port { get; init; }
+    public RouteTls? Tls { get; init; }
+}
+
+internal sealed class RouteTargetReference
+{
+    public string Kind => "Service";
+    public required string Name { get; init; }
+    public int Weight => 100;
+}
+
+internal sealed class RoutePort
+{
+    public required string TargetPort { get; init; }
+}
+
+internal sealed class RouteTls
+{
+    public required string Termination { get; init; }
+    public string? InsecureEdgeTerminationPolicy { get; init; }
 }
 
 internal sealed class PersistentVolumeClaimManifest

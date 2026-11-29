@@ -16,7 +16,7 @@ namespace Deployify.Target.Kubernetes;
 
 /// <summary>
 /// Generates Kubernetes YAML manifests from Aspire resources.
-/// One namespace per service. Generates: Namespace, ConfigMap, Deployment, Service, Ingress, PVC.
+/// One namespace per service. Generates: Namespace, ConfigMap, Deployment, Service, Ingress or Route, PVC.
 /// </summary>
 public sealed class KubernetesManifestGenerator
 {
@@ -88,11 +88,25 @@ public sealed class KubernetesManifestGenerator
 
             // Ingress — only for an external HTTP binding when a base domain is configured
             var externalHttp = resource.Bindings?.Any(b => b.Value.IsHttp && b.Value.IsExternal) == true;
-            if (kubernetesConfig.GenerateIngress && externalHttp && kubernetesConfig.IngressBaseDomain is not null)
+            if (kubernetesConfig.Routes is { Enabled: true } routes)
+            {
+                // A Route needs no domain: OpenShift assigns a host under the cluster's apps domain.
+                if (externalHttp)
+                {
+                    var domain = string.IsNullOrWhiteSpace(routes.BaseDomain) ? kubernetesConfig.IngressBaseDomain : routes.BaseDomain.Trim();
+                    svc.HasRoute = true;
+                    svc.RouteHost = string.IsNullOrWhiteSpace(domain) ? null : $"{name}.{domain}";
+                    svc.RouteTermination = RouteTermination(routes.Termination);
+                    svc.RouteInsecurePolicy = RouteInsecurePolicy(routes.InsecureEdgeTerminationPolicy);
+                }
+            }
+            else if (kubernetesConfig.GenerateIngress && externalHttp && kubernetesConfig.IngressBaseDomain is not null)
             {
                 svc.HasIngress = true;
                 svc.IngressHost = $"{name}.{kubernetesConfig.IngressBaseDomain}";
             }
+
+            svc.RestrictedPodSecurity = kubernetesConfig.RestrictedPodSecurity == true;
 
             if (resource.HasDaprSidecar)
             {
@@ -152,6 +166,32 @@ public sealed class KubernetesManifestGenerator
         }
 
         svc.ImagePullSecrets = names;
+    }
+
+    private static readonly string[] s_terminations = ["edge", "passthrough", "reencrypt", "none"];
+    private static readonly string[] s_insecurePolicies = ["Redirect", "Allow", "None"];
+
+    /// <summary>routes.termination, checked: edge, passthrough, reencrypt or none.</summary>
+    internal static string RouteTermination(string? value)
+    {
+        var termination = string.IsNullOrWhiteSpace(value) ? "edge" : value.Trim().ToLowerInvariant();
+        return s_terminations.Contains(termination)
+            ? termination
+            : throw new InvalidOperationException(
+                $"routes.termination '{value}' is not valid: use {string.Join(", ", s_terminations)}.");
+    }
+
+    /// <summary>routes.insecureEdgeTerminationPolicy, checked and in the API's spelling.</summary>
+    internal static string RouteInsecurePolicy(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "Redirect";
+        }
+
+        return s_insecurePolicies.FirstOrDefault(p => p.Equals(value.Trim(), StringComparison.OrdinalIgnoreCase))
+               ?? throw new InvalidOperationException(
+                   $"routes.insecureEdgeTerminationPolicy '{value}' is not valid: use {string.Join(", ", s_insecurePolicies)}.");
     }
 
     /// <summary>The host part of a registry reference such as <c>registry.example.com:5000/team/app</c>.</summary>
@@ -278,7 +318,7 @@ public sealed class KubernetesManifestGenerator
     /// the service no longer has (above all a secret) is deleted rather than left behind.
     /// </summary>
     private static readonly string[] s_optionalFiles =
-        [SecretFileName, "serviceaccount.yaml", "vault-policy.hcl", "secretproviderclass.yaml"];
+        [SecretFileName, "serviceaccount.yaml", "vault-policy.hcl", "secretproviderclass.yaml", "ingress.yaml", "route.yaml"];
 
     public async Task<List<string>> WriteYamlAsync(
         KubernetesServiceManifest svc,

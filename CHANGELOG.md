@@ -13,6 +13,21 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- The OpenShift target (`OpenShift`) deploys to Red Hat OpenShift (OCP, OKD, ROSA, ARO) the way
+  the Kubernetes target deploys to Kubernetes, with three differences. A service with an external
+  HTTP endpoint gets a `Route` instead of an `Ingress`, with TLS at the router by default and a
+  host OpenShift assigns unless `openshift.routes.baseDomain` is set. Pods get the restricted
+  security context with no fixed user ID, so the default `restricted-v2` SCC admits them. And
+  Deployify can log in with `openshift.server` and a token (`OPENSHIFT_SERVER`,
+  `OPENSHIFT_TOKEN`), writing a kubeconfig of its own, instead of using the one `oc login` wrote.
+  Before deploying Routes it checks that the cluster serves the Route API. Rollouts, canary and
+  blue-green, `logs`, `dashboard` (which shows Route hosts), drift checks and `destroy` work as on
+  Kubernetes. `deployify init` has `--openshift-server`, `--openshift-token` and
+  `--openshift-route-domain`.
+
+- The Kubernetes target has two settings, off by default, that the OpenShift target turns on:
+  `kubernetes.routes` (Routes instead of Ingresses) and `kubernetes.restrictedPodSecurity`.
+
 - The host and IIS targets can upload packages with SFTP, FTPS or a file share instead of over
   their own connection, with `host.files` and `iis.files`. Commands still go over SSH or PowerShell
   remoting; the package goes as one archive to `{root}/{service}/incoming` and is unpacked there.
@@ -238,6 +253,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Kubernetes and OVHcloud, `generate` and `plan` now delete an `ingress.yaml` left in the
+  output folder by an earlier run when the service no longer gets an Ingress, for example after
+  `ingressBaseDomain` was removed. `apply` used to apply the stale file.
 - IIS: pruning old releases no longer deletes the release a rollback needs. After a rollback left an
   older release running, the next deploy kept the newest releases by date and could remove the one
   that had just been running; the release that ran before the current one is now always kept.

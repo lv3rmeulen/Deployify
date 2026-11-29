@@ -107,6 +107,22 @@ public sealed class KubernetesServiceManifest
     public bool HasIngress { get; set; }
     public string? IngressHost { get; set; }
     public string IngressClassName { get; set; } = "nginx";
+
+    // ── OpenShift ─────────────────────────────────────────────────────────────
+    /// <summary>An OpenShift Route is generated for the external HTTP binding (instead of an Ingress).</summary>
+    public bool HasRoute { get; set; }
+
+    /// <summary>The Route's host, or null to let OpenShift assign one.</summary>
+    public string? RouteHost { get; set; }
+
+    /// <summary>edge, passthrough, reencrypt or none.</summary>
+    public string RouteTermination { get; set; } = "edge";
+
+    /// <summary>Redirect, Allow or None.</summary>
+    public string RouteInsecurePolicy { get; set; } = "Redirect";
+
+    /// <summary>Pods carry the restricted Pod Security Standard's security context.</summary>
+    public bool RestrictedPodSecurity { get; set; }
     public bool HasPvc { get; set; }
     public string? PvcStorageSize { get; set; }
 

@@ -1,0 +1,118 @@
+---
+title: "OpenShift"
+description: "Deploying an Aspire app to Red Hat OpenShift (OCP, OKD, ROSA, ARO) with Deployify."
+---
+
+Target ID: `OpenShift`
+
+Deploys to a [Red Hat OpenShift](https://www.redhat.com/en/technologies/cloud-computing/openshift)
+cluster: OpenShift Container Platform, OKD, Red Hat OpenShift Service on AWS (ROSA), Azure Red Hat
+OpenShift (ARO) or OpenShift Dedicated. The services are deployed as on the
+[Kubernetes target](/Deployify/targets/kubernetes/) (same namespaces, ConfigMaps, secret backends,
+health-gated rollouts, canary and blue-green, destroy and prune), with three differences:
+
+- **Routes instead of Ingresses.** A service with an external HTTP endpoint gets a `Route`, with
+  TLS terminated at the OpenShift router by default. You don't need a domain: without one,
+  OpenShift gives each Route a host under the cluster's apps domain,
+  `{service}-{namespace}.apps.<cluster>`.
+- **Pods the default SCC admits.** Every pod gets the security context of the restricted Pod
+  Security Standard (`runAsNonRoot`, no privilege escalation, every capability dropped,
+  `RuntimeDefault` seccomp) and no fixed user ID, so OpenShift's `restricted-v2` SCC accepts it
+  as it is and assigns a user ID from the namespace's range.
+- **Token login.** Deployify can log in with a server URL and a token itself, which suits CI.
+  Without them it uses the kubeconfig `oc login` wrote.
+
+Before deploying any Route, Deployify checks that the cluster serves the Route API
+(`route.openshift.io/v1`), so pointing the target at a plain Kubernetes cluster fails up front
+with a clear message instead of on every `route.yaml`. Needs `kubectl` on `PATH`. The OpenShift
+client download includes it next to `oc`.
+
+```json
+"target": "OpenShift",
+"targetConfig": {
+  "kubernetes": { "namespacePrefix": "shop" },
+  "openshift": {
+    "server": "https://api.ocp.example.com:6443",
+    "token": "env:OPENSHIFT_TOKEN",
+    "routes": {
+      "baseDomain": "apps.example.com",
+      "termination": "edge",
+      "insecureEdgeTerminationPolicy": "Redirect"
+    },
+    "restrictedPodSecurity": true
+  }
+}
+```
+
+- `server`: the API server URL, as `oc whoami --show-server` prints it. Falls back to
+  `OPENSHIFT_SERVER`. When neither is set, Deployify uses `kubernetes.kubeConfigPath` and
+  `kubernetes.context` (or the current context), as `oc login` left them.
+- `token`: the bearer token for `server`. Prefer `"env:NAME"`; falls back to `OPENSHIFT_TOKEN`.
+  Deployify writes it, with the server, to a kubeconfig of its own, owner-only on Linux and
+  macOS, at `{LocalApplicationData}/deployify/openshift/{server}.kubeconfig` (or `kubeconfigPath`).
+  Your `~/.kube/config` is left alone.
+- `certificateAuthority`: a PEM file with the CA that signed the API server's certificate, for
+  clusters with a private CA. `insecureSkipTlsVerify: true` skips the check (test clusters only).
+- `routes.enabled`: `true` by default. Set it to `false` to generate Ingresses from the
+  `kubernetes` settings instead (OpenShift turns each one into a Route; use
+  `"ingressClassName": "openshift-default"`). The Route API check is skipped then.
+- `routes.baseDomain`: hosts become `{service}.{baseDomain}`. Without it,
+  `kubernetes.ingressBaseDomain` is used if set, and otherwise OpenShift picks the host. The
+  domain's DNS must point at the router (a wildcard record for `*.apps.example.com`).
+- `routes.termination`: `edge` (default: the router terminates TLS with its default certificate),
+  `passthrough` (the pod terminates TLS itself), `reencrypt`, or `none` for plain HTTP.
+- `routes.insecureEdgeTerminationPolicy`: what the router does with plain HTTP when TLS is on:
+  `Redirect` (default), `Allow` or `None`.
+- `restrictedPodSecurity`: `true` by default. Turn it off only if the service account may use a
+  less restrictive SCC, such as `anyuid`.
+
+Namespaces, resources, probes and registry settings are the Kubernetes target's
+(`targetConfig.kubernetes`). `generate`, `explain` and `graph` don't contact the cluster, so they
+work without a token.
+
+Init flags: `--openshift-server`, `--openshift-token`, `--openshift-route-domain`, plus
+`--kubernetes-context` and `--kubernetes-namespace-prefix`.
+
+## Permissions
+
+Like the Kubernetes target, Deployify puts every service in its own namespace
+(`{namespacePrefix}-{service}`) and keeps generated parameters in `{namespacePrefix}-system`.
+So the account it deploys with must be able to create, label, list and delete namespaces, and
+manage workloads in them. A developer account that can only request projects isn't enough.
+
+For CI, a service account with a long-lived token works:
+
+```sh
+oc new-project deployify-ci
+oc create serviceaccount deployify -n deployify-ci
+oc create clusterrole deployify-namespaces \
+  --verb=get,list,watch,create,patch,update,delete --resource=namespaces
+oc adm policy add-cluster-role-to-user deployify-namespaces -z deployify -n deployify-ci
+oc adm policy add-cluster-role-to-user admin -z deployify -n deployify-ci
+oc create token deployify -n deployify-ci --duration=8760h   # store as OPENSHIFT_TOKEN
+```
+
+Binding `admin` cluster-wide is broad: it applies in every namespace, not just Deployify's. Pick a
+narrower role if your cluster's policy needs one; it must cover Deployments, ReplicaSets, Pods and
+their logs, Services, ConfigMaps, Secrets, ServiceAccounts, PersistentVolumeClaims and Routes.
+
+## Images
+
+Set `containerRegistry` to a registry the cluster can pull from, such as Quay or your own. For a
+private one, set `kubernetes.registryCredentials` and Deployify keeps a pull Secret in every
+service namespace; see [private registries](/Deployify/targets/kubernetes/#private-registries).
+
+The cluster's internal registry works too, but each service runs in its own namespace, so the
+service accounts there need the `system:image-puller` role on the namespace the images are in.
+
+Projects that Aspire publishes as .NET container images run as a non-root user on port 8080, so
+they run under `restricted-v2` unchanged. **Container resources are another matter.** Many images
+from Docker Hub expect to start as root or as a fixed user (the official `postgres` and `redis`
+images do, for example) and fail with an arbitrary user ID. Use images built for OpenShift, such as
+the Red Hat ones in `registry.redhat.io` or Bitnami's, or run those resources outside the cluster.
+Under `restricted-v2` a container can't bind ports below 1024 either.
+
+**Destroy** and `apply --prune` remove the service namespaces, as on Kubernetes. Canary and
+blue-green work as on the Kubernetes target, and the Route follows them because it points at the
+service's Service; see [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
+`deployify dashboard` shows each Route's host as the service's URL.

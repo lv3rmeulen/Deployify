@@ -43,9 +43,12 @@ public readonly partial struct DeploymentTargetType : IEquatable<DeploymentTarge
     /// <summary>Plain machines: each project published to a folder and run as a systemd unit or a Windows service.</summary>
     public static readonly DeploymentTargetType Host = new(Names.Host);
 
+    /// <summary>Red Hat OpenShift: the Kubernetes target, with Routes and pods the restricted-v2 SCC admits.</summary>
+    public static readonly DeploymentTargetType OpenShift = new(Names.OpenShift);
+
     /// <summary>The targets that ship with Deployify, in the order they are offered.</summary>
     public static IReadOnlyList<DeploymentTargetType> BuiltIn { get; } =
-        [Nomad, Kubernetes, Compose, AwsEcs, AzureContainerApps, NomadConsul, Helm, ArgoCd, Flux, OvhCloud, Iis, CloudRun, Host];
+        [Nomad, Kubernetes, Compose, AwsEcs, AzureContainerApps, NomadConsul, Helm, ArgoCd, Flux, OvhCloud, Iis, CloudRun, Host, OpenShift];
 
     /// <summary>
     /// The built-in IDs as constants, for <c>switch</c> over <see cref="Value"/> and for attributes.
@@ -65,6 +68,7 @@ public readonly partial struct DeploymentTargetType : IEquatable<DeploymentTarge
         public const string Iis = "Iis";
         public const string CloudRun = "CloudRun";
         public const string Host = "Host";
+        public const string OpenShift = "OpenShift";
     }
 
     private readonly string? _value;

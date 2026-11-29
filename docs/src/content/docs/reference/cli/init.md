@@ -23,7 +23,7 @@ deployify init [options]
 | `--project-path`, `-p` | Path to the Aspire AppHost .csproj or its directory. | current directory |
 | `--non-interactive` | Disable interactive prompts; fail on missing required values. | `false` |
 | `--env-name` | Environment name. | `local` |
-| `--target` | Deployment target: nomad \| kubernetes \| helm \| argocd \| flux \| ovhcloud \| compose \| awsecs \| azurecontainerapps \| nomadconsul \| iis \| cloudrun \| host, or the ID of a plugin target. |  |
+| `--target` | Deployment target: nomad \| kubernetes \| helm \| argocd \| flux \| ovhcloud \| compose \| awsecs \| azurecontainerapps \| nomadconsul \| iis \| cloudrun \| host \| openshift, or the ID of a plugin target. |  |
 | `--container-registry` | Container registry URL. |  |
 | `--image-tag` | Default image tag. | `latest` |
 | `--output-path` | Output folder for artifacts. | `deployify-output` |
@@ -61,6 +61,9 @@ deployify init [options]
 | `--ovh-endpoint` | OVHcloud API endpoint: ovh-eu \| ovh-ca \| ovh-us. | `ovh-eu` |
 | `--ovh-project` | OVHcloud Public Cloud project ID. Default: OVH_CLOUD_PROJECT_SERVICE at run time. |  |
 | `--ovh-cluster` | OVHcloud Managed Kubernetes cluster ID. |  |
+| `--openshift-server` | OpenShift API server URL, to log in with a token. Default: the kubeconfig 'oc login' wrote. |  |
+| `--openshift-token` | OpenShift token for --openshift-server, as env:NAME. Default: OPENSHIFT_TOKEN at run time. |  |
+| `--openshift-route-domain` | Base domain for Route hosts. Default: hosts assigned by OpenShift. |  |
 | `--iis-host` | Windows server running IIS. Default: this machine. |  |
 | `--iis-transport` | How to reach --iis-host: WinRm \| Ssh. | `WinRm` |
 | `--iis-user` | User to connect as. WinRM reads the password from IIS_PASSWORD. |  |

@@ -361,33 +361,52 @@ public sealed class KubernetesDeploymentTarget(
     public async Task<IReadOnlyList<ServiceExplanation>> ExplainAsync(AspireManifest manifest, EnvironmentConfig config, CancellationToken ct = default)
     {
         var kubernetesConfig = GetConfig(config);
-        return 
+        return
         [
-            .. (await _generator.GenerateAsync(manifest, config, kubernetesConfig, ct)).Select(svc => new ServiceExplanation
-            {
-                Name = svc.ServiceName,
-                Image = svc.Image,
-                ImageTag = svc.ImageTag,
-                Count = svc.Replicas,
-                Env = ResolvedEnvironment.ForDisplay(svc.Env, svc.SecretEnv),
-                Ports = [.. svc.Ports.Select(p => $"{p.Name}:{p.ContainerPort}/{p.Protocol}")],
-                Dependencies = svc.Dependencies,
-                AdditionalInfo = new Dictionary<string, string>
-                {
-                    ["namespace"] = svc.Namespace,
-                    ["ingress"] = svc.HasIngress ? svc.IngressHost ?? "yes" : "no",
-                    ["cpu"] = $"req:{svc.CpuRequest} limit:{svc.CpuLimit}",
-                    ["memory"] = $"req:{svc.MemoryRequest} limit:{svc.MemoryLimit}",
-                    ["configmap"] = svc.HasConfigMap ? "yes" : "no",
-                    ["secret"] = !svc.HasSecret ? "no"
-                        : svc.UsesVaultAgent ? $"vault: {svc.VaultKvApiPath}"
-                        : svc.UsesKeyVaultCsi ? $"key vault {KeyVaultSecrets.VaultName(svc.KeyVault!)} via {KubernetesManifestGenerator.SecretProviderClassName(svc)}"
-                        : svc.UsesSecretRefs ? $"{KubernetesManifestGenerator.SecretName(svc)} (applied by apply, not written to disk)"
-                        : KubernetesManifestGenerator.SecretName(svc),
-                    ["pvc"] = svc.HasPvc ? svc.PvcStorageSize ?? "1Gi" : "no"
-                }
-            })
+            .. (await _generator.GenerateAsync(manifest, config, kubernetesConfig, ct)).Select(Explain)
         ];
+    }
+
+    private static ServiceExplanation Explain(KubernetesServiceManifest svc)
+    {
+        var explanation = new ServiceExplanation
+        {
+            Name = svc.ServiceName,
+            Image = svc.Image,
+            ImageTag = svc.ImageTag,
+            Count = svc.Replicas,
+            Env = ResolvedEnvironment.ForDisplay(svc.Env, svc.SecretEnv),
+            Ports = [.. svc.Ports.Select(p => $"{p.Name}:{p.ContainerPort}/{p.Protocol}")],
+            Dependencies = svc.Dependencies,
+            AdditionalInfo = new Dictionary<string, string>
+            {
+                ["namespace"] = svc.Namespace,
+                ["ingress"] = svc.HasIngress ? svc.IngressHost ?? "yes" : "no",
+                ["cpu"] = $"req:{svc.CpuRequest} limit:{svc.CpuLimit}",
+                ["memory"] = $"req:{svc.MemoryRequest} limit:{svc.MemoryLimit}",
+                ["configmap"] = svc.HasConfigMap ? "yes" : "no",
+                ["secret"] = !svc.HasSecret ? "no"
+                    : svc.UsesVaultAgent ? $"vault: {svc.VaultKvApiPath}"
+                    : svc.UsesKeyVaultCsi ? $"key vault {KeyVaultSecrets.VaultName(svc.KeyVault!)} via {KubernetesManifestGenerator.SecretProviderClassName(svc)}"
+                    : svc.UsesSecretRefs ? $"{KubernetesManifestGenerator.SecretName(svc)} (applied by apply, not written to disk)"
+                    : KubernetesManifestGenerator.SecretName(svc),
+                ["pvc"] = svc.HasPvc ? svc.PvcStorageSize ?? "1Gi" : "no"
+            }
+        };
+
+        // Only with Routes or restricted pods turned on (the OpenShift target), so plain
+        // Kubernetes explanations stay as they were.
+        if (svc.HasRoute)
+        {
+            explanation.AdditionalInfo["route"] = svc.RouteHost ?? "host assigned by OpenShift";
+        }
+
+        if (svc.RestrictedPodSecurity)
+        {
+            explanation.AdditionalInfo["pod security"] = "restricted";
+        }
+
+        return explanation;
     }
 
     public async Task<IReadOnlyList<ServiceDependency>> GetDependenciesAsync(AspireManifest manifest, EnvironmentConfig config, CancellationToken ct = default)

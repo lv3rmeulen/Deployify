@@ -20,6 +20,7 @@ using Deployify.Target.Helm;
 using Deployify.Target.Host;
 using Deployify.Target.Iis;
 using Deployify.Target.Kubernetes;
+using Deployify.Target.OpenShift;
 using Deployify.Target.OvhCloud;
 using Deployify.Target.Nomad;
 using Deployify.Target.NomadConsul;
@@ -671,6 +672,11 @@ public static class EnvCommand
             DeploymentTargetType.Names.CloudRun => Sections(("cloudrun", new CloudRunTargetConfig())),
             // Deploys to this machine until host.hosts is set.
             DeploymentTargetType.Names.Host => Sections(("host", new HostTargetConfig())),
+            // OpenShift deploys the Kubernetes target's manifests with Routes instead of Ingresses,
+            // through the kubeconfig 'oc login' wrote until openshift.server is set.
+            DeploymentTargetType.Names.OpenShift => Sections(
+                ("kubernetes", KubernetesSettings(settings with { KubernetesIngressDomain = null })),
+                ("openshift", new OpenShiftTargetConfig())),
             _ => []
         };
 
@@ -720,7 +726,8 @@ public static class EnvCommand
         [DeploymentTargetType.Names.OvhCloud] = ("ovhcloud", "clusterId", "-"),
         [DeploymentTargetType.Names.Iis] = ("iis", "host", "localhost"),
         [DeploymentTargetType.Names.CloudRun] = ("cloudrun", "region", "-"),
-        [DeploymentTargetType.Names.Host] = ("host", "hosts", "localhost")
+        [DeploymentTargetType.Names.Host] = ("host", "hosts", "localhost"),
+        [DeploymentTargetType.Names.OpenShift] = ("openshift", "server", "(kubeconfig)")
     };
 
     internal static string GetDisplayAddress(EnvironmentConfig cfg)

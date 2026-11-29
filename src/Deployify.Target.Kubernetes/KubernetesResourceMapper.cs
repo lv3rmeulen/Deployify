@@ -284,6 +284,19 @@ internal static class KubernetesResourceMapper
             }
         }
 
+        // OpenShift Routes: spec.host is filled in by OpenShift when Deployify left it out.
+        foreach (var route in objects.Where(o => Kind(o) == "Route" && Str(o, "metadata", "namespace") == ns))
+        {
+            if (Str(route, "spec", "to", "name") != service || Str(route, "spec", "host") is not { } host)
+            {
+                continue;
+            }
+
+            var p = Str(route, "spec", "path") is { } value && value != "/" ? value : "";
+            var scheme = Str(route, "spec", "tls", "termination") is { Length: > 0 } ? "https" : "http";
+            urls.Add(new ResourceUrl(null, $"{scheme}://{host}{p}"));
+        }
+
         foreach (var svc in objects.Where(o => Kind(o) == "Service" && Str(o, "metadata", "namespace") == ns))
         {
             var svcName = Str(svc, "metadata", "name");

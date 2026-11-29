@@ -13,6 +13,7 @@ using Deployify.Target.Iis;
 using Deployify.Target.Kubernetes;
 using Deployify.Target.Nomad;
 using Deployify.Target.NomadConsul;
+using Deployify.Target.OpenShift;
 using Deployify.Target.OvhCloud;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -48,6 +49,7 @@ public static class DeployifyServiceCollectionExtensions
             .AddSingleton<IDeploymentTarget, IisDeploymentTarget>()
             .AddSingleton<IDeploymentTarget, CloudRunDeploymentTarget>()
             .AddSingleton<IDeploymentTarget, HostDeploymentTarget>()
+            .AddSingleton<IDeploymentTarget, OpenShiftDeploymentTarget>()
             .AddSingleton(_ => new PluginCatalog())
             .AddSingleton(sp => new PluginTargetSource(
                 sp.GetRequiredService<PluginCatalog>(), sp.GetService<ILoggerFactory>(), sp.GetService<PluginHostOptions>()))

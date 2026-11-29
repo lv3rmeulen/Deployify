@@ -31,6 +31,11 @@ Probes default to `tcpSocket`; set `"healthCheckType": "http"` (with `"healthChe
 marked external in the AppHost (`WithExternalHttpEndpoints()`). All resources carry the
 `app.kubernetes.io/managed-by=deployify` label, and only labeled namespaces are ever deleted.
 
+Two settings exist for OpenShift and are off by default: `"routes": {}` generates an OpenShift
+`Route` instead of an `Ingress`, and `"restrictedPodSecurity": true` gives every pod the restricted
+Pod Security Standard's security context. The [OpenShift target](/Deployify/targets/openshift/)
+turns both on for you, and checks that the cluster serves Routes.
+
 ## Private registries
 
 To pull images from a private registry, either list pull Secrets you manage yourself, or give

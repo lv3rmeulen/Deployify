@@ -11,8 +11,8 @@ internal sealed class TargetInitFlows
 {
     public TargetInitFlows()
     {
-        // Kubernetes, Helm, the GitOps targets and OVHcloud deploy the same manifests, so they
-        // share the namespace prefix and ingress domain flags.
+        // Kubernetes, Helm, the GitOps targets, OVHcloud and OpenShift deploy the same manifests, so they
+        // share the context, namespace prefix and ingress domain flags.
         var kubernetes = new KubernetesInitOptions();
 
         // Flow order sets the order of the flags in --help.
@@ -22,6 +22,7 @@ internal sealed class TargetInitFlows
             new KubernetesInitFlow(kubernetes),
             new GitOpsInitFlow(kubernetes),
             new OvhCloudInitFlow(kubernetes),
+            new OpenShiftInitFlow(kubernetes),
             new IisInitFlow(),
             new HostInitFlow(),
             new ComposeInitFlow(),
@@ -49,7 +50,8 @@ internal sealed class TargetInitFlows
         DeploymentTargetType.OvhCloud,
         DeploymentTargetType.Iis,
         DeploymentTargetType.CloudRun,
-        DeploymentTargetType.Host
+        DeploymentTargetType.Host,
+        DeploymentTargetType.OpenShift
     ];
 
     /// <summary>Every flow's flags, each listed once.</summary>
