@@ -102,6 +102,7 @@ src/
     Scripts/deployify-host.sh             sent to bash on each Linux host; embedded in the assembly
     Scripts/deployify-host.ps1            drives the Windows service manager; embedded in the assembly
   Deployify.Target.DigitalOcean/          DigitalOcean App Platform, shipped as a plugin (deployify-target-digitalocean)
+  Deployify.Target.Radius/                Radius applications through the rad CLI, shipped as a plugin (deployify-target-radius)
   Deployify.ResourceServer/               the Aspire dashboard's resource service (gRPC), fed by an IResourceSource
   Deployify.Hosting/                      AddDeployify(): running Deployify from `aspire deploy`
   Deployify.Plugin.Contracts/             the plugin protocol: method names and message shapes

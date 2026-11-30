@@ -58,5 +58,6 @@ What each target removes, and keeps:
 | AWS ECS | `delete-service --force`, every revision of its task definition family, its SSM parameters under `<secretsPrefix>/<service>` and, with the `SecretsManager` backend, its secret (deleted after a 7-day recovery window); both unless `--keep-secrets` | the cluster, networking, load balancers, log groups, generated parameter values |
 | Azure Container Apps | each Container App | the resource group, the Container Apps environment, Key Vault secrets |
 | DigitalOcean App Platform (plugin) | each component, and the app with its dev databases once the last one goes; with `--volumes`, the database clusters Deployify created for the app | database clusters by default, clusters Deployify didn't create |
+| Radius (plugin) | each container and its secret store with `rad resource delete`, then the application with `rad app delete` | the Radius environment, recipes and their cloud resources outside the application |
 
 Registry images are never deleted.

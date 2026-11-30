@@ -85,6 +85,11 @@ jobs:
             --output ./artifacts/plugins/digitalocean
           (cd ./artifacts/plugins/digitalocean && zip -r -X -q ../deployify-target-digitalocean-any.zip .)
 
+          dotnet publish src/Deployify.Target.Radius \
+            --configuration Release --no-restore -p:UseAppHost=false \
+            --output ./artifacts/plugins/radius
+          (cd ./artifacts/plugins/radius && zip -r -X -q ../deployify-target-radius-any.zip .)
+
       - name: Upload plugin packages
         uses: actions/upload-artifact@v7
         with:
@@ -159,7 +164,7 @@ jobs:
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
 
       # Signed keyless by this workflow at the release tag: the identity
-      # plugin-index/plugins/digitalocean.json trusts. Each package gets a .sigstore.json bundle.
+      # plugin-index/plugins/*.json trust. Each package gets a .sigstore.json bundle.
       - name: Sign plugin packages
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}

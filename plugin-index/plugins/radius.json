@@ -1,0 +1,12 @@
+{
+  "name": "Radius",
+  "description": "Deploys an Aspire app as one Radius application: containers, secret stores and a gateway, with the rad CLI.",
+  "publisher": "Deployify",
+  "homepage": "https://lv3rmeulen.github.io/Deployify/targets/radius/",
+  "license": "MIT",
+  "signer": {
+    "identityRegexp": "^https://github\\.com/lv3rmeulen/Deployify/\\.github/workflows/release\\.yml@refs/tags/v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$",
+    "issuer": "https://token.actions.githubusercontent.com"
+  },
+  "versions": []
+}

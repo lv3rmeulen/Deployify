@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Radius target, shipped as an out-of-process plugin built on Deployify.Plugin.Sdk.
+    Deployify finds it as deployify-target-radius, either in a plugins folder or on PATH after
+    `dotnet tool install -g Deployify.Target.Radius`.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>deployify-target-radius</AssemblyName>
+    <RootNamespace>Deployify.Target.Radius</RootNamespace>
+    <Description>Deployify target plugin for Radius: deploys an Aspire app as one Radius application (containers, secret stores and a gateway) with the rad CLI.</Description>
+    <PackageId>Deployify.Target.Radius</PackageId>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>deployify-target-radius</ToolCommandName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Deployify.Plugin.Sdk\Deployify.Plugin.Sdk.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Deployify.Target.Radius.Tests" />
+  </ItemGroup>
+
+</Project>

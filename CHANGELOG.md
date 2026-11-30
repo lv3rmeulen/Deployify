@@ -13,6 +13,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- The Radius target (`radius`, a plugin: `dotnet tool install -g Deployify.Target.Radius`) deploys
+  an Aspire app as one Radius application with the `rad` CLI. Projects and containers become
+  `Applications.Core/containers`, secret values go in secret stores (passed to `rad deploy` from a
+  private temporary file, never written to the Bicep), and external HTTP services are routed by a
+  gateway. `plan` and `diff` compare the Bicep with each container's live state; `destroy`,
+  `apply --prune` and `logs` work. Experimental: no recipes, rollouts or `dashboard` yet.
 - The OpenShift target (`OpenShift`) deploys to Red Hat OpenShift (OCP, OKD, ROSA, ARO) the way
   the Kubernetes target deploys to Kubernetes, with three differences. A service with an external
   HTTP endpoint gets a `Route` instead of an `Ingress`, with TLS at the router by default and a

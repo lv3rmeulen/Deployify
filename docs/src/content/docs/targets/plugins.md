@@ -14,3 +14,4 @@ writing (with `Deployify.Plugin.Sdk`) and testing plugins.
 Plugin targets maintained in this repository:
 
 - [DigitalOcean App Platform](/Deployify/targets/digitalocean/) (`digitalocean`)
+- [Radius](/Deployify/targets/radius/) (`radius`)

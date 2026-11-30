@@ -67,7 +67,7 @@ Smaller limitations are described on the page they apply to:
 - On Nomad with `registerServices: false`, services reach each other on `localhost`, which only
   works on a single node. ([Nomad](/Deployify/targets/nomad/))
 - Canary and blue-green aren't available on Docker Compose, IIS, the host target, DigitalOcean App
-  Platform or plugin targets, and Helm has no blue-green. On Kubernetes, canary weights are rounded to whole
+  Platform, Radius or plugin targets, and Helm has no blue-green. On Kubernetes, canary weights are rounded to whole
   pods; on Nomad, the canaries' share is fixed for the whole rollout.
   ([Canary and blue-green](/Deployify/guides/rollout-strategies/))
 - On OpenShift, the deploy account must be able to create and label namespaces (one per service),
@@ -76,5 +76,8 @@ Smaller limitations are described on the page they apply to:
   ([OpenShift](/Deployify/targets/openshift/))
 - Cloud Run runs only HTTP services; containers such as databases have to run elsewhere.
   ([Google Cloud Run](/Deployify/targets/cloud-run/))
-- Argo CD and Flux, and DigitalOcean App Platform, have no Deployify health gate or `rollback`.
-  ([Argo CD and Flux](/Deployify/targets/gitops/), [DigitalOcean](/Deployify/targets/digitalocean/))
+- Argo CD and Flux, DigitalOcean App Platform and Radius have no Deployify health gate or `rollback`.
+  ([Argo CD and Flux](/Deployify/targets/gitops/), [DigitalOcean](/Deployify/targets/digitalocean/),
+  [Radius](/Deployify/targets/radius/))
+- Radius (plugin) runs databases as plain containers without persistent storage, doesn't use recipes
+  yet, and a changed secret doesn't show in `plan`. ([Radius](/Deployify/targets/radius/))
