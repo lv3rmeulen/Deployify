@@ -13,6 +13,17 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- The Render target (`render`, a plugin: `dotnet tool install -g Deployify.Target.Render`) deploys
+  an Aspire app into one environment of a Render project, which `apply` creates when it's missing.
+  Projects and containers become image-backed web services, private services or background
+  workers; a volume becomes a persistent disk, and web services can have health checks and custom
+  domains. Postgres becomes Render Postgres and Redis becomes Render Key Value, and references to
+  them resolve to their real internal connection details, kept as secrets. Services are created
+  after the services they use, so references get Render's private hostnames. `plan` compares each
+  service's settings and variables (secrets included, shown masked); `apply` only deploys what
+  changed; `logs`, `destroy` and `apply --prune` work, and databases are only deleted with
+  `--volumes`. Deployify only touches what is in its environment; a service or database of the same
+  name elsewhere is taken over only when listed in `Adopt`.
 - The Railway target (`railway`, a plugin: `dotnet tool install -g Deployify.Target.Railway`)
   deploys an Aspire app into one Railway environment. Projects and containers become services
   that run images, with a volume, public TCP proxies, a generated domain and custom domains where

@@ -59,6 +59,7 @@ What each target removes, and keeps:
 | Azure Container Apps | each Container App | the resource group, the Container Apps environment, Key Vault secrets |
 | DigitalOcean App Platform (plugin) | each component, and the app with its dev databases once the last one goes; with `--volumes`, the database clusters Deployify created for the app | database clusters by default, clusters Deployify didn't create |
 | Railway (plugin) | each service the `deployify` IaC partial owns, through a change set; with `--volumes`, also its databases, buckets and volumes, and a PR environment's whole Railway environment | databases, buckets and volumes by default, anything the partial doesn't own, the Railway environment itself (unless it's a PR environment) |
+| Render (plugin) | each service in the Render project environment (with its disk); with `--volumes`, also the environment's Render Postgres and Key Value | Postgres and Key Value by default, the project and environment, the registry credential |
 | Radius (plugin) | each container and its secret store with `rad resource delete`, then the application with `rad app delete` | the Radius environment, recipes and their cloud resources outside the application |
 
 Registry images are never deleted.

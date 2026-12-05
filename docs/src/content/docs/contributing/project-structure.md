@@ -104,6 +104,7 @@ src/
   Deployify.Target.DigitalOcean/          DigitalOcean App Platform, shipped as a plugin (deployify-target-digitalocean)
   Deployify.Target.Radius/                Radius applications through the rad CLI, shipped as a plugin (deployify-target-radius)
   Deployify.Target.Railway/               Railway environments through Railway's change-set API, shipped as a plugin (deployify-target-railway)
+  Deployify.Target.Render/                Render services, Postgres and Key Value in a project environment, shipped as a plugin (deployify-target-render)
   Deployify.ResourceServer/               the Aspire dashboard's resource service (gRPC), fed by an IResourceSource
   Deployify.Hosting/                      AddDeployify(): running Deployify from `aspire deploy`
   Deployify.Plugin.Contracts/             the plugin protocol: method names and message shapes

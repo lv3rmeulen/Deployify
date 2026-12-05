@@ -45,6 +45,7 @@
     <Project Path="src/Deployify.Target.OpenShift/Deployify.Target.OpenShift.csproj" />
     <Project Path="src/Deployify.Target.Radius/Deployify.Target.Radius.csproj" />
     <Project Path="src/Deployify.Target.Railway/Deployify.Target.Railway.csproj" />
+    <Project Path="src/Deployify.Target.Render/Deployify.Target.Render.csproj" />
     <Project Path="src/Deployify.Targets/Deployify.Targets.csproj" />
     <Project Path="src/Deployify.Hosting/Deployify.Hosting.csproj" />
     <Project Path="src/Deployify/Deployify.csproj" />
@@ -76,5 +77,6 @@
     <Project Path="test/Deployify.Target.OpenShift.Tests/Deployify.Target.OpenShift.Tests.csproj" />
     <Project Path="test/Deployify.Target.Radius.Tests/Deployify.Target.Radius.Tests.csproj" />
     <Project Path="test/Deployify.Target.Railway.Tests/Deployify.Target.Railway.Tests.csproj" />
+    <Project Path="test/Deployify.Target.Render.Tests/Deployify.Target.Render.Tests.csproj" />
   </Folder>
 </Solution>

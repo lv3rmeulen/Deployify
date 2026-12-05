@@ -1,0 +1,78 @@
+{
+  "project": "shop",
+  "environment": "prod",
+  "region": "frankfurt",
+  "services": [
+    {
+      "name": "shop-prod-catalog",
+      "resource": "catalog",
+      "type": "private_service",
+      "image": "ghcr.io/acme/catalog:2.1",
+      "plan": "starter",
+      "numInstances": 1,
+      "envVars": {
+        "PORT": "9000"
+      }
+    },
+    {
+      "name": "shop-prod-search",
+      "resource": "search",
+      "type": "private_service",
+      "image": "docker.io/getmeili/meilisearch:v1.10",
+      "plan": "starter",
+      "numInstances": 1,
+      "disk": {
+        "name": "data",
+        "mountPath": "/meili_data",
+        "sizeGB": 1
+      },
+      "envVars": {}
+    },
+    {
+      "name": "shop-prod-api",
+      "resource": "api",
+      "type": "web_service",
+      "image": "ghcr.io/acme/api:v1.2.0",
+      "plan": "starter",
+      "numInstances": 1,
+      "envVars": {
+        "API_KEY": "****",
+        "APPDB_URI": "postgresql://%3Cshop-prod-pg.user%3E:****@<shop-prod-pg.host>:5432/appdb",
+        "CATALOG_HTTP": "http://shop-prod-catalog:9000",
+        "ConnectionStrings__appdb": "Host=<shop-prod-pg.host>;Port=5432;Username=<shop-prod-pg.user>;Password=****;Database=appdb",
+        "ConnectionStrings__cache": "<shop-prod-cache.host>:6379,password=****",
+        "HTTP_PORTS": "8080",
+        "PORT": "8080",
+        "SEARCH_HTTP": "http://shop-prod-search:7700"
+      }
+    },
+    {
+      "name": "shop-prod-orders",
+      "resource": "orders",
+      "type": "background_worker",
+      "image": "ghcr.io/acme/orders:v1.2.0",
+      "plan": "starter",
+      "numInstances": 1,
+      "envVars": {
+        "ConnectionStrings__appdb": "Host=<shop-prod-pg.host>;Port=5432;Username=<shop-prod-pg.user>;Password=****;Database=appdb",
+        "ConnectionStrings__cache": "<shop-prod-cache.host>:6379,password=****"
+      }
+    }
+  ],
+  "databases": [
+    {
+      "name": "shop-prod-pg",
+      "resource": "pg",
+      "kind": "postgres",
+      "plan": "basic_256mb",
+      "version": "17",
+      "databaseName": "appdb"
+    },
+    {
+      "name": "shop-prod-cache",
+      "resource": "cache",
+      "kind": "keyValue",
+      "plan": "starter"
+    }
+  ]
+}

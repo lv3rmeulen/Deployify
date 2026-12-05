@@ -67,7 +67,7 @@ Smaller limitations are described on the page they apply to:
 - On Nomad with `registerServices: false`, services reach each other on `localhost`, which only
   works on a single node. ([Nomad](/Deployify/targets/nomad/))
 - Canary and blue-green aren't available on Docker Compose, IIS, the host target, DigitalOcean App
-  Platform, Radius, Railway or plugin targets, and Helm has no blue-green. On Kubernetes, canary weights are rounded to whole
+  Platform, Radius, Railway, Render or plugin targets, and Helm has no blue-green. On Kubernetes, canary weights are rounded to whole
   pods; on Nomad, the canaries' share is fixed for the whole rollout.
   ([Canary and blue-green](/Deployify/guides/rollout-strategies/))
 - On OpenShift, the deploy account must be able to create and label namespaces (one per service),
@@ -82,5 +82,10 @@ Smaller limitations are described on the page they apply to:
 - Railway (plugin) has no canary or blue-green, mounts one volume per service, and never removes a
   custom domain, TCP proxy or volume mount it added; `apply` refuses while changes are staged in
   Railway's dashboard. ([Railway](/Deployify/targets/railway/))
+- Render (plugin) has no Deployify health gate, canary or `rollback`; each deploy relies on Render's
+  own zero-downtime switch and health check. It attaches one disk per service (and a service with a
+  disk runs one instance), never resizes or deletes a database, never removes a custom domain it
+  added, and replaces each service's environment variables with what the AppHost sets.
+  ([Render](/Deployify/targets/render/))
 - Radius (plugin) runs databases as plain containers without persistent storage, doesn't use recipes
   yet, and a changed secret doesn't show in `plan`. ([Radius](/Deployify/targets/radius/))

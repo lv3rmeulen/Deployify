@@ -95,6 +95,11 @@ jobs:
             --output ./artifacts/plugins/railway
           (cd ./artifacts/plugins/railway && zip -r -X -q ../deployify-target-railway-any.zip .)
 
+          dotnet publish src/Deployify.Target.Render \
+            --configuration Release --no-restore -p:UseAppHost=false \
+            --output ./artifacts/plugins/render
+          (cd ./artifacts/plugins/render && zip -r -X -q ../deployify-target-render-any.zip .)
+
       - name: Upload plugin packages
         uses: actions/upload-artifact@v7
         with:

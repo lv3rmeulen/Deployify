@@ -68,6 +68,7 @@ export default defineConfig({
 						'targets/digitalocean',
 						'targets/radius',
 						'targets/railway',
+						'targets/render',
 						'targets/iis',
 						'targets/host',
 						'targets/plugins',

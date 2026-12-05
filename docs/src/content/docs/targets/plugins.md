@@ -16,3 +16,4 @@ Plugin targets maintained in this repository:
 - [DigitalOcean App Platform](/Deployify/targets/digitalocean/) (`digitalocean`)
 - [Radius](/Deployify/targets/radius/) (`radius`)
 - [Railway](/Deployify/targets/railway/) (`railway`)
+- [Render](/Deployify/targets/render/) (`render`)

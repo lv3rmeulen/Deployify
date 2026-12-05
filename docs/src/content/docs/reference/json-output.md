@@ -146,6 +146,7 @@ changed field. `field` says what changed when the target reports it, and `reason
 | Helm | `release` | `newValue` is the output of `helm diff upgrade`; `oldValue` is `null`. |
 | GitOps (Argo CD, Flux) | `files` | `newValue` lists the changed files. |
 | Railway | the service's changed field, e.g. `source`, `deploy`, `variables.API_KEY`, `publicDomain` or `customDomains` | The live and the desired value. Secret variables read `(secret)`. |
+| Render | the service's changed setting, e.g. `image`, `plan`, `numInstances`, `disk`, `customDomain` or `env.API_KEY` | The live and the desired value. A secret variable reads `(secret)` and, when it changed, `(secret, changed)`. |
 | DigitalOcean | the component's changed setting, e.g. `instance_count` or `env.DB_URL` | The live and the desired value. Secret environment values read `(secret)`. |
 | IIS | `site`, `release` | The live and the desired site or release. |
 | Host | `release`, `hosts` | The live and the desired release; for `hosts`, which hosts don't run the service yet. |
