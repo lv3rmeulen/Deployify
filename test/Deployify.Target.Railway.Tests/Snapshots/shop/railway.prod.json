@@ -1,0 +1,112 @@
+{
+  "environment": "prod",
+  "partial": "deployify",
+  "resources": [
+    {
+      "address": "service.catalog",
+      "type": "service",
+      "kind": "docker-image",
+      "name": "catalog",
+      "source": {
+        "type": "image",
+        "image": "ghcr.io/acme/catalog:2.1"
+      },
+      "deploy": {
+        "numReplicas": 1
+      },
+      "variables": {
+        "PORT": {
+          "type": "literal",
+          "value": "9000"
+        }
+      }
+    },
+    {
+      "address": "service.api",
+      "type": "service",
+      "kind": "docker-image",
+      "name": "api",
+      "source": {
+        "type": "image",
+        "image": "ghcr.io/acme/api:v1.2.0"
+      },
+      "deploy": {
+        "numReplicas": 1
+      },
+      "variables": {
+        "CATALOG_HTTP": {
+          "type": "literal",
+          "value": "http://${{catalog.RAILWAY_PRIVATE_DOMAIN}}:9000"
+        },
+        "ConnectionStrings__appdb": {
+          "type": "literal",
+          "value": "Host=${{pg.PGHOST}};Port=5432;Username=${{pg.PGUSER}};Password=${{pg.PGPASSWORD}};Database=${{pg.PGDATABASE}}"
+        },
+        "ConnectionStrings__cache": {
+          "type": "literal",
+          "value": "${{cache.RAILWAY_PRIVATE_DOMAIN}}:6379,password=${{cache.REDISPASSWORD}}"
+        },
+        "HTTP_PORTS": {
+          "type": "literal",
+          "value": "8080"
+        },
+        "API_KEY": {
+          "type": "literal",
+          "value": "****"
+        }
+      },
+      "publicDomain": {
+        "targetPort": 8080
+      }
+    },
+    {
+      "address": "service.orders",
+      "type": "service",
+      "kind": "docker-image",
+      "name": "orders",
+      "source": {
+        "type": "image",
+        "image": "ghcr.io/acme/orders:v1.2.0"
+      },
+      "deploy": {
+        "numReplicas": 1
+      },
+      "variables": {
+        "ConnectionStrings__appdb": {
+          "type": "literal",
+          "value": "Host=${{pg.PGHOST}};Port=5432;Username=${{pg.PGUSER}};Password=${{pg.PGPASSWORD}};Database=${{pg.PGDATABASE}}"
+        },
+        "ConnectionStrings__cache": {
+          "type": "literal",
+          "value": "${{cache.RAILWAY_PRIVATE_DOMAIN}}:6379,password=${{cache.REDISPASSWORD}}"
+        }
+      }
+    },
+    {
+      "address": "database.pg",
+      "type": "database",
+      "kind": "database",
+      "engine": "postgres",
+      "name": "pg",
+      "image": "ghcr.io/railwayapp-templates/postgres-ssl:17",
+      "output": "DATABASE_URL",
+      "source": {
+        "type": "image",
+        "image": "ghcr.io/railwayapp-templates/postgres-ssl:17"
+      }
+    },
+    {
+      "address": "database.cache",
+      "type": "database",
+      "kind": "database",
+      "engine": "redis",
+      "name": "cache",
+      "image": "railwayapp/redis:8.2",
+      "output": "REDIS_URL",
+      "source": {
+        "type": "image",
+        "image": "railwayapp/redis:8.2"
+      }
+    }
+  ]
+}

@@ -3,7 +3,7 @@ title: "Health-gated rollouts and rollback"
 description: "How apply deploys in waves, gates on health, and rolls back."
 ---
 
-On every target (**AWS ECS**, **Nomad**, **Nomad + Consul**, **Kubernetes**, **Azure Container Apps**, **Google Cloud Run**, **Docker Compose**, **IIS** and **Host**), `apply` and `ci` deploy services in
+On every target (**AWS ECS**, **Nomad**, **Nomad + Consul**, **Kubernetes**, **Azure Container Apps**, **Google Cloud Run**, **Docker Compose**, **IIS**, **Host**, and the **Railway** plugin), `apply` and `ci` deploy services in
 dependency order, one wave at a time, and wait for each wave to become healthy before moving on.
 If a service fails, doesn't become healthy within the timeout, or the run is canceled with
 Ctrl+C, every service the rollout touched is put back on the revision it ran before, in reverse

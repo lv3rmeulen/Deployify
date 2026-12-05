@@ -1,5 +1,5 @@
 name: Deployify
-description: Deploy .NET Aspire apps with Deployify. Comments the plan on pull requests, deploys on merge, and checks for drift on a schedule.
+description: Deploy .NET Aspire apps with Deployify. Comments the plan on pull requests, deploys on merge, checks for drift on a schedule, and runs PR environments.
 author: lv3rmeulen
 branding:
   icon: upload-cloud
@@ -21,9 +21,11 @@ inputs:
     default: ''
   mode:
     description: >-
-      auto | plan | deploy | drift. auto plans on pull_request (and comments the plan), deploys on
-      a push to the default branch or a workflow_dispatch run, plans without deploying on a push to
-      any other branch, and checks for drift on a schedule run.
+      auto | plan | deploy | drift | preview | preview-cleanup. auto plans on pull_request (and
+      comments the plan), deploys on a push to the default branch or a workflow_dispatch run, plans
+      without deploying on a push to any other branch, and checks for drift on a schedule run.
+      preview deploys a pull request to an environment of its own (see preview-base), and
+      preview-cleanup destroys it with its data; auto never picks them.
     required: false
     default: auto
   project-path:
@@ -93,6 +95,16 @@ inputs:
     description: "drift mode: fail the job when an environment drifted, so the run shows red and GitHub notifies."
     required: false
     default: 'true'
+  preview-base:
+    description: >-
+      preview modes: the environment each PR environment extends, usually an abstract one in
+      deployify-state.json. The PR environment is named pr-<number> unless preview-env says otherwise.
+    required: false
+    default: preview
+  preview-env:
+    description: "preview modes: the PR environment's name. Empty uses pr-<number>."
+    required: false
+    default: ''
   setup-dotnet:
     description: >-
       Install the .NET SDK with actions/setup-dotnet, from global.json when the working directory
@@ -126,6 +138,12 @@ outputs:
   drifted-environments:
     description: Comma-separated names of the environments that drifted (drift mode).
     value: ${{ steps.drift-report.outputs.drifted-environments }}
+  preview-env:
+    description: The PR environment's name (preview modes).
+    value: ${{ steps.preview.outputs.preview-env }}
+  preview-url:
+    description: The PR environment's public address, when the target printed one (preview mode).
+    value: ${{ steps.preview.outputs.preview-url }}
   version:
     description: The Deployify version that was installed.
     value: ${{ steps.install.outputs.version }}
@@ -226,6 +244,38 @@ runs:
         SKIP_VALIDATE: ${{ inputs.skip-validate }}
         EXTRA_ARGS: ${{ inputs.deploy-args }}
       run: bash "$GITHUB_ACTION_PATH/action/deploy.sh"
+
+    - name: Preview
+      id: preview
+      if: steps.mode.outputs.mode == 'preview' || steps.mode.outputs.mode == 'preview-cleanup'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        MODE: ${{ steps.mode.outputs.mode }}
+        PROJECT_PATH: ${{ inputs.project-path }}
+        TARGET: ${{ inputs.target }}
+        IMAGE_TAG: ${{ inputs.image-tag }}
+        EXTRA_ARGS: ${{ inputs.deploy-args }}
+        PREVIEW_BASE: ${{ inputs.preview-base }}
+        PREVIEW_ENV: ${{ inputs.preview-env }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: bash "$GITHUB_ACTION_PATH/action/preview.sh"
+
+    - name: Report preview
+      if: always() && steps.preview.outputs.preview-env != '' && inputs.comment == 'true'
+      uses: actions/github-script@v9
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        MODE: ${{ steps.mode.outputs.mode }}
+        PREVIEW_ENV_NAME: ${{ steps.preview.outputs.preview-env }}
+        PREVIEW_URL: ${{ steps.preview.outputs.preview-url }}
+        PREVIEW_EXIT_CODE: ${{ steps.preview.outputs.exit-code }}
+        PROJECT_PATH: ${{ inputs.project-path }}
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const report = require(require('path').join(process.env.ACTION_PATH, 'action', 'preview-comment.js'));
+          await report.run({ github, context, core });
 
     - name: Check for drift
       id: drift

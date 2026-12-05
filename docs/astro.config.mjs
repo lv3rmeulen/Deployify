@@ -67,6 +67,7 @@ export default defineConfig({
 						'targets/cloud-run',
 						'targets/digitalocean',
 						'targets/radius',
+						'targets/railway',
 						'targets/iis',
 						'targets/host',
 						'targets/plugins',

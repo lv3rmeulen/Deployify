@@ -90,6 +90,11 @@ jobs:
             --output ./artifacts/plugins/radius
           (cd ./artifacts/plugins/radius && zip -r -X -q ../deployify-target-radius-any.zip .)
 
+          dotnet publish src/Deployify.Target.Railway \
+            --configuration Release --no-restore -p:UseAppHost=false \
+            --output ./artifacts/plugins/railway
+          (cd ./artifacts/plugins/railway && zip -r -X -q ../deployify-target-railway-any.zip .)
+
       - name: Upload plugin packages
         uses: actions/upload-artifact@v7
         with:

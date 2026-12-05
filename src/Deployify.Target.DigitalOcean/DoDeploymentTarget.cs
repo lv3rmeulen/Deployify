@@ -407,6 +407,7 @@ public sealed class DoDeploymentTarget(IPublisher publisher, ILogger<DoDeploymen
         ];
     }
 
+    /// <summary>Edges from what a component uses to the component: <c>From</c> deploys before <c>To</c>.</summary>
     public async Task<IReadOnlyList<ServiceDependency>> GetDependenciesAsync(
         AspireManifest manifest, EnvironmentConfig config, CancellationToken ct = default)
     {
@@ -416,7 +417,7 @@ public sealed class DoDeploymentTarget(IPublisher publisher, ILogger<DoDeploymen
         [
             .. app.Components.SelectMany(c => c.Dependencies
                 .Where(known.Contains)
-                .Select(d => new ServiceDependency { From = c.Resource, To = d }))
+                .Select(d => new ServiceDependency { From = d, To = c.Resource }))
         ];
     }
 

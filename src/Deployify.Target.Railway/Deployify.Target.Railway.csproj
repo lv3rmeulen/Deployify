@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Railway target, shipped as an out-of-process plugin built on Deployify.Plugin.Sdk.
+    Deployify finds it as deployify-target-railway, either in a plugins folder or on PATH after
+    `dotnet tool install -g Deployify.Target.Railway`.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>deployify-target-railway</AssemblyName>
+    <RootNamespace>Deployify.Target.Railway</RootNamespace>
+    <Description>Deployify target plugin for Railway: deploys an Aspire app into a Railway environment through Railway's change-set API, with Postgres and Redis as Railway databases.</Description>
+    <PackageId>Deployify.Target.Railway</PackageId>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>deployify-target-railway</ToolCommandName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Deployify.Plugin.Sdk\Deployify.Plugin.Sdk.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Deployify.Target.Railway.Tests" />
+  </ItemGroup>
+
+</Project>

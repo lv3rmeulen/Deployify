@@ -88,7 +88,7 @@ version with the `version` input instead when you reference the action by commit
 |---|---|---|
 | `version` | the action's tag | Deployify version to install. `latest` for the newest release. |
 | `source` | | Extra NuGet source (feed URL or folder) to install Deployify from. |
-| `mode` | `auto` | `auto`, `plan`, `deploy` or `drift`. `auto` plans on `pull_request`, deploys on a push to the default branch and on `workflow_dispatch`, plans without deploying on a push to another branch, and checks for drift on `schedule`. |
+| `mode` | `auto` | `auto`, `plan`, `deploy`, `drift`, `preview` or `preview-cleanup`. `auto` plans on `pull_request`, deploys on a push to the default branch and on `workflow_dispatch`, plans without deploying on a push to another branch, and checks for drift on `schedule`. It never picks the [PR environment](#pr-environments) modes. |
 | `project-path` | | Path to the AppHost `.csproj` or its directory. |
 | `env` | active environment | Deployify environment. In `drift` mode, empty checks every environment. |
 | `target` | the environment's | Deployment target override. |
@@ -104,6 +104,8 @@ version with the `version` input instead when you reference the action by commit
 | `notify` | `true` | `drift`: send the alerts in `drift.notify`. `false` only reports. |
 | `issue` | `true` | `drift`: open an issue per drifted environment, and close it once the environment matches its deploy again. Needs `issues: write`. |
 | `fail-on-drift` | `true` | `drift`: fail the job when an environment drifted. A check or alert that failed always fails it. |
+| `preview-base` | `preview` | PR environments: the environment each one extends. |
+| `preview-env` | `pr-<number>` | PR environments: the environment's name. |
 | `setup-dotnet` | `true` | Install the .NET SDK (from `global.json` if there is one, otherwise 10.0.x). |
 | `github-token` | `github.token` | Token for the comment (needs `pull-requests: write`) and the drift issues (needs `issues: write`). |
 
@@ -111,14 +113,67 @@ version with the `version` input instead when you reference the action by commit
 
 | Output | |
 |---|---|
-| `mode` | `plan`, `deploy` or `drift`. |
+| `mode` | `plan`, `deploy`, `drift`, `preview` or `preview-cleanup`. |
 | `plan-json` | Path to the `deployify plan --output json` document. |
 | `up-to-date` | `true` when the plan has no changes. |
 | `comment-url` | The plan comment. |
 | `drift-json` | Path to the `deployify drift --output json` document. |
 | `drifted` | `true` when an environment drifted. |
 | `drifted-environments` | The environments that drifted, comma-separated. |
+| `preview-env` | The PR environment's name. |
+| `preview-url` | The PR environment's public address, when the target printed one. |
 | `version` | The Deployify version that ran. |
+
+## PR environments
+
+`preview` deploys a pull request to an environment of its own, and `preview-cleanup` removes it
+when the pull request closes. The environment is named `pr-<number>` and extends `preview-base`, so
+define that one in `deployify-state.json`, usually as an abstract environment. The action adds
+`pr-<number>` for the run with `deployify env add pr-<number> --extends <base>`; its state, release
+history and lock live in the state backend under its own name, so pull requests don't share them.
+
+`preview` runs `deployify ci` against it and comments where the preview is. `preview-cleanup` runs
+`deployify destroy --auto-approve --volumes`, which takes the environment's data with it.
+
+```yaml
+# .github/workflows/preview.yml
+name: Preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+
+permissions:
+  contents: read
+  pull-requests: write
+  packages: write
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/login-action@v3
+        if: github.event.action != 'closed'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: lv3rmeulen/Deployify@v1
+        with:
+          project-path: src/MyApp.AppHost
+          mode: ${{ github.event.action == 'closed' && 'preview-cleanup' || 'preview' }}
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+```
+
+The target has to make each environment separate. The [Railway target](/Deployify/targets/railway/#pr-environments)
+does it with `CreateEnvironment`: each PR gets an ephemeral Railway environment, which
+`preview-cleanup` deletes. Use a state backend that CI can reach, not a local file, so the cleanup
+run finds what the preview run deployed.
 
 ## Drift checks
 

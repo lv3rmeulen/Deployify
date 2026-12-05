@@ -114,6 +114,7 @@ Every resource Deployify creates carries an ownership marker:
 | Compose | the Compose project (`com.docker.compose.project` label) |
 | AWS ECS | service tags `deployify-managed-by=deployify` and `deployify-env=<environment>` |
 | Azure Container Apps | resource tags `deployify-managed-by=deployify` and `deployify-env=<environment>` |
+| Railway | ownership by the IaC partial `deployify` (or `TargetConfig.railway.Partial`), which Railway records for the environment |
 | DigitalOcean App Platform | the environment's App Platform app (`AppName`); database clusters Deployify creates are tagged `deployify` and `deployify-app-<app>` |
 
 ECS services and Container Apps are tagged when they are created and on every later deploy, so

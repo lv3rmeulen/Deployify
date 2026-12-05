@@ -277,7 +277,7 @@ public sealed class DoDeploymentTargetTests : IDisposable
         var edges = await Target().GetDependenciesAsync(DoFixtures.ShopManifest(), DoFixtures.Config(), Ct);
 
         edges.Select(e => (e.From, e.To)).ShouldBe(
-            [("api", "cache"), ("api", "catalog"), ("api", "pg"), ("orders", "cache"), ("orders", "pg")], ignoreOrder: true);
+            [("cache", "api"), ("catalog", "api"), ("pg", "api"), ("cache", "orders"), ("pg", "orders")], ignoreOrder: true);
     }
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────

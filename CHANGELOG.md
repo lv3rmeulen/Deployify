@@ -13,6 +13,23 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- The Railway target (`railway`, a plugin: `dotnet tool install -g Deployify.Target.Railway`)
+  deploys an Aspire app into one Railway environment. Projects and containers become services
+  that run images, with a volume, public TCP proxies, a generated domain and custom domains where
+  the AppHost and config ask for them. Postgres, MySQL, MongoDB and Redis become Railway databases,
+  and `Buckets` adds S3-compatible buckets whose credentials go to the services that use them. It
+  uses Railway's change-set API as an IaC partial (`deployify`), so Railway's preview checks every
+  plan, compares secrets Deployify can't read, and rejects an apply when the environment changed
+  since it was read. `apply` rolls out one service at a time with a health gate and rolls back with
+  Railway's own rollback; `logs`, `destroy` and `apply --prune` work, and databases, buckets and
+  volumes are only deleted with `--volumes`. Deployify only changes or deletes what its partial
+  owns; existing services are taken over only when listed in `Adopt`, and `apply` refuses while
+  changes are staged in Railway's dashboard. `CreateEnvironment` lets it create (and on
+  `destroy --volumes` delete) an ephemeral Railway environment, for PR environments.
+- The GitHub Action has PR environments: `mode: preview` adds `pr-<number>` extending
+  `preview-base` and deploys the pull request there, commenting where it runs; `mode:
+  preview-cleanup` destroys it with `--volumes` when the pull request closes.
+
 - The Radius target (`radius`, a plugin: `dotnet tool install -g Deployify.Target.Radius`) deploys
   an Aspire app as one Radius application with the `rad` CLI. Projects and containers become
   `Applications.Core/containers`, secret values go in secret stores (passed to `rad deploy` from a
@@ -280,6 +297,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- The DigitalOcean target's `deployify graph` drew its arrows backward: it reported each
+  component as a dependency of the databases and services it uses. Its edges now point from
+  what a component uses to the component, as on every other target.
 - On Kubernetes and OVHcloud, `generate` and `plan` now delete an `ingress.yaml` left in the
   output folder by an earlier run when the service no longer gets an Ingress, for example after
   `ingressBaseDomain` was removed. `apply` used to apply the stale file.
