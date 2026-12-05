@@ -22,6 +22,7 @@
     <File Path="README.md" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Deployify.ControlPlane/Deployify.ControlPlane.csproj" />
     <Project Path="src/Deployify.Core/Deployify.Core.csproj" />
     <Project Path="src/Deployify.Plugin.Contracts/Deployify.Plugin.Contracts.csproj" />
     <Project Path="src/Deployify.Plugin.Sdk/Deployify.Plugin.Sdk.csproj" />
@@ -52,6 +53,7 @@
     <Project Path="tools/Deployify.PluginIndex/Deployify.PluginIndex.csproj" />
   </Folder>
   <Folder Name="/test/">
+    <Project Path="test/Deployify.ControlPlane.Tests/Deployify.ControlPlane.Tests.csproj" />
     <Project Path="test/Deployify.Core.Tests/Deployify.Core.Tests.csproj" />
     <Project Path="test/Deployify.Hosting.Tests/Deployify.Hosting.Tests.csproj" />
     <Project Path="test/Deployify.Integration.Tests/Deployify.Integration.Tests.csproj" />

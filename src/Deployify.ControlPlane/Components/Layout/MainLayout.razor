@@ -1,0 +1,52 @@
+@inherits LayoutComponentBase
+@inject SnapshotStore Snapshots
+@inject IOptions<ControlPlaneOptions> Options
+
+<div class="shell">
+    <nav class="side" aria-label="Main">
+        <div class="brand">Deployify <span>control plane</span></div>
+        <NavLink href="" Match="NavLinkMatch.All">Overview</NavLink>
+        <NavLink href="environments">Environments</NavLink>
+        <NavLink href="requests">
+            Requests
+            @if (Snapshots.Current.PendingApprovals > 0)
+            {
+                <span class="count">@Snapshots.Current.PendingApprovals</span>
+            }
+        </NavLink>
+        <NavLink href="history">History</NavLink>
+        <AuthorizeView>
+            <Authorized>
+                <div class="who">
+                    @context.User.Identity?.Name<br />
+                    <span>@Roles(context.User)</span>
+                    @if (Options.Value.Auth.Mode == AuthMode.OpenIdConnect)
+                    {
+                        <br /><a href="signout" data-enhance-nav="false" class="tiny">Sign out</a>
+                    }
+                </div>
+            </Authorized>
+        </AuthorizeView>
+    </nav>
+    <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize the menu" tabindex="0"
+         title="Drag to resize. Double-click to reset."></div>
+    <main class="main">
+        @Body
+    </main>
+</div>
+
+@code {
+    private string Roles(System.Security.Claims.ClaimsPrincipal user)
+    {
+        if (Actor.From(user) is not { } actor)
+        {
+            return "";
+        }
+
+        var approverOf = Options.Value.Environments
+            .Where(e => actor.Matches(e.Value.Approvers))
+            .Select(e => e.Key)
+            .ToList();
+        return approverOf.Count == 0 ? "Deployer" : $"Approver ({string.Join(", ", approverOf)})";
+    }
+}

@@ -19,6 +19,27 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   private temporary file, never written to the Bicep), and external HTTP services are routed by a
   gateway. `plan` and `diff` compare the Bicep with each container's live state; `destroy`,
   `apply --prune` and `logs` work. Experimental: no recipes, rollouts or `dashboard` yet.
+  
+- The control plane (`src/Deployify.ControlPlane`) is a Blazor web app over Deployify's deployment
+  state, with live updates over SignalR. Its overview shows every environment's version, last deploy,
+  state lock, drift alerts, failed releases and open requests. People request a promotion or a
+  rollback, and the control plane previews it with the CLI (`promote --dry-run`, `plan`, `status`).
+  Once an environment's approvers agree (`RequiredApprovals`), it runs the CLI with its own
+  credentials and streams the output to the page. Requests and approvals are stored in the target
+  environment's state backend, at `{prefix}/{env}/control-plane/requests/`, so it needs no
+  database. Release records link back to the request (`DEPLOYIFY_ACTOR`, `DEPLOYIFY_RUN_URL`), and
+  the history page shows who approved each release. Approvers can release a lock that a run left
+  behind. Sign-in is OpenID Connect; `Auth:Mode: Development` works in development only.
+
+- Release records and the deployed baseline have the application's version (`version`), next to
+  the image tag and commit. `DEPLOYIFY_APP_VERSION` names it in any run. Otherwise a run that builds
+  its images takes the git tag of the commit being built (`GITHUB_REF_NAME` on a tag push,
+  `CI_COMMIT_TAG`, a `refs/tags/` `BUILD_SOURCEBRANCH`, or `git describe --tags --exact-match` on a
+  clean working tree), without a leading `v`. `promote`, and deploys of images built elsewhere,
+  carry over the version of the tag's publish or promote record. `deployify history` has a Version
+  column. `history --output json` and the `deployed` object of `drift --output json` have
+  `version`. It is an added optional property, so the state formats stay at their versions.
+
 - The OpenShift target (`OpenShift`) deploys to Red Hat OpenShift (OCP, OKD, ROSA, ARO) the way
   the Kubernetes target deploys to Kubernetes, with three differences. A service with an external
   HTTP endpoint gets a `Route` instead of an `Ingress`, with TLS at the router by default and a

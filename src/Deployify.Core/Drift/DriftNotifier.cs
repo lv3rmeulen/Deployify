@@ -286,6 +286,7 @@ public static class DriftMessages
                 ["at"] = b.At,
                 ["tag"] = b.Tag,
                 ["commit"] = b.Commit,
+                ["version"] = b.Version,
                 ["actor"] = b.Actor,
                 ["runUrl"] = b.RunUrl
             },

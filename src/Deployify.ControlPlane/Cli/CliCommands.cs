@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Deployify.ControlPlane.Options;
+using Deployify.ControlPlane.Requests;
+using Deployify.ControlPlane.State;
+
+namespace Deployify.ControlPlane.Cli;
+
+/// <summary>The CLI commands the control plane runs, and how it reads their <c>--output json</c>.</summary>
+public static class CliCommands
+{
+    /// <summary>The commands a request's run consists of, in order. A run stops at the first that fails.</summary>
+    public static IReadOnlyList<IReadOnlyList<string>> ForRun(DeploymentRequest request, EnvironmentPolicy policy)
+    {
+        var signature = policy.RequireSignature ? new[] { "--require-signature" } : [];
+        return request.Kind switch
+        {
+            RequestKind.Promote =>
+            [
+                [
+                    "promote", "--from", request.FromEnvironment!, "--to", request.Environment,
+                    .. Tag(request.ImageTag), .. signature
+                ],
+                ["apply", "--env", request.Environment, "--auto-approve", "--require-digest", .. signature]
+            ],
+            RequestKind.Rollback =>
+            [
+                ["rollback", "--env", request.Environment, "--auto-approve", .. Rollout(request.RolloutId)]
+            ],
+            _ => throw new NotSupportedException($"Unknown request kind {request.Kind}.")
+        };
+    }
+
+    /// <summary>The commands that preview a request, run when it is made. They change nothing.</summary>
+    public static IReadOnlyList<IReadOnlyList<string>> ForPreview(RequestKind kind, string environment, string? from,
+        string? imageTag, EnvironmentPolicy policy) => kind switch
+    {
+        RequestKind.Promote =>
+        [
+            [
+                "promote", "--from", from!, "--to", environment, "--dry-run", "--output", "json",
+                .. Tag(imageTag), .. policy.RequireSignature ? new[] { "--require-signature" } : []
+            ],
+            ["plan", "--env", environment, "--output", "json"]
+        ],
+        RequestKind.Rollback => [["status", "--env", environment, "--limit", "1", "--output", "json"]],
+        _ => throw new NotSupportedException($"Unknown request kind {kind}.")
+    };
+
+    public static IReadOnlyList<string> DriftCheck => ["drift", "--all", "--no-notify", "--output", "json"];
+
+    private static string[] Tag(string? tag) => string.IsNullOrWhiteSpace(tag) ? [] : ["--image-tag", tag.Trim()];
+
+    private static string[] Rollout(string? id) => string.IsNullOrWhiteSpace(id) ? [] : ["--rollout", id.Trim()];
+
+    /// <summary>
+    /// The JSON envelope a command wrote to stdout (see the JSON output reference), or null when
+    /// stdout isn't one: the CLI couldn't start, or is too old for <c>--output json</c>.
+    /// </summary>
+    public static JsonObject? Envelope(string stdout)
+    {
+        try
+        {
+            return JsonNode.Parse(stdout) is JsonObject o && o["schemaVersion"] is not null ? o : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The envelope's diagnostics, and its error when it has one that isn't among them.</summary>
+    public static IEnumerable<PreviewMessage> Messages(JsonObject envelope, string source)
+    {
+        var messages = (envelope["diagnostics"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .Select(d => new PreviewMessage(Str(d, "severity") ?? "info", Str(d, "message") ?? "", source))
+            .Where(m => m.Text.Length > 0)
+            .ToList();
+        if (Str(envelope, "error") is { } error && messages.All(m => m.Text != error))
+        {
+            messages.Add(new PreviewMessage("error", error, source));
+        }
+
+        return messages;
+    }
+
+    public static IReadOnlyList<PreviewImage> PromoteImages(JsonObject envelope)
+        => [.. (envelope["result"]?["images"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .Select(i => new PreviewImage(
+                Str(i, "service") ?? "", Str(i, "repository") ?? "", Str(i, "tag") ?? "", Str(i, "digest"),
+                i["needsCopy"]?.GetValue<bool>() ?? false,
+                i["signatureVerified"] is JsonValue v && v.TryGetValue<bool>(out var verified) ? verified : null,
+                Str(i, "problem")))];
+
+    public static string? PromoteTag(JsonObject envelope) => Str(envelope["result"] as JsonObject, "imageTag");
+
+    public static PlanSummary? Plan(JsonObject envelope)
+    {
+        if (envelope["result"] is not JsonObject r)
+        {
+            return null;
+        }
+
+        static IReadOnlyList<string> Names(JsonNode? node) => [.. (node as JsonArray ?? [])
+            .Select(n => n is JsonObject o ? Str(o, "service") : n?.GetValue<string>())
+            .OfType<string>()];
+
+        return new PlanSummary(Names(r["create"]), Names(r["update"]), Names(r["delete"]), Names(r["unchanged"]),
+            Names(r["unknown"]), Bool(r, "deletesOnApply"), Bool(r, "blocked"), Str(r, "blockedReason"));
+    }
+
+    /// <summary>The newest rollout in a <c>status</c> document: its id, state and start.</summary>
+    public static (string? Id, string? State, DateTimeOffset? StartedAt) LastRollout(JsonObject envelope)
+    {
+        var first = (envelope["result"]?["rollouts"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault();
+        return first is null
+            ? (null, null, null)
+            : (Str(first, "id"), Str(first, "state"),
+                DateTimeOffset.TryParse(Str(first, "startedAt"), out var at) ? at : null);
+    }
+
+    /// <summary>Each environment's result in a <c>drift --all</c> document.</summary>
+    public static IReadOnlyList<DriftReport> DriftReports(JsonObject envelope, DateTimeOffset fallbackTime)
+        => [.. (envelope["result"]?["environments"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .Where(e => Str(e, "environment") is not null)
+            .Select(e => new DriftReport(
+                Str(e, "environment")!,
+                Pascal(Str(e, "status") ?? "unknown"),
+                DateTimeOffset.TryParse(Str(e, "checkedAt"), out var at) ? at : fallbackTime,
+                [.. (e["entries"] as JsonArray ?? []).OfType<JsonObject>().Select(x => new DriftEntryView(
+                    Str(x, "service") ?? "", Pascal(Str(x, "kind") ?? "unknown"), Str(x, "field"), Str(x, "live"), Str(x, "deployed")))],
+                Str(e, "reason")))];
+
+    private static string? Str(JsonObject? o, string name)
+        => o?[name] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
+
+    private static bool Bool(JsonObject o, string name) => o[name] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
+    /// <summary><c>inSync</c> → <c>InSync</c>, the way the Core enums spell it.</summary>
+    private static string Pascal(string value) => value.Length == 0 ? value : char.ToUpperInvariant(value[0]) + value[1..];
+}

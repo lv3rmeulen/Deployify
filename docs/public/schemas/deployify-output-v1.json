@@ -574,6 +574,7 @@
         "at",
         "tag",
         "commit",
+        "version",
         "actor",
         "runUrl"
       ],
@@ -590,6 +591,10 @@
         },
         "commit": {
           "$ref": "#/$defs/nullableString"
+        },
+        "version": {
+          "$ref": "#/$defs/nullableString",
+          "description": "The application version that was deployed, when known."
         },
         "actor": {
           "$ref": "#/$defs/nullableString"
@@ -842,6 +847,7 @@
         "outcome",
         "tag",
         "commit",
+        "version",
         "fromEnvironment",
         "actor",
         "actorSource",
@@ -873,6 +879,10 @@
         "commit": {
           "$ref": "#/$defs/nullableString",
           "description": "The commit the images were built from, when known."
+        },
+        "version": {
+          "$ref": "#/$defs/nullableString",
+          "description": "The application version: DEPLOYIFY_APP_VERSION, or the git tag the images were built from, without a leading v. Null when unknown and for a rollback."
         },
         "fromEnvironment": {
           "$ref": "#/$defs/nullableString",

@@ -1,0 +1,179 @@
+@page "/requests/new"
+@inherits LivePage
+@inject RequestService Service
+@inject NavigationManager Navigation
+
+<PageTitle>New request · Deployify</PageTitle>
+
+<header class="page-head">
+    <div>
+        <div class="small muted"><a href="requests">Requests</a> / new</div>
+        <h1>New request</h1>
+        <p>The control plane previews it with the Deployify CLI first, and only keeps it if that says it can work.</p>
+    </div>
+</header>
+
+<section class="card">
+    <div class="card-body">
+        <div class="kind-pick" role="radiogroup" aria-label="Kind">
+            <label class="@(_kind == RequestKind.Promote ? "on" : "")">
+                <input type="radio" name="kind" checked="@(_kind == RequestKind.Promote)" @onchange="() => SetKind(RequestKind.Promote)" />
+                Promote images to an environment
+            </label>
+            <label class="@(_kind == RequestKind.Rollback ? "on" : "")">
+                <input type="radio" name="kind" checked="@(_kind == RequestKind.Rollback)" @onchange="() => SetKind(RequestKind.Rollback)" />
+                Roll an environment back
+            </label>
+        </div>
+
+        <div class="form">
+            <div class="field">
+                <label for="to">@(_kind == RequestKind.Promote ? "To" : "Environment")</label>
+                <select id="to" @bind="To" @bind:after="ToChanged">
+                    <option value="">Choose…</option>
+                    @foreach (var e in Snapshot.Environments)
+                    {
+                        <option value="@e.Name">@e.Name (@e.Target)</option>
+                    }
+                </select>
+                @if (Policy is { } p)
+                {
+                    <span class="hint">
+                        @(p.RequiredApprovals == 0 ? "Runs as soon as you make it." : $"Needs {p.RequiredApprovals} approval{(p.RequiredApprovals == 1 ? "" : "s")} before it runs.")
+                    </span>
+                }
+            </div>
+
+            @if (_kind == RequestKind.Promote)
+            {
+                <div class="field">
+                    <label for="from">From</label>
+                    <select id="from" @bind="From">
+                        <option value="">Choose…</option>
+                        @foreach (var e in Snapshot.Environments.Where(e => !string.Equals(e.Name, To, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            <option value="@e.Name">@e.Name@(e.Deployed is { } d ? $" · {d.Label}" : "")</option>
+                        }
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="tag">Image tag (optional)</label>
+                    <input id="tag" @bind="ImageTag" placeholder="the source's configured tag" />
+                    <span class="hint">A commit SHA, for example. Leave empty for the tag the source environment deploys.</span>
+                </div>
+            }
+            else
+            {
+                <div class="field">
+                    <label for="rollout">Rollout (optional)</label>
+                    <input id="rollout" @bind="RolloutId" placeholder="the last rollout" />
+                    <span class="hint">The rollout to undo, as 'deployify status' lists it.</span>
+                </div>
+            }
+
+            <div class="field full">
+                <label for="note">Note for the approvers</label>
+                <textarea id="note" rows="3" @bind="Note" placeholder="What changes, and why now"></textarea>
+            </div>
+        </div>
+
+        @if (_error is not null)
+        {
+            <div class="banner bad">
+                <div>
+                    <strong>@_error</strong>
+                    @foreach (var m in _messages.Where(m => m.Severity != "info"))
+                    {
+                        <div class="small">@m.Source: @m.Text</div>
+                    }
+                </div>
+            </div>
+        }
+
+        <div class="actions">
+            <button class="btn primary" disabled="@(_busy || string.IsNullOrEmpty(To) || Actor is null)" @onclick="SubmitAsync">
+                @(_busy ? "Previewing with the CLI…" : "Preview and request")
+            </button>
+            <a class="btn" href="requests">Cancel</a>
+        </div>
+    </div>
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "kind")]
+    public string? KindQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "to")]
+    public string? ToQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "from")]
+    public string? FromQuery { get; set; }
+
+    private RequestKind _kind = RequestKind.Promote;
+    private bool _busy;
+    private string? _error;
+    private IReadOnlyList<PreviewMessage> _messages = [];
+
+    private string? To { get; set; }
+    private string? From { get; set; }
+    private string? ImageTag { get; set; }
+    private string? RolloutId { get; set; }
+    private string? Note { get; set; }
+
+    private EnvironmentPolicy? Policy => string.IsNullOrEmpty(To) ? null : Settings.Policy(To);
+
+    protected override Task OnLoadAsync()
+    {
+        if (Enum.TryParse<RequestKind>(KindQuery, ignoreCase: true, out var kind))
+        {
+            _kind = kind;
+        }
+
+        To = ToQuery;
+        From = FromQuery;
+        ToChanged();
+        return Task.CompletedTask;
+    }
+
+    private void SetKind(RequestKind kind)
+    {
+        _kind = kind;
+        _error = null;
+    }
+
+    private void ToChanged()
+    {
+        if (string.IsNullOrEmpty(From) && Policy?.PromoteFrom is { } from)
+        {
+            From = from;
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (Actor is null || string.IsNullOrEmpty(To))
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Service.CreateAsync(Actor,
+                new RequestInput(_kind, To, From, ImageTag, RolloutId, Note), Navigation.BaseUri);
+            if (result.Request is { } request)
+            {
+                Navigation.NavigateTo($"requests/{Uri.EscapeDataString(request.Environment)}/{request.Id}");
+                return;
+            }
+
+            _error = result.Error;
+            _messages = result.Messages ?? [];
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

@@ -62,6 +62,7 @@ public sealed class ReleaseLogTests : IDisposable
             Images = [new ReleaseImage("api", "ghcr.io/acme/api", "4f2c9e1", Digest)],
             Tag = "4f2c9e1",
             Commit = "4f2c9e1a7b3d",
+            Version = "2.4.0",
             FromEnvironment = "staging",
             Actor = "lv3rmeulen",
             ActorSource = "GITHUB_ACTOR",
@@ -348,5 +349,19 @@ public sealed class ReleaseLogTests : IDisposable
         // A CI runner's OS account ("runner", "vsts") says nothing about who started the run.
         ReleaseContext.Resolve(Env(("BUILD_URL", "https://jenkins.acme/job/shop/12/")), localUser: "jenkins")
             .ShouldBe(new ReleaseContext(null, null, "https://jenkins.acme/job/shop/12/"));
+    }
+    [Fact]
+    public async Task The_version_of_a_tag_comes_from_its_newest_publish_or_promote()
+    {
+        await using var state = Session();
+        await ReleaseLog.AppendAsync(state, Record(s_t0, ReleaseKind.Publish) with { Tag = "5d07be1", Version = "2.4.0-rc.1" }, ct: Ct);
+        await ReleaseLog.AppendAsync(state, Record(s_t0.AddMinutes(1), ReleaseKind.Promote) with { Tag = "5d07be1", Version = "2.4.0" }, ct: Ct);
+        await ReleaseLog.AppendAsync(state, Record(s_t0.AddMinutes(2), ReleaseKind.Deploy) with { Tag = "5d07be1", Version = "9.9.9" }, ct: Ct);
+        await ReleaseLog.AppendAsync(state, Record(s_t0.AddMinutes(3), ReleaseKind.Publish) with { Tag = "a91f3c2", Version = "2.5.0" }, ct: Ct);
+
+        (await Core.Deployments.ReleaseRecorder.VersionOfTagAsync(state, "5d07be1", Ct)).ShouldBe("2.4.0");
+        (await Core.Deployments.ReleaseRecorder.VersionOfTagAsync(state, "a91f3c2", Ct)).ShouldBe("2.5.0");
+        (await Core.Deployments.ReleaseRecorder.VersionOfTagAsync(state, "e44a90d", Ct)).ShouldBeNull();
+        (await Core.Deployments.ReleaseRecorder.VersionOfTagAsync(state, null, Ct)).ShouldBeNull();
     }
 }

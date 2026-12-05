@@ -146,6 +146,7 @@ internal sealed record JsonRelease(
     string Outcome,
     string? Tag,
     string? Commit,
+    string? Version,
     string? FromEnvironment,
     string? Actor,
     string? ActorSource,
@@ -202,7 +203,7 @@ internal sealed record JsonDriftEnvironment(
     JsonDriftAlert? Alert);
 
 /// <summary>The deploy the live state was compared with.</summary>
-internal sealed record JsonDriftDeployed(string? ReleaseId, DateTimeOffset At, string? Tag, string? Commit, string? Actor, string? RunUrl);
+internal sealed record JsonDriftDeployed(string? ReleaseId, DateTimeOffset At, string? Tag, string? Commit, string? Version, string? Actor, string? RunUrl);
 
 internal sealed record JsonDriftEntry(string Service, string Kind, string? Field, string? Live, string? Deployed, string? Reason);
 

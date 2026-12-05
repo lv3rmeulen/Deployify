@@ -87,6 +87,53 @@ public static partial class ReleaseRecorder
     }
 
     /// <summary>
+    /// The application version of the commit being built in <paramref name="directory"/>
+    /// (<see cref="AppVersion.ResolveAsync"/>), or null when there is none or it can't be read.
+    /// </summary>
+    public static async Task<string?> VersionBeingBuiltAsync(string directory, CancellationToken ct = default)
+    {
+        try
+        {
+            return await AppVersion.ResolveAsync(directory, ct: ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The application version of the images tagged <paramref name="tag"/>: the version of the
+    /// newest publish or promote of that tag in <paramref name="history"/> that has one. Null when
+    /// none does. Like <see cref="CommitOfTagAsync"/>, for runs that deploy images built elsewhere.
+    /// </summary>
+    public static async Task<string?> VersionOfTagAsync(StateSession history, string? tag, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(tag))
+        {
+            return null;
+        }
+
+        try
+        {
+            foreach (var record in await ReleaseLog.ListAsync(history, CommitLookupDepth, ct))
+            {
+                if (record is { Kind: ReleaseKind.Publish or ReleaseKind.Promote, Version: { Length: > 0 } version } &&
+                    record.Tag == tag)
+                {
+                    return version;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Only enriches the record; the release itself doesn't depend on it.
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// A record for a release in <paramref name="environment"/>, stamped with the current time,
     /// a new id, who ran it (<see cref="ReleaseContext"/>) and the Deployify version.
     /// </summary>

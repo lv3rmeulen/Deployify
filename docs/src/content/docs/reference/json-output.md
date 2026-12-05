@@ -181,6 +181,7 @@ every environment in `deployify-state.json` that isn't abstract. With `--all` th
         "at": "2026-11-20T14:02:11.204+00:00",
         "tag": "4f2c9e1a7b3d4f2c9e1a7b3d4f2c9e1a7b3d4f2c",
         "commit": "4f2c9e1a7b3d4f2c9e1a7b3d4f2c9e1a7b3d4f2c",
+        "version": "2.4.0",
         "actor": "lv3rmeulen",
         "runUrl": "https://github.com/acme/shop/actions/runs/123"
       },
@@ -201,7 +202,7 @@ every environment in `deployify-state.json` that isn't abstract. With `--all` th
       "status": "inSync",
       "checkedAt": "2026-11-22T09:00:06.950+00:00",
       "reason": null,
-      "deployed": { "releaseId": "77d0e4c1a2b3", "at": "2026-11-21T10:40:00.000+00:00", "tag": "…", "commit": "…", "actor": "lv3rmeulen", "runUrl": null },
+      "deployed": { "releaseId": "77d0e4c1a2b3", "at": "2026-11-21T10:40:00.000+00:00", "tag": "…", "commit": "…", "version": null, "actor": "lv3rmeulen", "runUrl": null },
       "entries": [],
       "ignored": 0,
       "fingerprint": "",
@@ -215,7 +216,7 @@ every environment in `deployify-state.json` that isn't abstract. With `--all` th
 |---|---|
 | `drifted` | `true` when any environment drifted; the exit code is then `2`. |
 | `status` | `inSync`, `drifted`, `unknown` (nothing drifted that could be checked, but some services couldn't be compared), `error` (the check couldn't run; `reason` says why), `notDeployed` (no successful deploy recorded yet) or `skipped` (a deploy holds the lock, or `drift.enabled` is `false`). Can grow. |
-| `deployed` | The deploy the live state was compared with. `releaseId` is `null` when the release history is off. |
+| `deployed` | The deploy the live state was compared with. `releaseId` is `null` when the release history is off; `version` is `null` when the application version isn't known (see `history`). |
 | `entries[].kind` | `missing` (deployed, gone from the target), `extra` (on the target, not deployed), `changed` or `unknown`. Ordered in that order. |
 | `entries[].live`, `entries[].deployed` | What `diff` calls `oldValue` and `newValue`, with the same per-target meaning and the same masking of secrets. |
 | `ignored` | Differences left out by `drift.ignore`. |
@@ -370,6 +371,7 @@ newest first and up to `--limit`:
       "outcome": "rolledBack",
       "tag": "4f2c9e1a7b3d4f2c9e1a7b3d4f2c9e1a7b3d4f2c",
       "commit": "4f2c9e1a7b3d4f2c9e1a7b3d4f2c9e1a7b3d4f2c",
+      "version": "2.4.0",
       "fromEnvironment": null,
       "actor": "lv3rmeulen",
       "actorSource": "GITHUB_ACTOR",
@@ -395,6 +397,7 @@ newest first and up to `--limit`:
 | `kind` | `publish`, `promote`, `deploy` or `rollback`. Can grow. |
 | `outcome` | `succeeded`, `rolledBack` (a deploy whose health gate failed and was rolled back) or `failed`. Can grow. |
 | `tag`, `commit` | The image tag and the commit the images were built from. `null` when unknown, and for a rollback. |
+| `version` | The application's version: `DEPLOYIFY_APP_VERSION`, or the git tag the images were built from, without a leading `v`. A promote or deploy of images built elsewhere carries over the version of their publish. `null` when unknown, and for a rollback. |
 | `fromEnvironment` | For a promote, the environment the digests came from. |
 | `actor`, `actorSource` | Who ran it, and the CI variable that said so (`local` outside CI). Both `null` in a CI system Deployify doesn't recognize; set `DEPLOYIFY_ACTOR`. |
 | `rolloutId` | The rollout journal of a health-gated deploy (see `status --rollout`), or the rollout a rollback undid. |

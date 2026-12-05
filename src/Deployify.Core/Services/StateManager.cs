@@ -20,7 +20,7 @@ namespace Deployify.Core.Services;
 /// </summary>
 public sealed class StateManager(SecretRegistry? secrets = null) : IStateManager
 {
-    private const string StateFileName = "deployify-state.json";
+    public const string StateFileName = "deployify-state.json";
 
     private static readonly JsonSerializerOptions s_jsonOptions = new()
     {

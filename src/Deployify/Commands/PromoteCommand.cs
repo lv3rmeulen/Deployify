@@ -105,6 +105,7 @@ public static class PromoteCommand
 
             Core.Models.EnvironmentConfig source;
             string? sourceCommit = null;
+            string? sourceVersion = null;
             try
             {
                 var stateManager = resolved.Services.GetRequiredService<IStateManager>();
@@ -114,8 +115,9 @@ public static class PromoteCommand
                 await PublishedImageStore.LoadIntoAsync(sourceState, source.PublishedImages, ct);
 
                 // For the release record: the commit the promoted images were built from, from the source's history.
-                sourceCommit = await ReleaseRecorder.CommitOfTagAsync(sourceState,
-                    string.IsNullOrEmpty(tagOverride) ? source.ImageTag : tagOverride, ct);
+                var sourceTag = string.IsNullOrEmpty(tagOverride) ? source.ImageTag : tagOverride;
+                sourceCommit = await ReleaseRecorder.CommitOfTagAsync(sourceState, sourceTag, ct);
+                sourceVersion = await ReleaseRecorder.VersionOfTagAsync(sourceState, sourceTag, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -429,7 +431,7 @@ public static class PromoteCommand
             if (recorded > 0)
             {
                 await resolved.RecordReleaseAsync(Core.Models.ReleaseKind.Promote, Core.Models.ReleaseOutcome.Succeeded, manifest,
-                    commit: sourceCommit, fromEnvironment: from, ct: CancellationToken.None);
+                    commit: sourceCommit, fromEnvironment: from, version: sourceVersion, ct: CancellationToken.None);
             }
 
             SetResult(promoted: true, recorded);

@@ -92,7 +92,7 @@ public static class HistoryCommand
                 return 0;
             }
 
-            var table = new Table().AddColumns("When", "Release", "Outcome", "Images", "Commit", "By", "Detail");
+            var table = new Table().AddColumns("When", "Release", "Outcome", "Images", "Version", "Commit", "By", "Detail");
             foreach (var r in releases)
             {
                 table.AddRow(
@@ -100,6 +100,7 @@ public static class HistoryCommand
                     Markup.Escape(r.Kind.ToString().ToLowerInvariant()),
                     OutcomeMarkup(r.Outcome),
                     Markup.Escape(DescribeImages(r)),
+                    Markup.Escape(r.Version ?? ""),
                     Markup.Escape(r.Commit is { Length: > 12 } c ? c[..12] : r.Commit ?? ""),
                     Markup.Escape(r.Actor ?? ""),
                     Markup.Escape(Detail(r)));
@@ -113,7 +114,7 @@ public static class HistoryCommand
     }
 
     internal static JsonRelease ToJson(ReleaseRecord r) => new(
-        r.Id, JsonOutput.Name(r.Kind), r.At, JsonOutput.Name(r.Outcome), r.Tag, r.Commit, r.FromEnvironment,
+        r.Id, JsonOutput.Name(r.Kind), r.At, JsonOutput.Name(r.Outcome), r.Tag, r.Commit, r.Version, r.FromEnvironment,
         r.Actor, r.ActorSource, r.RunUrl, r.RolloutId, r.Summary, r.DeployifyVersion,
         [.. r.Images.Select(i => new JsonReleaseImage(i.Service, i.Repository, i.Tag, i.Digest))]);
 

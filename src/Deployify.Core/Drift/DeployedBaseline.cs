@@ -40,6 +40,9 @@ public sealed record DeployedBaseline
 
     public string? Commit { get; init; }
 
+    /// <summary>The application's version; see <see cref="ReleaseRecord.Version"/>.</summary>
+    public string? Version { get; init; }
+
     public string? Actor { get; init; }
 
     public string? RunUrl { get; init; }
@@ -68,6 +71,7 @@ public sealed record DeployedBaseline
         ReleaseId = releaseStored ? release.Id : null,
         Tag = release.Tag,
         Commit = release.Commit,
+        Version = release.Version,
         Actor = release.Actor,
         RunUrl = release.RunUrl,
         Images = release.Images,

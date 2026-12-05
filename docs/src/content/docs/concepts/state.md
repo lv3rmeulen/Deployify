@@ -44,7 +44,8 @@ Every release adds a record to the environment's history:
 | `deploy` | `apply`, `ci` and `aspire deploy`, whether the deploy succeeded, failed or was rolled back by its health gate | the images deployed |
 | `rollback` | `rollback` (`rolloutId` names the rollout it undid) | none: it restores earlier revisions |
 
-A record also holds the image tag, the commit the images were built from, who ran it, a link to
+A record also holds the image tag, the commit the images were built from, the application's
+version, who ran it, a link to
 the CI run, the rollout journal of a health-gated deploy, and, when the release didn't succeed,
 why. `deployify history` lists them, newest first; `--output json` gives the same for scripts.
 
@@ -57,6 +58,13 @@ why. `deployify history` lists them, newest first; `--output json` gives the sam
   never reads the working tree, which can be checked out at another commit: the commit is the
   tag itself when it is a full commit SHA (what `ci` tags with), or else the commit of that tag's
   publish record.
+- **The version** is the application's own (`2.4.0`), not Deployify's. `DEPLOYIFY_APP_VERSION`
+  names it outright, in any run. Otherwise a run that builds its images takes the git tag of the
+  commit being built, without a leading `v`: `GITHUB_REF_NAME` on a GitHub tag push,
+  `CI_COMMIT_TAG` (GitLab), a `refs/tags/` `BUILD_SOURCEBRANCH` (Azure Pipelines), or `git
+  describe --tags --exact-match` when the working tree is clean. A run that deploys or promotes
+  images built elsewhere carries over the version of that tag's publish or promote record. A
+  commit without a tag has no version, and nothing is made up from branch names.
 - **Records are written once and never changed**, each under its own key, so concurrent CI jobs
   never conflict. Writing one never fails a release: if the backend refuses, Deployify warns
   and carries on.

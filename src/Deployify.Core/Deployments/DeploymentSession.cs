@@ -8,6 +8,7 @@ using Deployify.Core.Expressions;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.SecretBackends;
+using Deployify.Core.Services;
 using Deployify.Core.State;
 
 namespace Deployify.Core.Deployments;
@@ -163,9 +164,14 @@ public sealed record DeploymentSession(
     /// the working tree, which may be checked out at another commit than the images came from.
     /// </param>
     /// <param name="commit">The commit, when the caller already knows it.</param>
+    /// <param name="version">
+    /// The application version, when the caller already knows it. Otherwise
+    /// <c>DEPLOYIFY_APP_VERSION</c>, else the git tag being built (<paramref name="builtThisRun"/>) or the
+    /// version recorded for the image tag in the history.
+    /// </param>
     public async Task RecordReleaseAsync(ReleaseKind kind, ReleaseOutcome outcome, AspireManifest? manifest,
         bool builtThisRun = false, string? commit = null, string? fromEnvironment = null, string? rolloutId = null,
-        string? summary = null, CancellationToken ct = default)
+        string? summary = null, string? version = null, CancellationToken ct = default)
     {
         // A successful deploy is what drift checks compare the live state against, whether or not
         // the history is kept.
@@ -183,12 +189,18 @@ public sealed record DeploymentSession(
         commit ??= images.Count == 0 || historyOff ? null
             : builtThisRun ? await ReleaseRecorder.CommitBeingBuiltAsync(AppHostDirectory, ct)
             : await ReleaseRecorder.CommitOfTagAsync(State, tag, ct);
+        version ??= images.Count == 0 ? null
+            : AppVersion.FromVariable() is { } named ? named
+            : builtThisRun ? await ReleaseRecorder.VersionBeingBuiltAsync(AppHostDirectory, ct)
+            : historyOff ? null
+            : await ReleaseRecorder.VersionOfTagAsync(State, tag, ct);
 
         var record = ReleaseRecorder.Create(kind, EnvName, outcome) with
         {
             Images = images,
             Tag = tag,
             Commit = commit,
+            Version = version,
             FromEnvironment = fromEnvironment,
             RolloutId = string.IsNullOrEmpty(rolloutId) ? null : rolloutId,
             Summary = summary

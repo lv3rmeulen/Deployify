@@ -162,6 +162,7 @@ by hand doesn't use up the alert the scheduled job would send.
     "at": "2026-11-20T14:02:11+00:00",
     "tag": "4f2c9e1a7b3d5e6f7a8b9c0d1e2f3a4b5c6d7e8f",
     "commit": "4f2c9e1a7b3d5e6f7a8b9c0d1e2f3a4b5c6d7e8f",
+    "version": "2.4.0",
     "actor": "lv3rmeulen",
     "runUrl": "https://github.com/acme/shop/actions/runs/40"
   },

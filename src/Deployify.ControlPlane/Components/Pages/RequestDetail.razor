@@ -1,0 +1,440 @@
+@page "/requests/{Environment}/{Id}"
+@inherits LivePage
+@using Microsoft.AspNetCore.SignalR.Client
+@inject RequestService Service
+@inject SnapshotReader Reader
+@inject EnvironmentCatalog Catalog
+@inject TimeProvider Time
+
+<PageTitle>@(_request?.Describe() ?? "Request") · Deployify</PageTitle>
+
+@if (_request is null)
+{
+    <header class="page-head">
+        <div>
+            <div class="small muted"><a href="requests">Requests</a> / @Id</div>
+            <h1>Request not found</h1>
+            <p>There is no request @Id for @Environment, or it is older than the ones the control plane loads.</p>
+        </div>
+    </header>
+}
+else
+{
+    var r = _request;
+    var policy = Settings.Policy(r.Environment);
+    var env = Snapshot.Environments.FirstOrDefault(e => string.Equals(e.Name, r.Environment, StringComparison.OrdinalIgnoreCase));
+    <header class="page-head">
+        <div>
+            <div class="small muted"><a href="requests">Requests</a> / <span class="mono">@r.Id</span></div>
+            <div class="actions" style="align-items: center">
+                <h1>@r.Describe()</h1>
+                <span class="@Format.Badge(r.Status.ToString())">@StatusText(r)</span>
+            </div>
+            <p><span class="live @(IsLive ? "on" : "")">@(IsLive ? "live" : "not live: reload to reconnect")</span></p>
+        </div>
+    </header>
+
+    @if (r.Error is not null)
+    {
+        <div class="banner @(r.Status == RequestStatus.Cancelled ? "info" : "bad")">@r.Error</div>
+    }
+
+    <div class="split">
+        <div class="wide" style="display: flex; flex-direction: column; gap: 20px">
+            @if (r.Preview is { } preview)
+            {
+                @if (r.Kind == RequestKind.Promote)
+                {
+                    <section class="card" aria-label="Images">
+                        <div class="card-head">
+                            <h2>Images · tag <span class="mono">@(r.ImageTag ?? preview.ImageTag)</span></h2>
+                            <span class="small muted">from <span class="mono">deployify promote --dry-run</span>, @Format.Ago(preview.At, Now)</span>
+                        </div>
+                        <div class="table-wrap">
+                            <table>
+                                <thead><tr><th>Service</th><th>Digest</th><th>Copied to</th><th>Signature</th></tr></thead>
+                                <tbody>
+                                    @foreach (var image in preview.Images)
+                                    {
+                                        <tr>
+                                            <td><strong>@image.Service</strong></td>
+                                            <td class="mono small" title="@image.Digest">@Format.Digest(image.Digest)</td>
+                                            <td class="mono small">@(image.NeedsCopy ? image.Repository : "same registry")</td>
+                                            <td>
+                                                @switch (image.SignatureVerified)
+                                                {
+                                                    case true: <span class="badge ok">Verified</span> break;
+                                                    case false: <span class="badge warn">Checked during the run</span> break;
+                                                    default: <span class="muted small">not required</span> break;
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+
+                    @if (preview.Plan is { } plan)
+                    {
+                        <section class="card" aria-label="Plan">
+                            <div class="card-head">
+                                <h2>Plan for @r.Environment</h2>
+                                <span class="small muted">from <span class="mono">deployify plan</span></span>
+                            </div>
+                            <div class="table-wrap">
+                                <table>
+                                    <tbody>
+                                        @foreach (var (label, services, css) in PlanRows(plan))
+                                        {
+                                            <tr>
+                                                <td style="width: 140px"><span class="@css">@label</span></td>
+                                                <td>@string.Join(", ", services)</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </section>
+                    }
+                }
+                else
+                {
+                    <section class="card" aria-label="Rollout">
+                        <div class="card-head"><h2>Rollout to undo</h2></div>
+                        <div class="card-body">
+                            <div class="mono">@(r.RolloutId ?? preview.RolloutId)</div>
+                            <div class="small muted">@Format.Words(preview.RolloutState) · started @Format.When(preview.RolloutStartedAt)</div>
+                        </div>
+                    </section>
+                }
+
+                <section class="card" aria-label="Checks">
+                    <div class="card-head"><h2>Checks</h2></div>
+                    <div class="card-body">
+                        @foreach (var check in Checks(r, preview, policy, env))
+                        {
+                            <div class="check">
+                                <span class="@check.Css">@check.Result</span>
+                                <span><strong>@check.Title</strong> <span class="muted">@check.Detail</span></span>
+                            </div>
+                        }
+                    </div>
+                </section>
+            }
+
+            @if (r.Status is RequestStatus.Running or RequestStatus.Succeeded or RequestStatus.Failed || _log.Count > 0)
+            {
+                <section class="log" aria-label="Run output" aria-live="polite">
+                    <div class="head">
+                        <span>@(r.Status == RequestStatus.Running ? "Running" : "Run") · started @Format.When(r.StartedAt)@(r.FinishedAt is { } f ? $", finished {Format.When(f)}" : "")</span>
+                        <span>as @r.RequestedBy, with the control plane's credentials</span>
+                    </div>
+                    @foreach (var line in _log)
+                    {
+                        <div class="line @(line.Text.StartsWith("$ ", StringComparison.Ordinal) ? "cmd" : line.IsError ? "err" : "")">@line.Text</div>
+                    }
+                    @if (r.Status == RequestStatus.Running)
+                    {
+                        <div class="line">…</div>
+                    }
+                </section>
+            }
+
+            @if (_releases.Count > 0)
+            {
+                <section class="card" aria-label="Release records">
+                    <div class="card-head"><h2>Release records</h2><span class="small muted">written by the CLI during the run</span></div>
+                    <div class="table-wrap">
+                        <table>
+                            <tbody>
+                                @foreach (var rel in _releases)
+                                {
+                                    <tr>
+                                        <td class="mono small">@rel.Id</td>
+                                        <td>@Format.Words(rel.Kind.ToString())</td>
+                                        <td>@(rel.Version ?? Format.Short(rel.Tag))</td>
+                                        <td><span class="@Format.Badge(rel.Outcome.ToString())">@Format.Words(rel.Outcome.ToString())</span></td>
+                                        <td class="small muted">@Format.When(rel.At)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            }
+        </div>
+
+        <aside class="narrow" style="display: flex; flex-direction: column; gap: 16px">
+            <section class="card" aria-label="Request">
+                <div class="card-body">
+                    <div class="tiny muted" style="text-transform: uppercase; letter-spacing: .04em; font-weight: 600">Requested by</div>
+                    <div><strong>@r.RequestedBy</strong> <span class="muted">· @Format.Ago(r.RequestedAt, Now)</span></div>
+                    @if (r.Note is not null)
+                    {
+                        <div style="color: var(--ink-2); white-space: pre-line">“@r.Note”</div>
+                    }
+                </div>
+            </section>
+
+            <section class="card" aria-label="Approval">
+                <div class="card-body">
+                    <div class="tiny muted" style="text-transform: uppercase; letter-spacing: .04em; font-weight: 600">Approval</div>
+                    @if (r.RequiredApprovals == 0)
+                    {
+                        <div class="small">@r.Environment needs no approval: the request ran when it was made.</div>
+                    }
+                    else
+                    {
+                        <div class="small">
+                            @r.Environment needs <strong>@r.RequiredApprovals approval@(r.RequiredApprovals == 1 ? "" : "s")</strong>
+                            from @(policy.Approvers.Count == 0 ? "its approvers (none configured)" : string.Join(", ", policy.Approvers)).
+                            The requester can't approve their own request.
+                        </div>
+                    }
+                    @foreach (var d in r.Decisions)
+                    {
+                        <div class="small">
+                            <span class="badge @(d.Approved ? "ok" : "bad")">@(d.Approved ? "Approved" : "Rejected")</span>
+                            <strong>@d.By</strong> <span class="muted">@Format.Ago(d.At, Now)</span>
+                            @if (d.Note is not null)
+                            {
+                                <div class="muted">“@d.Note”</div>
+                            }
+                        </div>
+                    }
+
+                    @if (Actor is not null && r.Status == RequestStatus.Pending)
+                    {
+                        var why = AccessPolicy.WhyNotDecide(Actor, r, policy);
+                        @if (why is null)
+                        {
+                            <div class="field">
+                                <label for="decision-note">Note (kept with the request)</label>
+                                <textarea id="decision-note" rows="3" @bind="_note"></textarea>
+                            </div>
+                            <div class="actions">
+                                <button class="btn primary" style="flex: 1 1 auto" disabled="@_busy" @onclick="() => DecideAsync(true)">
+                                    @(r.Decisions.Count(d => d.Approved) + 1 >= r.RequiredApprovals ? "Approve and run" : "Approve")
+                                </button>
+                                <button class="btn danger" disabled="@_busy" @onclick="() => DecideAsync(false)">Reject</button>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="small muted">@why</div>
+                        }
+
+                        @if (AccessPolicy.CanCancel(Actor, r, policy))
+                        {
+                            <div><button class="btn small" disabled="@_busy" @onclick="CancelAsync">Cancel the request</button></div>
+                        }
+                    }
+
+                    @if (_actionError is not null)
+                    {
+                        <div class="small error-text">@_actionError</div>
+                    }
+                </div>
+            </section>
+
+            <section class="note">
+                <strong>When it runs</strong>, the control plane runs these commands in order on behalf of @r.RequestedBy, and stops at the first that fails:
+                @foreach (var args in Deployify.ControlPlane.Cli.CliCommands.ForRun(r, policy))
+                {
+                    <div class="mono" style="margin-top: 6px">deployify @string.Join(' ', args)</div>
+                }
+                <div style="margin-top: 8px">Each takes the environment's state lock, so it waits for (or fails on) a deploy running anywhere else. The release records link back to this page.</div>
+            </section>
+        </aside>
+    </div>
+}
+
+@code {
+    [Parameter] public string Environment { get; set; } = "";
+
+    [Parameter] public string Id { get; set; } = "";
+
+    private DeploymentRequest? _request;
+    private List<RunLine> _log = [];
+    private IReadOnlyList<Deployify.Core.Models.ReleaseRecord> _releases = [];
+    private string? _note;
+    private string? _actionError;
+    private bool _busy;
+
+    private DateTimeOffset Now => Time.GetUtcNow();
+
+    protected override async Task OnLoadAsync()
+    {
+        _request = Service.Get(Environment, Id);
+        _log = [.. _request?.Log ?? []];
+        await LoadReleasesAsync();
+    }
+
+    protected override async Task OnConnectedAsync()
+    {
+        if (Hub is not null && await Hub.InvokeAsync<DeploymentRequest?>("WatchRequest", Environment, Id) is { } watched)
+        {
+            _request = watched;
+            _log = [.. watched.Log];
+        }
+    }
+
+    protected override async Task OnRequestUpdatedAsync(DeploymentRequest request)
+    {
+        if (!IsThis(request.Environment, request.Id))
+        {
+            return;
+        }
+
+        // Updates come without the output; the stored request has it once the run ends.
+        var finished = request.Status is RequestStatus.Succeeded or RequestStatus.Failed;
+        _request = finished ? Service.Get(Environment, Id) ?? request : request with { Log = _request?.Log ?? [] };
+        if (finished)
+        {
+            _log = [.. _request.Log];
+            await LoadReleasesAsync();
+        }
+    }
+
+    protected override void OnRunOutput(string environment, string id, RunLine line)
+    {
+        if (IsThis(environment, id))
+        {
+            _log.Add(line);
+        }
+    }
+
+    private bool IsThis(string environment, string id)
+        => string.Equals(environment, Environment, StringComparison.OrdinalIgnoreCase) && id == Id;
+
+    private async Task LoadReleasesAsync()
+    {
+        if (_request?.Url is not { } url || await Catalog.FindAsync(Environment) is not { } environment)
+        {
+            return;
+        }
+
+        try
+        {
+            _releases = [.. (await Reader.ReleasesAsync(environment, Settings.HistoryLimit))
+                .Where(rel => string.Equals(rel.RunUrl, url, StringComparison.OrdinalIgnoreCase))];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _releases = [];
+        }
+    }
+
+    private async Task DecideAsync(bool approve)
+    {
+        if (Actor is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        var result = await Service.DecideAsync(Actor, Environment, Id, approve, _note);
+        _busy = false;
+        _actionError = result.Error;
+        if (result.Request is { } updated)
+        {
+            _request = updated with { Log = _request?.Log ?? [] };
+            _note = null;
+        }
+    }
+
+    private async Task CancelAsync()
+    {
+        if (Actor is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        var result = await Service.CancelAsync(Actor, Environment, Id);
+        _busy = false;
+        _actionError = result.Error;
+        _request = result.Request ?? _request;
+    }
+
+    private static string StatusText(DeploymentRequest r) => r.Status switch
+    {
+        RequestStatus.Pending => $"Waiting for approval · {r.Decisions.Count(d => d.Approved)} of {r.RequiredApprovals}",
+        RequestStatus.Queued => "Approved · waiting for the environment",
+        RequestStatus.Running => "Running",
+        _ => Format.Words(r.Status.ToString())
+    };
+
+    private static IEnumerable<(string Label, IReadOnlyList<string> Services, string Css)> PlanRows(PlanSummary plan)
+    {
+        var rows = new (string Label, IReadOnlyList<string> Services, string Css)[]
+        {
+            ("Create", plan.Create, "badge info"),
+            ("Update", plan.Update, "badge info"),
+            (plan.DeletesOnApply ? "Delete" : "Not in manifest", plan.Delete, plan.DeletesOnApply ? "badge bad" : "badge warn"),
+            ("Unknown", plan.Unknown, "badge warn"),
+            ("Unchanged", plan.Unchanged, "badge")
+        };
+        return rows.Where(row => row.Services.Count > 0);
+    }
+
+    private sealed record Check(string Result, string Css, string Title, string Detail);
+
+    private static IEnumerable<Check> Checks(DeploymentRequest r, Preview preview, EnvironmentPolicy policy, EnvironmentView? env)
+    {
+        Check Pass(string title, string detail = "") => new("Pass", "badge ok", title, detail);
+        Check Note(string title, string detail = "") => new("Note", "badge warn", title, detail);
+
+        if (r.Kind == RequestKind.Promote)
+        {
+            var unpinned = preview.Images.Where(i => i.Digest is null).Select(i => i.Service).ToList();
+            yield return unpinned.Count == 0
+                ? Pass("Every image is pinned by digest", $"{preview.Images.Count} image{(preview.Images.Count == 1 ? "" : "s")}")
+                : Note("Not pinned by digest", string.Join(", ", unpinned));
+
+            if (policy.RequireSignature)
+            {
+                yield return preview.Images.All(i => i.SignatureVerified == true)
+                    ? Pass("Signatures verified", "cosign, where the target pulls from")
+                    : Note("Signatures are verified during the run", "after the images are copied");
+            }
+
+            if (preview.Plan is { } plan)
+            {
+                if (plan.Blocked)
+                {
+                    yield return new Check("Fail", "badge bad", "Apply would refuse", plan.BlockedReason ?? "");
+                }
+                else if (plan.Delete.Count > 0 && plan.DeletesOnApply)
+                {
+                    yield return Note("Removes services", string.Join(", ", plan.Delete));
+                }
+                else
+                {
+                    yield return Pass("The manifest is deployable", "no blocking findings");
+                }
+            }
+        }
+
+        if (env?.Lock is { } held)
+        {
+            yield return Note("The state lock is held", $"by {held.Who} for {held.Operation}: the run waits for it or fails");
+        }
+        else
+        {
+            yield return Pass("The state lock is free", "no other deploy is running");
+        }
+
+        if (env?.Drift is { Status: "Drifted" } drift)
+        {
+            var services = drift.Entries.Select(e => e.Service).Distinct().ToList();
+            yield return Note("Overwrites drift", services.Count == 0 ? $"{r.Environment} was changed outside Deployify" : string.Join(", ", services));
+        }
+
+        foreach (var m in preview.Messages.Where(m => m.Severity == "warning"))
+        {
+            yield return Note($"deployify {m.Source}", m.Text);
+        }
+    }
+}

@@ -294,7 +294,7 @@ public static partial class DriftCommand
 
         if (check.Baseline is { } b)
         {
-            var details = string.Join(", ", new[] { b.Tag is null ? null : $"tag {b.Tag}", b.Commit is null ? null : $"commit {b.Commit[..Math.Min(12, b.Commit.Length)]}", b.Actor is null ? null : $"by {b.Actor}" }
+            var details = string.Join(", ", new[] { b.Version is null ? null : $"version {b.Version}", b.Tag is null ? null : $"tag {b.Tag}", b.Commit is null ? null : $"commit {b.Commit[..Math.Min(12, b.Commit.Length)]}", b.Actor is null ? null : $"by {b.Actor}" }
                 .Where(s => s is not null));
             AnsiConsole.MarkupLineInterpolated($"[dim]  Compared with the deploy of {b.At.ToLocalTime():g}{(details.Length == 0 ? "" : $" ({details})")}.[/]");
         }
@@ -401,7 +401,7 @@ public static partial class DriftCommand
                 JsonOutput.Name(c.Status),
                 c.CheckedAt,
                 c.Reason,
-                b is null ? null : new JsonDriftDeployed(b.ReleaseId, b.At, b.Tag, b.Commit, b.Actor, b.RunUrl),
+                b is null ? null : new JsonDriftDeployed(b.ReleaseId, b.At, b.Tag, b.Commit, b.Version, b.Actor, b.RunUrl),
                 [.. c.Entries.Select(e => new JsonDriftEntry(e.Service, JsonOutput.Name(e.Kind), e.Field, e.Live, e.Deployed, e.Reason))],
                 c.Ignored,
                 c.Fingerprint,

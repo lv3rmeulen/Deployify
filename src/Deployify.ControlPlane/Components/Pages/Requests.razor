@@ -1,0 +1,71 @@
+@page "/requests"
+@inherits LivePage
+@inject RequestService Service
+@inject TimeProvider Time
+
+<PageTitle>Requests · Deployify</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Requests</h1>
+        <p>Promotions and rollbacks, with their approvals and runs. <span class="live @(IsLive ? "on" : "")">@(IsLive ? "live" : "not live")</span></p>
+    </div>
+    <a class="btn primary" href="requests/new">New request</a>
+</header>
+
+<section class="card" aria-label="Requests">
+    @if (_requests.Count == 0)
+    {
+        <p class="empty">No requests yet.</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>Requested</th><th>Request</th><th>By</th><th>Approvals</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in _requests)
+                    {
+                        <tr>
+                            <td class="nowrap">@Format.Ago(r.RequestedAt, Time.GetUtcNow())</td>
+                            <td>
+                                <a href="requests/@Uri.EscapeDataString(r.Environment)/@r.Id"><strong>@r.Describe()</strong></a>
+                                @if (r.Note is not null)
+                                {
+                                    <div class="sub">@r.Note</div>
+                                }
+                            </td>
+                            <td>@r.RequestedBy</td>
+                            <td>
+                                @if (r.RequiredApprovals == 0)
+                                {
+                                    <span class="muted">not needed</span>
+                                }
+                                else
+                                {
+                                    <span>@r.Decisions.Count(d => d.Approved) of @r.RequiredApprovals</span>
+                                    <div class="sub">@string.Join(", ", r.Decisions.Select(d => (d.Approved ? "✓ " : "✗ ") + d.By))</div>
+                                }
+                            </td>
+                            <td><span class="@Format.Badge(r.Status.ToString())">@Format.Words(r.Status.ToString())</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private IReadOnlyList<DeploymentRequest> _requests = [];
+
+    protected override Task OnLoadAsync()
+    {
+        _requests = Service.List();
+        return Task.CompletedTask;
+    }
+
+    protected override Task OnRequestUpdatedAsync(DeploymentRequest request) => OnLoadAsync();
+}

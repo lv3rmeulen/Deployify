@@ -1,0 +1,170 @@
+@page "/history"
+@inherits LivePage
+@inject SnapshotReader Reader
+@inject EnvironmentCatalog Catalog
+@inject RequestService Requests
+@inject NavigationManager Navigation
+
+<PageTitle>History · Deployify</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>History</h1>
+        <p>Release records from the state backend, with the request and approvals behind each one.</p>
+    </div>
+</header>
+
+<div class="actions" style="align-items: flex-end">
+    <div class="field">
+        <label for="env">Environment</label>
+        <select id="env" value="@_environment" @onchange="ChangeEnvironmentAsync" style="min-width: 180px">
+            @foreach (var e in Snapshot.Environments)
+            {
+                <option value="@e.Name">@e.Name</option>
+            }
+        </select>
+    </div>
+    <div class="field">
+        <label for="kind">Kind</label>
+        <select id="kind" @bind="_kind" style="min-width: 160px">
+            <option value="">All</option>
+            <option value="Publish">Publish</option>
+            <option value="Promote">Promote</option>
+            <option value="Deploy">Deploy</option>
+            <option value="Rollback">Rollback</option>
+        </select>
+    </div>
+</div>
+
+@if (_error is not null)
+{
+    <div class="banner bad">@_error</div>
+}
+
+<section class="card" aria-label="Release history">
+    @{
+        var rows = _releases.Where(r => string.IsNullOrEmpty(_kind) || r.Kind.ToString() == _kind).ToList();
+    }
+    @if (rows.Count == 0)
+    {
+        <p class="empty">@(_loaded ? "No releases recorded." : "Reading the history…")</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>When</th><th>Kind</th><th>Version</th><th>Release</th><th>Commit</th><th>By</th><th>Approved by</th><th>Outcome</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in rows)
+                    {
+                        var request = Requests.FindByUrl(r.RunUrl);
+                        <tr>
+                            <td class="nowrap">@Format.When(r.At)</td>
+                            <td>
+                                @Format.Words(r.Kind.ToString())
+                                @if (r.FromEnvironment is not null)
+                                {
+                                    <div class="sub">from @r.FromEnvironment</div>
+                                }
+                            </td>
+                            <td><strong>@(r.Version ?? "—")</strong></td>
+                            <td class="mono small">@r.Id</td>
+                            <td class="mono small">@Format.Short(r.Commit ?? r.Tag)</td>
+                            <td>
+                                @(r.Actor ?? "unknown")
+                                @if (r.RunUrl is not null)
+                                {
+                                    <div class="sub"><a href="@r.RunUrl" target="@(request is null ? "_blank" : null)">@(request is null ? "CI run" : "request")</a></div>
+                                }
+                            </td>
+                            <td class="muted">
+                                @if (request is not null)
+                                {
+                                    var approvers = request.Decisions.Where(d => d.Approved).Select(d => d.By).ToList();
+                                    @(approvers.Count == 0 ? "not needed" : string.Join(", ", approvers))
+                                }
+                                else
+                                {
+                                    <span>none (outside the control plane)</span>
+                                }
+                            </td>
+                            <td>
+                                <span class="@Format.Badge(r.Outcome.ToString())">@Format.Words(r.Outcome.ToString())</span>
+                                @if (r.Summary is not null)
+                                {
+                                    <div class="sub">@r.Summary</div>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+<p class="small muted">The same records as <span class="mono">deployify history --env @_environment</span>, the newest @Settings.HistoryLimit.</p>
+
+@code {
+    [SupplyParameterFromQuery(Name = "env")]
+    public string? EnvQuery { get; set; }
+
+    private string? _environment;
+    private string _kind = "";
+    private IReadOnlyList<Deployify.Core.Models.ReleaseRecord> _releases = [];
+    private bool _loaded;
+    private string? _error;
+
+    protected override async Task OnLoadAsync()
+    {
+        _environment = EnvQuery ?? Snapshot.Environments.LastOrDefault()?.Name;
+        if (_environment is null && (await Catalog.GetAsync()).LastOrDefault() is { } last)
+        {
+            _environment = last.Name;
+        }
+
+        await LoadAsync();
+    }
+
+    protected override async Task OnSnapshotAsync(ControlPlaneSnapshot snapshot)
+    {
+        var mine = snapshot.Environments.FirstOrDefault(e => e.Name == _environment);
+        if (mine?.LastRelease?.Id != _releases.FirstOrDefault()?.Id)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task ChangeEnvironmentAsync(ChangeEventArgs e)
+    {
+        _environment = e.Value?.ToString();
+        Navigation.NavigateTo($"history?env={Uri.EscapeDataString(_environment ?? "")}", replace: true);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        if (_environment is null || await Catalog.FindAsync(_environment) is not { } environment)
+        {
+            _releases = [];
+            _loaded = true;
+            return;
+        }
+
+        try
+        {
+            _releases = await Reader.ReleasesAsync(environment, Settings.HistoryLimit);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _error = $"Could not read the history of {environment.Name}: {ex.Message}";
+            _releases = [];
+        }
+
+        _loaded = true;
+    }
+}

@@ -1,0 +1,316 @@
+@page "/"
+@inherits LivePage
+@inject LockService Locks
+@inject TimeProvider Time
+
+<PageTitle>Overview · Deployify</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Overview</h1>
+        <p>
+            Every environment at a glance, from the deployment state.
+            <span class="live @(IsLive ? "on" : "")">@(IsLive ? $"live · read {Format.Ago(Snapshot.At, Now)}" : "not live: reload to reconnect")</span>
+        </p>
+    </div>
+    <a class="btn primary" href="requests/new">New request</a>
+</header>
+
+@if (Snapshot.Error is { } error)
+{
+    <div class="banner bad">Could not read the environments: @error</div>
+}
+
+@foreach (var r in Snapshot.OpenRequests.Where(r => r.Status == "Pending" && CanDecide(r)))
+{
+    <div class="banner warn">
+        <span><strong>Waiting for your approval:</strong> @r.Title, requested by @r.RequestedBy @Format.Ago(r.RequestedAt, Now)</span>
+        <a href="@RequestLink(r)">Review →</a>
+    </div>
+}
+
+<section class="tiles" aria-label="Summary">
+    <a class="tile" href="environments">
+        <span class="label">Environments</span>
+        <span class="value">@Snapshot.Environments.Count</span>
+        <span class="sub">@Targets()</span>
+    </a>
+    <a class="tile" href="requests">
+        <span class="label">Pending approvals</span>
+        <span class="value">@Snapshot.PendingApprovals</span>
+        <span class="sub">@OldestPending()</span>
+    </a>
+    <a class="tile @(Snapshot.DriftAlertCount > 0 ? "warn" : "")" href="#drift">
+        <span class="label">Open drift alerts</span>
+        <span class="value">@Snapshot.DriftAlertCount</span>
+        <span class="sub">@DriftedNames()</span>
+    </a>
+    <a class="tile @(Snapshot.LocksHeld > 0 ? "warn" : "")" href="#locks">
+        <span class="label">Locks held</span>
+        <span class="value">@Snapshot.LocksHeld</span>
+        <span class="sub">@string.Join(", ", Snapshot.Environments.Where(e => e.Lock is not null).Select(e => e.Name))</span>
+    </a>
+    <a class="tile @(Snapshot.FailedLast7Days > 0 ? "bad" : "")" href="history">
+        <span class="label">Failed releases, 7 days</span>
+        <span class="value">@Snapshot.FailedLast7Days</span>
+        <span class="sub">failed or rolled back</span>
+    </a>
+</section>
+
+<section class="card" aria-label="Environments">
+    <div class="card-head">
+        <h2>Environments</h2>
+        <span class="small muted">in promotion order</span>
+    </div>
+    @if (Snapshot.Environments.Count == 0)
+    {
+        <p class="empty">@(Snapshot.At == DateTimeOffset.MinValue ? "Reading deployment state…" : "deployify-state.json has no deployable environments.")</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Environment</th>
+                        <th>Version</th>
+                        <th>Deployed</th>
+                        <th>Lock</th>
+                        <th>Drift</th>
+                        <th>Last release</th>
+                        <th>Pending</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var e in Snapshot.Environments)
+                    {
+                        var pending = Snapshot.OpenRequests.FirstOrDefault(r => string.Equals(r.Environment, e.Name, StringComparison.OrdinalIgnoreCase));
+                        var behind = Behind(e);
+                        <tr>
+                            <td>
+                                <a href="environments#@e.Name"><strong>@e.Name</strong></a>
+                                <div class="sub">@e.Target</div>
+                            </td>
+                            @if (e.Error is not null)
+                            {
+                                <td colspan="6" class="error-text small">Could not read its state: @e.Error</td>
+                            }
+                            else
+                            {
+                                <td>
+                                    @if (e.Deployed is { } d)
+                                    {
+                                        <strong>@d.Label</strong>
+                                        <div class="sub mono">@(d.ReleaseId ?? "no release id") · @Format.Short(d.Commit ?? d.Tag)</div>
+                                        @if (behind is not null)
+                                        {
+                                            <div class="sub" style="color: @(behind.Value.Behind ? "var(--warn)" : "var(--ok)")">@behind.Value.Text</div>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">not deployed</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (e.Deployed is { } d2)
+                                    {
+                                        <span>@Format.Ago(d2.At, Now)</span>
+                                        <div class="sub">@d2.Actor</div>
+                                    }
+                                </td>
+                                <td>
+                                    @if (e.Lock is { } l)
+                                    {
+                                        <span class="badge warn">Locked</span>
+                                        <div class="sub">@l.Operation by @l.Who</div>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge ok">Free</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (e.Drift is { } drift)
+                                    {
+                                        <span class="@Format.Badge(drift.Status)">@(drift.AlertCount > 0 ? drift.AlertCount.ToString() : Format.Words(drift.Status))</span>
+                                        <div class="sub">checked @Format.Ago(drift.CheckedAt, Now)</div>
+                                    }
+                                    else
+                                    {
+                                        <span class="muted small">not checked</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (e.LastRelease is { } rel)
+                                    {
+                                        <span class="@Format.Badge(rel.Outcome)">@Format.Words(rel.Kind) · @Format.Words(rel.Outcome)</span>
+                                        <div class="sub">@Format.Ago(rel.At, Now)</div>
+                                    }
+                                </td>
+                                <td>
+                                    @if (pending is not null)
+                                    {
+                                        <a class="small" href="@RequestLink(pending)"><strong>@pending.Title</strong></a>
+                                        <div class="sub">@Format.Words(pending.Status) · @pending.Approvals/@pending.RequiredApprovals approvals</div>
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">—</span>
+                                    }
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<div class="split">
+    <section id="drift" class="card wide" aria-label="Drift alerts">
+        <div class="card-head">
+            <h2>Open drift alerts</h2>
+            <span class="small muted">
+                @(Snapshot.DriftCheckedAt is { } checkedAt
+                    ? $"checked by the control plane {Format.Ago(checkedAt, Now)}"
+                    : "from your scheduled drift checks")
+            </span>
+        </div>
+        @{
+            var drifted = Snapshot.Environments.Where(e => e.Drift is { Status: "Drifted" or "Error" or "Unknown" }).ToList();
+        }
+        @if (drifted.Count == 0)
+        {
+            <p class="empty">Every checked environment matches what was deployed.</p>
+        }
+        @foreach (var e in drifted)
+        {
+            var drift = e.Drift!;
+            @if (drift.Entries.Count == 0)
+            {
+                <div class="row">
+                    <div>
+                        <div><strong>@e.Name</strong> · <span class="@Format.Badge(drift.Status)">@Format.Words(drift.Status)</span></div>
+                        <div class="drift-entry">
+                            @(drift.Reason ?? (drift.Status == "Drifted"
+                                ? Snapshot.DriftCheckedAt is null
+                                    ? "Something changed outside Deployify. Run 'deployify drift --env " + e.Name + "', or set ControlPlane:DriftCheckInterval, for the details."
+                                    : "Something changed outside Deployify. The control plane's next drift check shows what."
+                                : "Some services couldn't be compared."))
+                        </div>
+                        <div class="tiny muted">since @Format.Ago(drift.Since ?? drift.CheckedAt, Now)</div>
+                    </div>
+                </div>
+            }
+            @foreach (var entry in drift.Entries)
+            {
+                <div class="row">
+                    <div>
+                        <div><strong>@e.Name</strong> · <strong>@entry.Service</strong> <span class="badge warn">@Format.Words(entry.Kind)</span></div>
+                        <div class="drift-entry">@DescribeEntry(entry)</div>
+                        <div class="tiny muted">since @Format.Ago(drift.Since ?? drift.CheckedAt, Now)</div>
+                    </div>
+                </div>
+            }
+        }
+    </section>
+
+    <section id="locks" class="card narrow" aria-label="State locks">
+        <div class="card-head"><h2>State locks</h2></div>
+        @foreach (var e in Snapshot.Environments.Where(e => e.Lock is not null))
+        {
+            var l = e.Lock!;
+            <div class="card-body" style="border-bottom: 1px solid var(--line-soft)">
+                <div><strong>@e.Name</strong> <span class="badge warn">Locked</span></div>
+                <div>Held by @l.Who for <span class="mono">@l.Operation</span></div>
+                @if (l.RunUrl is not null)
+                {
+                    <a class="small" href="@l.RunUrl" target="_blank" rel="noopener">The run that holds it</a>
+                }
+                <div class="small muted">Taken @Format.Ago(l.AcquiredAt, Now) · expires @Format.Until(l.ExpiresAt, Now)</div>
+                @if (Actor is not null && AccessPolicy.CanReleaseLock(Actor, Settings.Policy(e.Name)))
+                {
+                    @if (_confirmLock == l.Id)
+                    {
+                        <div class="small error-text">Only release it if that run is gone. A run that is still going loses its lock and fails its next state write.</div>
+                        <div class="actions">
+                            <button class="btn danger small" @onclick="() => ReleaseAsync(e.Name, l.Id)">Release the lock</button>
+                            <button class="btn small" @onclick="() => _confirmLock = null">Keep it</button>
+                        </div>
+                    }
+                    else
+                    {
+                        <div><button class="btn danger small" @onclick="() => _confirmLock = l.Id">Release…</button></div>
+                    }
+                }
+            </div>
+        }
+        @if (_lockError is not null)
+        {
+            <p class="empty error-text">@_lockError</p>
+        }
+        <p class="empty small">
+            @{
+                var free = Snapshot.Environments.Where(e => e.Lock is null).Select(e => e.Name).ToList();
+            }
+            @(free.Count == 0 ? "" : $"{string.Join(", ", free)} {(free.Count == 1 ? "is" : "are")} free.")
+        </p>
+    </section>
+</div>
+
+@code {
+    private string? _confirmLock;
+    private string? _lockError;
+
+    private DateTimeOffset Now => Time.GetUtcNow();
+
+    private string Targets()
+        => string.Join(" · ", Snapshot.Environments.GroupBy(e => e.Target).Select(g => $"{g.Count()} {g.Key}"));
+
+    private string OldestPending()
+        => Snapshot.OpenRequests.Where(r => r.Status == "Pending").OrderBy(r => r.RequestedAt).FirstOrDefault() is { } oldest
+            ? $"oldest {Format.Ago(oldest.RequestedAt, Now)}"
+            : "none waiting";
+
+    private string DriftedNames()
+    {
+        var names = Snapshot.Environments.Where(e => e.Drift?.AlertCount > 0).Select(e => e.Name).ToList();
+        return names.Count == 0 ? "all in sync" : "in " + string.Join(", ", names);
+    }
+
+    private bool CanDecide(RequestSummary r)
+        => Actor is not null && Actor.Matches(Settings.Policy(r.Environment).Approvers) && !Actor.Is(r.RequestedBy);
+
+    private static string RequestLink(RequestSummary r) => $"requests/{Uri.EscapeDataString(r.Environment)}/{r.Id}";
+
+    /// <summary>How this environment's version compares with the one it is promoted from.</summary>
+    private (string Text, bool Behind)? Behind(EnvironmentView e)
+    {
+        if (e.PromoteFrom is null || e.Deployed is not { } mine ||
+            Snapshot.Environments.FirstOrDefault(s => string.Equals(s.Name, e.PromoteFrom, StringComparison.OrdinalIgnoreCase)) is not { Deployed: { } theirs })
+        {
+            return null;
+        }
+
+        return mine.Tag == theirs.Tag
+            ? ($"same as {e.PromoteFrom}", false)
+            : ($"{e.PromoteFrom} runs {theirs.Label}", theirs.At > mine.At);
+    }
+
+    private static string DescribeEntry(DriftEntryView entry) => entry.Kind switch
+    {
+        "Missing" => "Deployed, but no longer on the target.",
+        "Extra" => "On the target, but not part of what was deployed.",
+        "Changed" when entry.Field is not null => $"{entry.Field}: {entry.Deployed ?? "(none)"} deployed, {entry.Live ?? "(none)"} live.",
+        "Changed" => "Its settings differ from what was deployed.",
+        _ => "Couldn't be compared."
+    };
+
+    private async Task ReleaseAsync(string environment, string lockId)
+    {
+        _confirmLock = null;
+        _lockError = Actor is null ? "Sign in first." : await Locks.ReleaseAsync(Actor, environment, lockId);
+    }
+}

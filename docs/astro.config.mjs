@@ -41,6 +41,7 @@ export default defineConfig({
 						'guides/publishing-images',
 						'guides/ci-cd',
 						'guides/github-action',
+						'guides/control-plane',
 						'guides/ci-cloud-sign-in',
 						'guides/production-checklist',
 						'guides/aspire-deploy',

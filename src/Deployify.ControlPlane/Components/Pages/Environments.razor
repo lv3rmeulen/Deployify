@@ -1,0 +1,100 @@
+@page "/environments"
+@inherits LivePage
+@inject TimeProvider Time
+
+<PageTitle>Environments · Deployify</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>Environments</h1>
+        <p>What's running where, and who may change it. <span class="live @(IsLive ? "on" : "")">@(IsLive ? "live" : "not live")</span></p>
+    </div>
+</header>
+
+@if (Snapshot.Error is { } error)
+{
+    <div class="banner bad">Could not read the environments: @error</div>
+}
+
+<section class="grid" aria-label="Environments">
+    @foreach (var e in Snapshot.Environments)
+    {
+        var policy = Settings.Policy(e.Name);
+        <article id="@e.Name" class="card">
+            <div class="card-head">
+                <h2>@e.Name</h2>
+                <span class="chip">@e.Target</span>
+            </div>
+            <div class="card-body">
+                @if (e.Error is not null)
+                {
+                    <div class="error-text small">Could not read its state: @e.Error</div>
+                }
+                else if (e.Deployed is { } d)
+                {
+                    <div class="tiny muted" style="text-transform: uppercase; letter-spacing: .04em; font-weight: 600">Deployed</div>
+                    <div><strong>@d.Label</strong> <span class="mono muted">· @Format.Short(d.Commit ?? d.Tag)</span></div>
+                    <div class="small muted">@d.Actor · @Format.When(d.At)</div>
+                }
+                else
+                {
+                    <div class="muted">Nothing deployed yet.</div>
+                }
+                <div class="actions">
+                    @if (e.Lock is not null)
+                    {
+                        <span class="badge warn">Locked by @e.Lock.Who</span>
+                    }
+                    @if (e.Drift is { } drift)
+                    {
+                        <span class="@Format.Badge(drift.Status)">@(drift.Status == "Drifted" ? $"Drift: {drift.AlertCount}" : Format.Words(drift.Status))</span>
+                    }
+                    @if (e.FailedLast7Days > 0)
+                    {
+                        <span class="badge bad">@e.FailedLast7Days failed in 7 days</span>
+                    }
+                </div>
+                <div class="small muted" style="border-top: 1px solid var(--line-soft); padding-top: 10px">
+                    @(policy.RequiredApprovals == 0 ? "Requests run without approval." : $"Needs {policy.RequiredApprovals} approval{(policy.RequiredApprovals == 1 ? "" : "s")} from {Who(policy.Approvers)}.")
+                    @(policy.Deployers.Count == 0 ? " Anyone may request." : $" {Who(policy.Deployers)} may request.")
+                    @if (policy.RequireSignature)
+                    {
+                        <span> Images must be signed.</span>
+                    }
+                    <br />State: <span class="mono">@e.Backend</span>
+                </div>
+                <div class="actions">
+                    @if (e.PromoteFrom is not null)
+                    {
+                        <a class="btn small primary" href="requests/new?kind=Promote&to=@Uri.EscapeDataString(e.Name)">Promote from @e.PromoteFrom</a>
+                    }
+                    <a class="btn small" href="requests/new?kind=Rollback&to=@Uri.EscapeDataString(e.Name)">Roll back…</a>
+                    <a class="btn small" href="history?env=@Uri.EscapeDataString(e.Name)">History</a>
+                </div>
+            </div>
+            @if (e.Deployed is { Images.Count: > 0 } deployed)
+            {
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Service</th><th>Image</th><th>Digest</th></tr></thead>
+                        <tbody>
+                            @foreach (var image in deployed.Images)
+                            {
+                                <tr>
+                                    <td><strong>@image.Service</strong></td>
+                                    <td class="mono small">@image.Repository</td>
+                                    <td class="mono small" title="@image.Digest">@Format.Digest(image.Digest)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </article>
+    }
+</section>
+
+@code {
+    private static string Who(IReadOnlyCollection<string> entries)
+        => entries.Count == 0 ? "nobody (no approvers configured)" : string.Join(", ", entries);
+}

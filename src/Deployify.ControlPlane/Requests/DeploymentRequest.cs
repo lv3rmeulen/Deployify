@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+
+namespace Deployify.ControlPlane.Requests;
+
+public enum RequestKind
+{
+    /// <summary><c>promote --from --to</c>, then <c>apply --require-digest</c> in the target environment.</summary>
+    Promote,
+
+    /// <summary><c>rollback</c>: restore what ran before the last rollout (or the one named).</summary>
+    Rollback
+}
+
+public enum RequestStatus
+{
+    /// <summary>Waiting for approvals.</summary>
+    Pending,
+
+    /// <summary>Approved, waiting for another run in the same environment to finish.</summary>
+    Queued,
+
+    Running,
+    Succeeded,
+    Failed,
+    Rejected,
+    Cancelled
+}
+
+/// <summary>
+/// A request to change an environment, its approvals and its run. Stored in the environment's
+/// own state backend at <c>{prefix}/{env}/control-plane/requests/{id}.json</c>, next to the release
+/// history it leads to, so it needs no database and survives a restart.
+/// </summary>
+public sealed record DeploymentRequest
+{
+    public const int CurrentFormat = 1;
+
+    public int FormatVersion { get; init; } = CurrentFormat;
+
+    /// <summary>Sorts by creation time: <c>yyyyMMddTHHmmssZ-xxxxxx</c>.</summary>
+    public required string Id { get; init; }
+
+    public required RequestKind Kind { get; init; }
+
+    /// <summary>The environment that changes.</summary>
+    public required string Environment { get; init; }
+
+    /// <summary>For a promote: where the images come from.</summary>
+    public string? FromEnvironment { get; init; }
+
+    /// <summary>For a promote: the tag to promote; null for the source environment's configured tag.</summary>
+    public string? ImageTag { get; init; }
+
+    /// <summary>For a rollback: the rollout to undo; null for the last one.</summary>
+    public string? RolloutId { get; init; }
+
+    public required string RequestedBy { get; init; }
+
+    public required DateTimeOffset RequestedAt { get; init; }
+
+    public string? Note { get; init; }
+
+    /// <summary>The request's page; release records link back to it (<c>DEPLOYIFY_RUN_URL</c>).</summary>
+    public string? Url { get; init; }
+
+    public RequestStatus Status { get; init; } = RequestStatus.Pending;
+
+    /// <summary>The environment's rule when the request was made; a later change doesn't apply to it.</summary>
+    public int RequiredApprovals { get; init; }
+
+    public IReadOnlyList<Decision> Decisions { get; init; } = [];
+
+    /// <summary>What the CLI said would happen, when the request was made.</summary>
+    public Preview? Preview { get; init; }
+
+    public DateTimeOffset? StartedAt { get; init; }
+
+    public DateTimeOffset? FinishedAt { get; init; }
+
+    /// <summary>The commands the run ran, with their exit codes.</summary>
+    public IReadOnlyList<RunStep> Steps { get; init; } = [];
+
+    /// <summary>Why the run failed, or was never started.</summary>
+    public string? Error { get; init; }
+
+    /// <summary>The run's output, the last <see cref="RequestStore.KeptLogLines"/> lines.</summary>
+    public IReadOnlyList<RunLine> Log { get; init; } = [];
+
+    public bool IsOpen => Status is RequestStatus.Pending or RequestStatus.Queued or RequestStatus.Running;
+
+    public string Describe() => Kind switch
+    {
+        RequestKind.Promote => $"Promote {FromEnvironment} → {Environment}" + (ImageTag is null ? "" : $" ({ImageTag})"),
+        RequestKind.Rollback => $"Roll back {Environment}" + (RolloutId is null ? "" : $" ({RolloutId})"),
+        _ => Kind.ToString()
+    };
+}
+
+/// <summary>An approval or a rejection.</summary>
+public sealed record Decision(string By, bool Approved, DateTimeOffset At, string? Note);
+
+public sealed record RunStep(string Command, int? ExitCode, DateTimeOffset StartedAt, DateTimeOffset? FinishedAt);
+
+public sealed record RunLine(DateTimeOffset At, string Text, bool IsError);
+
+/// <summary>
+/// The preview of a request: for a promote, <c>promote --dry-run</c> and <c>plan</c> of the target
+/// environment; for a rollback, the rollout it would undo (<c>status</c>).
+/// </summary>
+public sealed record Preview
+{
+    public required DateTimeOffset At { get; init; }
+
+    /// <summary>The tag the promote would record.</summary>
+    public string? ImageTag { get; init; }
+
+    public IReadOnlyList<PreviewImage> Images { get; init; } = [];
+
+    /// <summary>What <c>apply</c> would do with the services, from <c>plan</c>; null when it couldn't run.</summary>
+    public PlanSummary? Plan { get; init; }
+
+    public string? RolloutId { get; init; }
+
+    public string? RolloutState { get; init; }
+
+    public DateTimeOffset? RolloutStartedAt { get; init; }
+
+    public IReadOnlyList<PreviewMessage> Messages { get; init; } = [];
+}
+
+public sealed record PreviewImage(string Service, string Repository, string Tag, string? Digest, bool NeedsCopy, bool? SignatureVerified, string? Problem);
+
+public sealed record PlanSummary(
+    IReadOnlyList<string> Create,
+    IReadOnlyList<string> Update,
+    IReadOnlyList<string> Delete,
+    IReadOnlyList<string> Unchanged,
+    IReadOnlyList<string> Unknown,
+    bool DeletesOnApply,
+    bool Blocked,
+    string? BlockedReason);
+
+/// <summary><c>severity</c> is <c>info</c>, <c>warning</c> or <c>error</c>, as the CLI's diagnostics spell it.</summary>
+public sealed record PreviewMessage(string Severity, string Text, string Source);

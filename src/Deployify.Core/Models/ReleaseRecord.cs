@@ -78,6 +78,13 @@ public sealed record ReleaseRecord
     /// <summary>The commit the images were built from, when known.</summary>
     public string? Commit { get; init; }
 
+    /// <summary>
+    /// The application's version, e.g. <c>2.4.0</c>, when known: <c>DEPLOYIFY_APP_VERSION</c>, or the
+    /// git tag of the commit the images were built from (see <see cref="Services.AppVersion"/>).
+    /// Promote and deploy carry it over from the publish of the same tag. Null for a rollback.
+    /// </summary>
+    public string? Version { get; init; }
+
     /// <summary>For <see cref="ReleaseKind.Promote"/>: the environment the digests came from.</summary>
     public string? FromEnvironment { get; init; }
 
