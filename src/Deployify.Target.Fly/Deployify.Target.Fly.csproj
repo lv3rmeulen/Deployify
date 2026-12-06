@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Fly.io target, shipped as an out-of-process plugin built on Deployify.Plugin.Sdk.
+    Deployify finds it as deployify-target-fly, either in a plugins folder or on PATH after
+    `dotnet tool install -g Deployify.Target.Fly`.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>deployify-target-fly</AssemblyName>
+    <RootNamespace>Deployify.Target.Fly</RootNamespace>
+    <Description>Deployify target plugin for Fly.io: deploys an Aspire app as Fly apps running Machines, with Postgres as Fly Managed Postgres.</Description>
+    <PackageId>Deployify.Target.Fly</PackageId>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>deployify-target-fly</ToolCommandName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Deployify.Plugin.Sdk\Deployify.Plugin.Sdk.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Deployify.Target.Fly.Tests" />
+  </ItemGroup>
+
+</Project>

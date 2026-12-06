@@ -67,7 +67,7 @@ Smaller limitations are described on the page they apply to:
 - On Nomad with `registerServices: false`, services reach each other on `localhost`, which only
   works on a single node. ([Nomad](/Deployify/targets/nomad/))
 - Canary and blue-green aren't available on Docker Compose, IIS, the host target, DigitalOcean App
-  Platform, Radius, Railway, Render or plugin targets, and Helm has no blue-green. On Kubernetes, canary weights are rounded to whole
+  Platform, Fly.io, Radius, Railway, Render or plugin targets, and Helm has no blue-green. On Kubernetes, canary weights are rounded to whole
   pods; on Nomad, the canaries' share is fixed for the whole rollout.
   ([Canary and blue-green](/Deployify/guides/rollout-strategies/))
 - On OpenShift, the deploy account must be able to create and label namespaces (one per service),
@@ -87,5 +87,10 @@ Smaller limitations are described on the page they apply to:
   disk runs one instance), never resizes or deletes a database, never removes a custom domain it
   added, and replaces each service's environment variables with what the AppHost sets.
   ([Render](/Deployify/targets/render/))
+- Fly.io (plugin) has no Deployify health gate across services, step-by-step canary or `rollback`;
+  its `Strategy` setting (rolling, canary, blue-green) replaces each app's Machines within one
+  `apply`. A Machine mounts one volume of its own, so Machines don't share data. Private images are
+  copied into registry.fly.io, which needs crane, skopeo or docker buildx. A public app's endpoint
+  ports are reachable on its public IPv6 address too. ([Fly.io](/Deployify/targets/fly/))
 - Radius (plugin) runs databases as plain containers without persistent storage, doesn't use recipes
   yet, and a changed secret doesn't show in `plan`. ([Radius](/Deployify/targets/radius/))

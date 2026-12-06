@@ -1,0 +1,114 @@
+{
+  "org": "acme",
+  "primaryRegion": "ams",
+  "strategy": "Rolling",
+  "apps": [
+    {
+      "name": "shop-prod-cache",
+      "resource": "cache",
+      "expose": "Private",
+      "image": "docker.io/library/redis:8.2",
+      "instances": 1,
+      "regions": [
+        "ams"
+      ],
+      "vm": "shared-cpu-1x, 512 MB",
+      "ports": [
+        6379
+      ],
+      "env": {
+        "REDIS_PASSWORD": "****"
+      }
+    },
+    {
+      "name": "shop-prod-catalog",
+      "resource": "catalog",
+      "expose": "Private",
+      "image": "ghcr.io/acme/catalog:2.1",
+      "instances": 1,
+      "regions": [
+        "ams"
+      ],
+      "vm": "shared-cpu-1x, 512 MB",
+      "ports": [
+        9000
+      ],
+      "env": {
+        "PORT": "9000"
+      }
+    },
+    {
+      "name": "shop-prod-search",
+      "resource": "search",
+      "expose": "Private",
+      "image": "docker.io/getmeili/meilisearch:v1.10",
+      "instances": 1,
+      "regions": [
+        "ams"
+      ],
+      "vm": "shared-cpu-1x, 512 MB",
+      "ports": [
+        7700
+      ],
+      "volume": {
+        "name": "search_data",
+        "mountPath": "/meili_data",
+        "sizeGB": 1
+      },
+      "env": {}
+    },
+    {
+      "name": "shop-prod-api",
+      "resource": "api",
+      "expose": "Public",
+      "image": "registry.fly.io/shop-prod-api:v1.2.0",
+      "instances": 1,
+      "regions": [
+        "ams"
+      ],
+      "vm": "shared-cpu-1x, 512 MB",
+      "copiedFrom": "ghcr.io/acme/api:v1.2.0",
+      "ports": [
+        8080
+      ],
+      "env": {
+        "API_KEY": "****",
+        "APPDB_URI": "postgresql://%3Cshop-prod-pg.user%3E:****@<shop-prod-pg.host>:5432/appdb",
+        "CATALOG_HTTP": "http://shop-prod-catalog.flycast:9000",
+        "ConnectionStrings__appdb": "Host=<shop-prod-pg.host>;Port=5432;Username=<shop-prod-pg.user>;Password=****;Database=appdb",
+        "ConnectionStrings__cache": "shop-prod-cache.flycast:6379,password=****",
+        "HTTP_PORTS": "8080",
+        "SEARCH_HTTP": "http://shop-prod-search.flycast:7700"
+      }
+    },
+    {
+      "name": "shop-prod-orders",
+      "resource": "orders",
+      "expose": "None",
+      "image": "registry.fly.io/shop-prod-orders:v1.2.0",
+      "instances": 1,
+      "regions": [
+        "ams"
+      ],
+      "vm": "shared-cpu-1x, 512 MB",
+      "copiedFrom": "ghcr.io/acme/orders:v1.2.0",
+      "env": {
+        "ConnectionStrings__appdb": "Host=<shop-prod-pg.host>;Port=5432;Username=<shop-prod-pg.user>;Password=****;Database=appdb",
+        "ConnectionStrings__cache": "shop-prod-cache.flycast:6379,password=****"
+      }
+    }
+  ],
+  "databases": [
+    {
+      "name": "shop-prod-pg",
+      "resource": "pg",
+      "kind": "managedPostgres",
+      "plan": "basic",
+      "region": "ams",
+      "databases": [
+        "appdb"
+      ],
+      "version": "17"
+    }
+  ]
+}

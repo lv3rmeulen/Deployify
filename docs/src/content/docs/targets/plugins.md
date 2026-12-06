@@ -14,6 +14,7 @@ writing (with `Deployify.Plugin.Sdk`) and testing plugins.
 Plugin targets maintained in this repository:
 
 - [DigitalOcean App Platform](/Deployify/targets/digitalocean/) (`digitalocean`)
+- [Fly.io](/Deployify/targets/fly/) (`fly`)
 - [Radius](/Deployify/targets/radius/) (`radius`)
 - [Railway](/Deployify/targets/railway/) (`railway`)
 - [Render](/Deployify/targets/render/) (`render`)

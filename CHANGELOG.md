@@ -13,6 +13,18 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- The Fly.io target (`fly`, a plugin: `dotnet tool install -g Deployify.Target.Fly`) deploys an
+  Aspire app to a Fly organization over the Machines API, without flyctl. Projects and containers
+  become Fly apps running Machines: public on `<app>.fly.dev` with HTTPS and custom domains, or
+  private at `<app>.flycast`, where apps reach each other through Fly Proxy. Machines can be spread
+  over regions and sized per app, get a volume each, and can stop when idle. Postgres becomes
+  Managed Postgres, with the databases the AppHost adds; secrets become app secrets. `apply` copies
+  the images Deployify built into registry.fly.io by digest, runs an app's release command first,
+  and replaces Machines `Rolling` (putting them back on failure), `Canary`, `BlueGreen` or
+  `Immediate`, waiting for health checks. `plan` compares Machines, secrets, addresses, certificates
+  and volumes; `generate` also writes a `fly.toml` per app. `logs`, `destroy` and `apply --prune`
+  work; clusters are only deleted with `--volumes`. Deployify only touches apps it created for the
+  environment (marked with a `DEPLOYIFY_OWNER` secret) or that are listed in `Adopt`.
 - The Render target (`render`, a plugin: `dotnet tool install -g Deployify.Target.Render`) deploys
   an Aspire app into one environment of a Render project, which `apply` creates when it's missing.
   Projects and containers become image-backed web services, private services or background

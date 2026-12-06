@@ -102,6 +102,7 @@ src/
     Scripts/deployify-host.sh             sent to bash on each Linux host; embedded in the assembly
     Scripts/deployify-host.ps1            drives the Windows service manager; embedded in the assembly
   Deployify.Target.DigitalOcean/          DigitalOcean App Platform, shipped as a plugin (deployify-target-digitalocean)
+  Deployify.Target.Fly/                   Fly.io apps and Machines over the Machines API, with Managed Postgres, shipped as a plugin (deployify-target-fly)
   Deployify.Target.Radius/                Radius applications through the rad CLI, shipped as a plugin (deployify-target-radius)
   Deployify.Target.Railway/               Railway environments through Railway's change-set API, shipped as a plugin (deployify-target-railway)
   Deployify.Target.Render/                Render services, Postgres and Key Value in a project environment, shipped as a plugin (deployify-target-render)

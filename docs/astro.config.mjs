@@ -66,6 +66,7 @@ export default defineConfig({
 						'targets/azure-container-apps',
 						'targets/cloud-run',
 						'targets/digitalocean',
+						'targets/fly',
 						'targets/radius',
 						'targets/railway',
 						'targets/render',
