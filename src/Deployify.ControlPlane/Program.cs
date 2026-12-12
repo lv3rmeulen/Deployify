@@ -82,11 +82,7 @@ app.MapHub<ControlPlaneHub>(ControlPlaneHub.Path);
 app.MapGet("/healthz", () => Results.Text("ok")).AllowAnonymous();
 if (auth.Mode == AuthMode.OpenIdConnect)
 {
-    app.MapGet("/signout", async (HttpContext http) =>
-    {
-        await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        await http.SignOutAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = "/" });
-    });
+    app.MapPost(SignOutEndpoint.Path, SignOutEndpoint.HandleAsync);
 }
 
 app.MapRazorComponents<App>()

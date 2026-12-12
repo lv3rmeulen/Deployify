@@ -22,7 +22,10 @@
                     <span>@Roles(context.User)</span>
                     @if (Options.Value.Auth.Mode == AuthMode.OpenIdConnect)
                     {
-                        <br /><a href="signout" data-enhance-nav="false" class="tiny">Sign out</a>
+                        <form method="post" action="signout" class="signout">
+                            <AntiforgeryToken />
+                            <button type="submit" class="tiny">Sign out</button>
+                        </form>
                     }
                 </div>
             </Authorized>

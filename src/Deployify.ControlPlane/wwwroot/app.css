@@ -49,6 +49,9 @@ h2 { margin: 0; font-size: 16px; font-weight: 700; }
 .count { background: var(--accent); color: #fff; border-radius: 10px; padding: 0 8px; font-size: 12px; font-weight: 600; }
 .who { margin-top: auto; padding: 16px 10px 0; overflow-wrap: anywhere; border-top: 1px solid #2B303A; font-size: 13px; }
 .who span { color: #8E95A2; }
+.signout { margin: 0; }
+.signout button { all: unset; cursor: pointer; color: var(--accent); }
+.signout button:hover, .signout button:focus-visible { color: #fff; text-decoration: underline; }
 .main { flex: 1 1 0; min-width: 0; padding: 32px 40px; display: flex; flex-direction: column; gap: 24px; max-width: 1280px; }
 
 /* The sizer between the menu and the page: drag it, or focus it and use the arrow keys. */
