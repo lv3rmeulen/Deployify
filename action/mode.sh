@@ -6,7 +6,7 @@ mode="${INPUT_MODE:-auto}"
 comment=false
 
 case "$mode" in
-  plan | deploy | drift | preview | preview-cleanup) ;;
+  plan | deploy | drift | preview | preview-cleanup | preview-expire) ;;
   auto)
     case "$EVENT" in
       pull_request | pull_request_target) mode=plan ;;
@@ -27,7 +27,7 @@ case "$mode" in
     esac
     ;;
   *)
-    echo "::error title=Deployify::mode must be auto, plan, deploy, drift, preview or preview-cleanup, not '$mode'."
+    echo "::error title=Deployify::mode must be auto, plan, deploy, drift, preview, preview-cleanup or preview-expire, not '$mode'."
     exit 1
     ;;
 esac

@@ -185,10 +185,27 @@ public sealed record DeploymentSession(
     /// <c>DEPLOYIFY_APP_VERSION</c>, else the git tag being built (<paramref name="builtThisRun"/>) or the
     /// version recorded for the image tag in the history.
     /// </param>
+    /// <summary>The clock deploys are recorded by; replaced in tests.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     public async Task RecordReleaseAsync(ReleaseKind kind, ReleaseOutcome outcome, AspireManifest? manifest,
         bool builtThisRun = false, string? commit = null, string? fromEnvironment = null, string? rolloutId = null,
         string? summary = null, string? version = null, CancellationToken ct = default)
     {
+        // Any deploy, promotion or rollback restarts an environment's TTL, failed ones too: they
+        // may have left something running.
+        if (kind is ReleaseKind.Deploy or ReleaseKind.Promote or ReleaseKind.Rollback)
+        {
+            try
+            {
+                await EnvironmentExpiry.TouchAsync(State, Config, EnvName, Clock.GetUtcNow(), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Reporter.Warn($"Could not record the deploy for the environment's Ttl: {ex.Message}");
+            }
+        }
+
         // A successful deploy is what drift checks compare the live state against, whether or not
         // the history is kept.
         var recordBaseline = kind == ReleaseKind.Deploy && outcome == ReleaseOutcome.Succeeded && manifest is not null;

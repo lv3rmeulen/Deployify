@@ -13,6 +13,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Environments can expire: `ttl` (such as `"ttl": "3d"`) gives an environment a time to live after
+  its last deploy, and environments that extend it inherit it. Every deploy, promotion and
+  rollback records when it ran in the environment's state, and `deployify env expire` destroys the
+  environments whose time is up (`--dry-run` lists them, `--volumes` takes their data too). It
+  finds PR environments that only existed in a CI run through the state backend and rebuilds them
+  from the environment they extended; a protected environment, or one whose `ttl` is now longer or
+  `never`, is kept. The GitHub Action's new `preview-expire` mode runs it on a schedule, so a PR
+  that went quiet, or whose cleanup never ran, doesn't keep its environment running. `env list`
+  shows each environment's `ttl`, and `destroy` removes the record.
 - Health-gated rollouts and `rollback` on Argo CD and Flux, and on the DigitalOcean, Render,
   Fly.io and Radius plugins: `apply`, `ci` and `aspire deploy` deploy one service at a time and
   wait for it to be healthy, and a failure puts back the services the rollout touched. Argo CD and

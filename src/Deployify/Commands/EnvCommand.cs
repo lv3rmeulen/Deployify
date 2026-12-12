@@ -39,6 +39,7 @@ public static class EnvCommand
         cmd.Subcommands.Add(AddCommand());
         cmd.Subcommands.Add(SetCommand());
         cmd.Subcommands.Add(RemoveCommand());
+        cmd.Subcommands.Add(EnvExpireCommand.Build());
         return cmd;
     }
 
@@ -70,6 +71,11 @@ public static class EnvCommand
                 if (cfg.Abstract)
                 {
                     label += " [dim](abstract)[/]";
+                }
+
+                if (cfg.Ttl is { Length: > 0 } ttl && !ttl.Equals("never", StringComparison.OrdinalIgnoreCase))
+                {
+                    label += $" [dim](ttl {Markup.Escape(ttl)})[/]";
                 }
 
                 var address = Markup.Escape(GetDisplayAddress(cfg));

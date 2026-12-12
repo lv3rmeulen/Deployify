@@ -27,6 +27,13 @@ public sealed class DeploymentSessionRequest
     public DeploymentTargetType? Target { get; init; }
 
     /// <summary>
+    /// When the state file has no <see cref="Environment"/>, resolve it as an environment that
+    /// extends this one, the way <c>deployify env add {name} --extends {base}</c> would add it,
+    /// without changing the file. Used for PR environments that only existed in a CI run.
+    /// </summary>
+    public string? ExtendsIfMissing { get; init; }
+
+    /// <summary>
     /// Takes the environment's state lock for this operation (apply, destroy, …) before anything
     /// else is read, and holds it until the session is disposed. Null for read-only runs.
     /// </summary>
@@ -63,7 +70,11 @@ public static class DeploymentSessionResolver
                 "Run 'deployify init' first.");
 
         var stateManager = Get<IStateManager>(services);
-        var (config, envName) = await stateManager.LoadActiveAsync(stateDirectory, request.Environment, ct);
+        var (config, envName) = await LoadEnvironmentAsync(stateManager, stateDirectory, request, ct);
+        if (!EnvironmentExpiry.TryParseTtl(config.Ttl, out _, out var ttlError))
+        {
+            throw new InvalidOperationException($"Environment '{envName}': {ttlError}");
+        }
 
         var targetType = request.Target ?? config.Target;
         var target = Get<IDeploymentTargetFactory>(services).Get(targetType, stateDirectory);
@@ -119,6 +130,32 @@ public static class DeploymentSessionResolver
             await state.DisposeAsync();
             throw;
         }
+    }
+
+    private static async Task<(EnvironmentConfig Config, string EnvName)> LoadEnvironmentAsync(
+        IStateManager stateManager, string stateDirectory, DeploymentSessionRequest request, CancellationToken ct)
+    {
+        if (request.ExtendsIfMissing is not { } baseName || request.Environment is not { } name)
+        {
+            return await stateManager.LoadActiveAsync(stateDirectory, request.Environment, ct);
+        }
+
+        var file = await stateManager.LoadFileAsync(stateDirectory, ct);
+        if (file.Environments.ContainsKey(name))
+        {
+            return await stateManager.LoadActiveAsync(stateDirectory, name, ct);
+        }
+
+        if (!file.Environments.TryGetValue(baseName, out var baseConfig))
+        {
+            throw new KeyNotFoundException(
+                $"Environment '{name}' isn't in {StateFileName}, and '{baseName}', the environment it extends, isn't either. " +
+                $"Available: {string.Join(", ", file.Environments.Keys)}");
+        }
+
+        var config = StateManager.CreateExtending(baseConfig, baseName);
+        config.Name = name;
+        return (config, name);
     }
 
     private static async Task<DeploymentSession> ResolveRestAsync(

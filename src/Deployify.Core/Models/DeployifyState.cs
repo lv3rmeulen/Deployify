@@ -216,6 +216,15 @@ public sealed class EnvironmentConfig
     public bool Protected { get; set; }
 
     /// <summary>
+    /// How long the environment lives after its last deploy, such as <c>72h</c> or <c>7d</c>
+    /// (<c>m</c>, <c>h</c>, <c>d</c> and <c>w</c>). Each deploy records when it ran, and
+    /// <c>deployify env expire</c> destroys the environments whose time is up. Environments that
+    /// extend this one inherit it, which is how PR environments get one; <c>never</c> turns an
+    /// inherited one off. Null: the environment never expires. See <see cref="EnvironmentExpiry"/>.
+    /// </summary>
+    public string? Ttl { get; set; }
+
+    /// <summary>
     /// When true, apply, ci and <c>aspire deploy</c> remove services that are no longer in the manifest
     /// (as <c>apply --prune</c>).
     /// Only services Deployify deployed and still marks as its own are ever removed.

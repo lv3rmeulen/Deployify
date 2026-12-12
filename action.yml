@@ -24,8 +24,9 @@ inputs:
       auto | plan | deploy | drift | preview | preview-cleanup. auto plans on pull_request (and
       comments the plan), deploys on a push to the default branch or a workflow_dispatch run, plans
       without deploying on a push to any other branch, and checks for drift on a schedule run.
-      preview deploys a pull request to an environment of its own (see preview-base), and
-      preview-cleanup destroys it with its data; auto never picks them.
+      preview deploys a pull request to an environment of its own (see preview-base),
+      preview-cleanup destroys it with its data, and preview-expire (on a schedule) destroys the
+      PR environments whose Ttl ran out since their last deploy, with their data; auto never picks them.
     required: false
     default: auto
   project-path:
@@ -118,7 +119,7 @@ inputs:
 
 outputs:
   mode:
-    description: 'What the action did: plan, deploy or drift.'
+    description: 'What the action did: plan, deploy, drift, preview, preview-cleanup or preview-expire.'
     value: ${{ steps.mode.outputs.mode }}
   plan-json:
     description: Path to the `deployify plan --output json` document (plan mode).
@@ -247,7 +248,7 @@ runs:
 
     - name: Preview
       id: preview
-      if: steps.mode.outputs.mode == 'preview' || steps.mode.outputs.mode == 'preview-cleanup'
+      if: steps.mode.outputs.mode == 'preview' || steps.mode.outputs.mode == 'preview-cleanup' || steps.mode.outputs.mode == 'preview-expire'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:

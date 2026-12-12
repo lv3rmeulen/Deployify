@@ -154,3 +154,22 @@ deployify env remove <name> [options]
 | `--project-path`, `-p` | Path to the Aspire AppHost .csproj or its directory. | current directory |
 | `--force` | Skip confirmation prompt. | `false` |
 
+## `env expire`
+
+Destroy the environments whose Ttl has run out since their last deploy. --dry-run lists them.
+
+```
+deployify env expire [options]
+```
+
+**Options**
+
+| Option | Description | Default |
+|---|---|---|
+| `--project-path`, `-p` | Path to the Aspire AppHost .csproj or its directory. | current directory |
+| `--allow-unverified` | Start target plugins that deployify-plugins.lock.json has no hash for, with a warning each time (a plugin whose files don't match its locked hash is still refused). Run 'deployify plugin lock' instead to verify them. | `false` |
+| `--dry-run` | Simulate the operation without making changes. | `false` |
+| `--volumes` | Also remove the expired environments' data (volumes, databases), as destroy --volumes does. | `false` |
+| `--keep-secrets` | Keep the services' platform-side secrets, as destroy --keep-secrets does. | `false` |
+| `--auto-approve` | Destroy the expired environments without asking. Required when there is no interactive terminal. | `false` |
+

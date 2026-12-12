@@ -45,6 +45,10 @@ internal static class DependencyInjection
     /// Takes the environment's state lock for this operation (apply, destroy, …) before anything
     /// else is read, and holds it until the context is disposed. Null for read-only commands.
     /// </param>
+    /// <param name="extendsIfMissing">
+    /// Resolve an environment the state file doesn't have as one that extends this one
+    /// (<see cref="DeploymentSessionRequest.ExtendsIfMissing"/>).
+    /// </param>
     /// <param name="allowUnverifiedPlugins">
     /// Start a plugin target that deployify-plugins.lock.json has no hash for, warning each time
     /// (<see cref="GlobalOptions.AllowUnverified"/>). Without it such a plugin is refused.
@@ -55,7 +59,8 @@ internal static class DependencyInjection
         DeploymentTargetType? targetOverride,
         CancellationToken ct = default,
         string? lockFor = null,
-        bool allowUnverifiedPlugins = false)
+        bool allowUnverifiedPlugins = false,
+        string? extendsIfMissing = null)
     {
         IServiceProvider services = new ServiceCollection().AddDeployifyCore(allowUnverifiedPlugins).BuildServiceProvider();
         return DeploymentSessionResolver.ResolveAsync(services, new DeploymentSessionRequest
@@ -64,6 +69,7 @@ internal static class DependencyInjection
             Environment = envOverride,
             Target = targetOverride,
             LockFor = lockFor,
+            ExtendsIfMissing = extendsIfMissing,
             Reporter = ConsoleDeploymentReporter.Instance
         }, ct);
     }

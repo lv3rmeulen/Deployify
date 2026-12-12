@@ -3,7 +3,33 @@
 # extending PREVIEW_BASE); preview-cleanup destroys it, with its data, when the PR closes. The
 # environment is added to deployify-state.json for this run only: each run starts from a fresh
 # checkout, and the environment's state lives in the state backend under its own name.
+# preview-expire, on a schedule, destroys the PR environments whose Ttl ran out since their last
+# deploy (deployify env expire), with their data, for PRs that went quiet or whose cleanup never ran.
+# shellcheck disable=SC2034,SC2154  # common_args, extra_args and DEPLOYIFY_ENV go through common.sh
 set -euo pipefail
+
+if [ "$MODE" = preview-expire ]; then
+  # shellcheck source=common.sh
+  source "$GITHUB_ACTION_PATH/action/common.sh"
+  args=(--auto-approve --volumes)
+  [ -n "${PROJECT_PATH:-}" ] && args+=(--project-path "$PROJECT_PATH")
+  set +e
+  log="${RUNNER_TEMP:-/tmp}/deployify-expire.log"
+  deployify env expire "${args[@]}" "${extra_args[@]}" 2>&1 | tee "$log"
+  code=${PIPESTATUS[0]}
+  set -e
+  {
+    echo "### Deployify PR environments"
+    echo
+    if [ "$code" = 0 ]; then
+      echo "Destroyed the environments whose Ttl ran out; see the job log for which."
+    else
+      echo "Some expired environments weren't destroyed (exit code $code); see the job log."
+    fi
+  } >> "$GITHUB_STEP_SUMMARY"
+  echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+  exit "$code"
+fi
 
 base="${PREVIEW_BASE:-preview}"
 env_name="${PREVIEW_ENV:-}"

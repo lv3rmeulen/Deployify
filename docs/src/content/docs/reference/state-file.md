@@ -108,6 +108,38 @@ A state file in which an environment extends another is written in format versio
 earlier releases refuse rather than deploy an environment without its base's settings. Files
 without layers stay at version 1.
 
+## Expiring environments
+
+`ttl` gives an environment a time to live after its last deploy: a whole number with `m`, `h`,
+`d` or `w`, such as `72h` or `7d`. Environments that extend it inherit it, which is how
+[PR environments](/Deployify/guides/github-action/#pr-environments) get one:
+
+```json
+"preview": {
+  "abstract": true,
+  "extends": "base",
+  "ttl": "3d",
+  "state": { "backend": "S3", "s3": { "bucket": "acme-deployify" } }
+}
+```
+
+Every `apply`, `ci`, `aspire deploy`, `promote` and `rollback` of an environment with a `ttl`
+records when it ran (a failed one too: it may have left something running), in the environment's
+state as `expiry.json`. [`deployify env expire`](/Deployify/reference/cli/env/#env-expire) destroys the
+environments whose time is up, as `destroy` would, and removes the record:
+
+```bash
+deployify env expire --dry-run                 # what has expired, and when the rest will
+deployify env expire --auto-approve --volumes  # destroy the expired ones, data included
+```
+
+`env expire` asks the state backends of the environments that have a `ttl`, so it also finds an
+environment the state file doesn't list, such as a PR environment that only existed in a CI run:
+it rebuilds that one from the environment it extended. It reads the `ttl` from the settings when
+it runs, so a longer one, `"ttl": "never"` (or `null`) in an environment, or `"protected": true`
+keeps an environment. A deploy that comes in while `env expire` runs keeps it too. A local state
+backend only works when the deploys and `env expire` run on the same machine; use a remote one in CI.
+
 ## Secrets
 
 Don't put tokens and passwords in `deployify-state.json` as plain text. Any secret field

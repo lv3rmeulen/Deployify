@@ -88,7 +88,7 @@ version with the `version` input instead when you reference the action by commit
 |---|---|---|
 | `version` | the action's tag | Deployify version to install. `latest` for the newest release. |
 | `source` | | Extra NuGet source (feed URL or folder) to install Deployify from. |
-| `mode` | `auto` | `auto`, `plan`, `deploy`, `drift`, `preview` or `preview-cleanup`. `auto` plans on `pull_request`, deploys on a push to the default branch and on `workflow_dispatch`, plans without deploying on a push to another branch, and checks for drift on `schedule`. It never picks the [PR environment](#pr-environments) modes. |
+| `mode` | `auto` | `auto`, `plan`, `deploy`, `drift`, `preview`, `preview-cleanup` or `preview-expire`. `auto` plans on `pull_request`, deploys on a push to the default branch and on `workflow_dispatch`, plans without deploying on a push to another branch, and checks for drift on `schedule`. It never picks the [PR environment](#pr-environments) modes. |
 | `project-path` | | Path to the AppHost `.csproj` or its directory. |
 | `env` | active environment | Deployify environment. In `drift` mode, empty checks every environment. |
 | `target` | the environment's | Deployment target override. |
@@ -113,7 +113,7 @@ version with the `version` input instead when you reference the action by commit
 
 | Output | |
 |---|---|
-| `mode` | `plan`, `deploy`, `drift`, `preview` or `preview-cleanup`. |
+| `mode` | `plan`, `deploy`, `drift`, `preview`, `preview-cleanup` or `preview-expire`. |
 | `plan-json` | Path to the `deployify plan --output json` document. |
 | `up-to-date` | `true` when the plan has no changes. |
 | `comment-url` | The plan comment. |
@@ -174,6 +174,40 @@ The target has to make each environment separate. The [Railway target](/Deployif
 does it with `CreateEnvironment`: each PR gets an ephemeral Railway environment, which
 `preview-cleanup` deletes. Use a state backend that CI can reach, not a local file, so the cleanup
 run finds what the preview run deployed.
+
+### Expiring PR environments
+
+A pull request that goes quiet keeps its environment running, and one whose cleanup run never
+happened (a failed job, a closed fork PR) keeps it for good. Give the base a
+[`ttl`](/Deployify/reference/state-file/#expiring-environments), such as `"ttl": "3d"`, and run the
+action in `preview-expire` mode on a schedule. It runs `deployify env expire --auto-approve
+--volumes`, which destroys every PR environment whose last deploy is older than its `ttl`, with its
+data. The next push to the pull request deploys it again.
+
+```yaml
+# .github/workflows/preview-expire.yml
+name: Expire PR environments
+
+on:
+  schedule:
+    - cron: '41 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  expire:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: lv3rmeulen/Deployify@v1
+        with:
+          project-path: src/MyApp.AppHost
+          mode: preview-expire
+        env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+```
 
 ## Drift checks
 
