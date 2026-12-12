@@ -1,5 +1,7 @@
 using System.Linq;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Deployify.Target.Radius;
 
@@ -55,6 +57,58 @@ internal static class Bicep
         => text.Length > 0
            && (char.IsAsciiLetter(text[0]) || text[0] == '_')
            && text.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+
+    /// <summary>
+    /// A JSON value as a Bicep literal: objects and arrays over several lines, indented from
+    /// <paramref name="indent"/>, strings quoted, numbers, booleans and null as they are.
+    /// </summary>
+    public static string Value(JsonNode? node, string indent = "")
+    {
+        switch (node)
+        {
+            case null:
+                return "null";
+            case JsonObject obj when obj.Count == 0:
+                return "{}";
+            case JsonObject obj:
+            {
+                var sb = new StringBuilder("{\n");
+                foreach (var (key, value) in obj)
+                {
+                    sb.Append(indent).Append("  ").Append(Key(key)).Append(": ").Append(Value(value, indent + "  ")).Append('\n');
+                }
+
+                return sb.Append(indent).Append('}').ToString();
+            }
+            case JsonArray array when array.Count == 0:
+                return "[]";
+            case JsonArray array:
+            {
+                var sb = new StringBuilder("[\n");
+                foreach (var item in array)
+                {
+                    sb.Append(indent).Append("  ").Append(Value(item, indent + "  ")).Append('\n');
+                }
+
+                return sb.Append(indent).Append(']').ToString();
+            }
+            default:
+                using (var doc = JsonDocument.Parse(node.ToJsonString()))
+                {
+                    var element = doc.RootElement;
+                    return element.ValueKind switch
+                    {
+                        JsonValueKind.String => Str(element.GetString()!),
+                        JsonValueKind.True => "true",
+                        JsonValueKind.False => "false",
+                        // Bicep has integer literals only.
+                        JsonValueKind.Number when element.TryGetInt64(out var whole) => whole.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        JsonValueKind.Number => $"json({Str(element.GetRawText())})",
+                        _ => "null"
+                    };
+                }
+        }
+    }
 
     /// <summary>A symbolic name for a resource: <c>{prefix}_{name}</c> with everything else turned into '_'.</summary>
     public static string Symbol(string prefix, string name)

@@ -187,9 +187,23 @@ first and then starts one deploy of the image, so a change never deploys twice.
 `deployify logs <service>` reads the service's application logs through Render's logs API, and
 `--follow` asks for new lines every two seconds.
 
+## Rollouts
+
+`apply`, `ci` and `aspire deploy` deploy one service at a time, as
+[health-gated rollouts](/Deployify/guides/rollouts/), and wait for each deploy to go live:
+
+- A deploy that fails to build, start or pass its health check never takes traffic: Render keeps the
+  previous one live, and Deployify reports the service as reverted by the platform. The services
+  that rolled out before it are rolled back.
+- A rollback uses Render's own rollback to the deploy that served before the rollout, which brings
+  back its image, start command, instance count and environment variables (not its plan, disk or
+  custom domains). A service the rollout created is deleted.
+- `deployify rollback` uses the same rollback.
+
+Set `HealthCheckPath` on a web service so Render checks it before switching traffic.
+
 ## Not supported (yet)
 
-- Health-gated rollouts, canary, blue-green and `rollback`. Render switches traffic to a new deploy
-  only once it starts (and passes its health check), and keeps the old one running until then.
+- Canary and blue-green: Render has no traffic splitting.
 - Container `args`: Render runs the image's own command. Deployify warns about them.
 - Blueprints (`render.yaml`), preview environments, cron jobs, Dapr sidecars and autoscaling.

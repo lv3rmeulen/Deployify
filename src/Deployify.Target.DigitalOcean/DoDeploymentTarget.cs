@@ -22,7 +22,7 @@ namespace Deployify.Target.DigitalOcean;
 /// validate it and price it. Apply creates any database clusters it needs, then creates or
 /// updates the app and waits for the deployment to go live.
 /// </summary>
-public sealed class DoDeploymentTarget(IPublisher publisher, ILogger<DoDeploymentTarget> logger)
+public sealed partial class DoDeploymentTarget(IPublisher publisher, ILogger<DoDeploymentTarget> logger)
     : IDeploymentTarget, IResourceLifecycle, IServiceLogSource
 {
     public const string Id = "digitalocean";
@@ -255,10 +255,11 @@ public sealed class DoDeploymentTarget(IPublisher publisher, ILogger<DoDeploymen
     /// Makes sure every attached cluster exists (creating it when allowed), is online and has
     /// the databases the app names. Returns the clusters by resource.
     /// </summary>
-    private async Task<List<DoCluster>> EnsureClustersAsync(IDigitalOceanApi api, GeneratedApp app, DoTargetConfig cfg, CancellationToken ct)
+    private async Task<List<DoCluster>> EnsureClustersAsync(
+        IDigitalOceanApi api, GeneratedApp app, DoTargetConfig cfg, CancellationToken ct, string? onlyResource = null)
     {
         var result = new List<DoCluster>();
-        foreach (var db in app.Databases.Where(d => d.Mode == DoDatabaseMode.Cluster))
+        foreach (var db in app.Databases.Where(d => d.Mode == DoDatabaseMode.Cluster && (onlyResource is null || d.Resource == onlyResource)))
         {
             var cluster = await api.FindClusterAsync(db.ClusterName!, ct);
             if (cluster is null)

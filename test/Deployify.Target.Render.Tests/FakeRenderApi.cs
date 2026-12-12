@@ -268,6 +268,25 @@ internal sealed class FakeRenderApi : IRenderApi
         return deploy;
     }
 
+    /// <summary>Outcomes for particular deploys, ahead of <see cref="DeployOutcome"/>.</summary>
+    public Dictionary<string, string> OutcomeOf { get; } = [];
+
+    public Task<IReadOnlyList<RenderDeploy>> ListDeploysAsync(string serviceId, int limit, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<RenderDeploy>>([.. Deploys.Values.Where(d => d.ServiceId == serviceId)
+            .Select(d => d.Deploy).Reverse().Take(limit)]);
+
+    public Task<RenderDeploy> RollbackAsync(string serviceId, string deployId, CancellationToken ct)
+    {
+        var image = Deploys[deployId].Image;
+        Calls.Add($"rollback {Services[serviceId].Name} to {deployId}");
+        Services[serviceId] = Services[serviceId] with { ImagePath = image };
+        return Task.FromResult(StartDeploy(serviceId, image));
+    }
+
+    /// <summary>Marks a deploy as finished with <paramref name="status"/>.</summary>
+    public void Finish(string deployId, string status = "live")
+        => Deploys[deployId] = Deploys[deployId] with { Deploy = Deploys[deployId].Deploy with { Status = status } };
+
     public Task<RenderDeploy?> GetDeployAsync(string serviceId, string deployId, CancellationToken ct)
     {
         if (!Deploys.TryGetValue(deployId, out var d))
@@ -276,7 +295,14 @@ internal sealed class FakeRenderApi : IRenderApi
         }
 
         // One poll in progress, then the outcome.
-        var next = d.Deploy.Status == "build_in_progress" ? d.Deploy with { Status = "update_in_progress" } : d.Deploy with { Status = DeployOutcome };
+        if (d.Deploy.IsFinished)
+        {
+            return Task.FromResult<RenderDeploy?>(d.Deploy);
+        }
+
+        var next = d.Deploy.Status == "build_in_progress"
+            ? d.Deploy with { Status = "update_in_progress" }
+            : d.Deploy with { Status = OutcomeOf.GetValueOrDefault(deployId, DeployOutcome) };
         Deploys[deployId] = d with { Deploy = next };
         return Task.FromResult<RenderDeploy?>(next);
     }

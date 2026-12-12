@@ -12,8 +12,12 @@ using System.Threading.Tasks;
 
 namespace Deployify.Target.DigitalOcean;
 
-/// <summary>An app as the API returns it.</summary>
-public sealed record DoApp(string Id, string Name, JsonObject Spec, string? LiveUrl, string? PendingDeploymentId);
+/// <summary>
+/// An app as the API returns it. <see cref="ActiveDeploymentId"/> is the deployment serving
+/// traffic; App Platform keeps it live while a newer one is in progress, and when one fails.
+/// </summary>
+public sealed record DoApp(
+    string Id, string Name, JsonObject Spec, string? LiveUrl, string? PendingDeploymentId, string? ActiveDeploymentId = null);
 
 /// <summary>A deployment of an app. Phase is ACTIVE when it went live, ERROR or CANCELED when it didn't.</summary>
 public sealed record DoDeployment(string Id, string Phase, string? Cause = null)
@@ -60,6 +64,9 @@ public interface IDigitalOceanApi
     Task<DoDeployment?> GetDeploymentAsync(string appId, string deploymentId, CancellationToken ct);
 
     Task<DoDeployment?> GetLatestDeploymentAsync(string appId, CancellationToken ct);
+
+    /// <summary>The app spec a deployment deployed, or null when the deployment is unknown.</summary>
+    Task<JsonObject?> GetDeploymentSpecAsync(string appId, string deploymentId, CancellationToken ct);
 
     Task<DoCluster?> FindClusterAsync(string name, CancellationToken ct);
 
@@ -212,6 +219,19 @@ public sealed class DigitalOceanApi : IDigitalOceanApi, IDisposable
         try
         {
             return ReadDeployment((await SendAsync(HttpMethod.Get, $"v2/apps/{appId}/deployments/{deploymentId}", null, ct))?["deployment"]);
+        }
+        catch (DoApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    public async Task<JsonObject?> GetDeploymentSpecAsync(string appId, string deploymentId, CancellationToken ct)
+    {
+        try
+        {
+            return (await SendAsync(HttpMethod.Get, $"v2/apps/{appId}/deployments/{deploymentId}", null, ct))?["deployment"]?["spec"]
+                ?.DeepClone().AsObject();
         }
         catch (DoApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
@@ -459,7 +479,8 @@ public sealed class DigitalOceanApi : IDigitalOceanApi, IDisposable
                 app["spec"]?["name"]?.GetValue<string>() ?? "",
                 app["spec"]?.DeepClone().AsObject() ?? [],
                 app["live_url"]?.GetValue<string>(),
-                app["pending_deployment"]?["id"]?.GetValue<string>() ?? app["in_progress_deployment"]?["id"]?.GetValue<string>());
+                app["pending_deployment"]?["id"]?.GetValue<string>() ?? app["in_progress_deployment"]?["id"]?.GetValue<string>(),
+                app["active_deployment"]?["id"]?.GetValue<string>());
 
     private static DoDeployment? ReadDeployment(JsonNode? deployment)
         => deployment?["id"]?.GetValue<string>() is not { } id

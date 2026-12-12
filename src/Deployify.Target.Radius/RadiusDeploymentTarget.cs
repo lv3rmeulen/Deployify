@@ -28,7 +28,7 @@ namespace Deployify.Target.Radius;
 /// reports for each container: image, replicas, ports and environment variables. Secret values
 /// can't be read back, so a changed secret doesn't show up in the plan.
 /// </summary>
-public sealed class RadiusDeploymentTarget(IPublisher publisher, IProcessRunner processes, ILogger<RadiusDeploymentTarget> logger)
+public sealed partial class RadiusDeploymentTarget(IPublisher publisher, IProcessRunner processes, ILogger<RadiusDeploymentTarget> logger)
     : IDeploymentTarget, IResourceLifecycle, IServiceLogSource
 {
     public const string Id = "radius";
@@ -164,6 +164,27 @@ public sealed class RadiusDeploymentTarget(IPublisher publisher, IProcessRunner 
         var files = await RadiusAppGenerator.WriteAsync(app, cfg, outputDirectory, ct);
         var bicep = Path.GetFullPath(files[0]);
 
+        var error = await DeployAsync(app, cfg, bicep, ct);
+        if (error is null)
+        {
+            logger.LogInformation("Radius application '{App}' is deployed.", app.ApplicationName);
+        }
+
+        return
+        [
+            .. app.Containers.Select(c => new DeploymentResult
+            {
+                ServiceName = c.Resource,
+                DeploymentId = app.ApplicationName,
+                Success = error is null,
+                Error = error
+            })
+        ];
+    }
+
+    /// <summary>Runs <c>rad deploy</c> on <paramref name="bicep"/>, with the app's secret values. Returns why it failed, or null.</summary>
+    private async Task<string?> DeployAsync(GeneratedApp app, RadiusTargetConfig cfg, string bicep, CancellationToken ct)
+    {
         var args = new List<string> { "deploy", Path.GetFileName(bicep) };
         args.AddRange(cfg.Scope(withEnvironment: true));
 
@@ -186,24 +207,7 @@ public sealed class RadiusDeploymentTarget(IPublisher publisher, IProcessRunner 
                 args, TimeSpan.FromMinutes(Math.Max(1, cfg.DeployTimeoutMinutes)),
                 sensitive: app.Secrets.Count > 0, workingDirectory: Path.GetDirectoryName(bicep), ct: ct);
 
-            var error = result.Ok
-                ? null
-                : $"rad deploy exited with {result.ExitCode}: {result.ErrorOrOutput.Trim()}";
-            if (error is null)
-            {
-                logger.LogInformation("Radius application '{App}' is deployed.", app.ApplicationName);
-            }
-
-            return
-            [
-                .. app.Containers.Select(c => new DeploymentResult
-                {
-                    ServiceName = c.Resource,
-                    DeploymentId = app.ApplicationName,
-                    Success = error is null,
-                    Error = error
-                })
-            ];
+            return result.Ok ? null : $"rad deploy exited with {result.ExitCode}: {result.ErrorOrOutput.Trim()}";
         }
         finally
         {

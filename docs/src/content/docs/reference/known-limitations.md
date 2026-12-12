@@ -46,18 +46,17 @@ Smaller limitations are described on the page they apply to:
   ([OpenShift](/Deployify/targets/openshift/))
 - Cloud Run runs only HTTP services; containers such as databases have to run elsewhere.
   ([Google Cloud Run](/Deployify/targets/cloud-run/))
-- Argo CD and Flux, DigitalOcean App Platform and Radius have no Deployify health gate or `rollback`.
-  ([Argo CD and Flux](/Deployify/targets/gitops/), [DigitalOcean](/Deployify/targets/digitalocean/),
-  [Radius](/Deployify/targets/radius/))
+- On Fly.io and Radius, a rollback doesn't put back secret values the rollout changed: Fly doesn't
+  version secrets, and Radius keeps none of a secret store's history.
+  ([Rollouts](/Deployify/guides/rollouts/))
 - Railway (plugin) has no canary or blue-green, mounts one volume per service, and never removes a
   custom domain, TCP proxy or volume mount it added; `apply` refuses while changes are staged in
   Railway's dashboard. ([Railway](/Deployify/targets/railway/))
-- Render (plugin) has no Deployify health gate, canary or `rollback`; each deploy relies on Render's
-  own zero-downtime switch and health check. It attaches one disk per service (and a service with a
+- Render (plugin) has no canary or blue-green. It attaches one disk per service (and a service with a
   disk runs one instance), never resizes or deletes a database, never removes a custom domain it
   added, and replaces each service's environment variables with what the AppHost sets.
   ([Render](/Deployify/targets/render/))
-- Fly.io (plugin) has no Deployify health gate across services, step-by-step canary or `rollback`;
+- Fly.io (plugin) has no step-by-step canary or blue-green across `apply` runs;
   its `Strategy` setting (rolling, canary, blue-green) replaces each app's Machines within one
   `apply`. A Machine mounts one volume of its own, so Machines don't share data. Private images are
   copied into registry.fly.io, which needs crane, skopeo or docker buildx. A public app's endpoint

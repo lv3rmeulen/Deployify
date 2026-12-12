@@ -61,8 +61,16 @@ Flux's `reconcile.fluxcd.io/requestedAt`). Turn `register` off when the objects 
 for instance with an app-of-apps pointing at `{path}/_registration`. With `push` off, apply only
 commits, for a pipeline that pushes or opens a pull request itself. With `wait` on, apply returns once
 every service's object has applied the new commit and is healthy, and fails a service the controller
-reports as failed or degraded. Health-gated rollouts and `rollback` don't apply: the controller owns
-the rollout, and a rollback is a `git revert`.
+reports as failed or degraded.
+
+**Rollouts.** `apply`, `ci` and `aspire deploy` deploy one service at a time, as
+[health-gated rollouts](/Deployify/guides/rollouts/): each service is a commit of its own, pushed,
+registered and then watched until the controller has taken it up (or a later commit) and reports the
+service healthy. A service that fails puts the services before it back, each in a new commit that
+restores its folder and registration as they were when the rollout started; history is never
+rewritten, and `deployify rollback` works the same way. A service the rollout added is removed as
+prune removes it. Rollouts need `push` on and kubectl; `gitops.wait` only applies to
+`apply --no-health-gate`, which commits everything at once as before.
 
 **Secrets** must stay out of git, so the `Inline` backend is refused for services with secrets: use
 `KubernetesSecret`, `Vault` or `KeyVault`. As on the Kubernetes target, the `{service}-secrets` Secret

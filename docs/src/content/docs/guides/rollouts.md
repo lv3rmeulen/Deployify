@@ -3,7 +3,7 @@ title: "Health-gated rollouts and rollback"
 description: "How apply deploys in waves, gates on health, and rolls back."
 ---
 
-On every target (**AWS ECS**, **Nomad**, **Nomad + Consul**, **Kubernetes**, **Azure Container Apps**, **Google Cloud Run**, **Docker Compose**, **IIS**, **Host**, and the **Railway** plugin), `apply` and `ci` deploy services in
+On every target (**AWS ECS**, **Nomad**, **Nomad + Consul**, **Kubernetes**, **Azure Container Apps**, **Google Cloud Run**, **Docker Compose**, **IIS**, **Host**, **Argo CD** and **Flux**, and the **Railway**, **Render**, **Fly.io**, **DigitalOcean** and **Radius** plugins), `apply` and `ci` deploy services in
 dependency order, one wave at a time, and wait for each wave to become healthy before moving on.
 If a service fails, doesn't become healthy within the timeout, or the run is canceled with
 Ctrl+C, every service the rollout touched is put back on the revision it ran before, in reverse
@@ -111,6 +111,41 @@ service back to the folder it ran from before, on every host, with that release'
 by host and waits for the service to be healthy on one before it moves on, so a failing build
 stops at the first host. See [the host target](/Deployify/targets/host/#health-checks-and-rollback)
 for what counts as healthy.
+
+On Argo CD and Flux, each service is a commit of its own, pushed and then watched through the
+controller's status: the service is healthy once its Application or Kustomization has taken up that
+commit (or a later one, since the next service's commit follows) and reports it healthy. The commits
+must be pushed (`gitops.push`), and kubectl must be able to read the controller's objects. Rolling
+back is a new commit that puts the service's folder and registration back as they were when the
+rollout started; history is never rewritten. A service the rollout added is removed as prune removes
+it. `gitops.wait` doesn't apply to a rollout, which always waits.
+
+On the Render plugin, a revision is a Render deploy. A deploy that fails to build, start or pass its
+health check never takes traffic: Render keeps the previous one live, which counts as reverted by the
+platform. Rolling back uses Render's rollback to the deploy that served before, which brings back its
+image, start command, instance count and environment variables. A service the rollout created is
+deleted. Databases count as healthy once they exist.
+
+On the Fly.io plugin, each app is deployed the way `apply` deploys it (Machines replaced with the
+app's `Strategy`, each waited on until its checks pass), and a revision is the Machine config every
+Machine carries. Rolling back puts each Machine back on the config it had: updated Machines are
+updated back, Machines the rollout added are destroyed and Machines it replaced are started again.
+Fly doesn't version secrets, so a secret the rollout changed keeps its new value. An app the rollout
+created is deleted.
+
+On the DigitalOcean plugin, App Platform deploys a whole app at a time, so a rollout updates the app
+once per component: the spec that serves, with only that component changed. A deployment that fails
+never goes live, which counts as reverted by the platform, and the next component is built on the
+spec that serves, not on the failed change. Rolling back deploys the spec that serves with the
+component put back as it was in the deployment that served before the rollout. A component the
+rollout added is removed (the app too, when it was the only one).
+
+On the Radius plugin, each container is a `rad deploy` of a Bicep file with only that container in
+it, so the others aren't touched; the gateway keeps the routes of the containers that exist. A
+container is healthy once Radius reports it provisioned with the new image. Radius keeps no history,
+so the journal holds the container as `rad resource show` printed it (secret values are references to
+secret stores, not values), and rolling back deploys that again. Secret store values aren't rolled
+back. A container the rollout added is deleted.
 
 ```bash
 deployify status                        # recent rollouts in this environment

@@ -78,6 +78,18 @@ public static class ArgoCdManifests
     /// Healthy once Argo CD has synced <paramref name="commit"/> and the Application is Healthy;
     /// Failed when the sync operation failed or the app is Degraded at that commit.
     /// </summary>
+    /// <summary>The commit an Application is synced to (<c>status.sync.revision</c>), or null.</summary>
+    public static string? Revision(string? json)
+    {
+        if (json is null)
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.TryGetProperty("status", out var status) ? Get(status, "sync", "revision") : null;
+    }
+
     public static HealthObservation Evaluate(string? json, string commit)
     {
         if (json is null)

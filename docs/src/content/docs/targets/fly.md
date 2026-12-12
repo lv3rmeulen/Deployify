@@ -180,6 +180,19 @@ These strategies are about replacing Machines within one `apply`. Deployify's ow
 [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/), which shift traffic step by
 step across `deployify apply` runs, aren't supported on Fly yet.
 
+### Rollouts
+
+`apply`, `ci` and `aspire deploy` deploy one app at a time, as
+[health-gated rollouts](/Deployify/guides/rollouts/): each app with its `Strategy`, and the next only
+once every Machine of the last one runs the new config and passes its checks. When an app fails, the
+apps that rolled out before it are put back:
+
+- Each Machine goes back on the config it had: Machines the rollout updated are updated back, ones it
+  added are destroyed, and ones it replaced (blue-green) are started again.
+- Fly doesn't version secrets, so a secret the rollout changed keeps its new value.
+- An app the rollout created is deleted.
+- `deployify rollback` uses the same rollback.
+
 ### Release commands
 
 `ReleaseCommand` runs in a temporary Machine with the new image, variables and secrets, before any
@@ -251,8 +264,8 @@ uses. `--follow` asks for new lines every two seconds. Each line names its Machi
 
 ## Not supported (yet)
 
-- Deployify's step-by-step canary and blue-green rollouts, its health gate across services, and
-  `rollback`. The `Strategy` setting covers replacing Machines within one `apply`.
+- Deployify's step-by-step canary and blue-green rollouts. The `Strategy` setting covers replacing
+  Machines within one `apply`.
 - Upstash Redis and Tigris storage: Redis runs as a private app.
 - Process groups, Fly Machines' `files`, statics, scheduled Machines and autoscaling by metrics.
 - Dapr sidecars.

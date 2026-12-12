@@ -31,6 +31,10 @@ internal sealed class FakeDigitalOceanApi : IDigitalOceanApi
 
     private readonly Dictionary<string, int> _clusterPolls = [];
     private readonly Dictionary<string, DoDeployment> _deployments = [];
+    private readonly Dictionary<string, (string AppId, JsonObject Spec)> _deploymentSpecs = [];
+
+    /// <summary>Phases for particular deployments, ahead of <see cref="DeploymentPhases"/>.</summary>
+    public Dictionary<string, Queue<string>> PhasesFor { get; } = [];
 
     public Task<string?> PingAsync(CancellationToken ct) => Task.FromResult(PingError);
 
@@ -61,7 +65,7 @@ internal sealed class FakeDigitalOceanApi : IDigitalOceanApi
     {
         Calls.Add($"create app {spec["name"]}");
         var id = $"app-{++_next}";
-        var app = new DoApp(id, spec["name"]!.GetValue<string>(), spec, $"https://{spec["name"]}.ondigitalocean.app", NewDeployment());
+        var app = new DoApp(id, spec["name"]!.GetValue<string>(), spec, $"https://{spec["name"]}.ondigitalocean.app", NewDeployment(id, spec));
         Apps[id] = app;
         return Task.FromResult(app);
     }
@@ -69,7 +73,7 @@ internal sealed class FakeDigitalOceanApi : IDigitalOceanApi
     public Task<DoApp> UpdateAppAsync(string appId, JsonObject spec, CancellationToken ct)
     {
         Calls.Add($"update app {appId}");
-        var app = Apps[appId] with { Spec = spec, PendingDeploymentId = NewDeployment() };
+        var app = Apps[appId] with { Spec = spec, PendingDeploymentId = NewDeployment(appId, spec) };
         Apps[appId] = app;
         return Task.FromResult(app);
     }
@@ -94,12 +98,36 @@ internal sealed class FakeDigitalOceanApi : IDigitalOceanApi
             return Task.FromResult<DoDeployment?>(null);
         }
 
-        if (!deployment.IsFinished && DeploymentPhases.Count > 0)
+        var phases = PhasesFor.TryGetValue(deploymentId, out var own) ? own : DeploymentPhases;
+        if (!deployment.IsFinished && phases.Count > 0)
         {
-            deployment = _deployments[deploymentId] = deployment with { Phase = DeploymentPhases.Dequeue() };
+            deployment = _deployments[deploymentId] = deployment with { Phase = phases.Dequeue() };
+            if (deployment.IsFinished && Apps.TryGetValue(appId, out var app))
+            {
+                // A deployment that went live becomes the active one; one that failed leaves the old one live.
+                Apps[appId] = app with
+                {
+                    PendingDeploymentId = app.PendingDeploymentId == deploymentId ? null : app.PendingDeploymentId,
+                    ActiveDeploymentId = deployment.Succeeded ? deploymentId : app.ActiveDeploymentId
+                };
+            }
         }
 
         return Task.FromResult<DoDeployment?>(deployment);
+    }
+
+    public Task<JsonObject?> GetDeploymentSpecAsync(string appId, string deploymentId, CancellationToken ct)
+        => Task.FromResult(_deploymentSpecs.TryGetValue(deploymentId, out var d) ? d.Spec.DeepClone().AsObject() : null);
+
+    /// <summary>Puts an app in place as if it had been deployed before, with an active deployment.</summary>
+    public DoApp Existing(JsonObject spec)
+    {
+        var id = $"app-{++_next}";
+        var deployment = NewDeployment(id, spec);
+        _deployments[deployment] = _deployments[deployment] with { Phase = "ACTIVE" };
+        var app = new DoApp(id, spec["name"]!.GetValue<string>(), spec, null, null, deployment);
+        Apps[id] = app;
+        return app;
     }
 
     public Task<DoDeployment?> GetLatestDeploymentAsync(string appId, CancellationToken ct)
@@ -170,10 +198,11 @@ internal sealed class FakeDigitalOceanApi : IDigitalOceanApi
     public static DoApiException Rejection(string message)
         => new(HttpStatusCode.UnprocessableEntity, "unprocessable_entity", message);
 
-    private string NewDeployment()
+    private string NewDeployment(string appId, JsonObject spec)
     {
         var id = $"dep-{++_next}";
         _deployments[id] = new DoDeployment(id, "PENDING_BUILD");
+        _deploymentSpecs[id] = (appId, spec.DeepClone().AsObject());
         return id;
     }
 }

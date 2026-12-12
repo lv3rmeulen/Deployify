@@ -92,11 +92,11 @@ output folder. The Bicep never holds a secret value: secrets are `@secure()` par
 | Command | What it does |
 |---|---|
 | `plan`, `diff` | Radius has no preview, so Deployify compares the Bicep with `rad resource show` for each container: image, replicas, ports and environment variables. A changed secret isn't visible. A container it can't read back is reported as unknown, never as unchanged. |
-| `apply` | `rad deploy` on the generated Bicep. Radius waits for the deployment and reports failures. |
+| `apply` | One container at a time, as a [health-gated rollout](/Deployify/guides/rollouts/): `rad deploy` on a Bicep file with only that container (the gateway keeps the routes of the containers that exist), then a wait until Radius reports it provisioned with the new image. When one fails, the containers before it are deployed again as `rad resource show` printed them before the rollout; secret store values stay as the rollout set them. `apply --no-health-gate` deploys the whole Bicep in one `rad deploy`. |
 | `destroy`, `apply --prune` | Delete containers (and their secret stores) with `rad resource delete`; `destroy` then runs `rad app delete`. The environment, recipes and registry images stay. |
 | `logs` | `rad resource logs containers`. `--since` isn't supported; `--tail` is applied by Deployify when not following. |
 
-Not supported yet: health-gated rollouts, canary and blue-green, `dashboard`, recipe-backed databases
+Not supported yet: canary and blue-green, `dashboard`, recipe-backed databases
 (Postgres and Redis run as containers without persistent storage).
 
 ## Limits to know about

@@ -163,25 +163,8 @@ public sealed partial class RenderDeploymentTarget(IPublisher publisher, ILogger
     public async Task<IReadOnlyList<DeploymentResult>> ApplyAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
-        var cfg = RenderTargetConfig.From(config);
-        var api = Api(cfg);
-        var ownerId = await ResolveOwnerAsync(api, cfg, ct);
-
-        var render = await GenerateCheckedAsync(manifest, config, null, ct);
-        await RenderGenerator.WriteAsync(render, outputDirectory, ct);
-
-        var environment = await EnsureEnvironmentAsync(api, cfg, ownerId, ct);
-        var live = await LoadLiveAsync(api, cfg, ownerId, render, ct, environment);
-        await CheckTakenNamesAsync(api, cfg, ownerId, render, live, ct, adopt: true);
-        live = await LoadLiveAsync(api, cfg, ownerId, render, ct, environment);
-
-        var connections = await EnsureDatabasesAsync(api, cfg, ownerId, environment.Id, render, live, ct);
-        var credential = await EnsureRegistryCredentialAsync(api, cfg, ownerId, config, render, ct);
-
-        var hosts = live.Services.Values.ToDictionary(s => ResourceOf(render, s.Name), s => s.Slug, StringComparer.Ordinal);
-        var known = new RenderKnownState { Hosts = hosts, Connections = connections };
-        render = await GenerateCheckedAsync(manifest, config, known, ct, quiet: true);
-        CheckImpossibleChanges(render, live);
+        var (cfg, api, ownerId, environment, live, credential, hosts, known, render) =
+            await PrepareApplyAsync(manifest, config, outputDirectory, ct);
 
         var deploys = new Dictionary<string, (string ServiceId, string? DeployId)>(StringComparer.Ordinal);
         var applied = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
@@ -246,6 +229,40 @@ public sealed partial class RenderDeploymentTarget(IPublisher publisher, ILogger
         }));
         return results;
     }
+
+    /// <summary>
+    /// Everything apply needs before it touches a service: the environment, the databases and
+    /// registry credential, what is live, and the services generated with the real hostnames and
+    /// connection strings.
+    /// </summary>
+    private async Task<ApplyContext> PrepareApplyAsync(
+        AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct)
+    {
+        var cfg = RenderTargetConfig.From(config);
+        var api = Api(cfg);
+        var ownerId = await ResolveOwnerAsync(api, cfg, ct);
+
+        var render = await GenerateCheckedAsync(manifest, config, null, ct);
+        await RenderGenerator.WriteAsync(render, outputDirectory, ct);
+
+        var environment = await EnsureEnvironmentAsync(api, cfg, ownerId, ct);
+        var live = await LoadLiveAsync(api, cfg, ownerId, render, ct, environment);
+        await CheckTakenNamesAsync(api, cfg, ownerId, render, live, ct, adopt: true);
+        live = await LoadLiveAsync(api, cfg, ownerId, render, ct, environment);
+
+        var connections = await EnsureDatabasesAsync(api, cfg, ownerId, environment.Id, render, live, ct);
+        var credential = await EnsureRegistryCredentialAsync(api, cfg, ownerId, config, render, ct);
+
+        var hosts = live.Services.Values.ToDictionary(s => ResourceOf(render, s.Name), s => s.Slug, StringComparer.Ordinal);
+        var known = new RenderKnownState { Hosts = hosts, Connections = connections };
+        render = await GenerateCheckedAsync(manifest, config, known, ct, quiet: true);
+        CheckImpossibleChanges(render, live);
+        return new ApplyContext(cfg, api, ownerId, environment, live, credential, hosts, known, render);
+    }
+
+    private sealed record ApplyContext(
+        RenderTargetConfig Cfg, IRenderApi Api, string OwnerId, RenderEnvironment Environment, RenderLive Live,
+        RenderRegistryCredential? Credential, Dictionary<string, string> Hosts, RenderKnownState Known, GeneratedRender Render);
 
     /// <summary>Brings an existing service in line and deploys it when anything changed. Returns the deploy, if one started.</summary>
     private async Task<string?> UpdateServiceAsync(

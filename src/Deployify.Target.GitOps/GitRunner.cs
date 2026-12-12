@@ -102,6 +102,46 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
         return result.Ok && !string.IsNullOrWhiteSpace(result.Stdout) ? result.Stdout.Trim() : null;
     }
 
+    /// <summary>
+    /// True when <paramref name="ancestor"/> is <paramref name="commit"/> or comes before it. Fetches
+    /// once when the clone doesn't know one of them yet.
+    /// </summary>
+    public async Task<bool> IsAncestorAsync(string ancestor, string commit, CancellationToken ct = default)
+    {
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var result = await RunAsync(["merge-base", "--is-ancestor", ancestor, commit], ct);
+            if (result.ExitCode is 0 or 1)
+            {
+                return result.ExitCode == 0;
+            }
+
+            if (attempt == 0)
+            {
+                await RunAsync(["fetch", "--quiet", "origin"], ct);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="paths"/> in the working tree what they were at <paramref name="commit"/>:
+    /// files added since are removed, and a path the commit didn't have is gone.
+    /// </summary>
+    public async Task RestorePathsAsync(string commit, IReadOnlyList<string> paths, CancellationToken ct = default)
+    {
+        foreach (var path in paths)
+        {
+            (await RunAsync(["rm", "-r", "-q", "--ignore-unmatch", "--", path], ct)).EnsureSuccess("git rm");
+            var known = await RunAsync(["cat-file", "-e", $"{commit}:{path}"], ct);
+            if (known.Ok)
+            {
+                (await RunAsync(["checkout", commit, "--", path], ct)).EnsureSuccess($"git checkout {commit} -- {path}");
+            }
+        }
+    }
+
     /// <summary>Pushes the current commit to <paramref name="branch"/>. Throws when the push is rejected.</summary>
     public async Task PushAsync(string branch, CancellationToken ct = default)
     {

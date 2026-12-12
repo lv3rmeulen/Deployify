@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Deployify.Core.Interfaces;
+using Deployify.Core.Models;
+using Deployify.Core.Processes;
+using Deployify.Tests.Shared;
+using Shouldly;
+using Xunit;
+
+namespace Deployify.Target.GitOps.Tests;
+
+/// <summary>
+/// Health-gated rollouts through Argo CD, against a real git repository (a bare one in a temp
+/// folder) with kubectl faked: a commit per service, the controller's status read at that commit
+/// or a later one, and a rollback that is a new commit putting the folder back.
+/// </summary>
+public sealed class GitOpsRolloutTests : IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly TempDir _dir = new();
+    private readonly FakeProcessRunner _kubectl = new();
+
+    /// <summary>The commit Argo CD reports each Application synced to; healthy unless listed in <see cref="_degraded"/>.</summary>
+    private readonly Dictionary<string, string> _synced = new(StringComparer.Ordinal);
+
+    private readonly HashSet<string> _degraded = new(StringComparer.Ordinal);
+
+    public GitOpsRolloutTests()
+    {
+        Git(_dir.Path, "init", "--quiet", "--bare", "--initial-branch=main", Remote);
+        _kubectl
+            .When(s => s.Args.Contains("crd"), s => new ProcessResult(0, "customresourcedefinition/" + s.Args[s.Args.ToList().IndexOf("crd") + 1], ""))
+            .When(s => s.Args.Contains("get") && s.Args.Contains("-o") && !s.Args.Contains("crd"), s =>
+            {
+                var name = _synced.Keys.FirstOrDefault(s.Args.Contains);
+                return name is null
+                    ? new ProcessResult(1, "", "NotFound")
+                    : new ProcessResult(0, Application(_synced[name], _degraded.Contains(name) ? "Degraded" : "Healthy"), "");
+            });
+    }
+
+    public void Dispose() => _dir.Dispose();
+
+    private string Remote => _dir.File("remote.git");
+
+    private string Checkout => _dir.File("checkout");
+
+    private ArgoCdDeploymentTarget Target() => new(NSubstitute.Substitute.For<IPublisher>(),
+        Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, new GitAndFakeKubectl(_kubectl))
+    {
+        PollInterval = TimeSpan.Zero
+    };
+
+    private EnvironmentConfig Config(string tag = "v1.0.0", bool push = true)
+    {
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, Checkout,
+            gitops: new { repoUrl = Remote, checkoutDirectory = Checkout, push, authorName = "test", authorEmail = "test@example.com" });
+        config.ImageTag = tag;
+        return config;
+    }
+
+    /// <summary>What the remote's main branch has for <paramref name="path"/>.</summary>
+    private string RemoteFile(string path) => Git(_dir.Path, "--git-dir", Remote, "show", $"main:{path}");
+
+    private string RemoteHead => Git(_dir.Path, "--git-dir", Remote, "rev-parse", "main").Trim();
+
+    private async Task<AppliedRevision> ApplyServiceAsync(ArgoCdDeploymentTarget target, EnvironmentConfig config, string service)
+    {
+        await target.GenerateAsync(Fixtures.Manifest(), config, _dir.Path, Ct);
+        return await target.ApplyServiceAsync(Fixtures.Manifest(), config, _dir.Path, service, Ct);
+    }
+
+    [Fact]
+    public async Task EachService_IsACommitOfItsOwn_Pushed_AndRegistered()
+    {
+        var target = Target();
+        var config = Config();
+
+        var api = await ApplyServiceAsync(target, config, "api");
+        var worker = await ApplyServiceAsync(target, config, "worker");
+
+        api.Success.ShouldBeTrue(api.Error);
+        worker.Success.ShouldBeTrue(worker.Error);
+        worker.Revision.ShouldBe(RemoteHead);
+        api.Revision.ShouldNotBe(worker.Revision);
+        RemoteFile("deployify/test/api/deployment.yaml").ShouldContain("v1.0.0");
+        _kubectl.Calls.Where(c => c.Args.Contains("apply")).Select(c => Path.GetFileName(c.Args[^1])).ShouldBe(["api.yaml", "worker.yaml"]);
+    }
+
+    [Fact]
+    public async Task Observe_IsHealthy_OnceArgoCdSyncedTheCommit()
+    {
+        var target = Target();
+        var config = Config();
+        var api = await ApplyServiceAsync(target, config, "api");
+
+        _synced["test-api"] = "0000000000000000000000000000000000000000";
+        (await target.ObserveAsync(config, "api", api.Revision!, Ct)).State.ShouldBe(HealthState.Progressing);
+
+        _synced["test-api"] = api.Revision!;
+        (await target.ObserveAsync(config, "api", api.Revision!, Ct)).State.ShouldBe(HealthState.Healthy);
+    }
+
+    [Fact]
+    public async Task Observe_AcceptsALaterCommit_TheNextServiceMade()
+    {
+        var target = Target();
+        var config = Config();
+        var api = await ApplyServiceAsync(target, config, "api");
+        var worker = await ApplyServiceAsync(target, config, "worker");
+
+        // Argo CD tracks the branch, which is at the worker's commit by now.
+        _synced["test-api"] = worker.Revision!;
+        var observed = await target.ObserveAsync(config, "api", api.Revision!, Ct);
+
+        observed.State.ShouldBe(HealthState.Healthy);
+        _degraded.Add("test-api");
+        (await target.ObserveAsync(config, "api", api.Revision!, Ct)).State.ShouldBe(HealthState.Failed);
+    }
+
+    [Fact]
+    public async Task Restore_IsANewCommit_PuttingTheFolderBack()
+    {
+        var target = Target();
+        await ApplyServiceAsync(target, Config("v1.0.0"), "api");
+        var snapshot = await target.CaptureAsync(Fixtures.Manifest(), Config("v2.0.0"), "api", Ct);
+        await ApplyServiceAsync(target, Config("v2.0.0"), "api");
+        RemoteFile("deployify/test/api/deployment.yaml").ShouldContain("v2.0.0");
+        var history = Git(_dir.Path, "--git-dir", Remote, "rev-list", "--count", "main").Trim();
+
+        var restored = await target.RestoreAsync(Config("v2.0.0"), snapshot, Ct);
+
+        snapshot.Existed.ShouldBeTrue();
+        restored.ShouldBe(RemoteHead);
+        RemoteFile("deployify/test/api/deployment.yaml").ShouldContain("v1.0.0");
+        int.Parse(Git(_dir.Path, "--git-dir", Remote, "rev-list", "--count", "main").Trim())
+            .ShouldBe(int.Parse(history) + 1); // a new commit, history kept
+    }
+
+    [Fact]
+    public async Task Restore_OfANewService_RemovesItsFolderAndApplication()
+    {
+        var target = Target();
+        await ApplyServiceAsync(target, Config(), "api");
+        var snapshot = await target.CaptureAsync(Fixtures.Manifest(), Config(), "worker", Ct);
+        await ApplyServiceAsync(target, Config(), "worker");
+
+        (await target.RestoreAsync(Config(), snapshot, Ct)).ShouldBeNull();
+
+        snapshot.Existed.ShouldBeFalse();
+        Should.Throw<InvalidOperationException>(() => RemoteFile("deployify/test/worker/deployment.yaml"));
+        _kubectl.Calls.ShouldContain(c => c.Args.Contains("delete") && c.Args.Contains("test-worker"));
+    }
+
+    [Fact]
+    public async Task WithoutPush_ThereIsNoRollout()
+        => (await Target().GetUnavailableReasonAsync(Config(push: false), Ct))!.ShouldContain("push is off");
+
+    private static string Application(string revision, string health) => JsonSerializer.Serialize(new
+    {
+        status = new
+        {
+            sync = new { status = "Synced", revision },
+            health = new { status = health, message = "pods crash" },
+            operationState = new { phase = "Succeeded", syncResult = new { revision } }
+        }
+    });
+
+    private static string Git(string directory, params string[] args)
+    {
+        var result = ProcessRunner.Default.RunAsync(new ProcessSpec("git", ["-C", directory, .. args])).GetAwaiter().GetResult();
+        return result.Ok ? result.Stdout : throw new InvalidOperationException(result.ErrorOrOutput);
+    }
+
+    /// <summary>The real git; everything else (kubectl) faked.</summary>
+    private sealed class GitAndFakeKubectl(FakeProcessRunner fake) : IProcessRunner
+    {
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, CancellationToken ct = default)
+            => spec.FileName == "git" ? ProcessRunner.Default.RunAsync(spec, ct) : fake.RunAsync(spec, ct);
+    }
+}

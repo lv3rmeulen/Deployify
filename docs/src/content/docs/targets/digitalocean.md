@@ -162,10 +162,25 @@ Secret values can't be compared with the running app, because App Platform retur
 encrypted. A secret counts as changed only when it's added or removed, but `apply` always sends
 the current values.
 
+## Rollouts
+
+`apply`, `ci` and `aspire deploy` deploy one component at a time, as
+[health-gated rollouts](/Deployify/guides/rollouts/). App Platform deploys a whole app at a time, so
+each component is a deployment of its own: the spec that serves, with only that component (and its
+routes) changed. Deployify waits for each deployment to go live before moving on:
+
+- A deployment that fails never goes live: App Platform keeps the previous one, and Deployify reports
+  the component as reverted by the platform. The components that rolled out before it are put back.
+- A rollback deploys the spec that serves with the component as it was in the deployment that served
+  before the rollout. A component the rollout added is removed; when it was the app's only one, the
+  app is deleted.
+- `deployify rollback` uses the same rollback, as long as App Platform still has that deployment.
+
+With `--no-health-gate`, `apply` updates the whole app in one deployment, as before.
+
 ## Not supported (yet)
 
-- Health-gated rollouts and `rollback`. App Platform rolls back a deployment that fails its
-  health checks on its own.
+- Canary and blue-green: App Platform has no traffic splitting.
 - Container `args`: App Platform runs the image's own command. Deployify warns about them.
 - Volumes, Dapr sidecars and the Aspire dashboard container (its image is on `mcr.microsoft.com`,
   which App Platform can't pull from).

@@ -91,6 +91,26 @@ public static class FluxManifests
     /// is Ready; Failed when Ready is False for a failure reason while attempting that commit.
     /// Flux writes revisions as <c>main@sha1:abc…</c>.
     /// </summary>
+    /// <summary>
+    /// The commit a Kustomization last tried (<c>status.lastAttemptedRevision</c>, else the last
+    /// applied one), or null.
+    /// </summary>
+    public static string? Revision(string? json)
+    {
+        if (json is null)
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("status", out var status))
+        {
+            return null;
+        }
+
+        return Commit(ArgoCdManifests.Get(status, "lastAttemptedRevision") ?? ArgoCdManifests.Get(status, "lastAppliedRevision"));
+    }
+
     public static HealthObservation Evaluate(string? json, string commit)
     {
         if (json is null)

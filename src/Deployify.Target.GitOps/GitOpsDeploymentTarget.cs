@@ -24,7 +24,7 @@ namespace Deployify.Target.GitOps;
 /// registers each folder with the controller; the controller applies them to the cluster.
 /// Everything except the controller's own objects and status is shared by Argo CD and Flux.
 /// </summary>
-public abstract class GitOpsDeploymentTarget
+public abstract partial class GitOpsDeploymentTarget
     : IDeploymentTarget, ISecretStoreProvider, IResourceLifecycle, IServiceLogSource, IRolloutStrategyTarget
 {
     private readonly IPublisher _publisher;
@@ -93,6 +93,9 @@ public abstract class GitOpsDeploymentTarget
 
     /// <summary>Reads the per-service object's status for <paramref name="commit"/>.</summary>
     protected abstract HealthObservation Evaluate(string? json, string commit);
+
+    /// <summary>The commit the controller last took up for a service, from its object's status, or null.</summary>
+    protected abstract string? ControllerRevision(string? json);
 
     /// <summary>Why the controller's progressive delivery can't run <paramref name="strategy"/> for <paramref name="svc"/>, or null.</summary>
     protected abstract string? StrategyUnsupportedReason(KubernetesServiceManifest svc, RolloutStrategy strategy, EnvironmentConfig config);

@@ -56,6 +56,8 @@ public sealed class FluxDeploymentTarget : GitOpsDeploymentTarget
 
     protected override HealthObservation Evaluate(string? json, string commit) => FluxManifests.Evaluate(json, commit);
 
+    protected override string? ControllerRevision(string? json) => FluxManifests.Revision(json);
+
     /// <summary>Flagger, which must be installed in the cluster.</summary>
     protected override string? StrategyUnsupportedReason(KubernetesServiceManifest svc, RolloutStrategy strategy, EnvironmentConfig config)
         => ProgressiveDelivery.FlaggerUnsupportedReason(svc, strategy, GetFluxConfig(config).Flagger);

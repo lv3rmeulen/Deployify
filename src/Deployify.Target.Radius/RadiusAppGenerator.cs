@@ -67,7 +67,88 @@ public sealed class GeneratedApp
 
     public required IReadOnlyList<string> Unresolved { get; init; }
 
+    /// <summary>
+    /// The containers the gateway routes to, when that isn't <see cref="Containers"/>: a Bicep file
+    /// for one container still has to keep the routes of the others, or deploying it removes them.
+    /// </summary>
+    public IReadOnlyList<GeneratedContainer>? GatewayContainers { get; init; }
+
     public string FileName => $"{ApplicationName}.bicep";
+
+    /// <summary>
+    /// The app with only <paramref name="container"/> in it (and its secret values), for deploying
+    /// one container at a time. The gateway keeps the routes of <paramref name="deployed"/>, the
+    /// containers that already exist. <c>rad deploy</c> only adds and updates, so the other
+    /// containers stay as they are.
+    /// </summary>
+    public GeneratedApp WithOnly(string container, IEnumerable<string> deployed)
+    {
+        var only = Containers.Single(c => c.Name == container);
+        var routed = deployed.Append(container).ToHashSet(StringComparer.Ordinal);
+        var parameters = only.SecretEnv.Values.ToHashSet(StringComparer.Ordinal);
+        return new GeneratedApp
+        {
+            ApplicationName = ApplicationName,
+            Namespace = Namespace,
+            BicepExtension = BicepExtension,
+            GatewayHostname = GatewayHostname,
+            Containers = [only],
+            GatewayContainers = [.. Containers.Where(c => routed.Contains(c.Name))],
+            Secrets = Secrets.Where(s => parameters.Contains(s.Key)).ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal),
+            Problems = Problems,
+            Warnings = Warnings,
+            Unresolved = Unresolved
+        };
+    }
+
+    /// <summary>
+    /// A Bicep file that puts container <paramref name="name"/> back as <c>rad resource show</c>
+    /// printed it: its <paramref name="properties"/> (the container, connections, extensions and
+    /// runtimes) in the application. Secret values are references to secret stores, not values.
+    /// </summary>
+    public string RestoreBicep(string name, System.Text.Json.Nodes.JsonObject properties)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("// Written by Deployify to roll a container back. Not kept.");
+        sb.AppendLine(BicepExtension);
+        sb.AppendLine();
+        sb.AppendLine("param environment string");
+        sb.AppendLine();
+        AppendApplication(sb);
+        sb.AppendLine();
+        sb.AppendLine($"resource {Bicep.Symbol("c", name)} 'Applications.Core/containers@{Bicep.ApiVersion}' = {{");
+        sb.AppendLine($"  name: {Bicep.Str(name)}");
+        sb.AppendLine("  properties: {");
+        sb.AppendLine("    application: app.id");
+        foreach (var key in RestoredProperties.Where(properties.ContainsKey))
+        {
+            sb.AppendLine($"    {Bicep.Key(key)}: {Bicep.Value(properties[key], "    ")}");
+        }
+
+        sb.AppendLine("  }");
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    /// <summary>The properties of a container a rollback writes back; the rest are Radius's own (status, ids).</summary>
+    private static readonly string[] RestoredProperties = ["container", "connections", "extensions", "runtimes", "restartPolicy"];
+
+    private void AppendApplication(StringBuilder sb)
+    {
+        sb.AppendLine($"resource app 'Applications.Core/applications@{Bicep.ApiVersion}' = {{");
+        sb.AppendLine($"  name: {Bicep.Str(ApplicationName)}");
+        sb.AppendLine("  properties: {");
+        sb.AppendLine("    environment: environment");
+        if (Namespace is { Length: > 0 })
+        {
+            sb.AppendLine("    extensions: [");
+            sb.AppendLine($"      {{ kind: 'kubernetesNamespace', namespace: {Bicep.Str(Namespace)} }}");
+            sb.AppendLine("    ]");
+        }
+
+        sb.AppendLine("  }");
+        sb.AppendLine("}");
+    }
 
     public string GatewayName => $"{ApplicationName}-gateway";
 
@@ -89,19 +170,7 @@ public sealed class GeneratedApp
         }
 
         sb.AppendLine();
-        sb.AppendLine($"resource app 'Applications.Core/applications@{Bicep.ApiVersion}' = {{");
-        sb.AppendLine($"  name: {Bicep.Str(ApplicationName)}");
-        sb.AppendLine("  properties: {");
-        sb.AppendLine("    environment: environment");
-        if (Namespace is { Length: > 0 })
-        {
-            sb.AppendLine("    extensions: [");
-            sb.AppendLine($"      {{ kind: 'kubernetesNamespace', namespace: {Bicep.Str(Namespace)} }}");
-            sb.AppendLine("    ]");
-        }
-
-        sb.AppendLine("  }");
-        sb.AppendLine("}");
+        AppendApplication(sb);
 
         foreach (var c in Containers)
         {
@@ -228,7 +297,7 @@ public sealed class GeneratedApp
 
     private void AppendGateway(StringBuilder sb)
     {
-        var routes = Containers
+        var routes = (GatewayContainers ?? Containers)
             .Where(c => c.IsPublic && c.Route is not null && c.HttpPort is not null)
             // Longest prefix first, so "/" doesn't hide the others when read top to bottom.
             .OrderByDescending(c => c.Route!.Length).ThenBy(c => c.Name, StringComparer.Ordinal)
@@ -411,6 +480,24 @@ public sealed class RadiusAppGenerator
             Unresolved = [.. resolver.Unresolved]
         };
     }
+
+    /// <summary>The environment's application with nothing in it, for Bicep files that touch one container.</summary>
+    public static GeneratedApp Shell(RadiusTargetConfig cfg) => new()
+    {
+        ApplicationName = cfg.EffectiveApplicationName,
+        Namespace = cfg.Namespace,
+        BicepExtension = cfg.BicepExtension,
+        GatewayHostname = cfg.GatewayHostname,
+        Containers = [],
+        Secrets = new Dictionary<string, string>(),
+        Problems = [],
+        Warnings = [],
+        Unresolved = []
+    };
+
+    /// <summary>Writes Deployify's bicepconfig.json (which turns on the Radius extension) into <paramref name="directory"/>.</summary>
+    public static Task WriteBicepConfigAsync(string directory, CancellationToken ct = default)
+        => File.WriteAllTextAsync(Path.Combine(directory, "bicepconfig.json"), BicepConfigJson, new UTF8Encoding(false), ct);
 
     /// <summary>Writes the Bicep file, and a bicepconfig.json when asked and none is there yet. Returns the paths written.</summary>
     public static async Task<IReadOnlyList<string>> WriteAsync(

@@ -155,6 +155,15 @@ public interface IRenderApi
 
     Task<RenderDeploy?> GetDeployAsync(string serviceId, string deployId, CancellationToken ct);
 
+    /// <summary>The service's most recent deploys, newest first.</summary>
+    Task<IReadOnlyList<RenderDeploy>> ListDeploysAsync(string serviceId, int limit, CancellationToken ct);
+
+    /// <summary>
+    /// Starts a new deploy from an earlier one's image, start command, instance count and
+    /// environment variables (<c>POST /services/{id}/rollback</c>).
+    /// </summary>
+    Task<RenderDeploy> RollbackAsync(string serviceId, string deployId, CancellationToken ct);
+
     Task<RenderDatastore?> FindPostgresAsync(string ownerId, string name, CancellationToken ct);
 
     Task<RenderDatastore?> GetPostgresAsync(string id, CancellationToken ct);
@@ -338,6 +347,14 @@ public sealed class RenderApi : IRenderApi, IDisposable
     public async Task<RenderDeploy> DeployAsync(string serviceId, string imageUrl, CancellationToken ct)
         => ReadDeploy(await SendAsync(HttpMethod.Post, $"services/{E(serviceId)}/deploys", new JsonObject { ["imageUrl"] = imageUrl }, ct))
            ?? throw new InvalidOperationException("Render started a deploy but returned none.");
+
+    public async Task<IReadOnlyList<RenderDeploy>> ListDeploysAsync(string serviceId, int limit, CancellationToken ct)
+        => [.. (await SendAsync(HttpMethod.Get, $"services/{E(serviceId)}/deploys?limit={limit}", null, ct) as JsonArray ?? [])
+            .Select(n => ReadDeploy(n?["deploy"] ?? n)).OfType<RenderDeploy>()];
+
+    public async Task<RenderDeploy> RollbackAsync(string serviceId, string deployId, CancellationToken ct)
+        => ReadDeploy(await SendAsync(HttpMethod.Post, $"services/{E(serviceId)}/rollback", new JsonObject { ["deployId"] = deployId }, ct))
+           ?? throw new InvalidOperationException("Render started a rollback but returned no deploy.");
 
     public async Task<RenderDeploy?> GetDeployAsync(string serviceId, string deployId, CancellationToken ct)
     {

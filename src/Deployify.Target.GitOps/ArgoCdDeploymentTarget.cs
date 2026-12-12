@@ -60,6 +60,8 @@ public sealed class ArgoCdDeploymentTarget : GitOpsDeploymentTarget
 
     protected override HealthObservation Evaluate(string? json, string commit) => ArgoCdManifests.Evaluate(json, commit);
 
+    protected override string? ControllerRevision(string? json) => ArgoCdManifests.Revision(json);
+
     protected override async Task RefreshAsync(
         ControllerClient client, EnvironmentConfig config, IReadOnlyList<string> registrationNames, CancellationToken ct)
     {
