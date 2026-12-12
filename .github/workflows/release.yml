@@ -100,6 +100,11 @@ jobs:
             --output ./artifacts/plugins/render
           (cd ./artifacts/plugins/render && zip -r -X -q ../deployify-target-render-any.zip .)
 
+          dotnet publish src/Deployify.Target.Fly \
+            --configuration Release --no-restore -p:UseAppHost=false \
+            --output ./artifacts/plugins/fly
+          (cd ./artifacts/plugins/fly && zip -r -X -q ../deployify-target-fly-any.zip .)
+
       - name: Upload plugin packages
         uses: actions/upload-artifact@v7
         with:

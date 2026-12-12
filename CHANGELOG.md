@@ -252,8 +252,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   signer for a plugin, `plugin install`, `plugin update` and `update` refuse it before anything
   of it runs, unless `--accept-new-signer` is passed after checking with the publisher. Another index can be used with `--index` and `--index-identity`/`--index-key` (or
   `DEPLOYIFY_PLUGIN_INDEX*`); unsigned indexes are never read. `tools/Deployify.PluginIndex`
-  builds an index, verifying every package. Releases attach a signed
-  `deployify-target-digitalocean-<version>-any.zip` package for the index.
+  builds an index, verifying every package. Releases attach a signed package for each target
+  plugin kept in this repository (`deployify-target-<name>-<version>-any.zip`: DigitalOcean,
+  Fly.io, Radius, Railway and Render) for the index.
 - Image signing: with `signing.enabled` in the environment, `publish`, `ci` and `aspire deploy`
   sign every image they push with `cosign sign`, by digest, keyless through Sigstore or with
   `signing.key`. SBOM attestations use `signing.key` unless `sbom.key` is set.
@@ -378,6 +379,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - A parameter without a value no longer deploys its placeholder (`{name.inputs.value}`) as the
   value. When a deployed service uses it, `plan` and `generate` exit 1 and `apply`, `ci` and
   `aspire deploy` stop, on every target.
+
+### Security
+
+- The host target and the `Sftp` file transport (`host.files`, `iis.files`) passed host names to
+  `ssh`, `scp` and `sftp` in a place where a name starting with `-` was read as an option, so a
+  host such as `-oProxyCommand=...` in the configuration ran a command on the machine running
+  Deployify. `validate` and `plan` now reject a host name that starts with `-` or has a space or
+  control character in it, and Deployify ends the options with `--` before the host.
 
 ## 1.0.0-alpha.16 and earlier
 
