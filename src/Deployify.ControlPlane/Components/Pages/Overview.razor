@@ -281,7 +281,7 @@
     }
 
     private bool CanDecide(RequestSummary r)
-        => Actor is not null && Actor.Matches(Settings.Policy(r.Environment).Approvers) && !Actor.Is(r.RequestedBy);
+        => Actor is not null && Actor.Matches(Settings.Policy(r.Environment).Approvers) && r.RequestedById is not null && !Actor.Is(r.RequestedById);
 
     private static string RequestLink(RequestSummary r) => $"requests/{Uri.EscapeDataString(r.Environment)}/{r.Id}";
 

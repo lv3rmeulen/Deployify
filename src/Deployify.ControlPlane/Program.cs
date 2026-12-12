@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json.Serialization;
 using Deployify.ControlPlane.Cli;
 using Deployify.ControlPlane.Components;
@@ -24,6 +25,7 @@ builder.Services.AddOptions<ControlPlaneOptions>()
     .Validate(o => !string.IsNullOrWhiteSpace(o.WorkingDirectory),
         "ControlPlane:WorkingDirectory must name the AppHost directory that holds deployify-state.json.")
     .ValidateOnStart();
+builder.Services.AddSingleton<IValidateOptions<ControlPlaneOptions>, AccessRulesValidator>();
 
 // A relative WorkingDirectory is relative to the app, not to wherever it was started from.
 builder.Services.PostConfigure<ControlPlaneOptions>(o =>
@@ -153,6 +155,21 @@ static void AddAuthentication(WebApplicationBuilder builder, ControlPlaneAuthOpt
 
                 o.TokenValidationParameters.NameClaimType = auth.NameClaimType;
                 o.TokenValidationParameters.RoleClaimType = auth.RoleClaimType;
+
+                // Access is decided on the user's ID, never on a name the user may be able to change.
+                o.Events.OnTokenValidated = context =>
+                {
+                    var identity = context.Principal?.Identity as System.Security.Claims.ClaimsIdentity;
+                    if (identity?.FindFirst(auth.UserIdClaimType)?.Value is not { Length: > 0 } id)
+                    {
+                        context.Fail($"The identity provider sent no '{auth.UserIdClaimType}' claim " +
+                                     "(ControlPlane:Auth:UserIdClaimType), so the user can't be identified.");
+                        return System.Threading.Tasks.Task.CompletedTask;
+                    }
+
+                    identity.AddClaim(new System.Security.Claims.Claim(Actor.IdClaimType, id));
+                    return System.Threading.Tasks.Task.CompletedTask;
+                };
             });
     }
 
@@ -165,4 +182,13 @@ static void AddAuthentication(WebApplicationBuilder builder, ControlPlaneAuthOpt
         .AddPolicy(ControlPlanePolicies.Hub, p => p
             .AddAuthenticationSchemes(HubTokenAuthenticationHandler.SchemeName, browserScheme)
             .RequireAuthenticatedUser());
+}
+
+/// <summary>Refuses to start with access rules that would let the wrong people in or let no request ever run.</summary>
+internal sealed class AccessRulesValidator : IValidateOptions<ControlPlaneOptions>
+{
+    public ValidateOptionsResult Validate(string? name, ControlPlaneOptions options)
+        => options.Validate().ToList() is { Count: > 0 } problems
+            ? ValidateOptionsResult.Fail(problems)
+            : ValidateOptionsResult.Success;
 }

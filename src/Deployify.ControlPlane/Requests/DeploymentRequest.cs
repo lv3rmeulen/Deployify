@@ -55,7 +55,11 @@ public sealed record DeploymentRequest
     /// <summary>For a rollback: the rollout to undo; null for the last one.</summary>
     public string? RolloutId { get; init; }
 
+    /// <summary>The requester's name, as shown.</summary>
     public required string RequestedBy { get; init; }
+
+    /// <summary>The requester's user ID; who may approve is decided on it. Null in requests made before it was stored.</summary>
+    public string? RequestedById { get; init; }
 
     public required DateTimeOffset RequestedAt { get; init; }
 
@@ -98,7 +102,12 @@ public sealed record DeploymentRequest
 }
 
 /// <summary>An approval or a rejection.</summary>
-public sealed record Decision(string By, bool Approved, DateTimeOffset At, string? Note);
+/// <param name="By">The approver's name, as shown.</param>
+public sealed record Decision(string By, bool Approved, DateTimeOffset At, string? Note)
+{
+    /// <summary>The approver's user ID. Null in decisions made before it was stored.</summary>
+    public string? ById { get; init; }
+}
 
 public sealed record RunStep(string Command, int? ExitCode, DateTimeOffset StartedAt, DateTimeOffset? FinishedAt);
 

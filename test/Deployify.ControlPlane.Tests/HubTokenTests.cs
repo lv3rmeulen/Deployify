@@ -16,9 +16,10 @@ public sealed class HubTokenTests
     [Fact]
     public void A_token_carries_the_user_and_roles()
     {
-        var token = _tokens.Issue(new Actor("marie", ["release-managers"]));
+        var token = _tokens.Issue(new Actor("marie", ["release-managers"]) { Id = "0f3c-marie" });
 
         var actor = _tokens.Read(token).ShouldNotBeNull();
+        actor.Id.ShouldBe("0f3c-marie");
         actor.Name.ShouldBe("marie");
         actor.Roles.ShouldBe(["release-managers"]);
     }

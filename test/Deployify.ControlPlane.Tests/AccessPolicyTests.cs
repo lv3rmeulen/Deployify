@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Deployify.ControlPlane.Options;
 using Deployify.ControlPlane.Requests;
 using Deployify.ControlPlane.Security;
@@ -13,7 +14,7 @@ public sealed class AccessPolicyTests
     {
         RequiredApprovals = 2,
         Deployers = ["role:developers"],
-        Approvers = ["role:release-managers", "marie"]
+        Approvers = ["role:release-managers", "user:marie"]
     };
 
     private static Actor User(string name, params string[] roles) => new(name, roles);
@@ -25,25 +26,64 @@ public sealed class AccessPolicyTests
         Environment = "prod",
         FromEnvironment = "staging",
         RequestedBy = by,
+        RequestedById = by,
         RequestedAt = DateTimeOffset.UnixEpoch,
         RequiredApprovals = 2,
         Decisions = decisions
     };
 
     [Fact]
-    public void Entries_match_user_names_and_roles_ignoring_case()
+    public void Entries_match_user_ids_exactly_and_roles_ignoring_case()
     {
-        var marie = User("Marie", "Release-Managers");
+        var marie = new Actor("Marie Peeters", ["Release-Managers"]) { Id = "0f3c-marie" };
 
-        marie.Matches(["marie"]).ShouldBeTrue();
+        marie.Matches(["user:0f3c-marie"]).ShouldBeTrue();
         marie.Matches(["role:release-managers"]).ShouldBeTrue();
-        marie.Matches(["role:developers", "jan"]).ShouldBeFalse();
+        marie.Matches(["user:0F3C-MARIE"]).ShouldBeFalse(); // IDs are compared exactly
+        marie.Matches(["role:developers", "user:jan"]).ShouldBeFalse();
         marie.Matches(["release-managers"]).ShouldBeFalse(); // a role needs the role: prefix
     }
 
     [Fact]
-    public void Without_deployers_everyone_may_request()
-        => AccessPolicy.CanRequest(User("anyone"), new EnvironmentPolicy()).ShouldBeTrue();
+    public void A_user_name_names_nobody_whatever_the_user_calls_themselves()
+    {
+        var impostor = new Actor("marie", []) { Id = "someone-else" };
+
+        impostor.Matches(["marie", "Marie Peeters", "user:marie"]).ShouldBeFalse();
+        AccessPolicy.WhyNotDecide(impostor, Request(), s_prod)!.ShouldContain("not an approver");
+    }
+
+    [Fact]
+    public void Without_deployers_only_approvers_may_request()
+    {
+        var policy = new EnvironmentPolicy { Approvers = ["role:release-managers"] };
+
+        AccessPolicy.CanRequest(User("anyone"), policy).ShouldBeFalse();
+        AccessPolicy.CanRequest(User("lies", "release-managers"), policy).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void A_star_lets_every_signed_in_user_request()
+        => AccessPolicy.CanRequest(User("anyone"), new EnvironmentPolicy { Deployers = ["*"] }).ShouldBeTrue();
+
+    [Fact]
+    public void An_environment_without_rules_is_view_only()
+    {
+        var anyone = new Actor("x", ["release-managers"]);
+
+        AccessPolicy.CanRequest(anyone, EnvironmentPolicy.ViewOnly).ShouldBeFalse();
+        AccessPolicy.CanReleaseLock(anyone, EnvironmentPolicy.ViewOnly).ShouldBeFalse();
+        new ControlPlaneOptions().Policy("prod").IsViewOnly.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void A_request_needs_an_approval_unless_told_otherwise()
+        => new EnvironmentPolicy().RequiredApprovals.ShouldBe(1);
+
+    [Fact]
+    public void A_request_without_a_recorded_requester_cant_be_approved()
+        => AccessPolicy.WhyNotDecide(User("marie"), Request() with { RequestedById = null }, s_prod)!
+            .ShouldContain("doesn't record who made it");
 
     [Fact]
     public void With_deployers_only_they_and_approvers_may_request()
@@ -68,7 +108,7 @@ public sealed class AccessPolicyTests
     [Fact]
     public void An_approver_decides_once()
     {
-        var request = Request(decisions: new Decision("marie", true, DateTimeOffset.UnixEpoch, null));
+        var request = Request(decisions: new Decision("marie", true, DateTimeOffset.UnixEpoch, null) { ById = "marie" });
 
         AccessPolicy.WhyNotDecide(User("marie"), request, s_prod).ShouldBe("You have already decided on this request.");
         AccessPolicy.WhyNotDecide(User("lies", "release-managers"), request, s_prod).ShouldBeNull();
@@ -111,5 +151,27 @@ public sealed class AccessPolicyTests
     {
         AccessPolicy.CanReleaseLock(User("lies", "release-managers"), s_prod).ShouldBeTrue();
         AccessPolicy.CanReleaseLock(User("jan", "developers"), s_prod).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Startup_refuses_rules_that_name_users_by_name_or_can_never_run()
+    {
+        var options = new ControlPlaneOptions
+        {
+            Environments =
+            {
+                ["prod"] = new EnvironmentPolicy { Approvers = ["marie", "*"], Deployers = ["role:"] },
+                ["qa"] = new EnvironmentPolicy { RequiredApprovals = 2 },
+                ["dev"] = new EnvironmentPolicy { RequiredApprovals = 0, Deployers = ["*"] }
+            }
+        };
+
+        var problems = options.Validate().ToList();
+
+        problems.ShouldContain(p => p.Contains("prod:Approvers: 'marie' must be user:<id>"));
+        problems.ShouldContain(p => p.Contains("prod:Approvers: '*' isn't allowed"));
+        problems.ShouldContain(p => p.Contains("prod:Deployers: 'role:' must be"));
+        problems.ShouldContain(p => p.Contains("qa needs 2 approval(s) but lists no Approvers"));
+        problems.ShouldNotContain(p => p.Contains("dev"));
     }
 }

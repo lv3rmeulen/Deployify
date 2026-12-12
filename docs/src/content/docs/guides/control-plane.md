@@ -85,16 +85,17 @@ any other ASP.NET Core configuration source.
       "Authority": "https://login.microsoftonline.com/<tenant>/v2.0",
       "ClientId": "<client id>",
       "ClientSecret": "<from a secret store>",
+      "UserIdClaimType": "oid",
       "NameClaimType": "preferred_username",
       "RoleClaimType": "roles"
     },
     "Environments": {
-      "staging": { "PromoteFrom": "dev" },
+      "staging": { "PromoteFrom": "dev", "RequiredApprovals": 0, "Deployers": [ "role:developers" ] },
       "prod": {
         "PromoteFrom": "staging",
         "RequiredApprovals": 1,
         "Deployers": [ "role:developers" ],
-        "Approvers": [ "role:release-managers", "marie@acme.com" ],
+        "Approvers": [ "role:release-managers", "user:3f2b9c1e-58d4-4a0e-9d61-7c2f0e4b8a15" ],
         "RequireSignature": true
       }
     }
@@ -113,24 +114,39 @@ any other ASP.NET Core configuration source.
 | `CommandTimeout` | 1 hour | How long one CLI command of a run may take. |
 | `HistoryLimit` | 50 | How many release records per environment the pages read. |
 
-Per environment, under `Environments:<name>`:
+Per environment, under `Environments:<name>`. An environment that isn't listed is **view-only**: the
+pages show it, but nobody can make requests for it or release its lock.
 
 | Setting | Default | |
 |---|---|---|
 | `PromoteFrom` | none | The environment it is promoted from. Sets the order on the overview and the default source of a promotion. |
-| `RequiredApprovals` | `0` | Approvals a request needs before it runs. With `0` a request runs as soon as it is made. |
-| `Deployers` | everyone | Who may make requests: user names, or `role:<name>` for everyone with a role or group claim. Approvers may always make requests. |
-| `Approvers` | nobody | Who may approve requests and release a lock that a run left behind, in the same form. Nobody can approve their own request. |
+| `RequiredApprovals` | `1` | Approvals a request needs before it runs. Set `0` for a request to run as soon as it is made. |
+| `Deployers` | only approvers | Who else may make requests: `user:<id>` for one user, `role:<name>` for everyone with a role or group claim, or `*` for everyone who can sign in. |
+| `Approvers` | nobody | Who may approve requests and release a lock that a run left behind: `user:<id>` or `role:<name>` entries (no `*`). Approvers may also make requests, but nobody can approve their own. |
 | `RequireSignature` | `false` | Pass `--require-signature` to promote and apply. |
+
+The control plane refuses to start when these rules can't be right: an entry that is a bare user
+name rather than `user:<id>` or `role:<name>`, `*` among the approvers, or `RequiredApprovals`
+above 0 with no approvers, which would leave every request waiting forever.
 
 ### Sign-in
 
 `ControlPlane:Auth` configures OpenID Connect: Entra ID, Okta, Keycloak, Auth0, Google, or GitHub
 through Dex. The app signs in with the authorization code flow and PKCE. Register
 `https://<host>/signin-oidc` as the redirect URI and `https://<host>/signout-callback-oidc` as the
-sign-out URI. `NameClaimType` is the claim that `Approvers` and `Deployers` match user names
-against, and `RoleClaimType` is the claim for `role:` entries. With Entra ID, use app roles (the
-`roles` claim) or groups (the `groups` claim with group IDs).
+sign-out URI.
+
+Access is decided on a user's ID, never on their name, because some identity providers let people
+change their user name or display name. `UserIdClaimType` (default `sub`) is the claim with that ID:
+`user:` entries name it, and it is what tells the requester apart from the approvers. With Entra ID,
+set it to `oid`, whose value is the user's Object ID in the Azure portal. A sign-in without that claim
+is refused. `NameClaimType` (default `preferred_username`) is only the name the pages show.
+`RoleClaimType` is the claim for `role:` entries. Roles are the easiest way to manage access: with
+Entra ID, use app roles (the `roles` claim) or groups (the `groups` claim with group IDs).
+
+Everyone who can sign in sees every environment and request, including a run's live output. Limit
+who can sign in at the identity provider, for example with "Assignment required" on the Entra ID
+enterprise application.
 
 For local development only, `Auth:Mode: Development` signs everyone in as `DevelopmentUser` with
 `DevelopmentRoles`, without a password. The app refuses to start in this mode unless

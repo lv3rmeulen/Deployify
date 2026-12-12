@@ -28,6 +28,7 @@ internal sealed class DevelopmentAuthenticationHandler(
         var identity = new ClaimsIdentity(
             [
                 new Claim(auth.NameClaimType, auth.DevelopmentUser),
+                new Claim(Actor.IdClaimType, auth.DevelopmentUser),
                 .. auth.DevelopmentRoles.Select(r => new Claim(auth.RoleClaimType, r))
             ],
             SchemeName, auth.NameClaimType, auth.RoleClaimType);

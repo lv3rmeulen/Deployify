@@ -54,12 +54,13 @@ internal sealed class ControlPlaneFixture : IDisposable
             PublicUrl = "https://deploy.acme.test",
             Environments =
             {
-                ["staging"] = new EnvironmentPolicy { PromoteFrom = "dev" },
+                ["staging"] = new EnvironmentPolicy { PromoteFrom = "dev", RequiredApprovals = 0, Deployers = ["*"] },
                 ["prod"] = new EnvironmentPolicy
                 {
                     PromoteFrom = "staging",
                     RequiredApprovals = 1,
-                    Approvers = ["role:release-managers", "marie"],
+                    Deployers = ["role:developers"],
+                    Approvers = ["role:release-managers", "user:marie"],
                     RequireSignature = true
                 }
             }

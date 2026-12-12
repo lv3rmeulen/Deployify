@@ -161,4 +161,8 @@ public sealed record RequestSummary(
     string RequestedBy,
     DateTimeOffset RequestedAt,
     int Approvals,
-    int RequiredApprovals);
+    int RequiredApprovals)
+{
+    /// <summary>The requester's user ID, so a page can tell the requester's own requests apart.</summary>
+    public string? RequestedById { get; init; }
+}

@@ -31,7 +31,7 @@
                 <label for="to">@(_kind == RequestKind.Promote ? "To" : "Environment")</label>
                 <select id="to" @bind="To" @bind:after="ToChanged">
                     <option value="">Choose…</option>
-                    @foreach (var e in Snapshot.Environments)
+                    @foreach (var e in Snapshot.Environments.Where(e => Actor is not null && AccessPolicy.CanRequest(Actor, Settings.Policy(e.Name))))
                     {
                         <option value="@e.Name">@e.Name (@e.Target)</option>
                     }

@@ -69,7 +69,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   environment's state backend, at `{prefix}/{env}/control-plane/requests/`, so it needs no
   database. Release records link back to the request (`DEPLOYIFY_ACTOR`, `DEPLOYIFY_RUN_URL`), and
   the history page shows who approved each release. Approvers can release a lock that a run left
-  behind. Sign-in is OpenID Connect; `Auth:Mode: Development` works in development only.
+  behind. Sign-in is OpenID Connect; `Auth:Mode: Development` works in development only. Access is
+  closed by default: an environment without rules under `Environments` is view-only, a request needs
+  one approval unless `RequiredApprovals` is set to 0, only approvers may make requests unless
+  `Deployers` names others (`*` for everyone), and users are named by their ID (`user:<id>`, from
+  `Auth:UserIdClaimType`, default `sub`) or role (`role:<name>`), never by a user name. The app
+  refuses to start with rules that name users by name or that no request could ever pass.
 
 - Release records and the deployed baseline have the application's version (`version`), next to
   the image tag and commit. `DEPLOYIFY_APP_VERSION` names it in any run. Otherwise a run that builds

@@ -89,7 +89,7 @@ public sealed class RequestService(
 
     public static RequestSummary Summary(DeploymentRequest r)
         => new(r.Id, r.Environment, r.Kind.ToString(), r.Describe(), r.Status.ToString(), r.RequestedBy, r.RequestedAt,
-            r.Decisions.Count(d => d.Approved), r.RequiredApprovals);
+            r.Decisions.Count(d => d.Approved), r.RequiredApprovals) { RequestedById = r.RequestedById };
 
     // ── actions ───────────────────────────────────────────────────────────────
 
@@ -107,7 +107,9 @@ public sealed class RequestService(
 
         if (!AccessPolicy.CanRequest(actor, environment.Policy))
         {
-            return RequestResult.Fail($"You may not make requests for {environment.Name}.");
+            return RequestResult.Fail(environment.Policy.IsViewOnly
+                ? $"{environment.Name} is view-only here: it has no rules under ControlPlane:Environments:{environment.Name}."
+                : $"You may not make requests for {environment.Name}.");
         }
 
         string? from = null;
@@ -149,6 +151,7 @@ public sealed class RequestService(
             ImageTag = tag ?? (input.Kind == RequestKind.Promote ? preview.ImageTag : null),
             RolloutId = rollout ?? (input.Kind == RequestKind.Rollback ? preview.RolloutId : null),
             RequestedBy = actor.Name,
+            RequestedById = actor.Id,
             RequestedAt = now,
             Note = string.IsNullOrWhiteSpace(input.Note) ? null : input.Note.Trim(),
             Url = $"{root}/requests/{Uri.EscapeDataString(environment.Name)}/{id}",
@@ -198,7 +201,7 @@ public sealed class RequestService(
                 var now = time.GetUtcNow();
                 var next = current with
                 {
-                    Decisions = [.. current.Decisions, new Decision(actor.Name, approve, now, string.IsNullOrWhiteSpace(note) ? null : note.Trim())]
+                    Decisions = [.. current.Decisions, new Decision(actor.Name, approve, now, string.IsNullOrWhiteSpace(note) ? null : note.Trim()) { ById = actor.Id }]
                 };
                 return !approve
                     ? next with { Status = RequestStatus.Rejected, FinishedAt = now }

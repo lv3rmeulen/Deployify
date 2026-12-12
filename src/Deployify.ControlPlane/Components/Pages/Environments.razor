@@ -55,8 +55,15 @@
                     }
                 </div>
                 <div class="small muted" style="border-top: 1px solid var(--line-soft); padding-top: 10px">
-                    @(policy.RequiredApprovals == 0 ? "Requests run without approval." : $"Needs {policy.RequiredApprovals} approval{(policy.RequiredApprovals == 1 ? "" : "s")} from {Who(policy.Approvers)}.")
-                    @(policy.Deployers.Count == 0 ? " Anyone may request." : $" {Who(policy.Deployers)} may request.")
+                    @if (policy.IsViewOnly)
+                    {
+                        <span>View-only: nobody can make requests until it has rules under ControlPlane:Environments:@e.Name.</span>
+                    }
+                    else
+                    {
+                        @(policy.RequiredApprovals == 0 ? "Requests run without approval." : $"Needs {policy.RequiredApprovals} approval{(policy.RequiredApprovals == 1 ? "" : "s")} from {Who(policy.Approvers)}.")
+                        @(policy.Deployers.Contains(Security.Actor.Everyone) ? " Anyone signed in may request." : policy.Deployers.Count == 0 ? " Only approvers may request." : $" Approvers and {Who(policy.Deployers)} may request.")
+                    }
                     @if (policy.RequireSignature)
                     {
                         <span> Images must be signed.</span>

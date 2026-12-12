@@ -83,7 +83,7 @@ public sealed class RequestServiceTests : IDisposable
 
         var done = await WaitUntilFinishedAsync(request);
         done.Status.ShouldBe(RequestStatus.Succeeded);
-        done.Decisions.ShouldHaveSingleItem().ShouldBe(new Decision("lies", true, _f.Time.Now, "ship it"));
+        done.Decisions.ShouldHaveSingleItem().ShouldBe(new Decision("lies", true, _f.Time.Now, "ship it") { ById = "lies" });
         done.Steps.Select(s => s.ExitCode).ShouldBe([0, 0]);
         done.Log.Select(l => l.Text).ShouldContain("Done.");
 
