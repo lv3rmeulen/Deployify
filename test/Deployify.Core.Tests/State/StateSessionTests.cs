@@ -110,6 +110,30 @@ public sealed class StateSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task ASessionWhoseLockRanOut_WritesNothingMore()
+    {
+        var time = ManualTime.At2026();
+        await using var session = new StateSession(_local.Path, "prod",
+            new StateBackendConfig { Backend = StateBackendType.Consul }, _remote, time);
+        await session.LockAsync("apply", Ct, autoRenew: false);
+        time.Now += TimeSpan.FromSeconds(session.Config.LockTtlSeconds);
+
+        await Should.ThrowAsync<StateLockLostException>(() => session.PutAsync("deployify/prod/x.json", _ => [1], Ct));
+
+        (await _remote.ReadAsync("deployify/prod/x.json", Ct)).ShouldBeNull();
+        session.LockLostToken.CanBeCanceled.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ASessionWithoutALock_IsNeverStoppedForLosingOne()
+    {
+        await using var session = new StateSession(_local.Path, "prod", null);
+
+        session.LockLostToken.CanBeCanceled.ShouldBeFalse();
+        Should.NotThrow(session.ThrowIfLockLost);
+    }
+
+    [Fact]
     public async Task Pull_ReplacesThisEnvironmentsParameters_AndLeavesOthersAlone()
     {
         ParameterStore.WriteSection(_local.Path, "prod", new Dictionary<string, string> { ["pg.value"] = "stale" });

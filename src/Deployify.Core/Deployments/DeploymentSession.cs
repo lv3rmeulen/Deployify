@@ -31,6 +31,14 @@ public sealed record DeploymentSession(
     public required StateSession State { get; init; }
 
     /// <summary>
+    /// A token that is cancelled with <paramref name="ct"/> or when the run loses the state lock
+    /// (see <see cref="StateLease"/>). Run the locked work with it, so a run whose lock ran out stops
+    /// instead of deploying alongside the run that took it over. Dispose it before the session.
+    /// </summary>
+    public CancellationTokenSource LinkToLock(CancellationToken ct)
+        => CancellationTokenSource.CreateLinkedTokenSource(ct, State.LockLostToken);
+
+    /// <summary>
     /// Releases the state lock, and stops the target's process when it runs in one (a plugin
     /// target starts again on its next use).
     /// </summary>

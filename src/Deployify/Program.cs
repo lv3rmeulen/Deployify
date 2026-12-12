@@ -22,6 +22,12 @@ try
 {
     return await root.Parse(args).InvokeAsync(configuration);
 }
+catch (StateLockLostException ex)
+{
+    // The run stopped because another run may hold the environment now.
+    AnsiConsole.MarkupLineInterpolated($"[red]✗[/] {ex.Message}");
+    return 1;
+}
 catch (StateFormatException ex)
 {
     // A state file from a newer Deployify: the message says which file and what to do.

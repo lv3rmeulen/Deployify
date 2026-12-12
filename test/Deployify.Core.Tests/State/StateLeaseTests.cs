@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -134,6 +135,114 @@ public sealed class StateLeaseTests : IDisposable
         await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
 
         (await StateLease.PeekAsync(_backend, Key, ct: Ct))!.ExpiresAt.ShouldBeGreaterThan(first);
+    }
+
+    [Fact]
+    public async Task ALeaseThatRunsOutUnrenewed_IsLost_BeforeItExpires()
+    {
+        string? warning = null;
+        await using var lease = await AcquireAsync(warn: w => warning = w);
+        _time.Now += Ttl - StateLease.SafetyMargin(Ttl) - TimeSpan.FromSeconds(1);
+        lease.Lost.ShouldBeFalse();
+
+        _time.Now += TimeSpan.FromSeconds(1);
+
+        lease.Lost.ShouldBeTrue();
+        warning.ShouldNotBeNull().ShouldContain("could not be renewed");
+        await WaitForCancellationAsync(lease.LostToken);
+        Should.Throw<StateLockLostException>(lease.ThrowIfLost);
+    }
+
+    [Fact]
+    public async Task ALostLease_StaysLost_EvenIfARenewalWouldSucceed()
+    {
+        await using var lease = await AcquireAsync();
+        _time.Now += Ttl - TimeSpan.FromSeconds(10);
+        lease.Lost.ShouldBeTrue();
+
+        (await lease.RenewAsync(Ct)).ShouldBeFalse();
+
+        lease.Lost.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ATakenOverLease_CancelsItsToken()
+    {
+        var slow = await AcquireAsync();
+        _time.Now += Ttl + TimeSpan.FromSeconds(1);
+        await using var next = await AcquireAsync("destroy");
+
+        (await slow.RenewAsync(Ct)).ShouldBeFalse();
+
+        await WaitForCancellationAsync(slow.LostToken);
+        await slow.DisposeAsync();
+        (await StateLease.PeekAsync(_backend, Key, _time, Ct))!.Id.ShouldBe(next.Info.Id);
+    }
+
+    [Fact]
+    public async Task ARenewal_MovesTheDeadlineOut()
+    {
+        await using var lease = await AcquireAsync();
+        _time.Now += TimeSpan.FromMinutes(2);
+        (await lease.RenewAsync(Ct)).ShouldBeTrue();
+
+        _time.Now += TimeSpan.FromMinutes(2);
+
+        lease.Lost.ShouldBeFalse();
+        lease.LostToken.IsCancellationRequested.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AFailedRenewal_DoesNotMoveTheDeadline()
+    {
+        var failing = new FailingWrites(_backend);
+        await using var lease = await StateLease.AcquireAsync(failing, Key, "prod", "apply", Ttl, TimeSpan.Zero,
+            autoRenew: false, time: _time, ct: Ct);
+        var expires = lease.Info.ExpiresAt;
+        failing.Fail = true;
+        _time.Now += TimeSpan.FromMinutes(2);
+
+        await Should.ThrowAsync<StateBackendException>(() => lease.RenewAsync(Ct));
+        _time.Now += TimeSpan.FromSeconds(31);
+
+        lease.Lost.ShouldBeTrue();
+        lease.Info.ExpiresAt.ShouldBe(expires);
+    }
+
+    [Fact]
+    public async Task AnUnrenewedLeaseThatNoOneTookOver_IsStillReleased()
+    {
+        var lease = await AcquireAsync();
+        _time.Now += Ttl;
+        lease.Lost.ShouldBeTrue();
+
+        await lease.DisposeAsync();
+
+        (await _backend.ReadAsync(Key, Ct)).ShouldBeNull();
+    }
+
+    private static async Task WaitForCancellationAsync(CancellationToken token)
+    {
+        var cancelled = new TaskCompletionSource();
+        await using var _ = token.Register(() => cancelled.TrySetResult());
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+    }
+
+    /// <summary>A backend whose writes fail (as an unreachable one would) once <see cref="Fail"/> is set.</summary>
+    private sealed class FailingWrites(IStateBackend inner) : IStateBackend
+    {
+        public bool Fail { get; set; }
+
+        public string Description => inner.Description;
+
+        public Task<StateBlob?> ReadAsync(string key, CancellationToken ct = default) => inner.ReadAsync(key, ct);
+
+        public Task<string> WriteAsync(string key, byte[] data, string? expectedETag, CancellationToken ct = default)
+            => Fail ? throw new StateBackendException("unreachable") : inner.WriteAsync(key, data, expectedETag, ct);
+
+        public Task DeleteAsync(string key, string? expectedETag, CancellationToken ct = default) => inner.DeleteAsync(key, expectedETag, ct);
+
+        public Task<IReadOnlyList<string>> ListAsync(string prefix, CancellationToken ct = default) => inner.ListAsync(prefix, ct);
     }
 
     [Fact]

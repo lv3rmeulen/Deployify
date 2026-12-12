@@ -320,6 +320,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- A run that lost its state lock kept deploying. When the lock couldn't be renewed (the state
+  backend was unreachable, say) another run could take it over once it expired, and both deployed
+  to the same environment at once; only their state writes were kept apart. Now `apply`, `ci`,
+  `destroy`, `rollback`, `promote`, `state adopt`, `state push` and `aspire deploy` stop as soon as
+  another run takes the lock over, or when it gets within a sixth of `LockTtlSeconds` of expiring
+  unrenewed, and say why.
 - The DigitalOcean target's `deployify graph` drew its arrows backward: it reported each
   component as a dependency of the databases and services it uses. Its edges now point from
   what a component uses to the component, as on every other target.

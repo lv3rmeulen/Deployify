@@ -55,6 +55,22 @@ internal static class DeployifyDeployStep
             Reporter = reporter
         }, ct);
 
+        // Stops the deploy if its state lock runs out or is taken over (see StateLease).
+        using var lockGuard = session.LinkToLock(ct);
+        try
+        {
+            await DeployAsync(context, options, resource, pipelineOptions, session, reporter, lockGuard.Token);
+        }
+        catch (OperationCanceledException) when (session.State.Lease is { Lost: true } && !ct.IsCancellationRequested)
+        {
+            session.State.ThrowIfLockLost();
+            throw;
+        }
+    }
+
+    private static async Task DeployAsync(PipelineStepContext context, DeployifyDeployOptions options, DeployifyEnvironmentResource resource,
+        PipelineOptions pipelineOptions, DeploymentSession session, PipelineDeploymentReporter reporter, CancellationToken ct)
+    {
         reporter.Info($"Environment: {session.EnvName}  Target: {session.Target.DisplayName} ({session.DisplayAddress})");
 
         var manifest = await session.LoadManifestAsync(ct)

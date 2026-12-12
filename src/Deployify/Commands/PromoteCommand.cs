@@ -100,6 +100,10 @@ public static class PromoteCommand
             }
 
             await using var _ = resolved;
+
+            // Stops the run if its state lock runs out or is taken over (see StateLease).
+            using var lockGuard = resolved.LinkToLock(ct);
+            ct = lockGuard.Token;
             json?.Use(resolved);
             var target = resolved.Config;
 

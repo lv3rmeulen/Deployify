@@ -68,6 +68,12 @@ public sealed class StateSession : IAsyncDisposable
     /// <summary>The lock this session holds, or null.</summary>
     public StateLease? Lease { get; private set; }
 
+    /// <summary>Cancelled when the lock this session holds is lost; never cancelled without a lock.</summary>
+    public CancellationToken LockLostToken => Lease?.LostToken ?? CancellationToken.None;
+
+    /// <summary>Throws <see cref="StateLockLostException"/> when this session held the lock and lost it.</summary>
+    public void ThrowIfLockLost() => Lease?.ThrowIfLost();
+
     /// <summary>
     /// Takes the environment lock for <paramref name="operation"/>. Throws
     /// <see cref="StateLockedException"/> when another live run holds it.
@@ -174,6 +180,7 @@ public sealed class StateSession : IAsyncDisposable
         for (var attempt = 0; ; attempt++)
         {
             var current = await Backend.ReadAsync(key, ct);
+            ThrowIfLockLost();
             try
             {
                 await Backend.WriteAsync(key, build(current?.Data), current?.ETag, ct);

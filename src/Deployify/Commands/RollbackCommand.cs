@@ -57,6 +57,10 @@ public static class RollbackCommand
 
             await using var _ = resolved;
 
+            // Stops the run if its state lock runs out or is taken over (see StateLease).
+            using var lockGuard = resolved.LinkToLock(ct);
+            ct = lockGuard.Token;
+
             if (resolved.Target.GetCapability<IRolloutTarget>() is not { } rollout)
             {
                 AnsiConsole.MarkupLineInterpolated($"[red]✗[/] {resolved.Target.DisplayName} has no health-gated rollouts, so there is nothing to roll back.");

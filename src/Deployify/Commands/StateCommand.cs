@@ -174,6 +174,10 @@ public static class StateCommand
             }
 
             await using var _ = resolved;
+
+            // Stops the run if its state lock runs out or is taken over (see StateLease).
+            using var lockGuard = resolved.LinkToLock(ct);
+            ct = lockGuard.Token;
             if (resolved.Target.GetCapability<IResourceLifecycle>() is not { } lifecycle)
             {
                 AnsiConsole.MarkupLineInterpolated($"[red]✗[/] {resolved.Target.DisplayName} doesn't support this yet.");
@@ -229,6 +233,10 @@ public static class StateCommand
             }
 
             await using var _ = resolved;
+
+            // Stops the run if its state lock runs out or is taken over (see StateLease).
+            using var lockGuard = resolved.LinkToLock(ct);
+            ct = lockGuard.Token;
             var remote = resolved.State;
             if (!remote.IsRemote)
             {

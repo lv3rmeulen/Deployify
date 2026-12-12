@@ -142,8 +142,14 @@ The lock is a lease: its holder renews it every third of `LockTtlSeconds` (defau
 that crashes frees it within that time. Set `LockWaitSeconds` to wait for a busy lock instead of
 failing (useful when CI jobs queue up). The CI run URL comes from GitHub Actions, GitLab CI,
 Azure Pipelines or Jenkins variables, or from `DEPLOYIFY_RUN_URL`. Every state write is compare-and-swap,
-so a run that lost its lock (it expired while the run hung) can't overwrite the next run's state.
-Machines sharing a lock need roughly synchronized clocks (NTP is plenty).
+so a run that lost its lock can't overwrite the next run's state.
+
+A run that loses its lock stops. That happens when another run takes the lock over, or when the
+lock gets within a sixth of `LockTtlSeconds` (30 seconds by default) of expiring without being
+renewed, for example because the state backend was unreachable: from then on another run may take
+it. The run prints why, cancels what it was doing and exits with an error, instead of deploying
+alongside the next run. Check the environment, then run it again. Machines sharing a lock need
+clocks that agree to within that margin (NTP is plenty).
 
 ## Remote state
 

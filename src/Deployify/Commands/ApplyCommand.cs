@@ -66,6 +66,10 @@ public static class ApplyCommand
             }
 
             await using var _ = resolved;
+
+            // Stops the run if its state lock runs out or is taken over (see StateLease).
+            using var lockGuard = resolved.LinkToLock(ct);
+            ct = lockGuard.Token;
             var (_, config, envName, targetType, target, directory) = resolved;
             var prune = StateCli.PruneRequested(parseResult, config);
             var outputDir = Path.Combine(directory, config.OutputPath);

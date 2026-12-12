@@ -56,14 +56,22 @@ public sealed class StateLockedException(string environment, LockInfo holder, Da
     public LockInfo Holder { get; } = holder;
 }
 
+/// <summary>This run no longer holds the environment's lock, so it stopped instead of deploying alongside another run.</summary>
+public sealed class StateLockLostException(string message) : Exception(message);
+
 /// <summary>
 /// An environment lock built on <see cref="IStateBackend"/> compare-and-swap, so every backend
 /// gets the same semantics: the lock is a key holding a <see cref="LockInfo"/> with an expiry;
 /// taking it is "create if absent" (or "replace if expired"); the holder renews it in the
-/// background, and a run that crashes frees it once it expires. A holder that loses the lock
-/// (its renewal hits someone else's write) stops renewing and reports it; state writes are
-/// compare-and-swap anyway, so it can't then overwrite the new holder's changes.
+/// background, and a run that crashes frees it once it expires.
 /// </summary>
+/// <remarks>
+/// The lease counts as lost once someone else's write replaces it, or once it comes within
+/// <see cref="SafetyMargin"/> of its expiry without having been renewed (the backend was
+/// unreachable, say): from then on another run may take it. A lost lease cancels
+/// <see cref="LostToken"/>, which the run's work is linked to, so the run stops rather than
+/// deploying alongside the new holder; it never becomes the holder again.
+/// </remarks>
 public sealed class StateLease : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions s_json = new()
@@ -79,21 +87,30 @@ public sealed class StateLease : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Action<string>? _onWarning;
+    private readonly CancellationTokenSource _lost = new();
+    private readonly ITimer _deadlineTimer;
+    private readonly string _environment;
     private string _etag;
     private Task? _renewal;
     private bool _released;
+    private DateTimeOffset _deadline;
+    private volatile string? _lostReason;
+    private volatile bool _takenOver;
 
-    private StateLease(IStateBackend backend, string key, LockInfo info, string etag, TimeSpan ttl,
+    private StateLease(IStateBackend backend, string key, string environment, LockInfo info, string etag, TimeSpan ttl,
         TimeProvider time, LockInfo? previous, Action<string>? onWarning)
     {
         _backend = backend;
         Key = key;
+        _environment = environment;
         Info = info;
         _etag = etag;
         _ttl = ttl;
         _time = time;
         Previous = previous;
         _onWarning = onWarning;
+        _deadline = info.ExpiresAt - SafetyMargin(ttl);
+        _deadlineTimer = time.CreateTimer(_ => CheckDeadline(), null, Until(_deadline), Timeout.InfiniteTimeSpan);
     }
 
     public string Key { get; }
@@ -102,8 +119,36 @@ public sealed class StateLease : IAsyncDisposable
     /// <summary>An expired lock this one replaced: a run that ended without releasing it.</summary>
     public LockInfo? Previous { get; }
 
-    /// <summary>True once someone else has taken the lock away from this holder.</summary>
-    public bool Lost { get; private set; }
+    /// <summary>
+    /// True once this holder can no longer count on the lock: someone else took it over, or it
+    /// came close to expiring without being renewed. A lost lease stays lost.
+    /// </summary>
+    public bool Lost
+    {
+        get
+        {
+            CheckDeadline();
+            return _lostReason is not null;
+        }
+    }
+
+    /// <summary>Cancelled when the lease is lost. Link the run's work to it so it stops.</summary>
+    public CancellationToken LostToken => _lost.Token;
+
+    /// <summary>
+    /// How long before its expiry an unrenewed lease counts as lost: a sixth of the TTL (30
+    /// seconds of the default 180), for clock differences between machines and for the run to stop.
+    /// </summary>
+    public static TimeSpan SafetyMargin(TimeSpan ttl) => ttl / 6;
+
+    /// <summary>Throws <see cref="StateLockLostException"/> when the lease is lost.</summary>
+    public void ThrowIfLost()
+    {
+        if (Lost)
+        {
+            throw new StateLockLostException(_lostReason!);
+        }
+    }
 
     /// <summary>
     /// Takes the lock at <paramref name="key"/>, waiting up to <paramref name="wait"/> while
@@ -129,14 +174,14 @@ public sealed class StateLease : IAsyncDisposable
                 if (current is null)
                 {
                     var etag = await backend.WriteAsync(key, data, null, ct);
-                    return Start(new StateLease(backend, key, info, etag, ttl, time, null, onWarning), autoRenew);
+                    return Start(new StateLease(backend, key, environment, info, etag, ttl, time, null, onWarning), autoRenew);
                 }
 
                 holder = Parse(current.Data);
                 if (holder is null || holder.ExpiresAt <= now)
                 {
                     var etag = await backend.WriteAsync(key, data, current.ETag, ct);
-                    return Start(new StateLease(backend, key, info, etag, ttl, time, holder, onWarning), autoRenew);
+                    return Start(new StateLease(backend, key, environment, info, etag, ttl, time, holder, onWarning), autoRenew);
                 }
             }
             catch (StateConflictException)
@@ -186,30 +231,48 @@ public sealed class StateLease : IAsyncDisposable
         return true;
     }
 
-    /// <summary>Pushes the expiry out by one TTL. Marks the lease lost when someone else has taken it.</summary>
+    /// <summary>Pushes the expiry out by one TTL. Returns false, and marks the lease lost, when someone else has taken it.</summary>
     public async Task<bool> RenewAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);
         try
         {
-            if (Lost || _released)
+            if (_released || Lost)
             {
                 return false;
             }
 
-            Info.ExpiresAt = _time.GetUtcNow() + _ttl;
+            var previous = Info.ExpiresAt;
+            var expires = _time.GetUtcNow() + _ttl;
+            Info.ExpiresAt = expires;
             try
             {
                 _etag = await _backend.WriteAsync(Key, JsonSerializer.SerializeToUtf8Bytes(Info, s_json), _etag, ct);
-                return true;
             }
             catch (StateConflictException)
             {
-                Lost = true;
-                _onWarning?.Invoke("The state lock was taken over by another run (it had expired). " +
-                                   "State writes are compare-and-swap, so this run can't overwrite theirs; check the result when it finishes.");
+                Info.ExpiresAt = previous;
+                MarkLost($"The state lock of '{_environment}' was taken over by another run after it expired, so this run " +
+                         "stopped instead of deploying alongside it. Check what that run did, then run this one again.",
+                    takenOver: true);
                 return false;
             }
+            catch
+            {
+                // Not renewed: the deadline stays where the last renewal put it.
+                Info.ExpiresAt = previous;
+                throw;
+            }
+
+            if (Lost)
+            {
+                // The deadline passed while the write was under way; the run has already been told to stop.
+                return false;
+            }
+
+            _deadline = expires - SafetyMargin(_ttl);
+            _deadlineTimer.Change(Until(_deadline), Timeout.InfiniteTimeSpan);
+            return true;
         }
         finally
         {
@@ -242,10 +305,18 @@ public sealed class StateLease : IAsyncDisposable
         try
         {
             _released = true;
-            if (!Lost)
+            await _deadlineTimer.DisposeAsync();
+
+            // Also when the lease ran out unrenewed: the delete is compare-and-swap, so it only
+            // removes the lock while no one else has taken it.
+            if (!_takenOver)
             {
                 await _backend.DeleteAsync(Key, _etag, CancellationToken.None);
             }
+        }
+        catch (StateConflictException) when (_lostReason is not null)
+        {
+            // Someone else holds it now; theirs to release.
         }
         catch (Exception ex)
         {
@@ -256,6 +327,47 @@ public sealed class StateLease : IAsyncDisposable
             _gate.Release();
             _stop.Dispose();
         }
+    }
+
+    private TimeSpan Until(DateTimeOffset at)
+    {
+        var delay = at - _time.GetUtcNow();
+        return delay > TimeSpan.Zero ? delay : TimeSpan.Zero;
+    }
+
+    private void CheckDeadline()
+    {
+        if (_lostReason is null && !_released && _time.GetUtcNow() >= _deadline)
+        {
+            MarkLost($"The state lock of '{_environment}' could not be renewed before it ran out (lock id {Info.Id}), " +
+                     "so it may be taken over by another run. This run stopped instead of deploying alongside it; " +
+                     "check the environment, then run it again.",
+                takenOver: false);
+        }
+    }
+
+    /// <summary>Marks the lease lost once, warns, and cancels <see cref="LostToken"/> off this thread.</summary>
+    private void MarkLost(string reason, bool takenOver)
+    {
+        if (Interlocked.CompareExchange(ref _lostReason, reason, null) is not null)
+        {
+            return;
+        }
+
+        _takenOver = takenOver;
+        _onWarning?.Invoke(reason);
+
+        // Cancelling runs the callbacks of everything linked to the token; not under the gate, and not in a getter.
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                _lost.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        });
     }
 
     private static StateLease Start(StateLease lease, bool autoRenew)
