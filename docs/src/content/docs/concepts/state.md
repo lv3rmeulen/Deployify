@@ -175,6 +175,7 @@ the inventory, the generated parameter values and the rollout journals:
 | `S3` | `"S3": { "Bucket": "...", "Region": "...", "Profile": "..." }` | S3 conditional writes | AWS CLI 2.22+ |
 | `Consul` | `"Consul": { "Address": "http://consul:8500", "Token": "env:CONSUL_HTTP_TOKEN" }` | KV check-and-set | — |
 | `Kubernetes` | `"Kubernetes": { "Namespace": "deployify-state", "Context": "..." }` | Secret `resourceVersion` | kubectl; the namespace must exist |
+| `Gcs` | `"Gcs": { "Bucket": "...", "AccessToken": "env:STATE_GCS_TOKEN" }` | object generations (`ifGenerationMatch`) | an access token, or `gcloud auth login` with Storage Object User on the bucket |
 
 Commands work on local copies as before: when they start they pull this environment's parameter
 values and journals from the backend, and they push them back as they change (each journal save,
@@ -187,3 +188,34 @@ private, and encrypted at rest.
 To move an existing environment to remote state, add the `State` section and run
 `deployify state push` once. It refuses to replace remote state of another lineage, or a newer one,
 without `--force`.
+
+### Google Cloud Storage
+
+The `Gcs` backend keeps state as objects in a bucket you create beforehand. Every write and delete
+is conditional on the object's generation, so GCS itself rejects a write based on an outdated read.
+
+```json
+"State": {
+  "Backend": "Gcs",
+  "Prefix": "shop",
+  "Gcs": { "Bucket": "acme-deploy-state" }
+}
+```
+
+| Key | |
+|---|---|
+| `Bucket` | The bucket. Required. |
+| `AccessToken` | An OAuth access token (use `env:NAME`). Without one, Deployify runs `gcloud auth print-access-token` and reuses the token for 30 minutes. Falls back to `DEPLOYIFY_STATE_GCS_TOKEN`. |
+| `Project` | The project billed for requests, for [Requester Pays](https://cloud.google.com/storage/docs/requester-pays) buckets. |
+| `Endpoint` | The API endpoint, for a private endpoint or an emulator. Defaults to `https://storage.googleapis.com`. |
+
+The account needs the **Storage Object User** role (`roles/storage.objectUser`) on the bucket.
+In GitHub Actions, sign in with Workload Identity Federation
+([`google-github-actions/auth`](https://github.com/google-github-actions/auth), then
+`google-github-actions/setup-gcloud`), so the gcloud CLI provides the token and no key is stored;
+see [Signing in to the cloud from CI](/Deployify/guides/ci-cloud-sign-in/).
+
+GCS accepts about one write per second to the same object. Deployify sends a write again, with
+increasing waits, when GCS refuses it for that reason. Turn on
+[object versioning](https://cloud.google.com/storage/docs/object-versioning) on the bucket if you
+want to be able to recover an overwritten inventory.

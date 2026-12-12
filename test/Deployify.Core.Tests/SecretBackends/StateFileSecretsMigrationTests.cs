@@ -109,6 +109,27 @@ public sealed class StateFileSecretsMigrationTests
     }
 
     [Fact]
+    public void AGcsStateAccessToken_IsFound_AndMigrated()
+    {
+        var env = new EnvironmentConfig
+        {
+            State = new StateBackendConfig
+            {
+                Backend = StateBackendType.Gcs,
+                Gcs = new GcsStateConfig { Bucket = "acme-deploy-state", AccessToken = "ya29.literal" }
+            }
+        };
+        var state = new DeployifyStateFile { Environments = { ["prod"] = env } };
+
+        StateFileSecrets.FindLiteral(state).ShouldContain("prod.state.gcs.accessToken");
+
+        StateFileSecrets.MigrateToReferences(state);
+
+        env.State.Gcs.AccessToken.ShouldBe("env:DEPLOYIFY_STATE_GCS_TOKEN");
+        StateFileSecrets.FindLiteral(state).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void NestedTargetSecrets_WithoutAWellKnownVariable_GetADerivedName()
     {
         var env = new EnvironmentConfig

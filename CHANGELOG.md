@@ -13,6 +13,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- The `Gcs` state backend keeps an environment's state, lock and release history in a Google
+  Cloud Storage bucket (`"State": { "Backend": "Gcs", "Gcs": { "Bucket": "..." } }`), so teams
+  on Google Cloud no longer need a bucket elsewhere. Writes and deletes are conditional on the
+  object's generation. It signs in with `State.Gcs.AccessToken` (or `DEPLOYIFY_STATE_GCS_TOKEN`),
+  or else with the gcloud CLI's account; `Project` bills a Requester Pays bucket and `Endpoint`
+  points at a private endpoint or an emulator. A write that GCS refuses because the object
+  changes too often is sent again after a short wait. A literal access token in
+  `deployify-state.json` is reported and moved to `env:DEPLOYIFY_STATE_GCS_TOKEN` like the other
+  secret settings.
 - The Fly.io target (`fly`, a plugin: `dotnet tool install -g Deployify.Target.Fly`) deploys an
   Aspire app to a Fly organization over the Machines API, without flyctl. Projects and containers
   become Fly apps running Machines: public on `<app>.fly.dev` with HTTPS and custom domains, or

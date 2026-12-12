@@ -17,6 +17,7 @@ public static class StateBackendFactory
                 : new S3StateBackend(config.S3!),
             StateBackendType.Consul => new ConsulStateBackend(config.Consul ?? new ConsulStateConfig()),
             StateBackendType.Kubernetes => new KubernetesStateBackend(config.Kubernetes ?? new KubernetesStateConfig()),
+            StateBackendType.Gcs => new GcsStateBackend(Require(config.Gcs, "gcs")),
             _ => throw new NotSupportedException($"Unknown state backend '{config.Backend}'.")
         };
     }

@@ -18,7 +18,10 @@ public enum StateBackendType
     Consul,
 
     /// <summary>Kubernetes Secrets in one namespace. Locks and writes use resourceVersion.</summary>
-    Kubernetes
+    Kubernetes,
+
+    /// <summary>A Google Cloud Storage bucket. Locks and writes use object generations (ifGenerationMatch).</summary>
+    Gcs
 }
 
 /// <summary>
@@ -53,6 +56,7 @@ public sealed class StateBackendConfig
     public S3StateConfig? S3 { get; set; }
     public ConsulStateConfig? Consul { get; set; }
     public KubernetesStateConfig? Kubernetes { get; set; }
+    public GcsStateConfig? Gcs { get; set; }
 
     [JsonIgnore]
     public bool IsRemote => Backend != StateBackendType.Local;
@@ -113,4 +117,23 @@ public sealed class KubernetesStateConfig
 
     public string? Context { get; set; }
     public string? KubeConfigPath { get; set; }
+}
+
+public sealed class GcsStateConfig
+{
+    /// <summary>Bucket name, e.g. <c>acme-deploy-state</c>. The bucket must exist.</summary>
+    public string Bucket { get; set; } = string.Empty;
+
+    /// <summary>
+    /// An OAuth access token (use <c>env:NAME</c>). Without one, a token for the signed-in gcloud
+    /// account is used (<c>gcloud auth print-access-token</c>), which needs the Storage Object User
+    /// role on the bucket. Falls back to DEPLOYIFY_STATE_GCS_TOKEN.
+    /// </summary>
+    public string? AccessToken { get; set; }
+
+    /// <summary>Project billed for requests, for Requester Pays buckets. Usually left out.</summary>
+    public string? Project { get; set; }
+
+    /// <summary>API endpoint, for a private endpoint or an emulator. Defaults to <c>https://storage.googleapis.com</c>.</summary>
+    public string? Endpoint { get; set; }
 }

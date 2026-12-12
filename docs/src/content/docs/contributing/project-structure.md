@@ -74,7 +74,7 @@ src/
                                           LogLines (merging, tails, timestamps); not "Logs/",
                                           which .gitignore ignores
     SecretBackends/                       SecretStore, SecretRegistry, leak scanning; Vault/, KeyVault/
-    State/                                IStateBackend (local, AzureBlob, S3, Consul, Kubernetes),
+    State/                                IStateBackend (local, AzureBlob, S3, Consul, Kubernetes, Gcs),
                                           StateLease (the lock), InventoryStore, StateSession, StateFormat
     Processes/                            IProcessRunner: every external tool is started through it
     Services/

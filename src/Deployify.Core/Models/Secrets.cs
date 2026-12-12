@@ -75,6 +75,11 @@ public static class StateFileSecrets
                 found.Add($"{envName}.state.azureBlob.sasToken");
             }
 
+            if (Secrets.IsLiteral(env.State?.Gcs?.AccessToken))
+            {
+                found.Add($"{envName}.state.gcs.accessToken");
+            }
+
             if (Secrets.IsLiteral(env.Secrets.Vault.Token))
             {
                 found.Add($"{envName}.secrets.vault.token");
@@ -157,6 +162,11 @@ public static class StateFileSecrets
                 blob.SasToken = Migrate(envName, "state.azureBlob.sasToken", blob.SasToken);
             }
 
+            if (env.State?.Gcs is { } gcs)
+            {
+                gcs.AccessToken = Migrate(envName, "state.gcs.accessToken", gcs.AccessToken);
+            }
+
             env.Secrets.Vault.Token = Migrate(envName, "secrets.vault.token", env.Secrets.Vault.Token);
 
             foreach (var key in env.TargetConfig.Keys.ToList())
@@ -207,6 +217,7 @@ public static class StateFileSecrets
         ["dashboard.browserToken"] = "DEPLOYIFY_DASHBOARD_TOKEN",
         ["state.consul.token"] = "CONSUL_HTTP_TOKEN",
         ["state.azureBlob.sasToken"] = "DEPLOYIFY_STATE_SAS_TOKEN",
+        ["state.gcs.accessToken"] = "DEPLOYIFY_STATE_GCS_TOKEN",
         ["secrets.vault.token"] = "VAULT_TOKEN",
         ["nomad.token"] = "NOMAD_TOKEN",
         ["nomad.registryPassword"] = "DEPLOYIFY_REGISTRY_PASSWORD",

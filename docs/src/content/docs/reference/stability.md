@@ -43,7 +43,7 @@ Everything you write in `deployify-state.json` and commit:
 - Key names stay case-insensitive (`target` and `Target` are the same key).
 - The `env:NAME` form for secret fields.
 - Target IDs (`Nomad`, `Kubernetes`, `Compose`, …), container runtime names and state backend
-  names (`Local`, `AzureBlob`, `S3`, `Consul`, `Kubernetes`).
+  names (`Local`, `AzureBlob`, `S3`, `Consul`, `Kubernetes`, `Gcs`).
 - `deployify-plugins.lock.json`.
 
 New keys can be added in a minor release, always optional, with a default that keeps the

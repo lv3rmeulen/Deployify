@@ -478,3 +478,190 @@ public sealed class KubernetesStateBackendContractTests : StateBackendContractTe
         }
     }
 }
+
+public sealed class GcsStateBackendContractTests : StateBackendContractTests
+{
+    private readonly FakeGcsBucket _gcs = new();
+    private readonly List<TimeSpan> _delays = [];
+    private readonly GcsStateBackend _backend;
+
+    public GcsStateBackendContractTests()
+        => _backend = new GcsStateBackend(new GcsStateConfig { Bucket = "deploy-state", AccessToken = "ya29.token" },
+            _gcs.Handler, delay: RecordDelay);
+
+    protected override IStateBackend Backend => _backend;
+
+    private Task RecordDelay(TimeSpan d, CancellationToken _)
+    {
+        _delays.Add(d);
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Writes_UseGenerationPreconditions_AndEscapeTheWholeObjectName()
+    {
+        var tag = await _backend.WriteAsync("deployify/prod/a.json", [1], null, Ct);
+        await _backend.WriteAsync("deployify/prod/a.json", [2], tag, Ct);
+        await _backend.ReadAsync("deployify/prod/a.json", Ct);
+
+        var posts = _gcs.Handler.Requests.Where(r => r.Request.Method == HttpMethod.Post).Select(r => r.Request).ToList();
+        posts[0].RequestUri!.AbsoluteUri.ShouldBe(
+            "https://storage.googleapis.com/upload/storage/v1/b/deploy-state/o?uploadType=media&name=deployify%2Fprod%2Fa.json&ifGenerationMatch=0");
+        posts[1].RequestUri!.Query.ShouldEndWith($"&ifGenerationMatch={tag}");
+        posts[0].Headers.Authorization!.ToString().ShouldBe("Bearer ya29.token");
+        _gcs.Handler.Requests.Last().Request.RequestUri!.AbsolutePath.ShouldBe("/storage/v1/b/deploy-state/o/deployify%2Fprod%2Fa.json");
+    }
+
+    [Fact]
+    public async Task WithoutAToken_ItUsesAGcloudToken_Once()
+    {
+        var gcloud = new FakeProcessRunner().When(["print-access-token"], new ProcessResult(0, "ya29.from-gcloud\n", ""));
+        using var backend = new GcsStateBackend(new GcsStateConfig { Bucket = "deploy-state" }, _gcs.Handler, gcloud);
+
+        await backend.ReadAsync("deployify/prod/a.json", Ct);
+        await backend.ReadAsync("deployify/prod/b.json", Ct);
+
+        _gcs.Handler.Requests.Last().Request.Headers.Authorization!.ToString().ShouldBe("Bearer ya29.from-gcloud");
+        gcloud.Calls.Count.ShouldBe(1);
+        gcloud.Calls[0].Sensitive.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task WithoutGcloud_ItSaysHowToSignIn()
+    {
+        var none = new FakeProcessRunner();
+        none.Missing.Add("gcloud");
+        using var backend = new GcsStateBackend(new GcsStateConfig { Bucket = "deploy-state" }, _gcs.Handler, none);
+
+        var ex = await Should.ThrowAsync<StateBackendException>(() => backend.ReadAsync("deployify/prod/a.json", Ct));
+        ex.Message.ShouldContain("state.gcs.accessToken");
+    }
+
+    [Fact]
+    public async Task ARateLimitedWrite_IsSentAgain_WithBackoff()
+    {
+        _gcs.RateLimitNext = 2;
+
+        var tag = await _backend.WriteAsync("deployify/prod/lock.json", [1], null, Ct);
+
+        tag.ShouldNotBeNullOrEmpty();
+        _delays.ShouldBe([TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)]);
+    }
+
+    [Fact]
+    public async Task AProject_IsBilledForRequesterPays()
+    {
+        using var backend = new GcsStateBackend(
+            new GcsStateConfig { Bucket = "deploy-state", AccessToken = "t", Project = "acme-ops" }, _gcs.Handler);
+
+        await backend.ReadAsync("deployify/prod/a.json", Ct);
+
+        _gcs.Handler.Requests.Last().Request.Headers.GetValues("x-goog-user-project").ShouldBe(["acme-ops"]);
+    }
+
+    [Fact]
+    public void ABucket_IsRequired()
+        => Should.Throw<StateBackendException>(() => StateBackendFactory.Create(
+                new StateBackendConfig { Backend = StateBackendType.Gcs, Gcs = new GcsStateConfig() }, Dir.Path))
+            .Message.ShouldContain("state.gcs.bucket");
+
+    /// <summary>The GCS JSON API in memory: generations, ifGenerationMatch, list with paging, 429s.</summary>
+    private sealed class FakeGcsBucket
+    {
+        private long _generation = 1700000000000000;
+        private readonly Dictionary<string, (byte[] Data, long Generation)> _objects = [];
+
+        public FakeHttpHandler Handler { get; }
+
+        /// <summary>How many of the next requests are answered with 429.</summary>
+        public int RateLimitNext { get; set; }
+
+        public FakeGcsBucket() => Handler = new FakeHttpHandler(Handle);
+
+        private HttpResponseMessage Handle(HttpRequestMessage req, string? body)
+        {
+            lock (_objects)
+            {
+                if (RateLimitNext > 0)
+                {
+                    RateLimitNext--;
+                    return FakeHttpHandler.Text(HttpStatusCode.TooManyRequests, "rateLimitExceeded");
+                }
+
+                var segments = req.RequestUri!.AbsolutePath.Trim('/').Split('/');
+                var query = req.RequestUri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p.Length > 1 ? p[1] : ""));
+                long? match = query.TryGetValue("ifGenerationMatch", out var m) ? long.Parse(m) : null;
+
+                // upload/storage/v1/b/{bucket}/o
+                if (req.Method == HttpMethod.Post && segments[0] == "upload")
+                {
+                    var name = query["name"];
+                    var exists = _objects.TryGetValue(name, out var o);
+                    if (match is { } want && (want == 0 ? exists : !exists || o.Generation != want))
+                    {
+                        return FakeHttpHandler.Text(HttpStatusCode.PreconditionFailed, "conditionNotMet");
+                    }
+
+                    var gen = ++_generation;
+                    _objects[name] = (Encoding.UTF8.GetBytes(body ?? ""), gen);
+                    return FakeHttpHandler.Text(HttpStatusCode.OK, $$"""{"name":"{{name}}","generation":"{{gen}}"}""");
+                }
+
+                // storage/v1/b/{bucket}/o  (list)
+                if (req.Method == HttpMethod.Get && segments.Length == 5)
+                {
+                    var keys = _objects.Keys.Where(k => k.StartsWith(query["prefix"], StringComparison.Ordinal)).Order().ToList();
+                    // One object per page, to exercise nextPageToken.
+                    var start = query.TryGetValue("pageToken", out var token) ? int.Parse(token) : 0;
+                    var items = keys.Skip(start).Take(1).Select(k => new JsonObject { ["name"] = k }).ToArray<JsonNode?>();
+                    var page = new JsonObject();
+                    if (items.Length > 0)
+                    {
+                        page["items"] = new JsonArray(items);
+                    }
+
+                    if (start + 1 < keys.Count)
+                    {
+                        page["nextPageToken"] = (start + 1).ToString();
+                    }
+
+                    return FakeHttpHandler.Text(HttpStatusCode.OK, page.ToJsonString());
+                }
+
+                // storage/v1/b/{bucket}/o/{object}
+                var key = Uri.UnescapeDataString(segments[5]);
+                var found = _objects.TryGetValue(key, out var obj);
+                if (req.Method == HttpMethod.Get)
+                {
+                    if (!found)
+                    {
+                        return FakeHttpHandler.Text(HttpStatusCode.NotFound);
+                    }
+
+                    var ok = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(obj.Data) };
+                    ok.Headers.TryAddWithoutValidation("x-goog-generation", obj.Generation.ToString());
+                    return ok;
+                }
+
+                if (req.Method == HttpMethod.Delete)
+                {
+                    if (!found)
+                    {
+                        return FakeHttpHandler.Text(HttpStatusCode.NotFound);
+                    }
+
+                    if (match is { } want && obj.Generation != want)
+                    {
+                        return FakeHttpHandler.Text(HttpStatusCode.PreconditionFailed);
+                    }
+
+                    _objects.Remove(key);
+                    return FakeHttpHandler.Text(HttpStatusCode.NoContent);
+                }
+            }
+
+            return FakeHttpHandler.Text(HttpStatusCode.MethodNotAllowed);
+        }
+    }
+}
