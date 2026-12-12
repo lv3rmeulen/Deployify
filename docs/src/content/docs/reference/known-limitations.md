@@ -30,8 +30,6 @@ read it from there.
 
 Smaller limitations are described on the page they apply to:
 
-- `aspire deploy` doesn't prune yet; run `deployify apply --prune`.
-  ([Running from aspire deploy](/Deployify/guides/aspire-deploy/))
 - On Kubernetes, rollouts need `kubectl`; without it there is no health gate.
   ([Rollouts](/Deployify/guides/rollouts/))
 - On Azure Container Apps, rollbacks restore the revision template and Key Vault secrets, not

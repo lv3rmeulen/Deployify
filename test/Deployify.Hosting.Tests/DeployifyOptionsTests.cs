@@ -84,8 +84,28 @@ public class DeployifyOptionsTests
         resolved.RequireSignature.ShouldBeFalse();
     }
 
+    [Fact]
+    public void Resolve_Prune_LeavesItToTheEnvironment_UnlessSet()
+    {
+        var unset = DeployifyDeployStep.Resolve(new DeployifyDeployOptions(), Section([]));
+        unset.Prune.ShouldBeNull();
+        unset.ForcePrune.ShouldBeFalse();
+
+        DeployifyDeployStep.Resolve(new DeployifyDeployOptions { Prune = true, ForcePrune = true }, Section([]))
+            .ShouldSatisfyAllConditions(o => o.Prune.ShouldBe(true), o => o.ForcePrune.ShouldBeTrue());
+
+        var configured = DeployifyDeployStep.Resolve(new DeployifyDeployOptions { Prune = true }, Section(new()
+        {
+            ["Deployify:Prune"] = "false",
+            ["Deployify:ForcePrune"] = "true"
+        }));
+        configured.Prune.ShouldBe(false);
+        configured.ForcePrune.ShouldBeTrue();
+    }
+
     [Theory]
     [InlineData("Deployify:AutoApprove", "yes", "true or false")]
+    [InlineData("Deployify:Prune", "always", "true or false")]
     [InlineData("Deployify:RequireDigest", "on", "true or false")]
     [InlineData("Deployify:RequireSignature", "yes", "true or false")]
     [InlineData("Deployify:Target", "not a target!", "not a valid target ID")]

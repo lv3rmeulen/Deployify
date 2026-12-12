@@ -25,6 +25,10 @@ and `apply` exits `4` with the deploy itself done, when:
 - plan could not check some service (`?` in the plan),
 - it would remove every managed service, or more than half of them, without `--force-prune`.
 
+`aspire deploy` prunes the same way with `Deployify__Prune=true` (or `"Prune": true` on the
+environment) and `Deployify__ForcePrune=true`; a refused or unfinished prune fails its
+`deployify-deploy` step. See [Running from aspire deploy](/Deployify/guides/aspire-deploy/#pruning).
+
 Compose is the exception: `docker compose up --remove-orphans` has always removed a project's
 orphaned containers, and still does.
 

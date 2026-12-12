@@ -94,6 +94,9 @@ internal static class DeployifyDeployStep
             Strict = options.Strict,
             RequireDigest = options.RequireDigest,
             RequireSignature = options.RequireSignature,
+            Prune = options.Prune,
+            ForcePrune = options.ForcePrune,
+            ForcePruneHint = "set ForcePrune (Deployify:ForcePrune)",
             Rollout = new RolloutOptions
             {
                 AutoRollback = options.AutoRollback,
@@ -209,6 +212,8 @@ internal static class DeployifyDeployStep
             RequireSignature = Bool(section, "RequireSignature") ?? code.RequireSignature,
             AutoApprove = Bool(section, "AutoApprove") ?? code.AutoApprove,
             Strict = Bool(section, "Strict") ?? code.Strict,
+            Prune = Bool(section, "Prune") ?? code.Prune,
+            ForcePrune = Bool(section, "ForcePrune") ?? code.ForcePrune,
             AllowUnverifiedPlugins = Bool(section, "AllowUnverifiedPlugins") ?? code.AllowUnverifiedPlugins
         };
 

@@ -13,6 +13,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- `aspire deploy` prunes: with `Prune` (`Deployify:Prune`) on, or the environment's `"Prune"`
+  setting, a successful deploy removes the services that left the manifest, as
+  `deployify apply --prune` does, and `ForcePrune` (`Deployify:ForcePrune`) lets a prune remove
+  every service or more than half of them. A refused or unfinished prune fails the
+  `deployify-deploy` step, and the deploy stands. Before, an environment with `"Prune": true` only
+  got a warning from `aspire deploy`.
 - Dockerfile builds with build secrets (`WithBuildSecret`) and with build arguments that come
   from parameters (`WithBuildArg("VERSION", version)`) are built by `publish`, `ci` and
   `aspire deploy`, instead of stopping the publish. Their parameters are resolved like a deploy's,

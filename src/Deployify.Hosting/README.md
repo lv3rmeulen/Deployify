@@ -41,6 +41,8 @@ Set in code, or per run through configuration under `Deployify:` (environment va
 | `AutoRollback` | `Deployify:AutoRollback` | `true` |
 | `HealthTimeout` | `Deployify:HealthTimeoutSeconds` | 10 minutes |
 | `AutoApprove` | `Deployify:AutoApprove` | `false`; without it, a run that can't ask fails |
+| `Prune` | `Deployify:Prune` | the environment's `"Prune"` setting in deployify-state.json; when `true`, services that left the manifest are removed after a successful deploy, as with `deployify apply --prune` |
+| `ForcePrune` | `Deployify:ForcePrune` | `false`; when `true`, a prune that would remove every service, or more than half of them, runs instead of being refused |
 
 ```csharp
 builder.AddDeployify(configure: o =>
@@ -55,7 +57,8 @@ builder.AddDeployify(configure: o =>
 - Parameter values come from Deployify (state, `Parameters__*` environment variables, secret
   backends), as with the CLI — not from Aspire's parameter prompts, so generated passwords stay the
   ones Deployify already stored.
-- Pruning is not done from `aspire deploy` yet; run `deployify apply --prune`.
+- A prune that is refused, or stops at a service it can't remove, fails the step; what was
+  deployed stays deployed, and the next run continues the prune.
 - When no `--output-path` is given, the integration pins Aspire's output folder to the default
   (`<AppHost>/aspire-output`) so the manifest is written where the step reads it.
 - Built on Aspire's experimental pipeline APIs (`ASPIREPIPELINES001`); pinned to Aspire.Hosting 17.0.1. Use

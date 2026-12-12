@@ -43,6 +43,21 @@ public sealed class DeploymentRunOptions
     /// </summary>
     public bool RequireSignature { get; init; }
 
+    /// <summary>
+    /// After a successful deploy, remove the services that left the manifest, like
+    /// <c>deployify apply --prune</c>. Null uses the environment's <see cref="EnvironmentConfig.Prune"/> setting.
+    /// </summary>
+    public bool? Prune { get; init; }
+
+    /// <summary>
+    /// Prune even when it would remove every service, or more than half of them, like
+    /// <c>--force-prune</c>. Without it such a prune is refused and the run fails.
+    /// </summary>
+    public bool ForcePrune { get; init; }
+
+    /// <summary>How to force a refused prune, for its message. Defaults to the CLI's <c>--force-prune</c>.</summary>
+    public string ForcePruneHint { get; init; } = "pass --force-prune";
+
     /// <summary>Runs cosign for <see cref="RequireSignature"/>. Replaced in tests.</summary>
     internal ImageSigner? Signer { get; init; }
 
@@ -69,6 +84,9 @@ public sealed class DeploymentRunResult
     /// <summary>The rollout result when the run used a health-gated rollout.</summary>
     public RolloutResult? Rollout { get; init; }
 
+    /// <summary>What the prune after the deploy did, when the run pruned.</summary>
+    public PruneOutcome? Prune { get; init; }
+
     public bool Succeeded => Outcome is DeploymentRunOutcome.Deployed or DeploymentRunOutcome.Declined;
 }
 
@@ -79,12 +97,18 @@ public enum DeploymentRunOutcome
     /// <summary>The approval was declined; nothing changed.</summary>
     Declined,
 
-    Failed
+    Failed,
+
+    /// <summary>
+    /// The deploy succeeded, but the prune after it was refused or stopped part-way. Services that
+    /// left the manifest may still be running; <see cref="DeploymentRunResult.Prune"/> says why.
+    /// </summary>
+    PruneFailed
 }
 
 /// <summary>
 /// The deploy sequence for one environment: plan, approve, publish, record in state, store
-/// generated secrets, then apply (health-gated when the target supports it). Used by the Aspire
+/// generated secrets, then apply (health-gated when the target supports it), and prune when asked. Used by the Aspire
 /// integration; the CLI's apply and ci commands run the same steps with their own console output.
 /// </summary>
 public sealed class DeploymentRunner(DeploymentSession session)
@@ -96,6 +120,7 @@ public sealed class DeploymentRunner(DeploymentSession session)
     {
         var target = session.Target;
         var config = session.Config;
+        var prune = options.Prune ?? config.Prune;
 
         // ── Manifest check ─────────────────────────────────────────────────────
         // LoadManifestAsync already reported each resource that won't be deployed.
@@ -182,7 +207,9 @@ public sealed class DeploymentRunner(DeploymentSession session)
             if (plan.DeleteCount > 0 && session.TargetType != DeploymentTargetType.Compose)
             {
                 Reporter.Info($"{plan.DeleteCount} service(s) no longer in the manifest ({string.Join(", ", plan.ToDelete)}) " +
-                              "stay in place; 'deployify apply --prune' removes them.");
+                              (prune
+                                  ? "are pruned after a successful deploy."
+                                  : "stay in place; turn on Prune (Deployify:Prune) or run 'deployify apply --prune' to remove them."));
             }
 
             foreach (var job in session.Jobs.Describe())
@@ -264,13 +291,85 @@ public sealed class DeploymentRunner(DeploymentSession session)
             manifest, builtThisRun: publishes, rolloutId: result.Rollout?.RolloutId,
             summary: result.Succeeded ? null : result.Summary, ct: ct);
 
-        if (result.Succeeded && config.Prune)
+        if (result.Outcome == DeploymentRunOutcome.Deployed && prune)
         {
-            Reporter.Warn("This environment has prune enabled, but services are not pruned from 'aspire deploy' yet. " +
-                          "Run 'deployify apply --prune' to remove services that left the manifest.");
+            return await PruneAsync(result, manifest, plan, options, ct);
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Removes the services that left the manifest after a successful deploy. A prune that is
+    /// refused or stops part-way fails the run with <see cref="DeploymentRunOutcome.PruneFailed"/>:
+    /// the deploy itself stands.
+    /// </summary>
+    private async Task<DeploymentRunResult> PruneAsync(
+        DeploymentRunResult deployed, AspireManifest manifest, PlanResult plan, DeploymentRunOptions options, CancellationToken ct)
+    {
+        await using var stage = await Reporter.BeginStageAsync($"Pruning services that left the manifest from {session.EnvName}", ct);
+        var outcome = await Pruner.RunAsync(new PruneRequest
+        {
+            Target = session.Target,
+            Manifest = manifest,
+            Config = session.Config,
+            EnvironmentName = session.EnvName,
+            State = session.State,
+            Plan = plan,
+            Force = options.ForcePrune,
+            ForceHint = options.ForcePruneHint,
+            OnPlan = ReportRemovalPlan,
+            OnProgress = Report
+        }, ct);
+
+        var (summary, stageOutcome) = outcome.Status switch
+        {
+            PruneStatus.NothingToPrune => ("Nothing to prune.", DeploymentStageOutcome.Succeeded),
+            PruneStatus.Pruned => ($"Pruned {outcome.Removal!.Deleted.Count} service(s).", DeploymentStageOutcome.Succeeded),
+            PruneStatus.Failed => ($"{outcome.Reason} Deploy again to continue the prune.", DeploymentStageOutcome.Failed),
+            _ => (outcome.Reason!, DeploymentStageOutcome.Failed)
+        };
+        if (!outcome.Succeeded)
+        {
+            Reporter.Error(summary);
+        }
+
+        await stage.CompleteAsync(summary, stageOutcome, ct);
+        return new DeploymentRunResult
+        {
+            Outcome = outcome.Succeeded ? DeploymentRunOutcome.Deployed : DeploymentRunOutcome.PruneFailed,
+            Summary = outcome.Succeeded
+                ? $"{deployed.Summary} {summary}"
+                : $"{deployed.Summary} The prune didn't finish: {summary}",
+            Plan = deployed.Plan,
+            Results = deployed.Results,
+            Rollout = deployed.Rollout,
+            Prune = outcome
+        };
+    }
+
+    /// <summary>What a prune will and won't touch, one line each.</summary>
+    private void ReportRemovalPlan(RemovalPlan removal)
+    {
+        foreach (var s in removal.ToDelete)
+        {
+            Reporter.Info($"- {s}: removed");
+        }
+
+        foreach (var s in removal.AlreadyGone)
+        {
+            Reporter.Info($"· {s}: already gone, only dropped from state");
+        }
+
+        foreach (var s in removal.NotInState)
+        {
+            Reporter.Warn($"{s}: marked as Deployify's but not in this environment's state; left alone ('deployify state adopt' to include it)");
+        }
+
+        foreach (var s in removal.OtherEnvironment)
+        {
+            Reporter.Warn($"{s}: tagged for another environment; left alone");
+        }
     }
 
     /// <summary>

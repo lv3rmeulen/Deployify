@@ -82,6 +82,21 @@ public sealed class DeployifyDeployOptions
     public bool AutoApprove { get; set; }
 
     /// <summary>
+    /// After a successful deploy, remove the services that left the manifest (key
+    /// <c>Deployify:Prune</c>), like <c>deployify apply --prune</c>: only ones in this environment's
+    /// state that the target still marks as Deployify's. Null uses the environment's <c>Prune</c>
+    /// setting in deployify-state.json. A prune that is refused or stops part-way fails the
+    /// deploy step; what was deployed stays deployed.
+    /// </summary>
+    public bool? Prune { get; set; }
+
+    /// <summary>
+    /// Prune even when it would remove every service, or more than half of them (key
+    /// <c>Deployify:ForcePrune</c>), like <c>--force-prune</c>. Off: such a prune is refused.
+    /// </summary>
+    public bool ForcePrune { get; set; }
+
+    /// <summary>
     /// Fail when the manifest has resources Deployify won't deploy, even if nothing depends on
     /// them (key <c>Deployify:Strict</c>), like <c>deployify apply --strict</c>. Resources a deployed
     /// service depends on always stop the deploy; list the ones you handle elsewhere under

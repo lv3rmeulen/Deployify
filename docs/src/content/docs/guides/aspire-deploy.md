@@ -24,7 +24,8 @@ target supports it). In CI, set `Deployify__AutoApprove=true`; other settings (`
 aspire deploy --list-steps   # publish-manifest → deployify-deploy → deploy
 ```
 
-Not yet from `aspire deploy`: `--prune` (use `deployify apply --prune`).
+To remove services that left the manifest after a deploy, as `deployify apply --prune` does,
+set `Deployify__Prune=true`; see [Pruning](#pruning).
 
 ## Details
 
@@ -56,6 +57,8 @@ Set in code, or per run through configuration under `Deployify:` (environment va
 | `AutoRollback` | `Deployify:AutoRollback` | `true` |
 | `HealthTimeout` | `Deployify:HealthTimeoutSeconds` | 10 minutes |
 | `AutoApprove` | `Deployify:AutoApprove` | `false`; without it, a run that can't ask fails |
+| `Prune` | `Deployify:Prune` | the environment's `"Prune"` setting in deployify-state.json (`false` unless set); when `true`, services that left the manifest are removed after a successful deploy, as with `deployify apply --prune` (see [Pruning](#pruning)) |
+| `ForcePrune` | `Deployify:ForcePrune` | `false`; when `true`, a prune that would remove every service, or more than half of them, runs instead of being refused |
 | `Strict` | `Deployify:Strict` | `false`; when `true`, a manifest resource Deployify can't deploy stops the run even if nothing depends on it (see [ignored resources](/Deployify/reference/state-file/#ignored-resources)) |
 | `AllowUnverifiedPlugins` | `Deployify:AllowUnverifiedPlugins` | `false`; when `true`, a plugin target that [deployify-plugins.lock.json](/Deployify/extending/plugins/#lock-plugins) has no hash for starts with a warning instead of stopping the run |
 
@@ -91,12 +94,28 @@ with `deployify apply --require-signature`. A run that doesn't publish checks th
 planning; one that publishes (and signs, with `signing.enabled`) checks the images it pushed right
 after publishing, before anything is recorded or deployed. It implies `RequireDigest`.
 
+### Pruning
+
+With `Prune` on, or `"Prune": true` on the environment in deployify-state.json, a successful deploy
+is followed by a prune, as with `deployify apply --prune`: services that left the manifest are
+removed, if they are in this environment's state and the target still marks them as Deployify's.
+
+```bash
+Deployify__Prune=true Deployify__AutoApprove=true aspire deploy --non-interactive
+```
+
+The prune runs only after the deploy succeeded, and never from a guess: when the plan couldn't
+check a service, or the target can't list what it manages, nothing is removed. A prune that would
+remove every service, or more than half of them, is refused unless `ForcePrune` is set. A refused
+prune, or one that stops at a service it can't remove, fails the `deployify-deploy` step; what
+was deployed stays deployed, and the next run continues the prune. `Deployify:Prune=false` turns
+it off for one run on an environment that prunes.
+
 ## Notes
 
 - Parameter values come from Deployify (state, `Parameters__*` environment variables, secret
   backends), as with the CLI — not from Aspire's parameter prompts, so generated passwords stay the
   ones Deployify already stored.
-- Pruning is not done from `aspire deploy` yet; run `deployify apply --prune`.
 - When no `--output-path` is given, the integration pins Aspire's output folder to the default
   (`<AppHost>/aspire-output`) so the manifest is written where the step reads it.
 - `AddDeployify()` adds a `deployify.v0` entry to the manifest listing the AppHost's `WaitFor` and

@@ -216,7 +216,8 @@ public sealed class EnvironmentConfig
     public bool Protected { get; set; }
 
     /// <summary>
-    /// When true, apply removes services that are no longer in the manifest (as <c>apply --prune</c>).
+    /// When true, apply, ci and <c>aspire deploy</c> remove services that are no longer in the manifest
+    /// (as <c>apply --prune</c>).
     /// Only services Deployify deployed and still marks as its own are ever removed.
     /// </summary>
     public bool Prune { get; set; }

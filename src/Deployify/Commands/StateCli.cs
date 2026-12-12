@@ -89,69 +89,34 @@ internal static class StateCli
         ResolvedContext resolved, AspireManifest manifest, PlanResult? plan, bool force, CancellationToken ct)
     {
         AnsiConsole.MarkupLine("\n[bold]Prune[/]");
-        if (resolved.Target.GetCapability<IResourceLifecycle>() is not { } lifecycle)
-        {
-            Warn($"{resolved.Target.DisplayName} can't prune yet; nothing was removed.");
-            return PruneFailedExitCode;
-        }
-
-        if (plan is { UnknownCount: > 0 })
-        {
-            Warn($"Not pruning: plan could not check {string.Join(", ", plan.UnknownNames)}, so it can't be sure what is unused.");
-            return PruneFailedExitCode;
-        }
-
-        RemovalPlan removal;
-        try
-        {
-            var desired = (await resolved.Target.ExplainAsync(manifest, resolved.Config, ct)).Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
-            var inventory = await resolved.State.Inventory.LoadAsync(ct);
-            var managed = await lifecycle.ListManagedAsync(resolved.Config, ct);
-            var candidates = inventory.Services.Select(s => s.Name).Concat(managed.Select(m => m.Name))
-                .Where(s => !desired.Contains(s));
-            removal = RemovalPlanner.Build(candidates, inventory, managed, resolved.EnvName);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // Never prune from a guess: an unreachable platform looks like an empty one.
-            Warn($"Not pruning: could not list what Deployify manages on {resolved.Target.DisplayName}: {ex.Message}");
-            return PruneFailedExitCode;
-        }
-
-        PrintRemovalPlan(removal, "remove");
-        if (removal.IsEmpty)
-        {
-            AnsiConsole.MarkupLine("[dim]Nothing to prune.[/]");
-            return 0;
-        }
-
-        if (RemovalPlanner.PruneSafetyCheck(removal) is { } reason && !force)
-        {
-            Warn($"Not pruning: {reason}. Check the manifest, then pass --force-prune if that is really intended.");
-            return PruneFailedExitCode;
-        }
-
-        var result = await ServiceRemover.RunAsync(new RemovalRequest
+        var outcome = await Pruner.RunAsync(new PruneRequest
         {
             Target = resolved.Target,
-            Lifecycle = lifecycle,
+            Manifest = manifest,
             Config = resolved.Config,
             EnvironmentName = resolved.EnvName,
             State = resolved.State,
-            Plan = removal,
-            Operation = RolloutOperation.Prune,
+            Plan = plan,
+            Force = force,
+            OnPlan = removal => PrintRemovalPlan(removal, "remove"),
             OnProgress = RolloutCli.Print
         }, ct);
 
-        if (result.Succeeded)
+        switch (outcome.Status)
         {
-            AnsiConsole.MarkupLineInterpolated($"[green]Pruned[/] {result.Deleted.Count} service(s).");
-            return 0;
+            case PruneStatus.NothingToPrune:
+                AnsiConsole.MarkupLine("[dim]Nothing to prune.[/]");
+                return 0;
+            case PruneStatus.Pruned:
+                AnsiConsole.MarkupLineInterpolated($"[green]Pruned[/] {outcome.Removal!.Deleted.Count} service(s).");
+                return 0;
+            case PruneStatus.Failed:
+                AnsiConsole.MarkupLineInterpolated($"[red]{outcome.Reason}[/] Run apply --prune again to continue.");
+                return PruneFailedExitCode;
+            default:
+                Warn(outcome.Reason!);
+                return PruneFailedExitCode;
         }
-
-        AnsiConsole.MarkupLineInterpolated(
-            $"[red]Prune stopped at {result.FailedService}:[/] {result.Error ?? ""} Run apply --prune again to continue.");
-        return PruneFailedExitCode;
     }
 
     /// <summary>Prints what a removal will and won't touch. <paramref name="verb"/>: "destroy" or "remove".</summary>

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Deployments;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Lifecycle;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
 using Deployify.Core.Services;
@@ -438,6 +439,135 @@ public sealed class DeploymentRunnerTests : IAsyncDisposable
 
         result.Outcome.ShouldBe(DeploymentRunOutcome.Failed);
         result.Summary.ShouldBe("Apply finished with errors: 0 succeeded, 1 failed.");
+    }
+
+    // ── Prune ─────────────────────────────────────────────────────────────────
+
+    /// <summary>A target that can prune, managing <paramref name="managed"/>, all of them in this environment's state.</summary>
+    private async Task<(DeploymentRunner Runner, IResourceLifecycle Lifecycle)> PruningRunner(
+        EnvironmentConfig config, params string[] managed)
+    {
+        var target = Substitute.For<IDeploymentTarget, IResourceLifecycle>();
+        target.TargetType.Returns(DeploymentTargetType.Kubernetes);
+        target.DisplayName.Returns("Fake");
+        target.ExplainAsync(default!, default!, default).ReturnsForAnyArgs([new ServiceExplanation { Name = "api" }]);
+        target.GetDependenciesAsync(default!, default!, default).ReturnsForAnyArgs([]);
+        target.PlanAsync(default!, default!, default!, Ct).ReturnsForAnyArgs(
+            new PlanResult { ToUpdate = ["api"], ToDelete = [.. managed.Where(m => m != "api")] });
+        target.ApplyAsync(default!, default!, default!, Ct).ReturnsForAnyArgs(
+            [new DeploymentResult { ServiceName = "api", Success = true }]);
+
+        var lifecycle = (IResourceLifecycle)target;
+        lifecycle.ListManagedAsync(default!, Ct).ReturnsForAnyArgs([.. managed.Select(m => new ManagedService(m))]);
+        await _state.Inventory.UpdateAsync(i =>
+        {
+            foreach (var m in managed)
+            {
+                i.Upsert(m, [], DateTimeOffset.UtcNow);
+            }
+        }, Ct);
+
+        var runner = new DeploymentRunner(new DeploymentSession(
+            Substitute.For<IServiceProvider>(), config, "dev", DeploymentTargetType.Kubernetes, target, _dir)
+        { State = _state });
+        return (runner, lifecycle);
+    }
+
+    private static EnvironmentConfig Pruning(bool prune = true)
+        => new() { Target = DeploymentTargetType.Kubernetes, Prune = prune };
+
+    [Fact]
+    public async Task Prune_RemovesTheServiceThatLeft_AndDropsItFromState()
+    {
+        var (runner, lifecycle) = await PruningRunner(Pruning(), "api", "web", "old");
+        ((IDeploymentTarget)lifecycle).ExplainAsync(default!, default!, Ct).ReturnsForAnyArgs(
+            [new ServiceExplanation { Name = "api" }, new ServiceExplanation { Name = "web" }]);
+
+        var result = await runner.RunAsync(_manifest, new DeploymentRunOptions { Publish = false, HealthGate = false }, Ct);
+
+        result.Outcome.ShouldBe(DeploymentRunOutcome.Deployed);
+        result.Succeeded.ShouldBeTrue();
+        result.Prune!.Status.ShouldBe(PruneStatus.Pruned);
+        result.Summary.ShouldEndWith("Pruned 1 service(s).");
+        await lifecycle.Received(1).DeleteServiceAsync(Arg.Any<EnvironmentConfig>(), "old", Arg.Any<DeleteOptions>(), Arg.Any<CancellationToken>());
+        await lifecycle.DidNotReceive().DeleteServiceAsync(Arg.Any<EnvironmentConfig>(), "web", Arg.Any<DeleteOptions>(), Arg.Any<CancellationToken>());
+        (await _state.Inventory.LoadAsync(Ct)).Services.Select(s => s.Name).ShouldNotContain("old");
+    }
+
+    [Fact]
+    public async Task Prune_OffInTheOptions_WinsOverTheEnvironment()
+    {
+        var (runner, lifecycle) = await PruningRunner(Pruning(), "api", "web", "old");
+
+        var result = await runner.RunAsync(_manifest, new DeploymentRunOptions { Publish = false, HealthGate = false, Prune = false }, Ct);
+
+        result.Outcome.ShouldBe(DeploymentRunOutcome.Deployed);
+        result.Prune.ShouldBeNull();
+        await lifecycle.DidNotReceiveWithAnyArgs().DeleteServiceAsync(default!, default!, default!, Ct);
+    }
+
+    [Fact]
+    public async Task Prune_ThatTheSafetyCheckRefuses_FailsTheRun_WithTheHint_UnlessForced()
+    {
+        var (runner, lifecycle) = await PruningRunner(Pruning(prune: false), "api", "old", "older");
+        var options = new DeploymentRunOptions { Publish = false, HealthGate = false, Prune = true, ForcePruneHint = "set ForcePrune" };
+
+        var refused = await runner.RunAsync(_manifest, options, Ct);
+
+        refused.Outcome.ShouldBe(DeploymentRunOutcome.PruneFailed);
+        refused.Succeeded.ShouldBeFalse();
+        refused.Prune!.NeedsForce.ShouldBeTrue();
+        refused.Summary.ShouldStartWith("Apply complete");
+        refused.Summary.ShouldContain("the prune would remove 2 of 3 services. Check the manifest, then set ForcePrune");
+        await lifecycle.DidNotReceiveWithAnyArgs().DeleteServiceAsync(default!, default!, default!, Ct);
+
+        var forced = await runner.RunAsync(_manifest,
+            new DeploymentRunOptions { Publish = false, HealthGate = false, Prune = true, ForcePrune = true }, Ct);
+
+        forced.Outcome.ShouldBe(DeploymentRunOutcome.Deployed);
+        await lifecycle.ReceivedWithAnyArgs(2).DeleteServiceAsync(default!, default!, default!, Ct);
+    }
+
+    [Fact]
+    public async Task Prune_ThatStopsPartWay_FailsTheRun()
+    {
+        var (runner, lifecycle) = await PruningRunner(Pruning(), "api", "web", "old");
+        ((IDeploymentTarget)lifecycle).ExplainAsync(default!, default!, Ct).ReturnsForAnyArgs(
+            [new ServiceExplanation { Name = "api" }, new ServiceExplanation { Name = "web" }]);
+        lifecycle.DeleteServiceAsync(Arg.Any<EnvironmentConfig>(), "old", Arg.Any<DeleteOptions>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("access denied"));
+
+        var result = await runner.RunAsync(_manifest, new DeploymentRunOptions { Publish = false, HealthGate = false }, Ct);
+
+        result.Outcome.ShouldBe(DeploymentRunOutcome.PruneFailed);
+        result.Prune!.Status.ShouldBe(PruneStatus.Failed);
+        result.Summary.ShouldContain("Prune stopped at old: access denied");
+        (await _state.Inventory.LoadAsync(Ct)).Services.Select(s => s.Name).ShouldContain("old");
+    }
+
+    [Fact]
+    public async Task Prune_OnATargetThatCantPrune_FailsTheRun_AfterDeploying()
+    {
+        var result = await Runner(new EnvironmentConfig { Target = DeploymentTargetType.Compose, Prune = true })
+            .RunAsync(_manifest, new DeploymentRunOptions { Publish = false }, Ct);
+
+        result.Outcome.ShouldBe(DeploymentRunOutcome.PruneFailed);
+        result.Summary.ShouldContain("Fake can't prune yet; nothing was removed.");
+        await _target.ReceivedWithAnyArgs(1).ApplyAsync(default!, default!, default!, Ct);
+    }
+
+    [Fact]
+    public async Task Prune_IsSkipped_WhenTheDeployFailed()
+    {
+        var (runner, lifecycle) = await PruningRunner(Pruning(), "api", "web", "old");
+        ((IDeploymentTarget)lifecycle).ApplyAsync(default!, default!, default!, Ct).ReturnsForAnyArgs(
+            [new DeploymentResult { ServiceName = "api", Success = false, Error = "boom" }]);
+
+        var result = await runner.RunAsync(_manifest, new DeploymentRunOptions { Publish = false, HealthGate = false }, Ct);
+
+        result.Outcome.ShouldBe(DeploymentRunOutcome.Failed);
+        result.Prune.ShouldBeNull();
+        await lifecycle.DidNotReceiveWithAnyArgs().DeleteServiceAsync(default!, default!, default!, Ct);
     }
 
     [Fact]
