@@ -154,6 +154,30 @@ public sealed class SelfUpdateTests
     }
 
     [Fact]
+    public async Task Versions_FromAFeedWithRegistrations_LeaveOutUnlistedOnes()
+    {
+        // 1.1.0 was pulled (unlisted); the flat container still lists it, the registration says so.
+        var http = new HttpClient(new Feed());
+        (await new PackageVersionSource(http).GetVersionsAsync("https://reg.test/v3/index.json", "Deployify", Ct))
+            .ShouldBe(["1.0.0", "1.0.1", "1.2.0-beta.1"]);
+        (await new PackageVersionSource(http).GetVersionsAsync("https://reg.test/v3/index.json", "missing", Ct)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Versions_FromRegistrationPages_ThatAreNotInline()
+        => (await new PackageVersionSource(new HttpClient(new Feed())).GetVersionsAsync("https://paged.test/v3/index.json", "deployify", Ct))
+            .ShouldBe(["1.0.0", "2.0.0"]);
+
+    [Fact]
+    public async Task UpdateSelf_NeverPicksAnUnlistedVersion()
+    {
+        var available = await new PackageVersionSource(new HttpClient(new Feed()))
+            .GetVersionsAsync("https://reg.test/v3/index.json", "deployify", Ct);
+
+        SelfUpdatePlan.PickVersion("1.0.0", available, includePrerelease: false, crossMajor: false).ShouldBe("1.0.1");
+    }
+
+    [Fact]
     public async Task Versions_FromAFeedThatIsntOne_SaysSo()
         => (await Should.ThrowAsync<SelfUpdateException>(
                 new PackageVersionSource(new HttpClient(new Feed())).GetVersionsAsync("https://feed.test/broken.json", "deployify", Ct)))
@@ -167,6 +191,32 @@ public sealed class SelfUpdateTests
                 "https://feed.test/v3/index.json" => Json("""{ "resources": [ { "@id": "https://feed.test/flat", "@type": "PackageBaseAddress/3.0.0" } ] }"""),
                 "https://feed.test/broken.json" => Json("""{ "resources": [] }"""),
                 "https://feed.test/flat/deployify/index.json" => Json("""{ "versions": ["1.0.0", "1.1.0"] }"""),
+
+                // A feed with registrations (nuget.org): versions come from there, with their listing.
+                "https://reg.test/v3/index.json" => Json("""
+                    { "resources": [
+                      { "@id": "https://reg.test/flat/", "@type": "PackageBaseAddress/3.0.0" },
+                      { "@id": "https://reg.test/reg-semver1/", "@type": "RegistrationsBaseUrl" },
+                      { "@id": "https://reg.test/reg/", "@type": "RegistrationsBaseUrl/3.6.0" } ] }
+                    """),
+                "https://reg.test/flat/deployify/index.json" => Json("""{ "versions": ["1.0.0", "1.0.1", "1.1.0", "1.2.0-beta.1"] }"""),
+                "https://reg.test/reg/deployify/index.json" => Json("""
+                    { "items": [ { "@id": "https://reg.test/reg/deployify/index.json#page/1.0.0/1.2.0-beta.1", "items": [
+                      { "catalogEntry": { "version": "1.0.0", "listed": true } },
+                      { "catalogEntry": { "version": "1.0.1" } },
+                      { "catalogEntry": { "version": "1.1.0", "listed": false } },
+                      { "catalogEntry": { "version": "1.2.0-beta.1", "listed": true } } ] } ] }
+                    """),
+
+                // Many versions: the index only links its pages.
+                "https://paged.test/v3/index.json" => Json("""{ "resources": [ { "@id": "https://paged.test/reg", "@type": "RegistrationsBaseUrl/Versioned" } ] }"""),
+                "https://paged.test/reg/deployify/index.json" => Json("""
+                    { "items": [ { "@id": "https://paged.test/reg/deployify/page/1.json" }, { "@id": "https://paged.test/reg/deployify/page/2.json" } ] }
+                    """),
+                "https://paged.test/reg/deployify/page/1.json" => Json("""{ "items": [ { "catalogEntry": { "version": "1.0.0", "listed": true } } ] }"""),
+                "https://paged.test/reg/deployify/page/2.json" => Json("""
+                    { "items": [ { "catalogEntry": { "version": "1.5.0", "listed": false } }, { "catalogEntry": { "version": "2.0.0" } } ] }
+                    """),
                 _ => new HttpResponseMessage(HttpStatusCode.NotFound)
             });
 

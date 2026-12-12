@@ -43,7 +43,10 @@ deployify update --self --major    # also move to a new major version (read the 
 `update --self` runs `dotnet tool update` for the way Deployify was installed: a global tool, a
 `--tool-path` tool, or a local tool (which updates the version pinned in `dotnet-tools.json`; commit
 it). It stays on the current major version unless you pass `--major`, and only considers
-pre-releases with `--prerelease` or when you're on one already.
+pre-releases with `--prerelease` or when you're on one already. It never installs an unlisted
+version, which is how a broken release is pulled from nuget.org. With `--source`, a feed that has
+no registration resource (or a folder of `.nupkg` files) can't say which versions are unlisted, so
+all its versions count.
 
 On Windows, a running program's files can't be replaced, so a global or `--tool-path` Deployify
 starts the update in the background, prints `updating, run deployify --version` and exits; the

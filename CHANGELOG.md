@@ -123,7 +123,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `--tool-path` or local tool. It moves to the newest version without breaking changes (`--major`
   to cross a major version, `--prerelease` for pre-releases), `--check` only reports and exits `2`
   when there is a newer version, and `--source` (or `DEPLOYIFY_UPDATE_SOURCE`) reads another feed
-  than nuget.org. On Windows a global or `--tool-path` Deployify is updated in the background once
+  than nuget.org. Unlisted versions are never installed: unlisting is how a broken release is
+  pulled, and the feed's registrations say which versions are listed (a feed without registrations,
+  or a folder of packages, offers all its versions). On Windows a global or `--tool-path` Deployify is updated in the background once
   the command has exited, with its output in `%TEMP%\deployify-update.log`.
 - `deployify plugin update` moves the plugins `deployify-plugins.lock.json` records from an index
   to their newest compatible version, with the same checks as `plugin install`, and locks them.

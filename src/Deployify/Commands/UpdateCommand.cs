@@ -144,7 +144,7 @@ public static class UpdateCommand
                 return 1;
             }
 
-            AnsiConsole.WriteLine("Updating.");
+            AnsiConsole.WriteLine("updating, run deployify --version");
             return 0;
         }
 
