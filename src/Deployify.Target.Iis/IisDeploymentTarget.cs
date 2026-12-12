@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Expressions;
 using Deployify.Core.FileTransfer;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Deployify.Core.ServiceLogs;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
@@ -40,7 +41,7 @@ namespace Deployify.Target.Iis;
 /// Each release's settings are kept on the server too (settings/{release}.json, Administrators
 /// only), so a rollback switches back to an earlier release with the settings it ran with.
 /// </summary>
-public sealed class IisDeploymentTarget(ILogger<IisDeploymentTarget> logger) : IDeploymentTarget, IRolloutTarget, IResourceLifecycle, IServiceLogSource
+public sealed partial class IisDeploymentTarget(ILogger<IisDeploymentTarget> logger) : IDeploymentTarget, IRolloutTarget, IResourceLifecycle, IServiceLogSource
 {
     private readonly IisSiteGenerator _generator = new();
 
@@ -526,7 +527,8 @@ public sealed class IisDeploymentTarget(ILogger<IisDeploymentTarget> logger) : I
         AspireManifest manifest, EnvironmentConfig config, string appHostDirectory, CancellationToken ct = default)
     {
         var iis = GetConfig(config);
-        var sites = await _generator.GenerateAsync(manifest, config, iis, appHostDirectory, ct);
+        // Run-once jobs are built too: apply runs their package once on the server.
+        var sites = await _generator.GenerateAsync(manifest.WithJobsAsWorkloads(), config, iis, appHostDirectory, ct);
         await new IisPublisher(logger, Processes).PublishAsync(sites, iis, Path.Combine(appHostDirectory, config.OutputPath), ct);
     }
 

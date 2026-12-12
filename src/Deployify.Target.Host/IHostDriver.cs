@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -28,6 +29,13 @@ internal interface IHostDriver
 
     /// <summary>Copies the release to the host unless it is there already, and switches the service to it. True when anything changed.</summary>
     Task<bool> ApplyAsync(HostRelease release, CancellationToken ct);
+
+    /// <summary>
+    /// Copies the release to the host unless it is there already and runs its app once, in the
+    /// foreground, with its variables, for at most <paramref name="timeout"/>. Installs no service.
+    /// </summary>
+    Task<HostRunResult> RunOnceAsync(HostRelease release, TimeSpan timeout, CancellationToken ct)
+        => throw new NotSupportedException("This host can't run run-once jobs.");
 
     /// <summary>Switches the service back to a release still on the host. True when anything changed.</summary>
     Task<bool> ActivateAsync(ServiceRef service, string release, CancellationToken ct);
@@ -88,3 +96,6 @@ internal sealed record HostRelease(
     /// <summary>The package as a .zip next to the package folder, for uploads to Windows hosts with host.files.</summary>
     public string ZipPath => Path.Combine(Path.GetDirectoryName(PackageDirectory)!, $"package-{PackageHash[..12]}.zip");
 }
+
+/// <summary>How a run-once job ended on a host: its exit code (null when it had to be killed), and the end of its output.</summary>
+internal sealed record HostRunResult(int? ExitCode, bool TimedOut, string? Output);

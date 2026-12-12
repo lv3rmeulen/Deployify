@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Services;
 
 namespace Deployify.Core.Rollouts;
 
@@ -194,7 +195,7 @@ public sealed class RolloutJournal : IAsyncDisposable
             var json = JsonSerializer.Serialize(Record, s_jsonOptions);
             var tmp = Path + ".tmp";
             await File.WriteAllTextAsync(tmp, json, ct);
-            File.Move(tmp, Path, overwrite: true);
+            await FileReplace.ReplaceAsync(tmp, Path, ct);
 
             if (_onSaved is not null)
             {

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Deployify.Core.Models;
 
 namespace Deployify.Core.Rollouts;
@@ -28,6 +29,12 @@ public sealed class RolloutRequest
 
     /// <summary>Called after every journal save, e.g. to copy it to remote state.</summary>
     public Func<RolloutRecord, CancellationToken, Task>? OnJournalSaved { get; init; }
+
+    /// <summary>
+    /// The manifest's run-once jobs. The services they need are rolled out first, then the jobs
+    /// run, then the other services; a failed job fails the rollout (and rolls back what it touched).
+    /// </summary>
+    public JobPlan? Jobs { get; init; }
 }
 
 /// <summary>
@@ -51,9 +58,23 @@ public sealed class RolloutEngine
         var strategyMode = target.GetCapability<IRolloutStrategyTarget>()?.StrategyMode;
         var shifter = strategyMode == RolloutStrategyMode.Driven ? target.GetCapability<ITrafficShiftingTarget>() : null;
 
+        var jobPlan = request.Jobs ?? JobPlan.Empty;
+        if (JobRunner.Unsupported(target, jobPlan) is { } noJobs)
+        {
+            throw new InvalidOperationException(noJobs);
+        }
+
         var explanations = await target.ExplainAsync(manifest, config, ct);
-        var waves = RolloutPlanner.Waves(
-            explanations.Select(e => e.Name), await target.GetDependenciesAsync(manifest, config, ct));
+        var dependencies = await target.GetDependenciesAsync(manifest, config, ct);
+        var names = explanations.Select(e => e.Name).ToList();
+
+        // With jobs: the services they need first, then the jobs (before wave jobsAt), then the rest.
+        var first = jobPlan.HasJobs ? names.Where(jobPlan.Prerequisites.Contains).ToList() : [];
+        var firstWaves = RolloutPlanner.Waves(first, dependencies);
+        var waves = jobPlan.HasJobs
+            ? [.. firstWaves, .. RolloutPlanner.Waves(names.Except(first), dependencies)]
+            : RolloutPlanner.Waves(names, dependencies);
+        var jobsAt = jobPlan.HasJobs ? firstWaves.Count : -1;
 
         var warnings = new List<string>();
         var mutable = ImageTagCheck.MutableImages(explanations);
@@ -84,8 +105,22 @@ public sealed class RolloutEngine
 
         try
         {
-            for (var i = 0; i < waves.Count && failure is null; i++)
+            for (var i = 0; i <= waves.Count && failure is null; i++)
             {
+                if (i == jobsAt)
+                {
+                    failure = await RunJobsAsync();
+                    if (failure is not null)
+                    {
+                        break;
+                    }
+                }
+
+                if (i == waves.Count)
+                {
+                    break;
+                }
+
                 var wave = waves[i];
                 Report(RolloutProgressKind.Info, null, $"Wave {i + 1}/{waves.Count}: {string.Join(", ", wave)}");
 
@@ -227,6 +262,23 @@ public sealed class RolloutEngine
         {
             failure = ex.Message;
             Report(RolloutProgressKind.Error, null, ex.Message);
+        }
+
+        // Runs the jobs once the services they need are healthy; returns the failure, or null.
+        async Task<string?> RunJobsAsync()
+        {
+            await journal.LogAsync(null, $"running {jobPlan.Jobs.Count} job(s): {string.Join(", ", jobPlan.Jobs.Select(j => j.Name))}");
+            Report(RolloutProgressKind.Info, null, $"Jobs: {string.Join(", ", jobPlan.Jobs.Select(j => j.Name))}");
+            var results = await JobRunner.RunJobsAsync(target, manifest, config, request.OutputDirectory, jobPlan,
+                p => request.OnProgress?.Invoke(p), ct);
+            foreach (var r in results)
+            {
+                await journal.LogAsync(r.ServiceName, r.Success
+                    ? "job completed" + (r.DeploymentId is { } id ? $" ({id})" : "")
+                    : r.Error ?? "job failed");
+            }
+
+            return results.FirstOrDefault(r => !r.Success) is { } failed ? $"{failed.ServiceName}: {failed.Error}" : null;
         }
 
         async Task<string?> ProgressAsync(ServiceRolloutRecord svc, RolloutStrategy strategy)

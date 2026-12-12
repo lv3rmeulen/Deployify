@@ -283,6 +283,25 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         return (result.ExitCode == 0, result.ExitCode == 0 ? result.Stdout : result.Stderr);
     }
 
+    /// <summary>
+    /// Runs one service of <paramref name="composeFile"/> once, in the foreground, and returns
+    /// its exit code and output (<c>run --rm --no-deps -T --name containerName service</c>).
+    /// Cancelling stops the CLI; remove the container by <paramref name="containerName"/> then.
+    /// The output isn't logged: a job can print anything.
+    /// </summary>
+    public async Task<ProcessResult> RunOnceAsync(
+        string composeFile, string service, string containerName, IEnumerable<string>? profiles = null,
+        CancellationToken ct = default)
+    {
+        var args = new List<string> { "-p", config.ProjectName };
+        args.AddRange(ProfileArgs(profiles));
+        args.AddRange(["-f", composeFile, "run", "--rm", "--no-deps", "-T", "--name", containerName, service]);
+        await ResolveCliAsync(ct);
+        return _usePlugin == true
+            ? await _runner.RunAsync(new ProcessSpec("docker", ["compose", .. args]) { Sensitive = true }, ct)
+            : await _runner.RunAsync(new ProcessSpec("docker-compose", [.. args]) { Sensitive = true }, ct);
+    }
+
     /// <summary>Force-removes containers (stopping them first).</summary>
     public async Task RemoveContainersAsync(IEnumerable<string> ids, CancellationToken ct = default)
     {

@@ -13,6 +13,21 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Run-once jobs: a project or container that does one thing and exits, such as a database
+  migration, runs on every `apply`, `ci` and `aspire deploy` after the services it uses are
+  deployed and healthy, and before the other services. A failed job stops the apply (and a
+  health-gated rollout rolls back what it deployed before it), showing the end of the job's
+  output. `AddDeployify()` now writes the AppHost's `WaitFor` and `WaitForCompletion` calls into
+  the manifest (a `deployify.v0` entry), so every resource another one waits for with
+  `WaitForCompletion` is a job, for the CLI as for `aspire deploy`; `serviceOverrides.{name}.runOnce`
+  makes a resource a job without Deployify.Hosting (or, set to `false`, a service), and
+  `jobTimeoutSeconds` limits how long it runs (default 600). A job's image is built, pinned,
+  signed and promoted like a service's. Kubernetes, Helm and OpenShift run a Job, Compose
+  `compose run`, ECS a standalone task, Azure Container Apps a Container Apps job, Cloud Run a
+  Cloud Run job, Nomad and Nomad + Consul a batch job, and the host and IIS targets the published
+  app, once. `plan` lists the jobs in the order they run, also under `jobs` in `--output json`.
+  Other targets stop a deploy with jobs before anything changes; a project that ran as a service
+  before is removed the first time it runs as a job.
 - The `Gcs` state backend keeps an environment's state, lock and release history in a Google
   Cloud Storage bucket (`"State": { "Backend": "Gcs", "Gcs": { "Bucket": "..." } }`), so teams
   on Google Cloud no longer need a bucket elsewhere. Writes and deletes are conditional on the
@@ -327,6 +342,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- With `AddDeployify()` in the AppHost, a resource another one waits for with `WaitForCompletion`
+  is no longer deployed as a long-running service (which restarted it each time it exited): it
+  runs once per apply as a [run-once job](https://lv3rmeulen.github.io/Deployify/guides/jobs/). On
+  a target that can't run jobs (plugin targets, Argo CD and Flux) the deploy now stops with an
+  error naming the job; set `serviceOverrides.{name}.runOnce` to `false` to keep deploying it as a
+  service.
 - `Deployify.Hosting` is built on Aspire 17.0.1 (was 13.6.5), so an AppHost that uses it must be on
   Aspire 17.0.1 too. Deployify deploys projects added with Aspire 17's `AddDotnetProject` as it
   does those added with the now obsolete `AddProject`. The resource server speaks the Aspire

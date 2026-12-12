@@ -502,6 +502,16 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     }
 
     /// <summary>Sets an annotation on an object, or removes it when <paramref name="value"/> is null.</summary>
+    /// <summary>
+    /// The last <paramref name="tail"/> lines of a Job's pod output, or null when they can't be
+    /// read (the pod never started, or is gone). Not logged: the output can hold anything.
+    /// </summary>
+    public async Task<string?> GetJobLogsAsync(string jobName, string namespaceName, int tail = 50, CancellationToken ct = default)
+    {
+        var result = await RunQuietAsync(null, ct, "logs", $"job/{jobName}", "-n", namespaceName, $"--tail={tail}");
+        return result.Ok && !string.IsNullOrWhiteSpace(result.Stdout) ? result.Stdout : null;
+    }
+
     public async Task AnnotateAsync(string kind, string name, string namespaceName, string key, string? value, CancellationToken ct = default)
     {
         var result = await RunAsync(ct, "annotate", $"{kind}/{name}", "-n", namespaceName,

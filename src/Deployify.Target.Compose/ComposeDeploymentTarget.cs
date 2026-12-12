@@ -32,7 +32,7 @@ namespace Deployify.Target.Compose;
 ///
 /// CLI resolution: "docker compose" (plugin) → "docker-compose" (standalone).
 /// </summary>
-public sealed class ComposeDeploymentTarget(
+public sealed partial class ComposeDeploymentTarget(
     IPublisher publisher,
     ILogger<ComposeDeploymentTarget> logger) : IDeploymentTarget, IRolloutTarget, IResourceLifecycle, IServiceLogSource
 {

@@ -24,9 +24,30 @@ public sealed class NomadDeploymentTarget(
     IPublisher publisher,
     ILogger<NomadDeploymentTarget> logger,
     ILoggerFactory loggerFactory) : IDeploymentTarget, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IResourceSourceProvider,
-        IServiceLogSource
+        IServiceLogSource, IJobTarget
 {
     private readonly NomadRollout _rollout = new(logger);
+
+    /// <summary>Waits between looks at a running job. Replaced in tests.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> JobPollDelay { get; init; } = Task.Delay;
+
+    /// <summary>The time a run is named after. Replaced in tests.</summary>
+    internal Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
+
+    /// <summary>A batch job registered under the job's name; see <see cref="NomadJobRuns"/>.</summary>
+    public async Task<JobRunResult> RunJobAsync(JobRunRequest request, CancellationToken ct = default)
+    {
+        var job = (await jobGenerator.GenerateAsync(request.Manifest, request.Config, ct)).FirstOrDefault(j => j.Name == request.Job);
+        if (job is null)
+        {
+            return JobRunResult.Failed("not a Nomad job in this manifest");
+        }
+
+        var path = await jobGenerator.WriteJobAsync(job, request.Config, Path.Combine(request.OutputDirectory, "jobs"), ct);
+        using var client = BuildClient(GetConfig(request.Config));
+        return await NomadJobRuns.RunAsync(client, path, job.Name,
+            job.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString()), request, Clock(), JobPollDelay, ct);
+    }
 
     public DeploymentTargetType TargetType => DeploymentTargetType.Nomad;
     public string DisplayName => "HashiCorp Nomad";

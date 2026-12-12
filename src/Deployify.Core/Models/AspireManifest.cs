@@ -125,6 +125,17 @@ public sealed class AspireResource
     [JsonIgnore]
     public bool IsDeployable => ResourceTypes.IsWorkload(this);
 
+    /// <summary>
+    /// True for a run-once job (a resource the AppHost waits on with <c>WaitForCompletion</c>, or
+    /// one marked <c>RunOnce</c>): its image is built like a service's, but targets run it to
+    /// completion during apply instead of deploying it as a service. See <see cref="Jobs.JobPlan"/>.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsJob
+        => Annotations is not null &&
+           Annotations.TryGetValue(Jobs.JobAnnotations.Job, out var v) &&
+           v.Equals("true", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>True for .NET project resources (<c>project.v0</c>, <c>project.v1</c>).</summary>
     [JsonIgnore]
     public bool IsProject => ResourceTypes.IsProject(Type);

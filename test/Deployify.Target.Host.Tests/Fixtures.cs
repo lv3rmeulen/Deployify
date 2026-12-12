@@ -178,6 +178,15 @@ internal sealed class FakeHost(string where) : IHostDriver
         return Task.FromResult(changed);
     }
 
+    /// <summary>What a run-once job run answers; a successful run by default.</summary>
+    public HostRunResult RunResult { get; set; } = new(0, false, "done");
+
+    public Task<HostRunResult> RunOnceAsync(HostRelease release, TimeSpan timeout, CancellationToken ct)
+    {
+        Log.Add($"run {release.Service.Name} {release.Release}");
+        return Task.FromResult(RunResult);
+    }
+
     public Task<bool> ActivateAsync(ServiceRef service, string release, CancellationToken ct)
     {
         Log.Add($"activate {service.Name} {release}");

@@ -1,0 +1,168 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
+using Deployify.Core.Models;
+using Deployify.Core.Processes;
+using Deployify.Tests.Shared;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Shouldly;
+using Xunit;
+
+namespace Deployify.Target.Kubernetes.Tests;
+
+/// <summary>Run-once jobs as Kubernetes Jobs.</summary>
+public sealed class KubernetesJobTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly DateTimeOffset At = new(2026, 12, 12, 15, 4, 5, TimeSpan.Zero);
+
+    private static (EnvironmentConfig Config, AspireManifest Manifest) Setup()
+    {
+        var config = Fixtures.KubernetesConfig();
+        config.ServiceOverrides["migrations"] = new ServiceOverride { RunOnce = true };
+        var manifest = Fixtures.SimpleManifest();
+        manifest.Resources["migrations"] = new AspireResource
+        {
+            Type = "project.v0",
+            Path = "Migrations/Migrations.csproj",
+            Env = new Dictionary<string, string> { ["REDIS"] = "{redis.bindings.tcp.host}" },
+            Bindings = new Dictionary<string, AspireBinding> { ["http"] = new() { ContainerPort = 8080, Protocol = "http" } }
+        };
+        return (config, manifest.WithInferredReferences().WithJobs(config).ForJob("migrations"));
+    }
+
+    private static KubernetesDeploymentTarget Target(FakeProcessRunner fake)
+        => new(Substitute.For<IPublisher>(), NullLogger<KubernetesDeploymentTarget>.Instance)
+        {
+            Processes = fake,
+            JobPollDelay = (_, _) => Task.CompletedTask,
+            Clock = () => At
+        };
+
+    private static JobRunRequest Request(EnvironmentConfig config, AspireManifest manifest, string output) => new()
+    {
+        Manifest = manifest,
+        Config = config,
+        OutputDirectory = output,
+        Job = "migrations",
+        Timeout = TimeSpan.FromMinutes(5)
+    };
+
+    [Fact]
+    public async Task AJob_IsAppliedAsABatchJob_InItsOwnNamespace_AndWatchedUntilItSucceeds()
+    {
+        var (config, manifest) = Setup();
+        using var dir = new TempDir();
+        var looks = 0;
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("deployment"), _ => new ProcessResult(0, "", ""))
+            .When(s => s.Args.Contains("get") && s.Args.Contains("job"), _ => new ProcessResult(0,
+                ++looks < 2 ? """{"status":{"active":1}}""" : """{"status":{"succeeded":1,"conditions":[{"type":"Complete","status":"True"}]}}""", ""));
+
+        var result = await Target(fake).RunJobAsync(Request(config, manifest, dir.Path), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        result.RunId.ShouldBe("test-migrations/migrations-20261212-150405");
+        looks.ShouldBe(2);
+
+        var jobDir = Path.Combine(dir.Path, "migrations");
+        File.Exists(Path.Combine(jobDir, "deployment.yaml")).ShouldBeFalse();
+        File.Exists(Path.Combine(jobDir, "service.yaml")).ShouldBeFalse();
+        var yaml = (await File.ReadAllTextAsync(Path.Combine(jobDir, "job.yaml"), Ct)).ReplaceLineEndings("\n");
+        yaml.ShouldContain("apiVersion: batch/v1");
+        yaml.ShouldContain("kind: Job");
+        yaml.ShouldContain("name: migrations-20261212-150405");
+        yaml.ShouldContain("backoffLimit: 0");
+        yaml.ShouldContain("activeDeadlineSeconds: 300");
+        yaml.ShouldContain("ttlSecondsAfterFinished: 86400");
+        yaml.ShouldContain("restartPolicy: Never");
+        yaml.ShouldContain("deployify/job: migrations");
+        yaml.ShouldNotContain("Probe");
+        // Its configuration comes from the ConfigMap a service of that name would get.
+        File.Exists(Path.Combine(jobDir, "configmap.yaml")).ShouldBeTrue();
+        fake.Calls.ShouldContain(c => c.Args.Contains("apply") && c.Args.Any(a => a.EndsWith("job.yaml", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task AFailedJob_ReportsWhy_WithTheEndOfItsOutput()
+    {
+        var (config, manifest) = Setup();
+        using var dir = new TempDir();
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("deployment"), _ => new ProcessResult(0, "", ""))
+            .When(s => s.Args.Contains("get") && s.Args.Contains("job"), _ => new ProcessResult(0,
+                """{"status":{"failed":1,"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded","message":"Job has reached the specified backoff limit"}]}}""", ""))
+            .When(["logs"], new ProcessResult(0, "Applying migration 42\nerror: column exists\n", ""));
+
+        var result = await Target(fake).RunJobAsync(Request(config, manifest, dir.Path), Ct);
+
+        result.Success.ShouldBeFalse();
+        result.Detail.ShouldBe("BackoffLimitExceeded: Job has reached the specified backoff limit");
+        result.Logs!.ShouldContain("error: column exists");
+        fake.Single("logs").Sensitive.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task AJobThatRunsTooLong_IsDeleted()
+    {
+        var (config, manifest) = Setup();
+        using var dir = new TempDir();
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("deployment"), _ => new ProcessResult(0, "", ""))
+            .When(s => s.Args.Contains("get") && s.Args.Contains("job"), _ => new ProcessResult(0, """{"status":{"active":1}}""", ""));
+
+        var result = await Target(fake).RunJobAsync(new JobRunRequest
+        {
+            Manifest = manifest, Config = config, OutputDirectory = dir.Path, Job = "migrations", Timeout = TimeSpan.Zero
+        }, Ct);
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldStartWith("still running after");
+        fake.Calls.ShouldContain(c => c.Args.Contains("delete") && c.Args.Contains("job") && c.Args.Contains("migrations-20261212-150405"));
+    }
+
+    [Fact]
+    public async Task TheDeploymentFromWhenItRanAsAService_IsRemoved()
+    {
+        var (config, manifest) = Setup();
+        using var dir = new TempDir();
+        var progress = new List<string>();
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("deployment"), _ => new ProcessResult(0, """{"kind":"Deployment"}""", ""))
+            .When(s => s.Args.Contains("get") && s.Args.Contains("job"), _ => new ProcessResult(0, """{"status":{"succeeded":1}}""", ""));
+
+        await Target(fake).RunJobAsync(new JobRunRequest
+        {
+            Manifest = manifest, Config = config, OutputDirectory = dir.Path, Job = "migrations", OnProgress = progress.Add
+        }, Ct);
+
+        fake.Calls.ShouldContain(c => c.Args.Contains("delete") && c.Args.Contains("deployment") && c.Args.Contains("migrations"));
+        progress.ShouldContain(p => p.Contains("from when it ran as a service"));
+    }
+
+    [Theory]
+    [InlineData("""{"status":{}}""", false, false, null)]
+    [InlineData("""{"status":{"succeeded":1}}""", true, false, null)]
+    [InlineData("""{"status":{"conditions":[{"type":"SuccessCriteriaMet","status":"True"}]}}""", true, false, null)]
+    [InlineData("""{"status":{"conditions":[{"type":"Failed","status":"True","reason":"DeadlineExceeded"}]}}""", false, true, "DeadlineExceeded")]
+    [InlineData("""{"status":{"conditions":[{"type":"Failed","status":"False"}]}}""", false, false, null)]
+    public void JobStatus_IsReadFromTheCountsAndConditions(string json, bool succeeded, bool failed, string? reason)
+    {
+        var status = KubernetesJobStatus.Parse(json);
+
+        status.Succeeded.ShouldBe(succeeded);
+        status.Failed.ShouldBe(failed);
+        status.Reason.ShouldBe(reason);
+    }
+
+    [Fact]
+    public void RunNames_FitInALabel()
+        => KubernetesDeploymentTarget.RunName(new string('m', 70), At).Length.ShouldBeLessThanOrEqualTo(63);
+}

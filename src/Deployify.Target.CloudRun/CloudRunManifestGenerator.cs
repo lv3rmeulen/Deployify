@@ -66,7 +66,7 @@ public sealed class CloudRunManifestGenerator
 
     public async Task<IReadOnlyList<CloudRunService>> GenerateAsync(
         AspireManifest manifest, EnvironmentConfig config, CloudRunTargetConfig cfg, string? projectNumber,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? job = null)
     {
         var ports = ServicePorts.Assign(manifest, cfg.BasePort);
         var resolver = new PlaceholderResolver(manifest, ports, new EndpointStrategy
@@ -87,7 +87,9 @@ public sealed class CloudRunManifestGenerator
                 continue;
             }
 
-            if (resource.HttpBinding is not { } http)
+            // A run-once job (a Cloud Run job, not a service) needs no HTTP port.
+            var http = resource.HttpBinding;
+            if (http is null && name != job)
             {
                 withoutHttp.Add(name);
                 continue;
@@ -100,8 +102,8 @@ public sealed class CloudRunManifestGenerator
                 Name = name,
                 Image = ServiceImage.For(name, resource, config),
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
-                Port = ports[(name, http.Key)],
-                External = http.Value.IsExternal,
+                Port = http is { } h ? ports[(name, h.Key)] : 0,
+                External = http?.Value.IsExternal ?? false,
                 MinInstances = cfg.MinInstances,
                 MaxInstances = overrides?.Count ?? cfg.MaxInstances,
                 Cpu = cfg.Cpu,
@@ -244,6 +246,66 @@ public sealed class CloudRunManifestGenerator
         spec["metadata"]!["labels"]![SpecLabel] = Hash(spec);
         return spec;
     }
+
+    /// <summary>
+    /// A Cloud Run job (<c>run.googleapis.com/v1</c> Job) for one run-once job: one task, no
+    /// retries, that gives up after <paramref name="timeout"/>, with the container, network,
+    /// service account and labels a service of that name would get, and its secrets pinned to
+    /// <paramref name="secretVersions"/>. No port: a job serves nothing.
+    /// </summary>
+    public static JsonObject BuildJobSpec(
+        CloudRunService svc, CloudRunTargetConfig cfg, string secretPrefix, IReadOnlyDictionary<string, string> secretVersions,
+        TimeSpan timeout)
+    {
+        var service = ForDeploy(BuildSpec(svc, cfg, secretPrefix), secretVersions, stableRevision: null);
+        var template = service["spec"]!["template"]!.AsObject();
+        var podSpec = template["spec"]!.AsObject();
+        var containers = podSpec["containers"]!.DeepClone().AsArray();
+        foreach (var container in containers.OfType<JsonObject>())
+        {
+            container.Remove("ports");
+        }
+
+        var taskSpec = new JsonObject { ["containers"] = containers, ["maxRetries"] = 0, ["timeoutSeconds"] = (long)Math.Ceiling(timeout.TotalSeconds) };
+        if (podSpec["serviceAccountName"] is { } account)
+        {
+            taskSpec["serviceAccountName"] = account.DeepClone();
+        }
+
+        // The network annotations go on the execution template; scaling ones don't apply to jobs.
+        var annotations = new JsonObject();
+        foreach (var (key, value) in template["metadata"]!["annotations"]!.AsObject())
+        {
+            if (!key.StartsWith("autoscaling.knative.dev/", StringComparison.Ordinal))
+            {
+                annotations[key] = value?.DeepClone();
+            }
+        }
+
+        var labels = service["metadata"]!["labels"]!.DeepClone().AsObject();
+        labels.Remove(SpecLabel);
+        return new JsonObject
+        {
+            ["apiVersion"] = "run.googleapis.com/v1",
+            ["kind"] = "Job",
+            ["metadata"] = new JsonObject { ["name"] = svc.Name, ["labels"] = labels },
+            ["spec"] = new JsonObject
+            {
+                ["template"] = new JsonObject
+                {
+                    ["metadata"] = new JsonObject { ["labels"] = labels.DeepClone(), ["annotations"] = annotations },
+                    ["spec"] = new JsonObject
+                    {
+                        ["taskCount"] = 1,
+                        ["parallelism"] = 1,
+                        ["template"] = new JsonObject { ["spec"] = taskSpec }
+                    }
+                }
+            }
+        };
+    }
+
+    public static string JobSpecFileName(string job) => $"{job}.job.json";
 
     /// <summary>A short hash of the spec (without its own hash label), for plan and diff.</summary>
     internal static string Hash(JsonObject spec)

@@ -99,5 +99,10 @@ after publishing, before anything is recorded or deployed. It implies `RequireDi
 - Pruning is not done from `aspire deploy` yet; run `deployify apply --prune`.
 - When no `--output-path` is given, the integration pins Aspire's output folder to the default
   (`<AppHost>/aspire-output`) so the manifest is written where the step reads it.
+- `AddDeployify()` adds a `deployify.v0` entry to the manifest listing the AppHost's `WaitFor` and
+  `WaitForCompletion` calls, which Aspire's manifest leaves out. Deployify runs every resource
+  another one waits for with `WaitForCompletion` as a [run-once job](/Deployify/guides/jobs/), from
+  `aspire deploy` and from its own CLI alike. Tools other than Deployify that read the manifest
+  see an extra resource of a type they don't know.
 - Built on Aspire's experimental pipeline APIs (`ASPIREPIPELINES001`); pinned to Aspire.Hosting 17.0.1. Use
   the same Aspire version in your AppHost (`Aspire.Hosting.AppHost`).

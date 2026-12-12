@@ -119,3 +119,50 @@ internal static class EcsRolloutHealth
     public static string Short(string? arn)
         => arn is null ? "(none)" : arn[(arn.LastIndexOf('/') + 1)..];
 }
+
+/// <summary>
+/// The parts of <c>aws ecs describe-tasks</c> a run-once task needs: whether it has stopped,
+/// the job container's exit code, and why it stopped.
+/// </summary>
+public sealed record EcsTaskStatus(string LastStatus, int? ExitCode, string? Reason)
+{
+    public bool Stopped => LastStatus == "STOPPED";
+
+    /// <summary>The first task in the response, with <paramref name="container"/>'s exit; null when there is none.</summary>
+    public static EcsTaskStatus? Parse(string json, string container)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("tasks", out var tasks) || tasks.ValueKind != JsonValueKind.Array || tasks.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        var task = tasks[0];
+        int? exitCode = null;
+        string? containerReason = null;
+        if (task.TryGetProperty("containers", out var containers) && containers.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var c in containers.EnumerateArray())
+            {
+                if (Str(c, "name") != container)
+                {
+                    continue;
+                }
+
+                if (c.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number)
+                {
+                    exitCode = code.GetInt32();
+                }
+
+                containerReason = Str(c, "reason");
+            }
+        }
+
+        var reasons = new[] { Str(task, "stoppedReason"), containerReason }.Where(r => !string.IsNullOrWhiteSpace(r)).Distinct();
+        var reason = string.Join("; ", reasons);
+        return new EcsTaskStatus(Str(task, "lastStatus") ?? "PROVISIONING", exitCode, reason.Length == 0 ? null : reason);
+    }
+
+    private static string? Str(JsonElement e, string name)
+        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+}

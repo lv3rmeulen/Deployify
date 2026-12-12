@@ -32,7 +32,7 @@ namespace Deployify.Target.OpenShift;
 /// </summary>
 public sealed class OpenShiftDeploymentTarget
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle,
-        IResourceSourceProvider, IServiceLogSource
+        IResourceSourceProvider, IServiceLogSource, IJobTarget
 {
     /// <summary>API server URL used when openshift.server is unset.</summary>
     public const string ServerVariable = "OPENSHIFT_SERVER";
@@ -319,6 +319,18 @@ public sealed class OpenShiftDeploymentTarget
     public async Task<AppliedRevision> ApplyServiceAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, string service, CancellationToken ct = default)
         => await Kubernetes.ApplyServiceAsync(manifest, await ConnectAsync(config, ct), outputDirectory, service, ct);
+
+    /// <summary>A Kubernetes Job in the job's project, under the same restricted pod security as its services.</summary>
+    public async Task<JobRunResult> RunJobAsync(JobRunRequest request, CancellationToken ct = default)
+        => await Kubernetes.RunJobAsync(new JobRunRequest
+        {
+            Manifest = request.Manifest,
+            Config = await ConnectAsync(request.Config, ct),
+            OutputDirectory = request.OutputDirectory,
+            Job = request.Job,
+            Timeout = request.Timeout,
+            OnProgress = request.OnProgress
+        }, ct);
 
     public async Task<HealthObservation> ObserveAsync(
         EnvironmentConfig config, string service, string revision, CancellationToken ct = default)

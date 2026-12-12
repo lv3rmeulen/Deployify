@@ -28,7 +28,7 @@ namespace Deployify.Target.AzureContainerApps;
 ///
 /// Requires the Azure CLI to be installed and logged in.
 /// </summary>
-public sealed class AcaDeploymentTarget(
+public sealed partial class AcaDeploymentTarget(
     IPublisher publisher,
     ILogger<AcaDeploymentTarget> logger)
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource

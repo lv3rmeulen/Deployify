@@ -345,6 +345,17 @@ public sealed class ServiceOverride
     public RolloutConfig? Rollout { get; set; }
 
     /// <summary>
+    /// True runs this resource once, to completion, on every apply instead of deploying it as a
+    /// service (a database migration): after the services it uses and before the others. False
+    /// deploys it as a service even though the AppHost waits for it with <c>WaitForCompletion</c>.
+    /// Null (the default) follows the AppHost.
+    /// </summary>
+    public bool? RunOnce { get; set; }
+
+    /// <summary>How long a run-once job may take before the apply stops. Default 600 seconds.</summary>
+    public int? JobTimeoutSeconds { get; set; }
+
+    /// <summary>
     /// Artifact download URL written by <c>deployify package</c>.
     /// Used by the Nomad raw_exec job generator to emit the <c>artifact { source }</c> block.
     /// </summary>

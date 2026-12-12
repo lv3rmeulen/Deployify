@@ -92,5 +92,10 @@ Smaller limitations are described on the page they apply to:
   `apply`. A Machine mounts one volume of its own, so Machines don't share data. Private images are
   copied into registry.fly.io, which needs crane, skopeo or docker buildx. A public app's endpoint
   ports are reachable on its public IPv6 address too. ([Fly.io](/Deployify/targets/fly/))
+- [Run-once jobs](/Deployify/guides/jobs/) run on Kubernetes, Helm, OpenShift, Docker Compose, AWS ECS, Azure
+  Container Apps, Google Cloud Run, Nomad, Nomad + Consul, the host target and IIS. Elsewhere a
+  deploy with jobs stops before anything changes; set the job's `runOnce` to `false` to deploy it as
+  a service. On ECS a job is a standalone task, which can't use Service Connect. A job runs on every
+  apply, not only when it changed. ([Run-once jobs](/Deployify/guides/jobs/))
 - Radius (plugin) runs databases as plain containers without persistent storage, doesn't use recipes
   yet, and a changed secret doesn't show in `plan`. ([Radius](/Deployify/targets/radius/))

@@ -399,7 +399,8 @@ public static class CiCommand
             IReadOnlyList<DeploymentResult> results;
             try
             {
-                results = await resolved.Target.ApplyAsync(manifest, resolved.Config, outputDir, stepCt);
+                results = await JobRunner.ApplyAsync(resolved.Target, manifest, resolved.Config, outputDir, resolved.Jobs,
+                    RolloutCli.Print, ct: stepCt);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

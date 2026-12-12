@@ -394,6 +394,92 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         }
     }
 
+    // ── Jobs (run-once) ───────────────────────────────────────────────────────
+
+    /// <summary>Creates or updates a Container Apps job from its spec, tagged as Deployify's. Returns its resource ID.</summary>
+    public async Task<string> DeployJobAsync(string jobSpecPath, string jobName, CancellationToken ct = default)
+    {
+        var (showExit, _) = await RunAsync(BuildArgs(
+            "containerapp", "job", "show", "--name", jobName, "--resource-group", config.ResourceGroup, "--output", "none"), ct);
+        var args = showExit == 0
+            ? BuildArgs("containerapp", "job", "update", "--name", jobName, "--resource-group", config.ResourceGroup,
+                "--yaml", jobSpecPath, "--output", "json")
+            : BuildArgs("containerapp", "job", "create", "--name", jobName, "--resource-group", config.ResourceGroup,
+                "--environment", config.EnvironmentName, "--yaml", jobSpecPath, "--output", "json");
+        var (exit, output) = await RunAsync(args, ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to deploy Container Apps job '{jobName}': {output.Trim()}");
+        }
+
+        string id;
+        try
+        {
+            using var doc = JsonDocument.Parse(output);
+            id = doc.RootElement.GetProperty("id").GetString()!;
+        }
+        catch
+        {
+            return $"{config.ResourceGroup}/{jobName}";
+        }
+
+        await TagAppAsync(jobName, id, ct);
+        return id;
+    }
+
+    /// <summary>Starts one execution of the job (<c>containerapp job start</c>) and returns its name.</summary>
+    public async Task<string> StartJobAsync(string jobName, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "containerapp", "job", "start", "--name", jobName, "--resource-group", config.ResourceGroup, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to start Container Apps job '{jobName}': {output.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        return doc.RootElement.TryGetProperty("name", out var name) && name.GetString() is { Length: > 0 } n
+            ? n
+            : throw new InvalidOperationException($"Azure started job '{jobName}' but named no execution.");
+    }
+
+    /// <summary>
+    /// An execution's status: Running, Processing, Succeeded, Failed, Degraded, Stopped or
+    /// Unknown; null when Azure doesn't know the execution.
+    /// </summary>
+    public async Task<string?> GetJobExecutionStatusAsync(string jobName, string execution, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "containerapp", "job", "execution", "show", "--name", jobName, "--resource-group", config.ResourceGroup,
+            "--job-execution-name", execution, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            if (IsNotFound(output))
+            {
+                return null;
+            }
+
+            throw new InvalidOperationException($"Could not read execution {execution} of job '{jobName}': {output.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        return doc.RootElement.TryGetProperty("properties", out var p) && p.TryGetProperty("status", out var s)
+            ? s.GetString()
+            : null;
+    }
+
+    /// <summary>Stops a running execution (<c>containerapp job stop</c>).</summary>
+    public async Task StopJobExecutionAsync(string jobName, string execution, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "containerapp", "job", "stop", "--name", jobName, "--resource-group", config.ResourceGroup,
+            "--job-execution-name", execution, "--output", "none"), ct);
+        if (exit != 0 && !IsNotFound(output))
+        {
+            throw new InvalidOperationException($"Could not stop execution {execution} of job '{jobName}': {output.Trim()}");
+        }
+    }
+
     public async Task DeleteAppAsync(string appName, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(

@@ -15,7 +15,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Ping', 'List', 'Prepare', 'Apply', 'Activate', 'Health', 'Delete', 'Logs')]
+    [ValidateSet('Ping', 'List', 'Prepare', 'Apply', 'Run', 'Activate', 'Health', 'Delete', 'Logs')]
     [string]$Action
 )
 
@@ -425,6 +425,49 @@ $server = {
             return Out-Result ([pscustomobject]@{ siteName = $site.siteName; release = $site.release; changed = $true })
         }
 
+        'Run' {
+            # A run-once job (a database migration): the published app runs once, in the
+            # foreground, as the account of this session, with the site's variables and secrets.
+            # No site or app pool is created. Returns its exit code and the end of its output.
+            $site = $request.site
+            $serviceDir = Join-Path $root $site.siteName
+            $release = Get-ReleasePath $serviceDir $site.release
+            if ($request.externalCopy -and $request.uploaded) {
+                Expand-Package (Get-IncomingPath $serviceDir $site.release) $release
+            }
+            if (-not (Test-Path (Join-Path $release '*'))) { throw "Release folder $release is empty; the package was not copied." }
+            $runtimeConfig = @(Get-ChildItem -Path $release -Filter '*.runtimeconfig.json' | Select-Object -First 1)
+            if ($runtimeConfig.Count -eq 0) { throw "$release holds no app to run (no *.runtimeconfig.json)." }
+            $entry = $runtimeConfig[0].Name -replace '\.runtimeconfig\.json$', ''
+            $exe = Join-Path $release "$entry.exe"
+            if (Test-Path $exe) {
+                $psi = New-Object System.Diagnostics.ProcessStartInfo($exe)
+            } else {
+                $psi = New-Object System.Diagnostics.ProcessStartInfo('dotnet')
+                $psi.Arguments = '"' + (Join-Path $release "$entry.dll") + '"'
+            }
+            $psi.WorkingDirectory = $release
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            if ($site.env) { foreach ($p in $site.env.PSObject.Properties) { $psi.EnvironmentVariables[$p.Name] = [string]$p.Value } }
+            if ($request.secrets) { foreach ($p in $request.secrets.PSObject.Properties) { $psi.EnvironmentVariables[$p.Name] = [string]$p.Value } }
+            $process = [System.Diagnostics.Process]::Start($psi)
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            $finished = $process.WaitForExit([int]$request.timeoutSeconds * 1000)
+            if (-not $finished) {
+                try { $process.Kill() } catch { }
+                $process.WaitForExit(15000) | Out-Null
+            }
+            $text = ([string]$stdout.Result) + ([string]$stderr.Result)
+            $tail = @($text -split "`r?`n" | Where-Object { $_ -ne '' } | Select-Object -Last 50) -join "`n"
+            $exitCode = $null
+            if ($process.HasExited) { $exitCode = $process.ExitCode }
+            Remove-OldReleases $serviceDir $site.release ([int]$site.keepReleases)
+            return Out-Result ([pscustomobject]@{ exitCode = $exitCode; timedOut = (-not $finished); output = $tail })
+        }
+
         'Activate' {
             # Rollback: put the site back on a release still on the server, with that release's settings.
             $serviceDir = Join-Path $root $request.siteName
@@ -671,7 +714,7 @@ try {
         return $line.Substring(9)
     }
 
-    if ($Action -eq 'Apply' -and -not $request.externalCopy) {
+    if (($Action -eq 'Apply' -or $Action -eq 'Run') -and -not $request.externalCopy) {
         $prepared = Invoke-Server 'Prepare' | ConvertFrom-Json
         if ($prepared.needsCopy) {
             $source = Join-Path $packagePath '*'

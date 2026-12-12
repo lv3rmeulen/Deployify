@@ -109,7 +109,7 @@ public sealed class ParameterStore
                 File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             }
 
-            File.Move(tmp, FilePath, overwrite: true);
+            FileReplace.Replace(tmp, FilePath);
         }
     }
 }

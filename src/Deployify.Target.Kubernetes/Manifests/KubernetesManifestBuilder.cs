@@ -77,6 +77,47 @@ internal static class KubernetesManifestBuilder
         return files;
     }
 
+    /// <summary>
+    /// The files of one run of a run-once job, in apply order: the service's namespace, config
+    /// and secret objects as for a service, then a <c>batch/v1</c> Job named
+    /// <paramref name="runName"/> in place of the Deployment (no Service, ingress or volume). The
+    /// pod never restarts and has no probes; the Job gives up after <paramref name="timeout"/>
+    /// and is deleted a day after it finishes.
+    /// </summary>
+    public static IReadOnlyList<(string FileName, object Model)> BuildJob(KubernetesServiceManifest svc, string runName, TimeSpan timeout)
+    {
+        svc.HealthCheckType = "none";
+        var files = Build(svc)
+            .Where(f => f.FileName is not ("deployment.yaml" or "service.yaml" or "route.yaml" or "ingress.yaml" or "pvc.yaml"))
+            .ToList();
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["app"] = svc.ServiceName,
+            [JobLabel] = svc.ServiceName
+        };
+        files.Add((JobFileName, new JobManifest
+        {
+            Metadata = new ObjectMeta
+            {
+                Name = runName,
+                Namespace = svc.Namespace,
+                Labels = new Dictionary<string, string>(labels, StringComparer.Ordinal) { ["app.kubernetes.io/managed-by"] = "deployify" }
+            },
+            Spec = new JobSpec
+            {
+                ActiveDeadlineSeconds = (long)Math.Ceiling(timeout.TotalSeconds),
+                TtlSecondsAfterFinished = 86400,
+                Template = PodTemplate(svc, labels, restartPolicy: "Never")
+            }
+        }));
+        return files;
+    }
+
+    /// <summary>The label on a job run and its pods: the job's name.</summary>
+    public const string JobLabel = "deployify/job";
+
+    public const string JobFileName = "job.yaml";
+
     private static List<T>? NullIfEmpty<T>(List<T> items) => items.Count > 0 ? items : null;
 
     /// <summary>The text of a file from <see cref="Build"/>.</summary>
@@ -235,56 +276,59 @@ internal static class KubernetesManifestBuilder
         return annotations.Count > 0 ? annotations : null;
     }
 
-    private static DeploymentManifest Deployment(KubernetesServiceManifest svc)
+    private static DeploymentManifest Deployment(KubernetesServiceManifest svc) => new()
     {
-        var podLabels = new Dictionary<string, string>(StringComparer.Ordinal) { ["app"] = svc.ServiceName };
+        Metadata = Meta(svc),
+        Spec = new DeploymentSpec
+        {
+            Replicas = svc.Replicas,
+            Selector = new LabelSelector
+            {
+                MatchLabels = new Dictionary<string, string>(StringComparer.Ordinal) { ["app"] = svc.ServiceName }
+            },
+            Template = PodTemplate(svc, new Dictionary<string, string>(StringComparer.Ordinal) { ["app"] = svc.ServiceName })
+        }
+    };
+
+    /// <summary>The pod of a service's Deployment, or of a job run (with <paramref name="restartPolicy"/> Never).</summary>
+    private static PodTemplate PodTemplate(KubernetesServiceManifest svc, Dictionary<string, string> podLabels, string? restartPolicy = null)
+    {
         if (UsesWorkloadIdentity(svc))
         {
             podLabels["azure.workload.identity/use"] = "true";
         }
 
-        return new DeploymentManifest
+        return new PodTemplate
         {
-            Metadata = Meta(svc),
-            Spec = new DeploymentSpec
+            // Pod annotations belong under template.metadata, next to its labels.
+            Metadata = new PodTemplateMeta { Labels = podLabels, Annotations = PodAnnotations(svc) },
+            Spec = new PodSpec
             {
-                Replicas = svc.Replicas,
-                Selector = new LabelSelector
-                {
-                    MatchLabels = new Dictionary<string, string>(StringComparer.Ordinal) { ["app"] = svc.ServiceName }
-                },
-                Template = new PodTemplate
-                {
-                    // Pod annotations belong under template.metadata, next to its labels.
-                    Metadata = new PodTemplateMeta { Labels = podLabels, Annotations = PodAnnotations(svc) },
-                    Spec = new PodSpec
-                    {
-                        ServiceAccountName = svc.NeedsServiceAccount ? svc.ServiceName : null,
-                        ImagePullSecrets = NullIfEmpty([.. svc.ImagePullSecrets.Select(n => new PullSecretReference { Name = n })]),
-                        Containers = [Container(svc)],
-                        Volumes = svc.UsesKeyVaultCsi
-                            ?
-                            [
-                                new Volume
+                ServiceAccountName = svc.NeedsServiceAccount ? svc.ServiceName : null,
+                RestartPolicy = restartPolicy,
+                ImagePullSecrets = NullIfEmpty([.. svc.ImagePullSecrets.Select(n => new PullSecretReference { Name = n })]),
+                Containers = [Container(svc)],
+                Volumes = svc.UsesKeyVaultCsi
+                    ?
+                    [
+                        new Volume
+                        {
+                            Name = "keyvault-secrets",
+                            Csi = new CsiVolumeSource
+                            {
+                                Driver = "secrets-store.csi.k8s.io",
+                                ReadOnly = true,
+                                VolumeAttributes = new Dictionary<string, string>(StringComparer.Ordinal)
                                 {
-                                    Name = "keyvault-secrets",
-                                    Csi = new CsiVolumeSource
-                                    {
-                                        Driver = "secrets-store.csi.k8s.io",
-                                        ReadOnly = true,
-                                        VolumeAttributes = new Dictionary<string, string>(StringComparer.Ordinal)
-                                        {
-                                            ["secretProviderClass"] = KubernetesManifestGenerator.SecretProviderClassName(svc)
-                                        }
-                                    }
+                                    ["secretProviderClass"] = KubernetesManifestGenerator.SecretProviderClassName(svc)
                                 }
-                            ]
-                            : null,
-                        SecurityContext = svc.RestrictedPodSecurity
-                            ? new PodSecurityContext { RunAsNonRoot = true, SeccompProfile = new SeccompProfile { Type = "RuntimeDefault" } }
-                            : null
-                    }
-                }
+                            }
+                        }
+                    ]
+                    : null,
+                SecurityContext = svc.RestrictedPodSecurity
+                    ? new PodSecurityContext { RunAsNonRoot = true, SeccompProfile = new SeccompProfile { Type = "RuntimeDefault" } }
+                    : null
             }
         };
     }

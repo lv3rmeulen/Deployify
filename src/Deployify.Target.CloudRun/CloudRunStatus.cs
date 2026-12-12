@@ -212,3 +212,47 @@ public static class CloudRunHealth
             _ => HealthObservation.Progressing(revision.Ready.Message ?? $"revision {name} starting")
         };
 }
+
+/// <summary>
+/// The parts of <c>gcloud run jobs executions describe</c> a run needs: whether it finished,
+/// whether its task succeeded, and Cloud Run's message.
+/// </summary>
+public sealed record CloudRunExecutionStatus(bool Done, bool Succeeded, string? Message)
+{
+    public static CloudRunExecutionStatus Parse(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var status = CloudRunServiceStatus.Obj(doc.RootElement, "status");
+        if (status is not { } s)
+        {
+            return new(false, false, null);
+        }
+
+        int Count(string name) => s.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+        string? message = null;
+        bool? completed = null;
+        if (s.TryGetProperty("conditions", out var conditions) && conditions.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var c in conditions.EnumerateArray())
+            {
+                if (CloudRunServiceStatus.Str(c, "type") != "Completed")
+                {
+                    continue;
+                }
+
+                message = CloudRunServiceStatus.Str(c, "message");
+                completed = CloudRunServiceStatus.Str(c, "status") switch
+                {
+                    "True" => true,
+                    "False" => false,
+                    _ => null
+                };
+            }
+        }
+
+        var succeeded = Count("succeededCount") > 0;
+        var failed = Count("failedCount") > 0 || Count("cancelledCount") > 0;
+        var done = completed is not null || succeeded || failed;
+        return new(done, (completed ?? succeeded) && !failed, message);
+    }
+}

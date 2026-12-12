@@ -154,6 +154,50 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
         return !(result.TryGetProperty("changed", out var c) && c.ValueKind == JsonValueKind.False);
     }
 
+    public async Task<HostRunResult> RunOnceAsync(HostRelease release, TimeSpan timeout, CancellationToken ct)
+    {
+        var s = release.Service;
+        var request = new JsonObject
+        {
+            ["service"] = new JsonObject
+            {
+                ["service"] = s.Service,
+                ["environment"] = s.Environment,
+                ["name"] = s.Name,
+                ["unitName"] = s.UnitName,
+                ["fingerprint"] = release.Fingerprint,
+                ["release"] = release.Release,
+                ["entryPoint"] = release.EntryPoint,
+                ["keepReleases"] = s.KeepReleases
+            },
+            ["variables"] = new JsonObject(release.AllVariables()
+                .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                .Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value)))),
+            ["packagePath"] = System.IO.Path.GetFullPath(release.PackageDirectory),
+            ["timeoutSeconds"] = (long)Math.Ceiling(timeout.TotalSeconds)
+        };
+
+        if (Transfer is not null)
+        {
+            var prepared = await RunAsync("Prepare", request, ct);
+            string? archive = null;
+            if (Flag(prepared, "needsCopy"))
+            {
+                archive = Str(prepared, "incoming") ?? throw new InvalidOperationException($"{Where} gave no upload path.");
+                var local = await PackageArchives.EnsureAsync(release.PackageDirectory, release.ZipPath, ct);
+                await Transfer.UploadAsync(local, archive, ct);
+            }
+
+            request["externalCopy"] = true;
+            request["uploaded"] = archive is not null;
+        }
+
+        // The job's own timeout ends it; the session gets a minute more to report back.
+        var result = await RunAsync("Run", request, ct, timeout + TimeSpan.FromMinutes(1));
+        int? code = result.TryGetProperty("exitCode", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt32() : null;
+        return new HostRunResult(code, Flag(result, "timedOut"), Str(result, "output"));
+    }
+
     public async Task<bool> ActivateAsync(ServiceRef service, string release, CancellationToken ct)
     {
         var request = new JsonObject { ["name"] = service.Name, ["unitName"] = service.UnitName, ["release"] = release };
@@ -287,7 +331,7 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
 
     // ── Running the script ───────────────────────────────────────────────────
 
-    private async Task<JsonElement> RunAsync(string action, JsonObject request, CancellationToken ct)
+    private async Task<JsonElement> RunAsync(string action, JsonObject request, CancellationToken ct, TimeSpan? timeout = null)
     {
         var shell = await ResolveShellAsync(ct)
                     ?? throw new InvalidOperationException("PowerShell was not found: install PowerShell 7 (pwsh) or set host.powerShell.");
@@ -310,7 +354,7 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
             Log = logger,
             LogTag = "host",
             Sensitive = true, // the request carries the connection password either way
-            Timeout = TimeSpan.FromMinutes(20)
+            Timeout = timeout ?? TimeSpan.FromMinutes(20)
         }, ct);
 
         if (!result.Ok)

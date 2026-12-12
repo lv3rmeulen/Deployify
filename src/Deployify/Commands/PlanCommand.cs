@@ -75,6 +75,7 @@ public static class PlanCommand
             PrintSection(plan.ToUpdate, "[yellow]~ Update[/]", Color.Yellow);
             PrintSection(plan.ToDelete, "[red]- Delete[/]", Color.Red);
             PlanOutput.PrintUnknown(plan);
+            PlanOutput.PrintJobs(plan);
 
             AnsiConsole.MarkupLine(PlanOutput.Summary(plan));
             StateCli.PrintLeftInPlace(plan, targetType, pruning: config.Prune);
@@ -130,7 +131,8 @@ public static class PlanCommand
                 ManifestDiagnosticSeverity.Error => JsonSeverity.Error,
                 ManifestDiagnosticSeverity.Warning => JsonSeverity.Warning,
                 _ => JsonSeverity.Info
-            }, d.Message))]);
+            }, d.Message))],
+        Jobs: [.. plan.Jobs.Select(j => new JsonPlanJob(j.Name, j.Needs, j.After, j.WaitedOnBy))]);
 
     private static void PrintSection(IReadOnlyList<string> items, string heading, Color color)
     {

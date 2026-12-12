@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Deployify.Core.FileTransfer;
@@ -44,7 +45,7 @@ internal sealed class ShareTransfer(FileTransferConfig config, FileTransferConte
                 await source.CopyToAsync(destination, ct);
             }
 
-            File.Move(part, target, overwrite: true);
+            await FileReplace.ReplaceAsync(part, target, ct);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

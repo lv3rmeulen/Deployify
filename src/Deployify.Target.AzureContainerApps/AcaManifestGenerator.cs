@@ -140,6 +140,80 @@ public sealed class AcaManifestGenerator
         return path;
     }
 
+    /// <summary>
+    /// Writes <c>{outputDirectory}/{job}.containerappjob.json</c>: a Container Apps job
+    /// (<c>Microsoft.App/jobs</c>) started by hand, one replica, no retries, that gives up after
+    /// <paramref name="timeout"/>. Its container, secrets, registry and identity are what the app
+    /// of that name would get; it has no ingress, scale rules or Dapr.
+    /// </summary>
+    public async Task<string> WriteJobSpecAsync(
+        AcaApp app, EnvironmentConfig config, AcaTargetConfig acaConfig, string outputDirectory, TimeSpan timeout,
+        CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(outputDirectory);
+        var keyVault = config.Secrets.Backend == SecretBackendType.KeyVault ? config.Secrets.KeyVault : null;
+        var appSpec = (Dictionary<string, object?>)BuildAppSpec(app, acaConfig, keyVault);
+        var appProperties = (Dictionary<string, object?>)appSpec["properties"]!;
+        var appConfiguration = (Dictionary<string, object?>)appProperties["configuration"]!;
+        var appTemplate = (Dictionary<string, object>)appProperties["template"]!;
+
+        var configuration = new Dictionary<string, object?>
+        {
+            ["triggerType"] = "Manual",
+            ["replicaTimeout"] = (int)Math.Ceiling(timeout.TotalSeconds),
+            ["replicaRetryLimit"] = 0,
+            ["manualTriggerConfig"] = new Dictionary<string, object> { ["parallelism"] = 1, ["replicaCompletionCount"] = 1 }
+        };
+        foreach (var key in new[] { "secrets", "registries" })
+        {
+            if (appConfiguration.TryGetValue(key, out var value))
+            {
+                configuration[key] = value;
+            }
+        }
+
+        var properties = new Dictionary<string, object?>
+        {
+            ["configuration"] = configuration,
+            ["template"] = new Dictionary<string, object> { ["containers"] = appTemplate["containers"] }
+        };
+        if (appProperties.TryGetValue("environmentId", out var environmentId))
+        {
+            properties["environmentId"] = environmentId;
+        }
+
+        var spec = new Dictionary<string, object?>
+        {
+            ["location"] = acaConfig.Location,
+            ["name"] = app.Name,
+            ["type"] = "Microsoft.App/jobs",
+            ["properties"] = properties
+        };
+        if (appSpec.TryGetValue("identity", out var identity))
+        {
+            spec["identity"] = identity;
+        }
+
+        var json = JsonSerializer.Serialize(spec, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        });
+        var path = Path.Combine(outputDirectory, $"{app.Name}.containerappjob.json");
+        await File.WriteAllTextAsync(path, json, new UTF8Encoding(false), ct);
+        if (app.SecretEnv.Count > 0 && keyVault is null && !OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        if (config.Secrets.IsExternal && app.SecretEnv.Count > 0)
+        {
+            SecretLeakScanner.EnsureClean([path], SecretKeys.SecretValues(app.SecretEnv.Values));
+        }
+
+        return path;
+    }
+
     // ── Spec builder ──────────────────────────────────────────────────────────
 
     private static object BuildAppSpec(AcaApp app, AcaTargetConfig acaConfig, KeyVaultConfig? keyVault)

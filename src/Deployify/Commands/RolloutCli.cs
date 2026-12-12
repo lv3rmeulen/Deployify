@@ -150,7 +150,8 @@ internal static class RolloutCli
             StateDirectory = resolved.Directory,
             Options = options,
             OnProgress = Print,
-            OnJournalSaved = resolved.State.JournalSink
+            OnJournalSaved = resolved.State.JournalSink,
+            Jobs = resolved.Jobs
         };
 
         RolloutResult result;

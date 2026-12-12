@@ -30,6 +30,12 @@ public sealed class PlanResult
     /// </summary>
     public List<PlanSkipped> Skipped { get; set; } = [];
 
+    /// <summary>
+    /// Run-once jobs apply runs, in order (see <see cref="Deployify.Core.Jobs.JobPlan"/>). They run on every apply,
+    /// so they aren't a change and aren't part of <see cref="IsUpToDate"/>.
+    /// </summary>
+    public List<PlanJob> Jobs { get; set; } = [];
+
     public int CreateCount => ToCreate.Count;
     public int UpdateCount => ToUpdate.Count;
     public int DeleteCount => ToDelete.Count;
@@ -99,3 +105,10 @@ public enum DiffKind
     /// <summary>Exists on the target, but the comparison itself failed.</summary>
     Unknown
 }
+
+/// <summary>
+/// A run-once job apply runs: after the services in <see cref="Needs"/> and the jobs in
+/// <see cref="After"/>, and before the services in <see cref="WaitedOnBy"/> (the AppHost's
+/// <c>WaitForCompletion</c>) and the other services.
+/// </summary>
+public sealed record PlanJob(string Name, IReadOnlyList<string> Needs, IReadOnlyList<string> After, IReadOnlyList<string> WaitedOnBy);

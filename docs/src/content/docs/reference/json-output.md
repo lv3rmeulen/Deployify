@@ -95,6 +95,9 @@ Every command writes the same envelope; `result` holds the command's own documen
   "blockedReason": null,
   "manifestFindings": [
     { "resource": "storage", "type": "azure.bicep.v0", "severity": "warning", "message": "…" }
+  ],
+  "jobs": [
+    { "name": "migrations", "needs": ["postgres"], "after": [], "waitedOnBy": ["api"] }
   ]
 }
 ```
@@ -110,6 +113,7 @@ Every command writes the same envelope; `result` holds the command's own documen
 | `deletesOnApply` | `true` when `apply` removes the services under `delete` without `--prune`: the environment sets `Prune`, or the target is Compose. |
 | `blocked` | `true` when `apply` would refuse because of `manifestFindings`: an error, or a warning with `--strict`. The exit code is then `1`, and `blockedReason` and `error` say why. |
 | `manifestFindings` | What the manifest audit found: resources that won't be deployed and parameters without a value, each with `severity` `info` (listed under `ignoreResources`), `warning` (nothing deployed depends on it) or `error` (a deployed service does). |
+| `jobs` | [Run-once jobs](/Deployify/guides/jobs/) `apply` runs, in order, on every apply: each after the services in `needs` (deployed and healthy first) and the jobs in `after`, and before the resources in `waitedOnBy` and every other service. Running a job isn't a change, so it doesn't affect `upToDate`. |
 
 To gate a pipeline on changes, test `upToDate`, or use `deployify ci --fail-on-changes`.
 

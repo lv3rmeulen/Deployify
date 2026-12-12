@@ -33,9 +33,34 @@ namespace Deployify.Target.NomadConsul;
 public sealed class NomadConsulDeploymentTarget(
     IPublisher publisher,
     ILogger<NomadConsulDeploymentTarget> logger,
-    ILoggerFactory loggerFactory) : IDeploymentTarget, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource
+    ILoggerFactory loggerFactory) : IDeploymentTarget, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource, IJobTarget
 {
     private readonly NomadRollout _rollout = new(logger);
+
+    /// <summary>Waits between looks at a running job. Replaced in tests.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> JobPollDelay { get; init; } = Task.Delay;
+
+    /// <summary>The time a run is named after. Replaced in tests.</summary>
+    internal Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
+
+    /// <summary>
+    /// A batch job registered under the job's name, with its Consul Connect sidecar, so it reaches
+    /// its upstreams like a service; see <see cref="NomadJobRuns"/>.
+    /// </summary>
+    public async Task<JobRunResult> RunJobAsync(JobRunRequest request, CancellationToken ct = default)
+    {
+        var cfg = GetConfig(request.Config);
+        var job = (await Generator.GenerateAsync(request.Manifest, request.Config, cfg, ct)).FirstOrDefault(j => j.Name == request.Job);
+        if (job is null)
+        {
+            return JobRunResult.Failed("not a Nomad job in this manifest");
+        }
+
+        var path = await Generator.WriteJobAsync(job, request.Config, cfg, Path.Combine(request.OutputDirectory, "jobs"), ct);
+        using var client = BuildNomadClient(cfg);
+        return await NomadJobRuns.RunAsync(client, path, job.Name,
+            job.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString()), request, Clock(), JobPollDelay, ct);
+    }
 
     /// <summary>Per service: whether the job registers a Consul health check.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _consulChecked = new();

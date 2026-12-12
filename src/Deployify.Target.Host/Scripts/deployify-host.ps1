@@ -25,7 +25,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Ping', 'List', 'Prepare', 'Apply', 'Activate', 'Health', 'Delete', 'Logs')]
+    [ValidateSet('Ping', 'List', 'Prepare', 'Apply', 'Run', 'Activate', 'Health', 'Delete', 'Logs')]
     [string]$Action
 )
 
@@ -345,6 +345,43 @@ $server = {
             return Out-Result ([pscustomobject]@{ changed = $true })
         }
 
+        'Run' {
+            # A run-once job (a database migration): the release's executable runs once, in the
+            # foreground, as the account of this session, with the job's variables. No Windows
+            # service is installed. Returns its exit code and the end of its output.
+            $svc = $request.service
+            $serviceDir = Join-Path $root $svc.name
+            $release = Get-ReleasePath $serviceDir $svc.release
+            if ($request.externalCopy -and $request.uploaded) {
+                Expand-Package (Get-IncomingPath $serviceDir $svc.release) (Join-Path $release 'app')
+            }
+            if (-not (Test-Path (Join-Path $release 'app\*'))) { throw "Release folder $release is empty; the package was not copied." }
+            Set-Content -Path (Join-Path $release '.complete') -Value $svc.fingerprint
+            $exe = Join-Path (Join-Path $release 'app') "$($svc.entryPoint).exe"
+            if (-not (Test-Path $exe)) { throw "$($svc.entryPoint).exe is not in the package for $($svc.service); publish for a Windows runtime (win-x64)." }
+
+            $psi = New-Object System.Diagnostics.ProcessStartInfo($exe)
+            $psi.WorkingDirectory = Join-Path $release 'app'
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            foreach ($p in $request.variables.PSObject.Properties) { $psi.EnvironmentVariables[$p.Name] = [string]$p.Value }
+            $process = [System.Diagnostics.Process]::Start($psi)
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            $finished = $process.WaitForExit([int]$request.timeoutSeconds * 1000)
+            if (-not $finished) {
+                try { $process.Kill() } catch { }
+                $process.WaitForExit(15000) | Out-Null
+            }
+            $text = ([string]$stdout.Result) + ([string]$stderr.Result)
+            $tail = @($text -split "`r?`n" | Where-Object { $_ -ne '' } | Select-Object -Last 50) -join "`n"
+            $exitCode = $null
+            if ($process.HasExited) { $exitCode = $process.ExitCode }
+            Remove-OldReleases $serviceDir $svc.release ([int]$svc.keepReleases)
+            return Out-Result ([pscustomobject]@{ exitCode = $exitCode; timedOut = (-not $finished); output = $tail })
+        }
+
         'Activate' {
             # Rollback: put the service back on a release still on the host, with that release's variables.
             $serviceDir = Join-Path $root $request.name
@@ -536,7 +573,7 @@ try {
         return $line.Substring(9)
     }
 
-    if ($Action -eq 'Apply' -and -not $request.externalCopy) {
+    if (($Action -eq 'Apply' -or $Action -eq 'Run') -and -not $request.externalCopy) {
         $prepared = Invoke-Server 'Prepare' | ConvertFrom-Json
         if ($prepared.needsCopy) {
             $source = Join-Path $packagePath '*'

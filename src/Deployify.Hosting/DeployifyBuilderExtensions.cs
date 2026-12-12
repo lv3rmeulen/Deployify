@@ -41,8 +41,10 @@ public static class DeployifyBuilderExtensions
             builder.Configuration["Pipeline:OutputPath"] = DeployifyDeployStep.DefaultOutputPath(builder.AppHostDirectory);
         }
 
+        // The resource's manifest entry carries the AppHost's waits, which Aspire's manifest leaves
+        // out: Deployify reads them to run WaitForCompletion targets as run-once jobs.
         return builder.AddResource(resource)
-            .ExcludeFromManifest()
+            .WithManifestPublishingCallback(context => DeployifyWaits.Write(context, builder.Resources))
             .WithPipelineStepFactory(_ => new PipelineStep
             {
                 Name = resource.StepName,

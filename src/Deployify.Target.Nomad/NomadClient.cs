@@ -100,6 +100,19 @@ public sealed class NomadClient : IDisposable
             : "None";
     }
 
+    /// <summary>Reads a job file, with the registry password filled in.</summary>
+    public Task<(string JobId, JsonObject Job)> ReadJobFileAsync(string jobPath, CancellationToken ct = default)
+        => ReadJobAsync(jobPath, ct);
+
+    /// <summary>Registers <paramref name="job"/> as it is (POST /v1/jobs) and returns the evaluation ID.</summary>
+    public async Task<string> SubmitJobAsync(JsonObject job, CancellationToken ct = default)
+    {
+        var submitResp = await _http.PostAsync($"v1/jobs?{Ns}", JsonBody(new JsonObject { ["Job"] = job }), ct);
+        await EnsureSuccessAsync(submitResp, "submit", ct);
+        using var doc = JsonDocument.Parse(await submitResp.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.TryGetProperty("EvalID", out var id) ? id.GetString() ?? string.Empty : string.Empty;
+    }
+
     public async Task<string> SubmitJobAsync(string jobPath, CancellationToken ct = default)
     {
         var (_, job) = await ReadJobAsync(jobPath, ct);

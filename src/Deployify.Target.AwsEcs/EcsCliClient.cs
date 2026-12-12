@@ -867,6 +867,71 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         }
     }
 
+    // ── Run-once tasks ────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Starts one standalone task of <paramref name="taskDefinitionArn"/> (<c>ecs run-task</c>) on
+    /// the services' network, tagged as Deployify's. Returns the task ARN.
+    /// </summary>
+    public async Task<string> RunTaskAsync(string taskDefinitionArn, string startedBy, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+        [
+            "ecs", "run-task",
+            "--cluster", config.ClusterName,
+            "--task-definition", taskDefinitionArn,
+            "--count", "1",
+            "--launch-type", config.LaunchType.ToString().ToUpperInvariant(),
+            "--network-configuration", BuildNetworkConfig(),
+            "--started-by", startedBy,
+            "--tags", .. OwnershipTagArgs(),
+            "--output", "json"
+        ]), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"ecs run-task failed: {output.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        if (doc.RootElement.TryGetProperty("tasks", out var tasks) && tasks.ValueKind == JsonValueKind.Array &&
+            tasks.GetArrayLength() > 0 && tasks[0].TryGetProperty("taskArn", out var arn) && arn.GetString() is { Length: > 0 } taskArn)
+        {
+            return taskArn;
+        }
+
+        var failures = doc.RootElement.TryGetProperty("failures", out var f) && f.ValueKind == JsonValueKind.Array
+            ? string.Join("; ", f.EnumerateArray().Select(x => $"{Str(x, "reason")} {Str(x, "detail")}".Trim()))
+            : "";
+        throw new InvalidOperationException($"ECS didn't start the task{(failures.Length > 0 ? $": {failures}" : ".")}");
+    }
+
+    /// <summary>The task's state (<c>ecs describe-tasks</c>), or null when ECS no longer knows it.</summary>
+    public async Task<EcsTaskStatus?> DescribeTaskAsync(string taskArn, string container, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "ecs", "describe-tasks", "--cluster", config.ClusterName, "--tasks", taskArn, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"ecs describe-tasks failed: {output.Trim()}");
+        }
+
+        return EcsTaskStatus.Parse(output, container);
+    }
+
+    /// <summary>Stops a task (<c>ecs stop-task</c>).</summary>
+    public async Task StopTaskAsync(string taskArn, string reason, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "ecs", "stop-task", "--cluster", config.ClusterName, "--task", taskArn, "--reason", reason, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"ecs stop-task failed: {output.Trim()}");
+        }
+    }
+
+    private static string? Str(JsonElement e, string name)
+        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
     private string BuildNetworkConfig()
     {
         var subnets = string.Join(",", config.SubnetIds);

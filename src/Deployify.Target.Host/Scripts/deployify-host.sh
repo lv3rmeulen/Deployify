@@ -88,6 +88,24 @@ prune() {
     find "$d/incoming" -mindepth 1 -maxdepth 1 -mmin +60 -delete 2>/dev/null || true
 }
 
+# Unpacks a release from the uploaded archive, unless it is complete already.
+unpack() {
+    local d="$1" r="$2"
+    [ -f "$r/.complete" ] && return 0
+    [ -f "$arg_archive" ] || fail "The package for $arg_release is not on $HOSTNAME_ ($arg_archive); the upload failed."
+    rm -rf -- "$r"
+    mkdir -p "$r/app"
+    tar -xzf "$arg_archive" -C "$r/app" --no-same-owner
+    case "$arg_archive" in "$d/incoming/"*) rm -f -- "$arg_archive" ;; esac
+    [ -f "$r/app/$arg_entry" ] || fail "$arg_entry is not in the package for $arg_service; publish for $arg_runtime."
+    chmod 755 "$r/app/$arg_entry"
+    [ -f "$r/app/createdump" ] && chmod 755 "$r/app/createdump"
+    ln -sfn "app/$arg_entry" "$r/run"
+    (umask 077 && printf '%s' "$arg_env" > "$r/env")
+    printf 'fingerprint=%s\n' "$arg_fingerprint" > "$r/release.marker"
+    touch "$r/.complete"
+}
+
 case "$DEPLOYIFY_ACTION" in
 ping)
     out host "$HOSTNAME_"
@@ -149,20 +167,7 @@ prepare)
 apply)
     d="$(service_dir)"
     r="$d/releases/$arg_release"
-    if [ ! -f "$r/.complete" ]; then
-        [ -f "$arg_archive" ] || fail "The package for $arg_release is not on $HOSTNAME_ ($arg_archive); the upload failed."
-        rm -rf -- "$r"
-        mkdir -p "$r/app"
-        tar -xzf "$arg_archive" -C "$r/app" --no-same-owner
-        case "$arg_archive" in "$d/incoming/"*) rm -f -- "$arg_archive" ;; esac
-        [ -f "$r/app/$arg_entry" ] || fail "$arg_entry is not in the package for $arg_service; publish for $arg_runtime."
-        chmod 755 "$r/app/$arg_entry"
-        [ -f "$r/app/createdump" ] && chmod 755 "$r/app/createdump"
-        ln -sfn "app/$arg_entry" "$r/run"
-        (umask 077 && printf '%s' "$arg_env" > "$r/env")
-        printf 'fingerprint=%s\n' "$arg_fingerprint" > "$r/release.marker"
-        touch "$r/.complete"
-    fi
+    unpack "$d" "$r"
 
     unit_path="$d/$arg_unit.service"
     unit_changed=no
@@ -241,6 +246,32 @@ health)
     [ -n "${arg_port:-}" ] && note=" (curl is not installed, so only the process was checked)"
     [ "$up" -ge "${arg_startup:-10}" ] && health healthy "running for ${up}s on $HOSTNAME_$note"
     health progressing "running for ${up}s on $HOSTNAME_, waiting for ${arg_startup:-10}s"
+    ;;
+
+run)
+    # A run-once job (a database migration): the release's app runs once, in the foreground, as
+    # the deploy user, with only the job's variables (each line of arg_jobenv is one base64
+    # KEY=value), the way systemd would start it. No unit is installed. Prints its exit code and
+    # the end of its output; timeout gives 124 when the job ran out of time.
+    d="$(service_dir)"
+    r="$d/releases/$arg_release"
+    unpack "$d" "$r"
+    vars=()
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        v="$(printf '%s' "$line" | base64 -d; printf x)"
+        vars+=("${v%x}")
+    done <<< "$arg_jobenv"
+    log="$r/run-$(date -u +%Y%m%dT%H%M%SZ).log"
+    set +e
+    (cd "$r/app" && timeout --kill-after=15 "$arg_timeout" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        HOME="${HOME:-/}" LANG="${LANG:-C.UTF-8}" ${vars[@]+"${vars[@]}"} "$r/run") > "$log" 2>&1
+    code=$?
+    set -e
+    chmod 600 "$log" 2>/dev/null || true
+    out exit "$code"
+    out output "$(tail -n 50 "$log")"
+    prune "$d" "$arg_keep"
     ;;
 
 logs)

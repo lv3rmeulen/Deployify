@@ -23,7 +23,7 @@ namespace Deployify.Target.Helm;
 /// <c>{namespacePrefix}-{service}</c>. Cluster and manifest settings come from
 /// targetConfig["kubernetes"]; secrets are synced exactly as the Kubernetes target does.
 /// </summary>
-public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle,
+public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IJobTarget,
     IServiceLogSource
 {
     private readonly IPublisher _publisher;
@@ -62,6 +62,13 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
     public DeploymentTargetType TargetType => DeploymentTargetType.Helm;
     public string DisplayName => "Helm (Kubernetes)";
+
+    /// <summary>
+    /// Jobs run as plain Kubernetes Jobs (kubectl), not as Helm releases: a run is a one-off with
+    /// nothing to upgrade or roll back, and a release per run would only pile up history.
+    /// </summary>
+    public Task<JobRunResult> RunJobAsync(JobRunRequest request, CancellationToken ct = default)
+        => Kubernetes.RunJobAsync(request, ct);
 
     /// <summary>The release's pods are the Kubernetes target's: same labels, same namespace.</summary>
     public IAsyncEnumerable<ServiceLogLine> ReadLogsAsync(EnvironmentConfig config, ServiceLogQuery query, CancellationToken ct = default)

@@ -229,7 +229,7 @@ public sealed class StateSession : IAsyncDisposable
                 Directory.CreateDirectory(dir);
                 var tmp = path + ".tmp";
                 await File.WriteAllBytesAsync(tmp, blob.Data, ct);
-                File.Move(tmp, path, overwrite: true);
+                await FileReplace.ReplaceAsync(tmp, path, ct);
             }
         }
     }

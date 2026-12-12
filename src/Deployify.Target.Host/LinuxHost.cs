@@ -167,6 +167,47 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         return One(result, "changed") != "no";
     }
 
+    public async Task<HostRunResult> RunOnceAsync(HostRelease release, TimeSpan timeout, CancellationToken ct)
+    {
+        var service = release.Service;
+        var args = new Dictionary<string, string>
+        {
+            ["name"] = service.Name,
+            ["unit"] = service.UnitName,
+            ["release"] = release.Release
+        };
+
+        var prepared = await RunAsync("prepare", args, sensitive: false, ct);
+        var archive = "";
+        if (One(prepared, "upload") == "yes")
+        {
+            var local = await PackageArchive.EnsureAsync(release, ct);
+            archive = host is null ? local : One(prepared, "incoming") ?? throw new InvalidOperationException($"{Where} gave no upload path.");
+            if (host is not null)
+            {
+                await UploadAsync(local, archive, ct);
+            }
+        }
+
+        var seconds = (long)Math.Ceiling(timeout.TotalSeconds);
+        args["archive"] = archive;
+        args["service"] = service.Service;
+        args["fingerprint"] = release.Fingerprint;
+        args["entry"] = release.EntryPoint;
+        args["runtime"] = config.EffectiveRuntime;
+        args["keep"] = service.KeepReleases.ToString(CultureInfo.InvariantCulture);
+        args["env"] = SystemdUnit.RenderEnvironment(release.AllVariables());
+        args["jobenv"] = string.Join('\n', release.AllVariables()
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => Convert.ToBase64String(Encoding.UTF8.GetBytes($"{kv.Key}={kv.Value}"))));
+        args["timeout"] = seconds.ToString(CultureInfo.InvariantCulture);
+
+        // The job's own timeout ends it; the connection gets a minute more to report back.
+        var result = await RunAsync("run", args, sensitive: true, ct, timeout + TimeSpan.FromMinutes(1));
+        var code = int.TryParse(One(result, "exit"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var c) ? c : (int?)null;
+        return new HostRunResult(code is 124 or 137 ? null : code, code is 124 or 137, One(result, "output"));
+    }
+
     public async Task<bool> ActivateAsync(ServiceRef service, string release, CancellationToken ct)
     {
         var result = await RunAsync("activate", new Dictionary<string, string>
@@ -300,9 +341,9 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
     // ── Running the script ───────────────────────────────────────────────────
 
     private async Task<Dictionary<string, List<string>>> RunAsync(
-        string action, Dictionary<string, string> args, bool sensitive, CancellationToken ct)
+        string action, Dictionary<string, string> args, bool sensitive, CancellationToken ct, TimeSpan? timeout = null)
     {
-        var result = await processes.RunAsync(Spec(action, args, sensitive, TimeSpan.FromMinutes(10)), ct);
+        var result = await processes.RunAsync(Spec(action, args, sensitive, timeout ?? TimeSpan.FromMinutes(10)), ct);
         if (!result.Ok)
         {
             var message = result.ErrorOrOutput.Trim();

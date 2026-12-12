@@ -136,6 +136,27 @@ public sealed class LocalStateBackendContractTests : StateBackendContractTests
         File.Exists(Path.Combine(Dir.Path, ".deployify", "state", "deployify", "prod", "inventory.json")).ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task AWrite_WaitsForAFileSomeoneHasOpen_InsteadOfFailing()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows refuses to replace a file that is open.");
+        var tag = await _backend.WriteAsync("deployify/prod/parameters.json", [1], null, Ct);
+        var path = Path.Combine(Dir.Path, ".deployify", "state", "deployify", "prod", "parameters.json");
+
+        // What an antivirus scan does right after a write: open the file without delete sharing.
+        var scanner = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var released = Task.Run(async () =>
+        {
+            await Task.Delay(300, Ct);
+            await scanner.DisposeAsync();
+        }, Ct);
+
+        var next = await _backend.WriteAsync("deployify/prod/parameters.json", [2], tag, Ct);
+        await released;
+
+        (await _backend.ReadAsync("deployify/prod/parameters.json", Ct))!.ETag.ShouldBe(next);
+    }
+
     [Theory]
     [InlineData("../escape.json")]
     [InlineData("deployify/../../x")]

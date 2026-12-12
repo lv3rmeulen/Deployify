@@ -167,7 +167,7 @@ public sealed class StateManager(SecretRegistry? secrets = null) : IStateManager
         var tmp = path + ".tmp";
         await File.WriteAllTextAsync(tmp, json, ct);
 
-        File.Move(tmp, path, overwrite: true);
+        await FileReplace.ReplaceAsync(tmp, path, ct);
     }
 
     /// <summary>

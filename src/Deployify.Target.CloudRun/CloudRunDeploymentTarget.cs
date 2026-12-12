@@ -28,7 +28,7 @@ namespace Deployify.Target.CloudRun;
 ///
 /// Requires the gcloud CLI, signed in with access to the project.
 /// </summary>
-public sealed class CloudRunDeploymentTarget(
+public sealed partial class CloudRunDeploymentTarget(
     IPublisher publisher,
     ILogger<CloudRunDeploymentTarget> logger)
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource

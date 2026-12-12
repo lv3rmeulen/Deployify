@@ -63,6 +63,25 @@ internal sealed class DeploymentSpec
     public required PodTemplate Template { get; init; }
 }
 
+// ── Job (run-once) ─────────────────────────────────────────────────────────────
+
+internal sealed class JobManifest
+{
+    public string ApiVersion => "batch/v1";
+    public string Kind => "Job";
+    public required ObjectMeta Metadata { get; init; }
+    public required JobSpec Spec { get; init; }
+}
+
+internal sealed class JobSpec
+{
+    /// <summary>No retries: a failed migration fails the apply rather than running again on its own.</summary>
+    public int BackoffLimit => 0;
+    public required long ActiveDeadlineSeconds { get; init; }
+    public required int TtlSecondsAfterFinished { get; init; }
+    public required PodTemplate Template { get; init; }
+}
+
 internal sealed class LabelSelector
 {
     public required Dictionary<string, string> MatchLabels { get; init; }
@@ -83,6 +102,7 @@ internal sealed class PodTemplateMeta
 internal sealed class PodSpec
 {
     public string? ServiceAccountName { get; init; }
+    public string? RestartPolicy { get; init; }
     public List<PullSecretReference>? ImagePullSecrets { get; init; }
     public required List<Container> Containers { get; init; }
     public List<Volume>? Volumes { get; init; }

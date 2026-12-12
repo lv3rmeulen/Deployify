@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Formats.Tar;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.Services;
 
 namespace Deployify.Core.FileTransfer;
 
@@ -52,7 +53,7 @@ public static class PackageArchives
                 await TarFile.CreateFromDirectoryAsync(packageDirectory, gzip, includeBaseDirectory: false, ct);
             }
 
-            File.Move(temp, archivePath, overwrite: true);
+            await FileReplace.ReplaceAsync(temp, archivePath, ct);
         }
         finally
         {

@@ -31,7 +31,7 @@ namespace Deployify.Target.AwsEcs;
 /// Credentials are resolved via the standard AWS credential chain
 /// (env vars → ~/.aws/credentials → instance profile → etc.).
 /// </summary>
-public sealed class EcsDeploymentTarget(
+public sealed partial class EcsDeploymentTarget(
     IPublisher publisher,
     ILogger<EcsDeploymentTarget> logger)
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, IRolloutStrategyTarget, IResourceLifecycle, IServiceLogSource
@@ -282,29 +282,9 @@ public sealed class EcsDeploymentTarget(
         }
 
         string? taskDefArn = null;
-        string? pinnedPath = null;
         try
         {
-            var registerPath = taskDefPath;
-            if (UsesSecretsManager(config))
-            {
-                // The file only names the secret; register a copy with its full ARN and version.
-                if (await SyncSecretsManagerAsync(svc, config, cfg, client, ct) is { } version)
-                {
-                    pinnedPath = Path.Combine(Path.GetTempPath(), $"deployify-taskdef-{svc.Name}-{Guid.NewGuid():N}.json");
-                    var pinned = EcsTaskDefinitionGenerator.PinSecretsManagerReferences(
-                        await File.ReadAllTextAsync(taskDefPath, ct), version.Arn, version.VersionId);
-                    await File.WriteAllTextAsync(pinnedPath, pinned, new System.Text.UTF8Encoding(false), ct);
-                    registerPath = pinnedPath;
-                }
-            }
-            else
-            {
-                await SyncSecretsAsync(svc, config, cfg, client, ct);
-            }
-
-            taskDefArn = await client.RegisterTaskDefinitionAsync(registerPath, ct);
-            logger.LogInformation("Registered task definition: {Arn}", taskDefArn);
+            taskDefArn = await RegisterTaskDefinitionAsync(svc, config, cfg, client, taskDefPath, ct);
 
             var serviceArn = await client.UpsertServiceAsync(
                 svc.Name, taskDefArn, svc.DesiredCount, ct);
@@ -330,6 +310,40 @@ public sealed class EcsDeploymentTarget(
                 Success = false,
                 Error = ex.Message
             }, taskDefArn);
+        }
+    }
+
+    /// <summary>
+    /// Writes the service's secrets to their backend, then registers the task definition at
+    /// <paramref name="taskDefPath"/> and returns its ARN. With Secrets Manager the file only
+    /// names the secret, so a copy pinned to its full ARN and version is registered instead.
+    /// </summary>
+    private async Task<string> RegisterTaskDefinitionAsync(
+        EcsService svc, EnvironmentConfig config, EcsTargetConfig cfg, EcsCliClient client, string taskDefPath, CancellationToken ct)
+    {
+        string? pinnedPath = null;
+        try
+        {
+            var registerPath = taskDefPath;
+            if (UsesSecretsManager(config))
+            {
+                if (await SyncSecretsManagerAsync(svc, config, cfg, client, ct) is { } version)
+                {
+                    pinnedPath = Path.Combine(Path.GetTempPath(), $"deployify-taskdef-{svc.Name}-{Guid.NewGuid():N}.json");
+                    var pinned = EcsTaskDefinitionGenerator.PinSecretsManagerReferences(
+                        await File.ReadAllTextAsync(taskDefPath, ct), version.Arn, version.VersionId);
+                    await File.WriteAllTextAsync(pinnedPath, pinned, new System.Text.UTF8Encoding(false), ct);
+                    registerPath = pinnedPath;
+                }
+            }
+            else
+            {
+                await SyncSecretsAsync(svc, config, cfg, client, ct);
+            }
+
+            var arn = await client.RegisterTaskDefinitionAsync(registerPath, ct);
+            logger.LogInformation("Registered task definition: {Arn}", arn);
+            return arn;
         }
         finally
         {

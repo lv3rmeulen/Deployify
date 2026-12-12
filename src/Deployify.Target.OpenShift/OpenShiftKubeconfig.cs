@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.Services;
 
 namespace Deployify.Target.OpenShift;
 
@@ -104,7 +105,7 @@ internal static class OpenShiftKubeconfig
                 await stream.WriteAsync(new UTF8Encoding(false).GetBytes(content.ReplaceLineEndings("\n")), ct);
             }
 
-            File.Move(temp, path, overwrite: true);
+            await FileReplace.ReplaceAsync(temp, path, ct);
         }
         finally
         {

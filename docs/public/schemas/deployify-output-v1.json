@@ -434,6 +434,36 @@
               }
             }
           }
+        },
+        "jobs": {
+          "type": "array",
+          "description": "Run-once jobs (database migrations), in the order apply runs them on every apply: after the services in needs and the jobs in after, before waitedOnBy and the other services.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "needs",
+              "after",
+              "waitedOnBy"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "needs": {
+                "$ref": "#/$defs/names",
+                "description": "Services deployed and healthy before the job starts."
+              },
+              "after": {
+                "$ref": "#/$defs/names",
+                "description": "Jobs that complete before this one starts."
+              },
+              "waitedOnBy": {
+                "$ref": "#/$defs/names",
+                "description": "Resources the AppHost has wait for this job with WaitForCompletion."
+              }
+            }
+          }
         }
       }
     },

@@ -26,7 +26,41 @@ internal static class PlanOutput
             line += $", [grey]{plan.Skipped.Count} not deployed ({Markup.Escape(string.Join(", ", plan.Skipped.Select(s => s.Name)))})[/]";
         }
 
+        if (plan.Jobs.Count > 0)
+        {
+            line += $", [aqua]{plan.Jobs.Count} job(s) to run ({Markup.Escape(string.Join(", ", plan.Jobs.Select(j => j.Name)))})[/]";
+        }
+
         return line + ".";
+    }
+
+    /// <summary>The "Runs once" section: each job, in order, with what comes before and after it.</summary>
+    public static void PrintJobs(PlanResult plan)
+    {
+        if (plan.Jobs.Count == 0)
+        {
+            return;
+        }
+
+        AnsiConsole.MarkupLine("[aqua]▸ Runs once on every apply[/]");
+        foreach (var job in plan.Jobs)
+        {
+            var order = new List<string>();
+            if (job.Needs.Count > 0)
+            {
+                order.Add($"after {string.Join(", ", job.Needs)}");
+            }
+
+            if (job.After.Count > 0)
+            {
+                order.Add($"after job {string.Join(", ", job.After)}");
+            }
+
+            order.Add(job.WaitedOnBy.Count > 0 ? $"before {string.Join(", ", job.WaitedOnBy)}" : "before the other services");
+            AnsiConsole.MarkupLineInterpolated($"  [bold aqua]{job.Name}[/] [dim]{string.Join("; ", order)}[/]");
+        }
+
+        AnsiConsole.WriteLine();
     }
 
     /// <summary>

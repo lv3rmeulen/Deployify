@@ -8,6 +8,7 @@ using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Pipelines;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Deployify.Core.Models;
 using Deployify.Core.SecretBackends;
 using Deployify.Core.Services;
@@ -191,6 +192,53 @@ public sealed class AspireDeployPipelineTests : IDisposable
         await target.DidNotReceiveWithAnyArgs().ApplyAsync(default!, default!, default!, ct);
     }
 
+    [Fact]
+    public async Task DeployStep_RunsWhatAServiceWaitsForToComplete_AsARunOnceJob_BeforeApplying()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var apiProject = WriteProject("Api");
+        var migrationsProject = WriteProject("Migrations");
+        await WriteStateAsync(ct);
+        var target = FakeTarget(runsJobs: true);
+        var calls = new List<string>();
+        ((IJobTarget)target).RunJobAsync(default!, ct).ReturnsForAnyArgs(ci =>
+        {
+            calls.Add("run " + ci.Arg<JobRunRequest>().Job);
+            return JobRunResult.Succeeded("migrations-1");
+        });
+        target.ApplyAsync(Arg.Any<AspireManifest>(), Arg.Any<EnvironmentConfig>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(ci =>
+            {
+                calls.Add("apply");
+                return (IReadOnlyList<DeploymentResult>)[new DeploymentResult { ServiceName = "api", Success = true }];
+            });
+
+        var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
+        var migrations = builder.AddDotnetProject("migrations", migrationsProject);
+        builder.AddDotnetProject("api", apiProject).WaitForCompletion(migrations);
+        builder.AddDeployify(configure: o =>
+        {
+            o.AutoApprove = true;
+            o.ImageTag = "build-42";
+        }).Resource.ConfigureServices = s => s.AddSingleton<IDeploymentTargetFactory>(new DeploymentTargetFactory([target]));
+
+        await RunAsync(builder, ct);
+
+        // The manifest carries the AppHost's waits, so Deployify's own CLI sees them too.
+        var json = await File.ReadAllTextAsync(Path.Combine(_appHost, "aspire-output", "aspire-manifest.json"), ct);
+        json.ShouldContain("\"deployify.v0\"");
+        json.ShouldContain("\"completion\"");
+
+        calls.ShouldBe(["run migrations", "apply"]);
+        // Its image is built like the api's, but it is a job, not a service, when applied.
+        await target.Received(1).PublishAsync(
+            Arg.Is<AspireManifest>(m => m.Resources["migrations"].IsBuiltImage && m.Resources["migrations"].IsJob),
+            Arg.Any<EnvironmentConfig>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await target.Received(1).ApplyAsync(
+            Arg.Is<AspireManifest>(m => !m.Resources["migrations"].IsDeployable && !m.Resources.ContainsKey("deployify")),
+            Arg.Any<EnvironmentConfig>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
     private IDistributedApplicationBuilder CreateBuilder(string[] args)
         => DistributedApplication.CreateBuilder(new DistributedApplicationOptions
         {
@@ -225,9 +273,9 @@ public sealed class AspireDeployPipelineTests : IDisposable
             }
         }, _appHost, ct);
 
-    private static IDeploymentTarget FakeTarget()
+    private static IDeploymentTarget FakeTarget(bool runsJobs = false)
     {
-        var target = Substitute.For<IDeploymentTarget>();
+        var target = runsJobs ? Substitute.For<IDeploymentTarget, IJobTarget>() : Substitute.For<IDeploymentTarget>();
         target.TargetType.Returns(DeploymentTargetType.Compose);
         target.DisplayName.Returns("Fake Compose");
         target.ExplainAsync(Arg.Any<AspireManifest>(), Arg.Any<EnvironmentConfig>(), Arg.Any<CancellationToken>())

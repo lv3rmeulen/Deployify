@@ -203,6 +203,28 @@ public static class ManifestAudit
     private static string UsedBy(IReadOnlyCollection<string> users)
         => $"{string.Join(", ", users.Select(w => $"'{w}'"))} depend{(users.Count == 1 ? "s" : "")} on it";
 
+    /// <summary>
+    /// Adds the job plan's problems to <paramref name="result"/>, and an error when the manifest
+    /// has jobs that <paramref name="target"/> can't run.
+    /// </summary>
+    public static ManifestAuditResult CheckJobs(
+        ManifestAuditResult result, Jobs.JobPlan jobs, Interfaces.IDeploymentTarget target)
+    {
+        var extra = new List<ManifestDiagnostic>(jobs.Problems);
+        if (Jobs.JobRunner.Unsupported(target, jobs) is { } unsupported)
+        {
+            extra.Add(new(jobs.Jobs[0].Name, null, ManifestDiagnosticSeverity.Error, unsupported));
+        }
+
+        return extra.Count == 0
+            ? result
+            : new ManifestAuditResult(
+                [.. result.Diagnostics.Concat(extra)
+                    .OrderByDescending(d => d.Severity).ThenBy(d => d.Resource, StringComparer.Ordinal)],
+                result.Skipped,
+                result.MissingValues);
+    }
+
     /// <summary>Writes the findings to <paramref name="reporter"/>: errors, warnings and info lines.</summary>
     public static void Report(ManifestAuditResult result, IDeploymentReporter reporter)
     {
@@ -235,7 +257,8 @@ public static class ManifestAudit
 
         foreach (var (workload, resource) in resources)
         {
-            if (!resource.IsDeployable)
+            // Jobs run with what they use, like services: a missing value stops them too.
+            if (!resource.IsDeployable && !resource.IsJob)
             {
                 continue;
             }
@@ -265,7 +288,7 @@ public static class ManifestAudit
                 users.Add(workload);
 
                 // A workload is a dependency in its own right; what it depends on is its own business.
-                if (target.IsDeployable)
+                if (target.IsDeployable || target.IsJob)
                 {
                     return;
                 }

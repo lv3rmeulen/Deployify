@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.OvhCloud;
@@ -101,7 +102,7 @@ internal sealed class OvhKubernetesCluster(OvhApiClient api, string projectId, s
                 await writer.WriteAsync(content.AsMemory(), ct);
             }
 
-            File.Move(temp, path, overwrite: true);
+            await FileReplace.ReplaceAsync(temp, path, ct);
         }
         finally
         {

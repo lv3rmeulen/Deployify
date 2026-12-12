@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.Services;
 
 namespace Deployify.Core.State;
 
@@ -60,7 +61,7 @@ public sealed class LocalStateBackend(string root) : IStateBackend
             File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
 
-        File.Move(tmp, path, overwrite: true);
+        await FileReplace.ReplaceAsync(tmp, path, ct);
         return Tag(data);
     }
 

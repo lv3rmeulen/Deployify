@@ -106,6 +106,7 @@ public static class ApplyCommand
             {
                 plan = resolved.WithSkipped(await target.PlanAsync(manifest, config, outputDir, ct));
                 PlanOutput.PrintUnknown(plan);
+                PlanOutput.PrintJobs(plan);
                 AnsiConsole.MarkupLine(PlanOutput.Summary(plan, "[bold]Plan:[/]"));
                 StateCli.PrintLeftInPlace(plan, targetType, prune);
             }
@@ -177,7 +178,7 @@ public static class ApplyCommand
                 return await StateCli.PruneAsync(resolved, manifest, plan, parseResult.GetValue(StateCli.ForcePrune), ct);
             }
 
-            var results = await target.ApplyAsync(manifest, config, outputDir, ct);
+            var results = await JobRunner.ApplyAsync(target, manifest, config, outputDir, resolved.Jobs, RolloutCli.Print, ct: ct);
 
             try
             {

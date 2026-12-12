@@ -4,3 +4,6 @@ global using ResolvedContext = Deployify.Core.Deployments.DeploymentSession;
 
 // Capability lookup and async queries on IDeploymentTarget, used throughout the commands.
 global using Deployify.Core.Interfaces;
+
+// Run-once jobs (database migrations) during apply.
+global using Deployify.Core.Jobs;

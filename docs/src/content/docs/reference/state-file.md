@@ -169,6 +169,17 @@ Override image tag, replica count, or environment variables per service:
 A service's `rollout` replaces the environment's [rollout strategy](#rollout-strategy) for that
 service.
 
+`runOnce` makes a resource a [run-once job](/Deployify/guides/jobs/) that runs on every apply, after
+the services it uses and before the others (`true`), or deploys a resource the AppHost waits for
+with `WaitForCompletion` as a service instead (`false`). `jobTimeoutSeconds` (default 600) is how
+long a job may run.
+
+```json
+"serviceOverrides": {
+  "migrations": { "runOnce": true, "jobTimeoutSeconds": 900 }
+}
+```
+
 ## Rollout strategy
 
 How services are replaced: `Rolling` (the platform's rolling update, the default), `Canary` or

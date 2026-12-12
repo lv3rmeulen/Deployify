@@ -23,7 +23,13 @@ public enum ResourceKind
     Unsupported,
 
     /// <summary>A resource type, or a version of one, this Deployify doesn't know.</summary>
-    Unknown
+    Unknown,
+
+    /// <summary>
+    /// A project or container that runs once, to completion, during apply (a database migration):
+    /// Aspire's <c>WaitForCompletion</c>, or <c>RunOnce</c> in the environment's service overrides.
+    /// </summary>
+    Job
 }
 
 /// <summary>A resource's <see cref="ResourceKind"/>, and for Unsupported and Unknown resources, why.</summary>
@@ -63,6 +69,13 @@ public static partial class ResourceTypes
     /// container with an image.
     /// </summary>
     public static bool IsWorkload(AspireResource resource)
+        => !resource.IsJob && IsRunnable(resource);
+
+    /// <summary>
+    /// True when the resource has something to run (a project, a Dockerfile build, or a container
+    /// with an image), whether it runs as a service or as a run-once job.
+    /// </summary>
+    public static bool IsRunnable(AspireResource resource)
         => IsProject(resource.Type) || resource.DockerfileBuild is not null ||
            (IsContainer(resource.Type) && !string.IsNullOrEmpty(resource.Image));
 
@@ -78,6 +91,11 @@ public static partial class ResourceTypes
         if (IsWorkload(resource))
         {
             return new(ResourceKind.Workload);
+        }
+
+        if (resource.IsJob && IsRunnable(resource))
+        {
+            return new(ResourceKind.Job);
         }
 
         if (type is Parameter or Value or AnnotatedString || type.EndsWith(".database.v0", StringComparison.Ordinal))

@@ -46,7 +46,11 @@ internal sealed record JsonPlan(
     bool DeletesOnApply,
     bool Blocked,
     string? BlockedReason,
-    IReadOnlyList<JsonManifestFinding> ManifestFindings);
+    IReadOnlyList<JsonManifestFinding> ManifestFindings,
+    IReadOnlyList<JsonPlanJob> Jobs);
+
+/// <summary>A run-once job apply runs, in order: after <c>needs</c> and the jobs in <c>after</c>.</summary>
+internal sealed record JsonPlanJob(string Name, IReadOnlyList<string> Needs, IReadOnlyList<string> After, IReadOnlyList<string> WaitedOnBy);
 
 internal sealed record JsonPlanUnknown(string Service, string Reason);
 

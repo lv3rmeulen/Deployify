@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Deployify.Core.FileTransfer;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
+using Deployify.Core.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.Iis;
@@ -60,7 +61,7 @@ internal sealed class IisRemote(IisTargetConfig iis, ILogger logger, IProcessRun
         return Transfer is null ? null : await Transfer.UnavailableReasonAsync(ct);
     }
 
-    public async Task<JsonElement> RunAsync(string action, JsonObject request, bool sensitive, CancellationToken ct)
+    public async Task<JsonElement> RunAsync(string action, JsonObject request, bool sensitive, CancellationToken ct, TimeSpan? timeout = null)
     {
         var shell = await ResolveShellAsync(ct)
                     ?? throw new InvalidOperationException("PowerShell was not found: install PowerShell 7 (pwsh) or set iis.powerShell.");
@@ -83,7 +84,7 @@ internal sealed class IisRemote(IisTargetConfig iis, ILogger logger, IProcessRun
             Log = logger,
             LogTag = "iis",
             Sensitive = sensitive,
-            Timeout = TimeSpan.FromMinutes(20)
+            Timeout = timeout ?? TimeSpan.FromMinutes(20)
         }, ct);
 
         if (!result.Ok)
@@ -144,7 +145,7 @@ internal sealed class IisRemote(IisTargetConfig iis, ILogger logger, IProcessRun
             Directory.CreateDirectory(dir);
             var temp = path + "." + Guid.NewGuid().ToString("N");
             File.WriteAllText(temp, Script, new UTF8Encoding(false));
-            File.Move(temp, path, overwrite: true);
+            FileReplace.Replace(temp, path);
         }
 
         return path;

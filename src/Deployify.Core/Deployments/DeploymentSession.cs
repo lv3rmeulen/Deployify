@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Drift;
 using Deployify.Core.Expressions;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Deployify.Core.Models;
 using Deployify.Core.SecretBackends;
 using Deployify.Core.Services;
@@ -88,12 +89,19 @@ public sealed record DeploymentSession(
     public ManifestAuditResult ManifestAudit { get; internal set; } = ManifestAuditResult.Empty;
 
     /// <summary>
+    /// The run-once jobs the last <see cref="LoadManifestAsync"/> found, in the order apply runs
+    /// them. Their problems are already in <see cref="ManifestAudit"/>.
+    /// </summary>
+    public JobPlan Jobs { get; private set; } = JobPlan.Empty;
+
+    /// <summary>
     /// Adds the manifest resources that won't be deployed to <paramref name="plan"/>, so plan
     /// output lists them next to the changes.
     /// </summary>
     public PlanResult WithSkipped(PlanResult plan)
     {
         plan.Skipped = [.. ManifestAudit.Skipped];
+        plan.Jobs = [.. Jobs.Jobs.Select(j => new PlanJob(j.Name, j.Needs, j.After, j.WaitedOnBy))];
         return plan;
     }
 
@@ -341,11 +349,14 @@ public sealed record DeploymentSession(
             manifest = manifest
                 .WithDashboardIfEnabled(Config)
                 .WithDaprIfEnabled(Config)
-                .WithInferredReferences();
+                .WithInferredReferences()
+                .WithJobs(Config);
+            Jobs = JobPlan.Build(manifest, Config);
 
             ManifestAudit = Deployments.ManifestAudit.Run(manifest, Config.IgnoreResources, Target.AdditionalResourceTypes);
             ManifestAudit = await Deployments.ManifestAudit.CheckParametersAsync(
                 ManifestAudit, manifest, ParameterResolution.For(Config), ct);
+            ManifestAudit = Deployments.ManifestAudit.CheckJobs(ManifestAudit, Jobs, Target);
             Deployments.ManifestAudit.Report(ManifestAudit, Reporter);
             return manifest;
         }

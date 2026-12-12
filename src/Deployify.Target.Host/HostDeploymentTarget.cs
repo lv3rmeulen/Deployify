@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Expressions;
 using Deployify.Core.FileTransfer;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
 using Deployify.Core.ServiceLogs;
@@ -40,7 +41,7 @@ namespace Deployify.Target.Host;
 /// hosts, apply goes host by host and only moves on once the service is healthy where it just
 /// deployed it.
 /// </summary>
-public sealed class HostDeploymentTarget(ILogger<HostDeploymentTarget> logger)
+public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> logger)
     : IDeploymentTarget, IRolloutTarget, IResourceLifecycle, IServiceLogSource
 {
     private const string WindowsServicesAssembly = "Microsoft.Extensions.Hosting.WindowsServices.dll";
@@ -625,10 +626,12 @@ public sealed class HostDeploymentTarget(ILogger<HostDeploymentTarget> logger)
         AspireManifest manifest, EnvironmentConfig config, string appHostDirectory, CancellationToken ct = default)
     {
         var host = GetConfig(config);
-        var services = await _generator.GenerateAsync(manifest, config, host, appHostDirectory, ct);
+        // Run-once jobs are built too: apply runs their package once on a host.
+        var services = await _generator.GenerateAsync(manifest.WithJobsAsWorkloads(), config, host, appHostDirectory, ct);
         var outputDirectory = Path.Combine(appHostDirectory, config.OutputPath);
         foreach (var service in services)
         {
+            var isJob = manifest.Resources.TryGetValue(service.Service, out var resource) && resource.IsJob;
             if (service.ProjectPath is null)
             {
                 throw new InvalidOperationException($"{service.Service} has no project path in the manifest, so it can't be published.");
@@ -637,7 +640,7 @@ public sealed class HostDeploymentTarget(ILogger<HostDeploymentTarget> logger)
             var package = await FolderPackage.PublishAsync(Processes, logger, service.Service, service.ProjectPath, outputDirectory,
                 host.EffectiveRuntime, host.SelfContained, extraArgs: null, ct);
 
-            if (host.EffectiveOs == HostOs.Windows && !File.Exists(Path.Combine(package, WindowsServicesAssembly)))
+            if (host.EffectiveOs == HostOs.Windows && !isJob && !File.Exists(Path.Combine(package, WindowsServicesAssembly)))
             {
                 throw new InvalidOperationException(
                     $"{service.Service} can't run as a Windows service: it doesn't use Microsoft.Extensions.Hosting.WindowsServices. " +

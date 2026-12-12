@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using Deployify.Core.Services;
 
 namespace Deployify.Target.Host;
 
@@ -29,7 +30,7 @@ internal static class HostScripts
             Directory.CreateDirectory(dir);
             var temp = path + "." + Guid.NewGuid().ToString("N");
             File.WriteAllText(temp, content, new UTF8Encoding(false));
-            File.Move(temp, path, overwrite: true);
+            FileReplace.Replace(temp, path);
         }
 
         return path;

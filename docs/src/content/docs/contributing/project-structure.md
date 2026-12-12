@@ -54,6 +54,7 @@ src/
       DeploymentTargetCapabilities.cs     GetCapability<T>(): optional capabilities, also for plugin targets
       IRolloutTarget.cs                   optional: health-gated rollouts and rollback
       IResourceLifecycle.cs               optional: list / delete what Deployify deployed
+      IJobTarget.cs                       optional: run a run-once job (a migration) to completion
       IDeploymentTargetFactory.cs
       IManifestReader.cs
       IPublisher.cs
@@ -68,6 +69,7 @@ src/
                                           DeploymentRunner, ManifestAudit, ImagePromotion
     Expressions/                          resolving Aspire's {resource.property} expressions and parameters
     Rollouts/                             RolloutEngine, HealthGate, RolloutJournal (what status shows)
+    Jobs/                                 JobPlan (which resources run once, and in what order), JobRunner
     Lifecycle/                            RemovalPlanner (what may be deleted), ServiceRemover, InventoryRecorder
     ResourceSources/                      IResourceSource: what the dashboard shows (resources, logs, commands)
     ServiceLogs/                          IServiceLogSource (optional: read a service's output),

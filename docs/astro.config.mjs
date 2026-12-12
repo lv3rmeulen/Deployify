@@ -34,6 +34,7 @@ export default defineConfig({
 						'guides/deploying',
 						'guides/rollouts',
 						'guides/rollout-strategies',
+						'guides/jobs',
 						'guides/prune-and-destroy',
 						'guides/logs',
 						'guides/drift-alerts',

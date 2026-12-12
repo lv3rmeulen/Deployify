@@ -1,0 +1,80 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
+using Deployify.Core.Models;
+using Deployify.Core.Processes;
+using Deployify.Tests.Shared;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Shouldly;
+using Xunit;
+
+namespace Deployify.Target.AzureContainerApps.Tests;
+
+/// <summary>Run-once jobs as Container Apps jobs.</summary>
+public sealed class AcaJobTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static JobRunRequest Request(string output)
+    {
+        var config = AcaFixtures.AcaConfig();
+        config.ServiceOverrides["worker"] = new ServiceOverride { RunOnce = true };
+        var manifest = AcaFixtures.SimpleManifest().WithInferredReferences().WithJobs(config).ForJob("worker");
+        return new JobRunRequest { Manifest = manifest, Config = config, OutputDirectory = output, Job = "worker", Timeout = TimeSpan.FromMinutes(5) };
+    }
+
+    private static AcaDeploymentTarget Target(FakeProcessRunner fake)
+        => new(Substitute.For<IPublisher>(), NullLogger<AcaDeploymentTarget>.Instance) { Runner = fake, JobPollDelay = (_, _) => Task.CompletedTask };
+
+    private static FakeProcessRunner Az(params string[] statuses)
+    {
+        var n = 0;
+        return new FakeProcessRunner()
+            .When(["account", "show"], new ProcessResult(0, "00000000-0000-0000-0000-000000000000\n", ""))
+            .When(["containerapp", "list"], new ProcessResult(0, "[]", ""))
+            .When(["job", "show"], new ProcessResult(1, "", "ResourceNotFound"))
+            .When(["job", "create"], new ProcessResult(0, """{"id":"/subscriptions/s/resourceGroups/rg/providers/Microsoft.App/jobs/worker"}""", ""))
+            .When(["job", "start"], new ProcessResult(0, """{"name":"worker-abc123"}""", ""))
+            .When(s => s.Args.Contains("execution") && s.Args.Contains("show"),
+                _ => new ProcessResult(0, "{\"properties\":{\"status\":\"" + statuses[Math.Min(n++, statuses.Length - 1)] + "\"}}", ""));
+    }
+
+    [Fact]
+    public async Task AJob_IsAManualContainerAppsJob_StartedOnce()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Az("Running", "Succeeded");
+
+        var result = await Target(fake).RunJobAsync(Request(dir), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        result.RunId.ShouldBe("worker-abc123");
+        fake.Single("job", "create").Args.ShouldContain("--yaml");
+
+        var spec = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dir, "jobs", "worker.containerappjob.json"), Ct))!;
+        spec["type"]!.GetValue<string>().ShouldBe("Microsoft.App/jobs");
+        var configuration = spec["properties"]!["configuration"]!;
+        configuration["triggerType"]!.GetValue<string>().ShouldBe("Manual");
+        configuration["replicaTimeout"]!.GetValue<int>().ShouldBe(300);
+        configuration["replicaRetryLimit"]!.GetValue<int>().ShouldBe(0);
+        configuration["ingress"].ShouldBeNull();
+        spec["properties"]!["template"]!["containers"]![0]!["name"]!.GetValue<string>().ShouldBe("worker");
+    }
+
+    [Fact]
+    public async Task AFailedExecution_FailsTheJob()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+
+        var result = await Target(Az("Failed")).RunJobAsync(Request(dir), Ct);
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldStartWith("execution failed");
+    }
+}

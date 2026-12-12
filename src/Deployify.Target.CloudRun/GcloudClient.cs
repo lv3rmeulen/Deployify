@@ -150,6 +150,58 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
         }
     }
 
+    // ── Jobs (run-once) ───────────────────────────────────────────────────────
+
+    /// <summary>Creates or replaces a Cloud Run job from a spec file (<c>run jobs replace</c>).</summary>
+    public async Task ReplaceJobAsync(string specPath, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, ["run", "jobs", "replace", specPath, .. Scope(), "--format", "json"]);
+        if (!result.Ok)
+        {
+            throw new InvalidOperationException($"gcloud run jobs replace failed: {result.Stderr.Trim()}");
+        }
+    }
+
+    /// <summary>Starts one execution of a job without waiting (<c>run jobs execute --async</c>) and returns its name.</summary>
+    public async Task<string> ExecuteJobAsync(string job, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, ["run", "jobs", "execute", job, .. Scope(), "--async", "--format", "json"]);
+        if (!result.Ok)
+        {
+            throw new InvalidOperationException($"gcloud run jobs execute failed: {result.Stderr.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(result.Stdout);
+        return doc.RootElement.TryGetProperty("metadata", out var meta) && meta.TryGetProperty("name", out var name) &&
+               name.GetString() is { Length: > 0 } n
+            ? n
+            : throw new InvalidOperationException($"Cloud Run started job {job} but named no execution.");
+    }
+
+    /// <summary>An execution's state, or null when Cloud Run doesn't know it.</summary>
+    public async Task<CloudRunExecutionStatus?> DescribeExecutionAsync(string execution, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, ["run", "jobs", "executions", "describe", execution, .. Scope(), "--format", "json"]);
+        if (!result.Ok)
+        {
+            return IsNotFound(result.Stderr)
+                ? null
+                : throw new InvalidOperationException($"gcloud could not describe execution {execution}: {result.Stderr.Trim()}");
+        }
+
+        return CloudRunExecutionStatus.Parse(result.Stdout);
+    }
+
+    /// <summary>Cancels a running execution.</summary>
+    public async Task CancelExecutionAsync(string execution, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, ["run", "jobs", "executions", "cancel", execution, .. Scope()]);
+        if (!result.Ok && !IsNotFound(result.Stderr))
+        {
+            throw new InvalidOperationException($"gcloud could not cancel execution {execution}: {result.Stderr.Trim()}");
+        }
+    }
+
     // ── Logs ──────────────────────────────────────────────────────────────────
 
     /// <summary>

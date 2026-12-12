@@ -18,7 +18,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.Kubernetes;
 
-public sealed class KubernetesDeploymentTarget(
+public sealed partial class KubernetesDeploymentTarget(
     IPublisher publisher,
     ILogger<KubernetesDeploymentTarget> logger)
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IResourceSourceProvider,

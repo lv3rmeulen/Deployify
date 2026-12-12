@@ -185,6 +185,11 @@ public sealed class DeploymentRunner(DeploymentSession session)
                               "stay in place; 'deployify apply --prune' removes them.");
             }
 
+            foreach (var job in session.Jobs.Describe())
+            {
+                Reporter.Info($"Runs once: {job}");
+            }
+
             await stage.CompleteAsync(Describe(plan),
                 plan.UnknownCount > 0 || plan.Skipped.Count > 0 ? DeploymentStageOutcome.Warning : DeploymentStageOutcome.Succeeded, ct);
         }
@@ -355,7 +360,8 @@ public sealed class DeploymentRunner(DeploymentSession session)
             StateDirectory = session.Directory,
             Options = options,
             OnProgress = p => Report(p),
-            OnJournalSaved = session.State.JournalSink
+            OnJournalSaved = session.State.JournalSink,
+            Jobs = session.Jobs
         };
 
         RolloutResult result;
@@ -412,7 +418,8 @@ public sealed class DeploymentRunner(DeploymentSession session)
         IReadOnlyList<DeploymentResult> results;
         try
         {
-            results = await session.Target.ApplyAsync(manifest, session.Config, session.OutputDirectory, ct);
+            results = await Jobs.JobRunner.ApplyAsync(session.Target, manifest, session.Config, session.OutputDirectory,
+                session.Jobs, Report, ct: ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
