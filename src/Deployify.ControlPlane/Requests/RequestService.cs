@@ -133,6 +133,17 @@ public sealed class RequestService(
 
         var tag = string.IsNullOrWhiteSpace(input.ImageTag) ? null : input.ImageTag.Trim();
         var rollout = string.IsNullOrWhiteSpace(input.RolloutId) ? null : input.RolloutId.Trim();
+
+        // Both become CLI arguments: refuse anything the CLI could read as an option before it runs.
+        if (tag is not null && RequestInputRules.WhyNotImageTag(tag) is { } badTag)
+        {
+            return RequestResult.Fail(badTag);
+        }
+
+        if (rollout is not null && RequestInputRules.WhyNotRolloutId(rollout) is { } badRollout)
+        {
+            return RequestResult.Fail(badRollout);
+        }
         var (preview, error) = await PreviewAsync(input.Kind, environment, from, tag, rollout, ct);
         if (error is not null)
         {

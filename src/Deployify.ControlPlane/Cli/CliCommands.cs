@@ -60,9 +60,17 @@ public static class CliCommands
 
     public static IReadOnlyList<string> DriftCheck => ["drift", "--all", "--no-notify", "--output", "json"];
 
-    private static string[] Tag(string? tag) => string.IsNullOrWhiteSpace(tag) ? [] : ["--image-tag", tag.Trim()];
+    // Checked again here, not only when a request is made: a stored request could have been changed
+    // in the state backend since, and a value that looks like an option must never reach the CLI.
+    private static string[] Tag(string? tag)
+        => string.IsNullOrWhiteSpace(tag) ? []
+            : RequestInputRules.WhyNotImageTag(tag.Trim()) is { } problem ? throw new InvalidOperationException(problem)
+            : ["--image-tag", tag.Trim()];
 
-    private static string[] Rollout(string? id) => string.IsNullOrWhiteSpace(id) ? [] : ["--rollout", id.Trim()];
+    private static string[] Rollout(string? id)
+        => string.IsNullOrWhiteSpace(id) ? []
+            : RequestInputRules.WhyNotRolloutId(id.Trim()) is { } problem ? throw new InvalidOperationException(problem)
+            : ["--rollout", id.Trim()];
 
     /// <summary>
     /// The JSON envelope a command wrote to stdout (see the JSON output reference), or null when

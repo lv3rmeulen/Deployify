@@ -61,9 +61,9 @@ public sealed class CliCommandsTests
         promote[1].ShouldBe(["plan", "--env", "prod", "--output", "json"]);
         CliCommands.ForPreview(RequestKind.Rollback, "prod", null, null, new EnvironmentPolicy()).ShouldHaveSingleItem()
             .ShouldBe(["rollback", "--env", "prod", "--dry-run", "--output", "json"]);
-        CliCommands.ForPreview(RequestKind.Rollback, "prod", null, null, new EnvironmentPolicy { RequireSignature = true }, "r7")
+        CliCommands.ForPreview(RequestKind.Rollback, "prod", null, null, new EnvironmentPolicy { RequireSignature = true }, "20261204-101500-prod")
             .ShouldHaveSingleItem()
-            .ShouldBe(["rollback", "--env", "prod", "--dry-run", "--output", "json", "--rollout", "r7", "--require-signature"]);
+            .ShouldBe(["rollback", "--env", "prod", "--dry-run", "--output", "json", "--rollout", "20261204-101500-prod", "--require-signature"]);
     }
 
     [Fact]
