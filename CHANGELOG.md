@@ -13,6 +13,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Dockerfile builds with build secrets (`WithBuildSecret`) and with build arguments that come
+  from parameters (`WithBuildArg("VERSION", version)`) are built by `publish`, `ci` and
+  `aspire deploy`, instead of stopping the publish. Their parameters are resolved like a deploy's,
+  and a missing value stops the publish before anything is built. A secret reaches `docker build`
+  or `podman build` as `--secret id=NAME,env=…`, with its value in the build's environment and
+  never on the command line; `file` secrets are passed by path. Docker builds with secrets turn
+  BuildKit on. A build argument or secret that refers to an endpoint or connection string stops
+  the publish, and a build argument that gets a secret parameter's value is warned about.
 - Run-once jobs: a project or container that does one thing and exits, such as a database
   migration, runs on every `apply`, `ci` and `aspire deploy` after the services it uses are
   deployed and healthy, and before the other services. A failed job stops the apply (and a

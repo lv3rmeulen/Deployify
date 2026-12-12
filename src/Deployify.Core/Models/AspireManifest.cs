@@ -151,7 +151,7 @@ public sealed class AspireResource
             : ResourceTypes.IsContainer(Type) && Build is { Context.Length: > 0 } b
                 ? new DockerfileBuild(b.Context,
                     string.IsNullOrEmpty(b.Dockerfile) ? System.IO.Path.Combine(b.Context, "Dockerfile") : b.Dockerfile,
-                    b.Args ?? [], [.. (b.Secrets ?? []).Keys])
+                    b.Args ?? [], BuildSecret.ReadAll(b.Secrets))
                 : null;
 
     /// <summary>
@@ -214,9 +214,58 @@ public sealed class AspireContainerBuild
 /// <c>build</c> section. Paths are as the manifest wrote them until
 /// <see cref="AspireManifestExtensions.WithProjectPathsRelativeTo"/> makes them absolute.
 /// </summary>
-/// <param name="Secrets">Names of the build secrets the manifest asks for.</param>
+/// <param name="Secrets">The build secrets the manifest asks for, in the manifest's order.</param>
 public sealed record DockerfileBuild(
-    string Context, string Dockerfile, IReadOnlyDictionary<string, string> Args, IReadOnlyList<string> Secrets);
+    string Context, string Dockerfile, IReadOnlyDictionary<string, string> Args, IReadOnlyList<BuildSecret> Secrets);
+
+/// <summary>How a build secret reaches the build.</summary>
+public enum BuildSecretKind
+{
+    /// <summary>A type the manifest names that Deployify doesn't know.</summary>
+    Unknown,
+
+    /// <summary>A value, usually a parameter (<c>WithBuildSecret</c>), passed through an environment variable.</summary>
+    Env,
+
+    /// <summary>A file on the machine that builds, passed by path.</summary>
+    File
+}
+
+/// <summary>
+/// One build secret of a Dockerfile build: <c>RUN --mount=type=secret,id={Name}</c> in the
+/// Dockerfile reads it. Aspire writes an <c>env</c> secret as
+/// <c>{ "type": "env", "value": "{param.value}" }</c> and a <c>file</c> secret as
+/// <c>{ "type": "file", "source": "../path" }</c>.
+/// </summary>
+/// <param name="Name">The secret's id in the Dockerfile.</param>
+/// <param name="Kind">How the secret reaches the build.</param>
+/// <param name="Type">The type the manifest wrote, for messages about unknown types.</param>
+/// <param name="Value">An <see cref="BuildSecretKind.Env"/> secret's value or expression.</param>
+/// <param name="Source">A <see cref="BuildSecretKind.File"/> secret's file, relative to the manifest until made absolute.</param>
+public sealed record BuildSecret(string Name, BuildSecretKind Kind, string? Type, string? Value, string? Source)
+{
+    /// <summary>Reads the <c>secrets</c> of a <c>build</c> section, in the manifest's order.</summary>
+    public static IReadOnlyList<BuildSecret> ReadAll(IReadOnlyDictionary<string, JsonElement>? secrets)
+        => secrets is null ? [] : [.. secrets.Select(s => Read(s.Key, s.Value))];
+
+    /// <summary>Reads one secret. Anything that isn't an object reads as an unknown type.</summary>
+    public static BuildSecret Read(string name, JsonElement element)
+    {
+        string? Field(string field)
+            => element.ValueKind == JsonValueKind.Object &&
+               element.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() : null;
+
+        var type = Field("type");
+        var kind = type?.ToLowerInvariant() switch
+        {
+            "env" => BuildSecretKind.Env,
+            "file" => BuildSecretKind.File,
+            _ => BuildSecretKind.Unknown
+        };
+        return new BuildSecret(name, kind, type, Field("value"), Field("source"));
+    }
+}
 
 public sealed class AspireBinding
 {
@@ -570,6 +619,18 @@ public static class AspireManifestExtensions
                 if (!string.IsNullOrEmpty(build.Dockerfile))
                 {
                     build.Dockerfile = Absolute(build.Dockerfile);
+                }
+
+                // A file secret's source is relative to the manifest too.
+                foreach (var (name, element) in build.Secrets?.ToList() ?? [])
+                {
+                    if (BuildSecret.Read(name, element) is { Kind: BuildSecretKind.File, Source: { Length: > 0 } source } &&
+                        !System.IO.Path.IsPathRooted(source) &&
+                        System.Text.Json.Nodes.JsonNode.Parse(element.GetRawText()) is System.Text.Json.Nodes.JsonObject secret)
+                    {
+                        secret["source"] = Absolute(source);
+                        build.Secrets![name] = JsonSerializer.SerializeToElement(secret);
+                    }
                 }
             }
         }

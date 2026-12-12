@@ -76,9 +76,9 @@ so a second run against the same environment fails at once instead of deploying 
 ### Dockerfile resources are built
 
 `publish` and `ci` now build and push resources added with `AddDockerfile` or `WithDockerfile`.
-Builds with build secrets, or with build arguments that come from parameters, stop the publish:
-see [known limitations](/Deployify/reference/known-limitations/#dockerfile-build-secrets). If you
-run such a resource some other way, list it under
+Builds with build secrets, or with build arguments that come from parameters, are built too:
+see [build arguments and secrets](/Deployify/guides/publishing-images/#build-arguments-and-secrets-from-parameters).
+If you run such a resource some other way, list it under
 [`ignoreResources`](/Deployify/reference/state-file/#ignored-resources).
 
 ### Missing parameter values stop the run

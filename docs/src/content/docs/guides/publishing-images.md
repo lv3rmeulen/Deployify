@@ -27,14 +27,40 @@ Resources added with `AddDockerfile`, or a container with `WithDockerfile`, are 
 set by `containerOs` and `containerArch` (for example `linux/amd64`) and passes the resource's
 build arguments as `--build-arg`.
 
-Two things it can't build yet, and stops on before building anything:
+### Build arguments and secrets from parameters
 
-- Build secrets (`WithBuildSecret`).
-- Build arguments whose value comes from another resource, such as a parameter
-  (`WithBuildArg("VERSION", versionParameter)`). Literal values work.
+A build argument can take its value from a parameter, and a build secret always does. Deployify
+resolves them the way it resolves parameters for a deploy: from the environment's `parameters`,
+a `Parameters__<name>` environment variable or the secret backend.
 
-Build and push those images yourself and give the resource the resulting image instead; see
-[known limitations](/Deployify/reference/known-limitations/#dockerfile-build-secrets) for an example.
+```csharp
+var version = builder.AddParameter("version");
+var npmToken = builder.AddParameter("npm-token", secret: true);
+
+builder.AddDockerfile("web", "../Shop.Web")
+    .WithBuildArg("VERSION", version)
+    .WithBuildSecret("NPM_TOKEN", npmToken);
+```
+
+The Dockerfile reads the secret from a secret mount, so it never ends up in a layer or in the
+image's history:
+
+```dockerfile
+RUN --mount=type=secret,id=NPM_TOKEN NPM_TOKEN=$(cat /run/secrets/NPM_TOKEN) npm ci
+```
+
+- A secret's value goes to `docker build` as `--secret id=NPM_TOKEN,env=…` through an environment
+  variable of the build process, never on the command line. A `file` secret in the manifest is
+  passed by its path (`--secret id=…,src=…`).
+- Build secrets need BuildKit. Deployify turns it on for Docker builds that use secrets, even
+  when `DOCKER_BUILDKIT=0` is set. With Podman, use a version whose `podman build` supports
+  `--secret` with `env=`.
+- A parameter without a value stops `publish`, `ci` and `aspire deploy` before anything is
+  built, and the message names the variable to set.
+- A build runs before anything is deployed, so build arguments and secrets can use parameters and
+  values made of them, but not endpoints or connection strings; those stop the publish too.
+- A build argument that gets a secret parameter's value is passed, with a warning: build
+  arguments are kept in the image's history. Use `WithBuildSecret` for those.
 
 ## Pinning images by digest
 

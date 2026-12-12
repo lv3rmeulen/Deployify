@@ -46,10 +46,32 @@ public partial class Publisher(ILogger<Publisher> logger) : IPublisher
             return;
         }
 
-        // Check what a build can't do before spending minutes on the others.
+        // Check what a build can't do before spending minutes on the others, and resolve the
+        // parameters its build arguments and secrets use, so a missing value stops the publish
+        // before anything is built.
         foreach (var (name, build) in builds)
         {
             DockerfileBuildCommands.EnsureBuildable(name, build);
+        }
+
+        var inputs = new Dictionary<string, DockerfileBuildInputs>(StringComparer.Ordinal);
+        var problems = new List<string>();
+        foreach (var (name, build) in builds)
+        {
+            try
+            {
+                inputs[name] = await DockerfileBuildInputs.ResolveAsync(
+                    name, build, manifest, Expressions.ParameterResolution.For(config), logger, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                problems.Add(ex.Message);
+            }
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, problems));
         }
 
         var sbom = config.Sbom.Enabled ? new SbomAttester(Runner, logger) : null;
@@ -140,7 +162,7 @@ public partial class Publisher(ILogger<Publisher> logger) : IPublisher
 
         foreach (var (name, build) in builds)
         {
-            built.Add(await BuildDockerfileAsync(name, build, config, runtime, ct));
+            built.Add(await BuildDockerfileAsync(name, build, inputs[name], config, runtime, ct));
         }
 
         if (signer is not null)
@@ -290,8 +312,8 @@ public partial class Publisher(ILogger<Publisher> logger) : IPublisher
         return digest;
     }
 
-    private async Task<BuiltImage> BuildDockerfileAsync(
-        string name, DockerfileBuild build, EnvironmentConfig config, ContainerRuntime runtime, CancellationToken ct)
+    private async Task<BuiltImage> BuildDockerfileAsync(string name, DockerfileBuild build, DockerfileBuildInputs inputs,
+        EnvironmentConfig config, ContainerRuntime runtime, CancellationToken ct)
     {
         var tool = runtime == ContainerRuntime.Podman ? "podman" : "docker";
         var tag = ServiceImage.Tag(name, config);
@@ -300,8 +322,19 @@ public partial class Publisher(ILogger<Publisher> logger) : IPublisher
 
         logger.LogInformation("Building '{Name}' → {Reference} from {Dockerfile} ({Tool})...",
             name, reference, build.Dockerfile, tool);
+        var environment = new Dictionary<string, string?>(inputs.Environment, StringComparer.Ordinal);
+        if (runtime == ContainerRuntime.Docker && inputs.Secrets.Count > 0)
+        {
+            // Build secrets need BuildKit, which DOCKER_BUILDKIT=0 turns off.
+            environment["DOCKER_BUILDKIT"] = "1";
+        }
+
         (await Runner.RunAsync(new ProcessSpec(tool,
-                DockerfileBuildCommands.BuildArgs(build, reference, config.ContainerOs, config.ContainerArch)) { Log = logger }, ct))
+                DockerfileBuildCommands.BuildArgs(build, reference, config.ContainerOs, config.ContainerArch, inputs))
+            {
+                Log = logger,
+                Env = environment.Count > 0 ? environment : null
+            }, ct))
             .EnsureSuccess($"{tool} build");
 
         if (string.IsNullOrEmpty(config.ContainerRegistry))

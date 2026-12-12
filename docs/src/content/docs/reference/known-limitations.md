@@ -6,34 +6,6 @@ description: "Things Deployify can't do yet, how it tells you, and what to do in
 These are gaps in what Deployify supports today, not bugs. Each section says how Deployify
 reacts and what to do instead.
 
-## Dockerfile build secrets
-
-`publish`, `ci` and `aspire deploy` build resources added with `AddDockerfile` or
-`WithDockerfile`, but they can't pass build secrets to the build yet. Two kinds of resource stop
-the publish before anything is built:
-
-- A build that uses secrets (`WithBuildSecret`):
-
-  ```
-  'web' uses build secrets (NPM_TOKEN), which Deployify can't pass to the build yet.
-  Build and push this image yourself, or remove the secrets.
-  ```
-
-- A build argument whose value comes from another resource, such as a parameter
-  (`WithBuildArg("VERSION", versionParameter)`). Literal build arguments work.
-
-**Instead:** build and push that image yourself, and give the AppHost the image instead of the
-Dockerfile when it publishes. The local run keeps building from the Dockerfile:
-
-```csharp
-var web = builder.ExecutionContext.IsPublishMode
-    ? builder.AddContainer("web", "registry.example.com/shop/web", builder.Configuration["WebImageTag"]!)
-    : builder.AddDockerfile("web", "../Shop.Web").WithBuildSecret("NPM_TOKEN", npmToken);
-```
-
-Deployify then deploys `web` as a container with an image: it isn't built, recorded with a digest
-or checked by `--require-digest`, so use a unique tag per build.
-
 ## Nomad container `args`
 
 On the [Nomad](/Deployify/targets/nomad/) and [Nomad + Consul](/Deployify/targets/nomad-consul/)
