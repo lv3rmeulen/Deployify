@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lv3rmeulen.github.io/Deployify/schemas/deployify-output-v1.json",
   "title": "Deployify --output json, schema version 1",
-  "description": "The document plan, diff, drift, status, explain, promote and history write to stdout with --output json. Within schema version 1, properties are only added: consumers must ignore properties they don't know.",
+  "description": "The document plan, diff, drift, status, explain, promote, history and rollback write to stdout with --output json. Within schema version 1, properties are only added: consumers must ignore properties they don't know.",
   "type": "object",
   "required": [
     "schemaVersion",
@@ -28,7 +28,8 @@
         "status",
         "explain",
         "promote",
-        "history"
+        "history",
+        "rollback"
       ]
     },
     "success": {
@@ -208,6 +209,29 @@
               },
               {
                 "$ref": "#/$defs/promote"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "rollback"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/$defs/rollback"
               }
             ]
           }
@@ -1045,6 +1069,78 @@
               }
             }
           }
+        }
+      }
+    },
+    "rollback": {
+      "type": "object",
+      "description": "What rollback did, or with --dry-run would do: the rollout it undoes and the services it restores.",
+      "required": [
+        "rolloutId",
+        "state",
+        "startedAt",
+        "dryRun",
+        "rolledBack",
+        "services",
+        "newerRollouts",
+        "signaturesVerified"
+      ],
+      "properties": {
+        "rolloutId": {
+          "type": "string",
+          "description": "The rollout being undone."
+        },
+        "state": {
+          "$ref": "#/$defs/rolloutState"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "rolledBack": {
+          "type": "boolean",
+          "description": "True when the rollback ran and restored every service. Always false with --dry-run."
+        },
+        "services": {
+          "type": "array",
+          "description": "The services the rollback restores; empty when the rollout has nothing left to roll back.",
+          "items": {
+            "type": "object",
+            "required": [
+              "service",
+              "revision",
+              "removes"
+            ],
+            "properties": {
+              "service": {
+                "type": "string"
+              },
+              "revision": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The revision it goes back to; null when removes is true."
+              },
+              "removes": {
+                "type": "boolean",
+                "description": "The service was new in the rollout, so the rollback takes it out of service."
+              }
+            }
+          }
+        },
+        "newerRollouts": {
+          "type": "boolean",
+          "description": "Later rollouts exist; their changes to these services are undone too."
+        },
+        "signaturesVerified": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "With --require-signature: whether every image the rollback brings back has a trusted signature. Null without it, or when there was no built image to check."
         }
       }
     },

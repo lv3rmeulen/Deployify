@@ -161,7 +161,18 @@ in the local store (no `containerRegistry`) isn't signed, with a warning.
 [`aspire deploy`](/Deployify/guides/aspire-deploy/)) stops unless every image the environment
 builds is pinned by digest and has a signature its `signing` settings trust. It implies
 `--require-digest`. `apply` checks before planning, in a `--dry-run` too; `ci` checks after its
-publish step and before applying. Each image is checked with `cosign verify`:
+publish step and before applying.
+
+`rollback --require-signature` checks the images a rollback would bring back. A rollout journal
+records the target's revisions, not images, so the images come from the
+[release history](/Deployify/concepts/state/#release-history): those of the deploy before the
+rollout being undone (skipping deploys that were rolled back, and following earlier rollbacks).
+When the history can't say which images those are, because it is turned off
+(`State.History.Keep: -1`), no longer goes back that far, or a deploy in between failed partway,
+the rollback is refused, as is one that would bring back an image without a recorded digest.
+`rollback --dry-run --require-signature` runs the same check without rolling anything back.
+
+Each image is checked with `cosign verify`:
 
 - With `publicKey`, a signature made with that key (`cosign verify --key`).
 - With a KMS `key` and no `publicKey`, a signature made with that key.

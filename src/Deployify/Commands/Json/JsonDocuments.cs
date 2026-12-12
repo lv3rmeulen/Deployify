@@ -187,6 +187,27 @@ internal sealed record JsonPromotedImage(
 
 // ── drift ─────────────────────────────────────────────────────────────────────
 
+/// <summary>The <c>result</c> of <c>rollback --output json</c>.</summary>
+/// <param name="RolledBack">True once the rollback ran and every service is restored; false for a dry run.</param>
+/// <param name="NewerRollouts">Later rollouts exist; their changes to these services are undone too.</param>
+/// <param name="SignaturesVerified">
+/// With <c>--require-signature</c>: whether every image the rollback brings back has a trusted
+/// signature. Null without it, or when there was nothing to check.
+/// </param>
+internal sealed record JsonRollback(
+    string RolloutId,
+    string State,
+    DateTimeOffset StartedAt,
+    bool DryRun,
+    bool RolledBack,
+    IReadOnlyList<JsonRollbackService> Services,
+    bool NewerRollouts,
+    bool? SignaturesVerified);
+
+/// <param name="Revision">The revision it goes back to; null when <see cref="Removes"/>.</param>
+/// <param name="Removes">The service is new in the rollout, so the rollback takes it out of service.</param>
+internal sealed record JsonRollbackService(string Service, string? Revision, bool Removes);
+
 /// <summary>The <c>result</c> of <c>drift --output json</c>: one entry per environment checked.</summary>
 internal sealed record JsonDrift(bool Drifted, IReadOnlyList<JsonDriftEnvironment> Environments);
 

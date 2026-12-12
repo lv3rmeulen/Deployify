@@ -1,9 +1,9 @@
 ---
 title: "JSON output (--output json)"
-description: "The machine-readable output of plan, diff, drift, status, explain, promote and history, and its schema."
+description: "The machine-readable output of plan, diff, drift, status, explain, promote, history and rollback, and its schema."
 ---
 
-`plan`, `diff`, `drift`, `status`, `explain`, `promote` and `history` take `--output json` (or `-o json`). The
+`plan`, `diff`, `drift`, `status`, `explain`, `promote`, `history` and `rollback` take `--output json` (or `-o json`). The
 command then writes exactly one JSON document to stdout, and everything it would normally print
 (the tables, warnings, progress and logs) to stderr. A pipeline can parse stdout and still
 show the human-readable output in its log:
@@ -70,7 +70,7 @@ Every command writes the same envelope; `result` holds the command's own documen
 | Property | Type | |
 |---|---|---|
 | `schemaVersion` | `1` | |
-| `command` | string | `plan`, `diff`, `status`, `explain`, `promote` or `history`. |
+| `command` | string | `plan`, `diff`, `drift`, `status`, `explain`, `promote`, `history` or `rollback`. |
 | `success` | boolean | `true` exactly when `exitCode` is `0`. |
 | `exitCode` | integer | The process exit code. |
 | `error` | string \| null | Why the command failed: the first error in `diagnostics`. `null` on success. |
@@ -358,6 +358,35 @@ unknown `--rollout` ID fails with exit code `1` and `result: null`.
 | `images[].signaturesCopied` | How many cosign signatures this run copied to the target registry with the image; `0` when it already had them all. `null` when signatures aren't copied: the image stays in the same repository, the source environment doesn't sign images and `--require-signature` isn't set, or with `--dry-run`. |
 | `images[].signatureVerified` | With `--require-signature`: `true` when the image's signature verified where the target pulls it from (checked again after copying), `false` when that wasn't checked yet, such as with `--dry-run` for an image that is copied. `null` without `--require-signature`. |
 | `images[].problem` | Why the image can't be promoted, such as a missing digest. Any problem means nothing is promoted and the exit code is `1`; the `images` list still shows which ones. |
+
+## rollback
+
+`rollback --output json` needs `--auto-approve` (there is nobody to confirm), or `--dry-run`, which
+says what the rollback would do and changes nothing.
+
+```json
+"result": {
+  "rolloutId": "20261204-101500-prod",
+  "state": "succeeded",
+  "startedAt": "2026-12-04T10:15:00+00:00",
+  "dryRun": true,
+  "rolledBack": false,
+  "services": [
+    { "service": "api", "revision": "api-6d9f", "removes": false },
+    { "service": "worker", "revision": null, "removes": true }
+  ],
+  "newerRollouts": false,
+  "signaturesVerified": true
+}
+```
+
+| Property | |
+|---|---|
+| `rolloutId`, `state`, `startedAt` | The rollout being undone and how it ended, as `status` reports it. |
+| `rolledBack` | `true` when the rollback ran and restored every service. Always `false` with `--dry-run`. |
+| `services` | The services the rollback restores: back to `revision`, or out of service when `removes` is `true` (the service was new in the rollout). Empty when the rollout has nothing left to roll back; the exit code is then `0`. |
+| `newerRollouts` | `true` when later rollouts exist: their changes to these services are undone too. |
+| `signaturesVerified` | With `--require-signature`: `true` when every image the rollback brings back has a trusted signature, `false` when one doesn't or the release history can't say which images those are (the exit code is then `1` and `error` says why). `null` without `--require-signature`, or when no built image is brought back. |
 
 ## history
 

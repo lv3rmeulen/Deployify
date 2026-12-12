@@ -28,7 +28,7 @@ public static class CliCommands
             ],
             RequestKind.Rollback =>
             [
-                ["rollback", "--env", request.Environment, "--auto-approve", .. Rollout(request.RolloutId)]
+                ["rollback", "--env", request.Environment, "--auto-approve", .. Rollout(request.RolloutId), .. signature]
             ],
             _ => throw new NotSupportedException($"Unknown request kind {request.Kind}.")
         };
@@ -36,7 +36,7 @@ public static class CliCommands
 
     /// <summary>The commands that preview a request, run when it is made. They change nothing.</summary>
     public static IReadOnlyList<IReadOnlyList<string>> ForPreview(RequestKind kind, string environment, string? from,
-        string? imageTag, EnvironmentPolicy policy) => kind switch
+        string? imageTag, EnvironmentPolicy policy, string? rolloutId = null) => kind switch
     {
         RequestKind.Promote =>
         [
@@ -46,7 +46,15 @@ public static class CliCommands
             ],
             ["plan", "--env", environment, "--output", "json"]
         ],
-        RequestKind.Rollback => [["status", "--env", environment, "--limit", "1", "--output", "json"]],
+        // The dry run names the rollout and what it restores, and with RequireSignature checks the
+        // images that brings back, so a rollback that would be refused is refused before approval.
+        RequestKind.Rollback =>
+        [
+            [
+                "rollback", "--env", environment, "--dry-run", "--output", "json",
+                .. Rollout(rolloutId), .. policy.RequireSignature ? new[] { "--require-signature" } : []
+            ]
+        ],
         _ => throw new NotSupportedException($"Unknown request kind {kind}.")
     };
 
@@ -114,15 +122,18 @@ public static class CliCommands
             Names(r["unknown"]), Bool(r, "deletesOnApply"), Bool(r, "blocked"), Str(r, "blockedReason"));
     }
 
-    /// <summary>The newest rollout in a <c>status</c> document: its id, state and start.</summary>
-    public static (string? Id, string? State, DateTimeOffset? StartedAt) LastRollout(JsonObject envelope)
-    {
-        var first = (envelope["result"]?["rollouts"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault();
-        return first is null
-            ? (null, null, null)
-            : (Str(first, "id"), Str(first, "state"),
-                DateTimeOffset.TryParse(Str(first, "startedAt"), out var at) ? at : null);
-    }
+    /// <summary>What a <c>rollback --dry-run</c> document says the rollback would do; null when it has no result.</summary>
+    public static RollbackPreview? Rollback(JsonObject envelope)
+        => envelope["result"] is JsonObject r && Str(r, "rolloutId") is { } id
+            ? new RollbackPreview(
+                id,
+                Str(r, "state"),
+                DateTimeOffset.TryParse(Str(r, "startedAt"), out var at) ? at : null,
+                [.. (r["services"] as JsonArray ?? []).OfType<JsonObject>().Select(s => new PreviewRestore(
+                    Str(s, "service") ?? "", Str(s, "revision"), Bool(s, "removes")))],
+                Bool(r, "newerRollouts"),
+                r["signaturesVerified"] is JsonValue v && v.TryGetValue<bool>(out var verified) ? verified : null)
+            : null;
 
     /// <summary>Each environment's result in a <c>drift --all</c> document.</summary>
     public static IReadOnlyList<DriftReport> DriftReports(JsonObject envelope, DateTimeOffset fallbackTime)
@@ -145,3 +156,7 @@ public static class CliCommands
     /// <summary><c>inSync</c> → <c>InSync</c>, the way the Core enums spell it.</summary>
     private static string Pascal(string value) => value.Length == 0 ? value : char.ToUpperInvariant(value[0]) + value[1..];
 }
+
+/// <summary>What <c>rollback --dry-run --output json</c> reported.</summary>
+public sealed record RollbackPreview(string RolloutId, string? State, DateTimeOffset? StartedAt,
+    IReadOnlyList<PreviewRestore> Services, bool NewerRollouts, bool? SignaturesVerified);

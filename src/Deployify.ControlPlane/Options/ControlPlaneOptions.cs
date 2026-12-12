@@ -117,7 +117,7 @@ public sealed class EnvironmentPolicy
     /// </summary>
     public List<string> Approvers { get; set; } = [];
 
-    /// <summary>Pass <c>--require-signature</c> to promote and apply.</summary>
+    /// <summary>Pass <c>--require-signature</c> to promote, apply and rollback.</summary>
     public bool RequireSignature { get; set; }
 
     /// <summary>An environment the configuration doesn't list: shown, but nobody can make requests for it.</summary>

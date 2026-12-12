@@ -24,14 +24,14 @@ using Xunit;
 namespace Deployify.Integration.Tests;
 
 /// <summary>
-/// <c>--output json</c> on plan, diff, status, explain, promote and history: stdout holds exactly one
+/// <c>--output json</c> on plan, diff, status, explain, promote, history and rollback: stdout holds exactly one
 /// document, it matches the published schema, and it says what the text output says.
 /// </summary>
 /// <remarks>In the console collection: JSON output points the global console at stderr while a command runs.</remarks>
 [Collection(nameof(ConsoleOutput))]
 public sealed class JsonOutputTests
 {
-    private static readonly string[] JsonCommands = ["plan", "diff", "drift", "status", "explain", "promote", "history"];
+    private static readonly string[] JsonCommands = ["plan", "diff", "drift", "status", "explain", "promote", "history", "rollback"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -344,6 +344,83 @@ public sealed class JsonOutputTests
         await journal.LogAsync(null, "Rolling back 1 service(s)");
         await journal.SaveAsync(Ct);
         return journal.Record.Id;
+    }
+
+    // ── rollback ──────────────────────────────────────────────────────────────
+
+    /// <summary>A rollout that succeeded: api moved from revision 6 to 7, and worker was new in it.</summary>
+    private static async Task<(string Id, string Path)> WriteSucceededRolloutAsync(string dir)
+    {
+        await using var journal = await RolloutJournal.BeginAsync(dir, "local", "AWS ECS (Fargate)", [["api", "worker"]],
+            DateTimeOffset.UtcNow, Ct);
+        var api = journal.Record.Service("api");
+        api.Snapshot = new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "arn:td/api:6" };
+        api.Revision = "arn:td/api:7";
+        api.State = ServiceRolloutState.Healthy;
+        var worker = journal.Record.Service("worker");
+        worker.Snapshot = new ServiceSnapshot { ServiceName = "worker", Existed = false };
+        worker.State = ServiceRolloutState.Healthy;
+        journal.Record.State = RolloutState.Succeeded;
+        await journal.SaveAsync(Ct);
+        return (journal.Record.Id, journal.Path);
+    }
+
+    [Fact]
+    public async Task Rollback_DryRun_SaysWhatItWouldRestore_AndChangesNothing()
+    {
+        using var dir = new TempDir();
+        await Harness.WriteEcsStateAsync(dir.Path, ct: Ct);
+        var (id, path) = await WriteSucceededRolloutAsync(dir.Path);
+        var before = await File.ReadAllTextAsync(path, Ct);
+
+        var run = await RunJsonAsync("rollback", "--project-path", dir.Path, "--dry-run");
+
+        run.ExitCode.ShouldBe(0, run.Stderr);
+        run.Result.GetProperty("rolloutId").GetString().ShouldBe(id);
+        run.Result.GetProperty("state").GetString().ShouldBe("succeeded");
+        run.Result.GetProperty("dryRun").GetBoolean().ShouldBeTrue();
+        run.Result.GetProperty("rolledBack").GetBoolean().ShouldBeFalse();
+        run.Result.GetProperty("signaturesVerified").ValueKind.ShouldBe(JsonValueKind.Null);
+        var services = run.Result.GetProperty("services").EnumerateArray().ToList();
+        services.Select(s => s.GetProperty("service").GetString()).ShouldBe(["api", "worker"]);
+        services[0].GetProperty("revision").GetString().ShouldBe("arn:td/api:6");
+        services[1].GetProperty("removes").GetBoolean().ShouldBeTrue();
+        run.Stderr.ShouldContain("Dry run: nothing was rolled back.");
+
+        (await File.ReadAllTextAsync(path, Ct)).ShouldBe(before);
+        var state = new StateSession(dir.Path, "local", null);
+        await using (state)
+        {
+            (await StateLease.PeekAsync(state.Backend, state.LockKey, ct: Ct)).ShouldBeNull();
+            (await ReleaseLog.ListAsync(state, ct: Ct)).ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task Rollback_RequireSignature_WithoutHistory_IsRefusedInTheDryRun()
+    {
+        using var dir = new TempDir();
+        await Harness.WriteEcsStateAsync(dir.Path, ct: Ct);
+        await WriteSucceededRolloutAsync(dir.Path);
+
+        var run = await RunJsonAsync("rollback", "--project-path", dir.Path, "--dry-run", "--require-signature");
+
+        run.ExitCode.ShouldBe(1);
+        run.Json.GetProperty("error").GetString()!.ShouldContain("no release history");
+        run.Result.GetProperty("signaturesVerified").GetBoolean().ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Rollback_WithJsonOutput_NeedsAutoApprove()
+    {
+        using var dir = new TempDir();
+        await Harness.WriteEcsStateAsync(dir.Path, ct: Ct);
+        await WriteSucceededRolloutAsync(dir.Path);
+
+        var run = await RunJsonAsync("rollback", "--project-path", dir.Path);
+
+        run.ExitCode.ShouldBe(1);
+        run.Json.GetProperty("error").GetString()!.ShouldContain("--auto-approve");
     }
 
     [Fact]

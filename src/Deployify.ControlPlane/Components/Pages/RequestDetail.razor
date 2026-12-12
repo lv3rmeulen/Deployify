@@ -105,6 +105,13 @@ else
                         <div class="card-body">
                             <div class="mono">@(r.RolloutId ?? preview.RolloutId)</div>
                             <div class="small muted">@Format.Words(preview.RolloutState) · started @Format.When(preview.RolloutStartedAt)</div>
+                            @foreach (var restore in preview.Restores)
+                            {
+                                <div class="small">
+                                    <strong>@restore.Service</strong>
+                                    <span class="muted">@(restore.Removes ? "taken out of service (new in this rollout)" : $"back to {restore.Revision}")</span>
+                                </div>
+                            }
                         </div>
                     </section>
                 }
@@ -414,6 +421,24 @@ else
                 {
                     yield return Pass("The manifest is deployable", "no blocking findings");
                 }
+            }
+        }
+
+        if (r.Kind == RequestKind.Rollback)
+        {
+            if (preview.NewerRollouts)
+            {
+                yield return Note("Newer rollouts exist", "their changes to these services are undone too");
+            }
+
+            if (policy.RequireSignature)
+            {
+                // The preview is only stored when the dry run passed its signature check.
+                yield return preview.SignaturesVerified == false
+                    ? new Check("Fail", "badge bad", "Unsigned images", "the rollback would bring back images without a trusted signature")
+                    : Pass("Signatures verified", preview.SignaturesVerified == true
+                        ? "the images the rollback brings back"
+                        : "no built image to check");
             }
         }
 

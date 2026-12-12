@@ -44,6 +44,15 @@ public sealed class CliCommandsTests
     }
 
     [Fact]
+    public void RequireSignature_goes_to_rollback_too()
+    {
+        var request = Promote() with { Kind = RequestKind.Rollback, FromEnvironment = null, RolloutId = "20261204-101500-prod" };
+
+        CliCommands.ForRun(request, new EnvironmentPolicy { RequireSignature = true }).ShouldHaveSingleItem()
+            .ShouldContain("--require-signature");
+    }
+
+    [Fact]
     public void Previews_change_nothing()
     {
         var promote = CliCommands.ForPreview(RequestKind.Promote, "prod", "staging", null, new EnvironmentPolicy());
@@ -51,7 +60,10 @@ public sealed class CliCommandsTests
         promote[0].ShouldBe(["promote", "--from", "staging", "--to", "prod", "--dry-run", "--output", "json"]);
         promote[1].ShouldBe(["plan", "--env", "prod", "--output", "json"]);
         CliCommands.ForPreview(RequestKind.Rollback, "prod", null, null, new EnvironmentPolicy()).ShouldHaveSingleItem()
-            .ShouldBe(["status", "--env", "prod", "--limit", "1", "--output", "json"]);
+            .ShouldBe(["rollback", "--env", "prod", "--dry-run", "--output", "json"]);
+        CliCommands.ForPreview(RequestKind.Rollback, "prod", null, null, new EnvironmentPolicy { RequireSignature = true }, "r7")
+            .ShouldHaveSingleItem()
+            .ShouldBe(["rollback", "--env", "prod", "--dry-run", "--output", "json", "--rollout", "r7", "--require-signature"]);
     }
 
     [Fact]
@@ -91,13 +103,15 @@ public sealed class CliCommandsTests
     }
 
     [Fact]
-    public void Reads_the_last_rollout()
+    public void Reads_a_rollback_dry_run()
     {
-        var (id, state, started) = CliCommands.LastRollout(CliCommands.Envelope(Json.Status)!);
+        var rollback = CliCommands.Rollback(CliCommands.Envelope(Json.RollbackPreview(signaturesVerified: true))!).ShouldNotBeNull();
 
-        id.ShouldBe("20261204-101500-prod");
-        state.ShouldBe("succeeded");
-        started.ShouldBe(new DateTimeOffset(2026, 12, 4, 10, 15, 0, TimeSpan.Zero));
+        rollback.RolloutId.ShouldBe("20261204-101500-prod");
+        rollback.State.ShouldBe("succeeded");
+        rollback.StartedAt.ShouldBe(new DateTimeOffset(2026, 12, 4, 10, 15, 0, TimeSpan.Zero));
+        rollback.Services.ShouldBe([new PreviewRestore("api", "api-6d9f", false), new PreviewRestore("worker", null, true)]);
+        rollback.SignaturesVerified.ShouldBe(true);
     }
 
     [Fact]

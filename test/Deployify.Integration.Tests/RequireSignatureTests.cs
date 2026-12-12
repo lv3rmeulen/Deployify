@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Deployify.Commands;
+using Deployify.Core.Deployments;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
 using Deployify.Core.Services;
@@ -67,6 +68,65 @@ public sealed class RequireSignatureTests : IDisposable
 
     private static Task<bool> BlocksAsync(EnvironmentConfig config, FakeProcessRunner runner)
         => SignatureCheck.BlocksAsync(Manifest(), config, "prod", "/app", TestContext.Current.CancellationToken, new ImageSigner(runner));
+
+    /// <summary>A session whose release history has a signed deploy of v1, then rollout r2 deploying v2.</summary>
+    private static async Task<(DeploymentSession Session, TempDir Dir)> RolledOutAsync(bool withHistory = true)
+    {
+        var dir = new TempDir();
+        var state = new StateSession(dir.Path, "prod", null);
+        var ct = TestContext.Current.CancellationToken;
+        if (withHistory)
+        {
+            var at = DateTimeOffset.UtcNow.AddHours(-1);
+            await ReleaseLog.AppendAsync(state, new ReleaseRecord
+            {
+                Id = "deploy1", Kind = ReleaseKind.Deploy, Environment = "prod", At = at, Tag = "v1",
+                Images = [new ReleaseImage("api", Registry + "/api", "v1", ApiDigest), new ReleaseImage("worker", Registry + "/worker", "v1", WorkerDigest)]
+            }, ct: ct);
+            await ReleaseLog.AppendAsync(state, new ReleaseRecord
+            {
+                Id = "deploy2", Kind = ReleaseKind.Deploy, Environment = "prod", At = at.AddMinutes(5), Tag = "v2", RolloutId = "r2",
+                Images = [new ReleaseImage("api", Registry + "/api", "v2", "sha256:" + new string('c', 64)), new ReleaseImage("worker", Registry + "/worker", "v2", "sha256:" + new string('d', 64))]
+            }, ct: ct);
+        }
+
+        var session = new DeploymentSession(NSubstitute.Substitute.For<IServiceProvider>(), Config(), "prod",
+            DeploymentTargetType.Kubernetes, NSubstitute.Substitute.For<Deployify.Core.Interfaces.IDeploymentTarget>(), dir.Path)
+        { State = state };
+        return (session, dir);
+    }
+
+    [Fact]
+    public async Task Rollback_VerifiesTheImagesItBringsBack()
+    {
+        var (session, dir) = await RolledOutAsync();
+        using var _ = dir;
+        await using var __ = session;
+        var runner = new FakeProcessRunner()
+            .When(s => s.Args[0] == "verify" && s.Args[^1] == Worker, _ => new ProcessResult(1, "", "Error: no matching signatures"));
+
+        (await SignatureCheck.BlocksRollbackAsync(session, "r2", ["api", "worker", "redis"], TestContext.Current.CancellationToken,
+            new ImageSigner(runner))).ShouldBeTrue();
+
+        runner.Calls.Where(c => c.Args[0] == "verify").Select(c => c.Args[^1]).ShouldBe([Api, Worker]); // v1, not v2
+        Output.ShouldContain("1 of 2 image(s) have no signature prod trusts");
+        Output.ShouldContain("so nothing was rolled back");
+    }
+
+    [Fact]
+    public async Task Rollback_IsRefused_WhenTheHistoryCantSayWhatItBringsBack()
+    {
+        var (session, dir) = await RolledOutAsync(withHistory: false);
+        using var _ = dir;
+        await using var __ = session;
+        var runner = new FakeProcessRunner();
+
+        (await SignatureCheck.BlocksRollbackAsync(session, "r2", ["api"], TestContext.Current.CancellationToken,
+            new ImageSigner(runner))).ShouldBeTrue();
+
+        runner.Calls.ShouldBeEmpty();
+        Output.ShouldContain("--require-signature is set, but the environment has no release history");
+    }
 
     [Fact]
     public async Task Passes_WhenEveryBuiltImageVerifies_ByDigest()

@@ -255,7 +255,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `signing.key`. SBOM attestations use `signing.key` unless `sbom.key` is set.
   `--require-signature` on `apply`, `ci` and `promote`, and `RequireSignature` in `AddDeployify()`
   (`Deployify:RequireSignature`) for `aspire deploy`, stop unless every built image is pinned
-  by digest and has a signature the environment trusts: one made with `signing.publicKey` (or a
+  by digest and has a signature the environment trusts. `rollback --require-signature` checks the
+  images it would bring back, as the release history records the deploy before the rollout it
+  undoes, and refuses when the history can't tell which images those are. `rollback --dry-run`
+  says which rollout it would undo and what it would restore, changing nothing and taking no lock,
+  and `rollback --output json` reports it (see the JSON output reference). The control plane
+  previews rollback requests with `rollback --dry-run` instead of `status`, passing
+  `--require-signature` for environments with `RequireSignature`, so a rollback that would bring
+  back unsigned images is refused when it is requested, before anyone approves it. A signature trusted by the environment is
+  one made with `signing.publicKey` (or a
   KMS `signing.key`), or a keyless one from `signing.identity` and `signing.issuer` (or their
   `Regexp` forms). `promote` copies signatures along with images it moves to another registry,
   and with `--require-signature` verifies each image in the source registry before copying and

@@ -268,7 +268,7 @@ public sealed class RequestService(
     private async Task<(Preview Preview, string? Error)> PreviewAsync(RequestKind kind, CatalogEnvironment environment,
         string? from, string? tag, string? rollout, CancellationToken ct)
     {
-        var commands = CliCommands.ForPreview(kind, environment.Name, from, tag, environment.Policy);
+        var commands = CliCommands.ForPreview(kind, environment.Name, from, tag, environment.Policy, rollout);
         var results = await Task.WhenAll(commands.Select(args => cli.RunAsync(args, timeout: TimeSpan.FromMinutes(5), ct: ct)));
         var preview = new Preview { At = time.GetUtcNow() };
         var messages = new List<PreviewMessage>();
@@ -292,9 +292,13 @@ public sealed class RequestService(
                 case "plan":
                     preview = preview with { Plan = CliCommands.Plan(envelope) };
                     break;
-                case "status":
-                    var (id, state, started) = CliCommands.LastRollout(envelope);
-                    preview = preview with { RolloutId = rollout ?? id, RolloutState = state, RolloutStartedAt = started };
+                case "rollback" when CliCommands.Rollback(envelope) is { } rollback:
+                    preview = preview with
+                    {
+                        RolloutId = rollback.RolloutId, RolloutState = rollback.State, RolloutStartedAt = rollback.StartedAt,
+                        Restores = rollback.Services, NewerRollouts = rollback.NewerRollouts,
+                        SignaturesVerified = rollback.SignaturesVerified
+                    };
                     break;
             }
         }
@@ -316,6 +320,11 @@ public sealed class RequestService(
         if (kind == RequestKind.Rollback && preview.RolloutId is null)
         {
             return (preview, $"{environment.Name} has no recorded rollout to roll back.");
+        }
+
+        if (kind == RequestKind.Rollback && preview.Restores.Count == 0)
+        {
+            return (preview, $"Rollout {preview.RolloutId} has nothing left to roll back.");
         }
 
         return (preview, null);

@@ -195,13 +195,19 @@ internal static class Json
         }
         """;
 
-    public const string Status = """
+    /// <summary><c>rollback --dry-run --output json</c>: api goes back a revision, worker was new.</summary>
+    public static string RollbackPreview(bool? signaturesVerified = null, bool nothingLeft = false, string? error = null) => $$"""
         {
-          "schemaVersion": 1, "command": "status", "success": true, "exitCode": 0, "error": null, "environment": "prod",
-          "target": null, "diagnostics": [],
-          "result": { "rollouts": [ { "id": "20261204-101500-prod", "operation": "rollout", "target": "Kubernetes",
-            "startedAt": "2026-12-04T10:15:00+00:00", "finishedAt": "2026-12-04T10:17:00+00:00", "state": "succeeded", "reason": null } ],
-            "rollout": null }
+          "schemaVersion": 1, "command": "rollback", "success": {{(error is null ? "true" : "false")}}, "exitCode": {{(error is null ? 0 : 1)}},
+          "error": {{(error is null ? "null" : $"\"{error}\"")}}, "environment": "prod", "target": null,
+          "diagnostics": [{{(error is null ? "" : $"{{\"severity\": \"error\", \"message\": \"{error}\"}}")}}],
+          "result": { "rolloutId": "20261204-101500-prod", "state": "succeeded", "startedAt": "2026-12-04T10:15:00+00:00",
+            "dryRun": true, "rolledBack": false, "newerRollouts": false,
+            "signaturesVerified": {{(signaturesVerified is { } v ? (v ? "true" : "false") : "null")}},
+            "services": [{{(nothingLeft ? "" : """
+              { "service": "api", "revision": "api-6d9f", "removes": false },
+              { "service": "worker", "revision": null, "removes": true }
+            """)}}] }
         }
         """;
 

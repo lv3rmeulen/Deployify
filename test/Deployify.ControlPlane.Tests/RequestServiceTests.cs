@@ -25,7 +25,7 @@ public sealed class RequestServiceTests : IDisposable
     {
         _f.Cli.When("promote", new CliResult(0, Json.PromotePreview(), ""), dryRun: true)
             .When("plan", new CliResult(0, Json.Plan, ""))
-            .When("status", new CliResult(0, Json.Status, ""))
+            .When("rollback", new CliResult(0, Json.RollbackPreview(), ""), dryRun: true)
             .When("promote", new CliResult(0, "Recorded 1 digest for prod.\n", ""))
             .When("apply", new CliResult(0, "Deploying api…\nDone.\n", ""))
             .When("rollback", new CliResult(0, "Rolled back.\n", ""));
@@ -152,6 +152,38 @@ public sealed class RequestServiceTests : IDisposable
         request.RolloutId.ShouldBe("20261204-101500-prod");
         await WaitUntilFinishedAsync(request);
         _f.Cli.RunCommands.ShouldHaveSingleItem().ShouldBe(["rollback", "--env", "staging", "--auto-approve", "--rollout", "20261204-101500-prod"]);
+    }
+
+    [Fact]
+    public async Task A_rollback_is_previewed_with_a_dry_run_that_names_what_it_restores()
+    {
+        var request = (await _f.Requests.CreateAsync(s_jan, new RequestInput(RequestKind.Rollback, "staging", null, null, null, null), "", Ct)).Request!;
+
+        _f.Cli.Calls.ShouldContain(c => c.Args.SequenceEqual(new[] { "rollback", "--env", "staging", "--dry-run", "--output", "json" }));
+        request.Preview!.Restores.Select(r => r.Service).ShouldBe(["api", "worker"]);
+        request.Preview.Restores[1].Removes.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task A_rollback_that_would_bring_back_unsigned_images_is_refused_before_approval()
+    {
+        const string why = "--require-signature is set, but 1 of 2 image(s) have no signature prod trusts";
+        _f.Cli.When("rollback", new CliResult(1, Json.RollbackPreview(signaturesVerified: false, error: why), ""), dryRun: true);
+
+        var result = await _f.Requests.CreateAsync(s_jan, new RequestInput(RequestKind.Rollback, "prod", null, null, null, null), "", Ct);
+
+        result.Error!.ShouldContain("no signature prod trusts");
+        _f.Cli.Calls.ShouldContain(c => c.Args[0] == "rollback" && c.Args.Contains("--require-signature"));
+        _f.Requests.OpenSummaries().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_rollback_with_nothing_left_to_undo_is_refused()
+    {
+        _f.Cli.When("rollback", new CliResult(0, Json.RollbackPreview(nothingLeft: true), ""), dryRun: true);
+
+        (await _f.Requests.CreateAsync(s_jan, new RequestInput(RequestKind.Rollback, "staging", null, null, null, null), "", Ct))
+            .Error!.ShouldContain("nothing left to roll back");
     }
 
     [Fact]

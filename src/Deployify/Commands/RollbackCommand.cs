@@ -2,6 +2,7 @@ using System;
 using System.CommandLine;
 using System.Linq;
 using System.Threading;
+using Deployify.Commands.Json;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.Rollouts;
@@ -12,7 +13,8 @@ namespace Deployify.Commands;
 /// <summary>
 /// Puts every service an earlier rollout touched back on the revision it ran before that
 /// rollout, using the snapshots in its journal. Rolls back the latest rollout unless
-/// <c>--rollout</c> names another one.
+/// <c>--rollout</c> names another one. With <c>--dry-run</c> it only says what it would restore,
+/// and with <c>--require-signature</c> whether the images that brings back are signed.
 /// </summary>
 public static class RollbackCommand
 {
@@ -33,29 +35,35 @@ public static class RollbackCommand
         cmd.Options.Add(GlobalOptions.Environment);
         cmd.Options.Add(GlobalOptions.Target);
         cmd.Options.Add(GlobalOptions.AllowUnverified);
+        cmd.Options.Add(GlobalOptions.RequireSignature);
+        cmd.Options.Add(GlobalOptions.DryRun);
+        cmd.Options.Add(GlobalOptions.Output);
         cmd.Options.Add(rolloutId);
         cmd.Options.Add(autoApprove);
         cmd.Options.Add(RolloutCli.HealthTimeout);
         cmd.Options.Add(RolloutCli.RollbackTimeout);
 
-        cmd.SetAction(async (parseResult, ct) =>
+        cmd.SetAction((parseResult, ct) => JsonOutput.RunAsync(parseResult, "rollback", async json =>
         {
+            var dryRun = parseResult.GetValue(GlobalOptions.DryRun);
             ResolvedContext resolved;
             try
             {
+                // A dry run changes nothing, so it takes no lock: it can preview while another run deploys.
                 resolved = await DependencyInjection.ResolveAsync(
                     parseResult.GetValue(GlobalOptions.ProjectPath)!,
                     parseResult.GetValue(GlobalOptions.Environment),
-                    parseResult.GetValue(GlobalOptions.Target), ct, lockFor: "rollback",
+                    parseResult.GetValue(GlobalOptions.Target), ct, lockFor: dryRun ? null : "rollback",
                     allowUnverifiedPlugins: parseResult.GetValue(GlobalOptions.AllowUnverified));
             }
             catch (Exception ex)
             {
-                AnsiConsole.MarkupLineInterpolated($"[red]✗[/] {ex.Message}");
+                ConsoleDeploymentReporter.Instance.Error(ex.Message);
                 return 1;
             }
 
             await using var _ = resolved;
+            json?.Use(resolved);
 
             // Stops the run if its state lock runs out or is taken over (see StateLease).
             using var lockGuard = resolved.LinkToLock(ct);
@@ -63,7 +71,7 @@ public static class RollbackCommand
 
             if (resolved.Target.GetCapability<IRolloutTarget>() is not { } rollout)
             {
-                AnsiConsole.MarkupLineInterpolated($"[red]✗[/] {resolved.Target.DisplayName} has no health-gated rollouts, so there is nothing to roll back.");
+                ConsoleDeploymentReporter.Instance.Error($"{resolved.Target.DisplayName} has no health-gated rollouts, so there is nothing to roll back.");
                 return 1;
             }
 
@@ -76,18 +84,17 @@ public static class RollbackCommand
                 : rollouts.FirstOrDefault(r => r.Record.Id == wanted);
             if (chosen.Record is null)
             {
-                AnsiConsole.MarkupLineInterpolated(wanted is null
-                    ? (FormattableString)$"[red]✗[/] No rollouts recorded for [cyan]{resolved.EnvName}[/]."
-                    : (FormattableString)$"[red]✗[/] Rollout '{wanted}' not found for [cyan]{resolved.EnvName}[/]. See 'deployify status'.");
-
+                ConsoleDeploymentReporter.Instance.Error(wanted is null
+                    ? $"No rollouts recorded for {resolved.EnvName}."
+                    : $"Rollout '{wanted}' not found for {resolved.EnvName}. See 'deployify status'.");
                 return 1;
             }
 
             var (path, record) = chosen;
             if (record.Target != resolved.Target.DisplayName)
             {
-                AnsiConsole.MarkupLineInterpolated(
-                    $"[red]✗[/] Rollout {record.Id} went to {record.Target}, but this environment now deploys to {resolved.Target.DisplayName}.");
+                ConsoleDeploymentReporter.Instance.Error(
+                    $"Rollout {record.Id} went to {record.Target}, but this environment now deploys to {resolved.Target.DisplayName}.");
                 return 1;
             }
 
@@ -95,8 +102,18 @@ public static class RollbackCommand
                 .Where(s => s.Snapshot is not null &&
                             s.State is not (ServiceRolloutState.RolledBack or ServiceRolloutState.RevertedByPlatform))
                 .ToList();
+            var requireSignature = parseResult.GetValue(GlobalOptions.RequireSignature);
+            bool? signaturesVerified = null;
+            void SetResult(bool rolledBack) => json?.Result = new JsonRollback(
+                record.Id, JsonOutput.Name(record.State), record.StartedAt, dryRun, rolledBack,
+                [.. toRestore.Select(s => new JsonRollbackService(
+                    s.Name, s.Snapshot!.Existed ? s.Snapshot.Revision : null, Removes: !s.Snapshot.Existed))],
+                NewerRollouts: rollouts.Count > 0 && rollouts[0].Record.Id != record.Id,
+                signaturesVerified);
+
             if (toRestore.Count == 0)
             {
+                SetResult(rolledBack: false);
                 AnsiConsole.MarkupLineInterpolated($"Rollout {record.Id} has nothing left to roll back ({record.State}).");
                 return 0;
             }
@@ -111,14 +128,33 @@ public static class RollbackCommand
 
             if (rollouts.Count > 0 && rollouts[0].Record.Id != record.Id)
             {
-                AnsiConsole.MarkupLine("[yellow]![/] Newer rollouts exist; their changes to these services will be undone too.");
+                ConsoleDeploymentReporter.Instance.Warn("Newer rollouts exist; their changes to these services will be undone too.");
+            }
+
+            // The revisions being restored run older images: they must be signed, like what apply deploys.
+            if (requireSignature)
+            {
+                signaturesVerified = !await SignatureCheck.BlocksRollbackAsync(resolved, record.Id,
+                    [.. toRestore.Where(s => s.Snapshot!.Existed).Select(s => s.Name)], ct);
+                if (signaturesVerified == false)
+                {
+                    SetResult(rolledBack: false);
+                    return 1;
+                }
+            }
+
+            if (dryRun)
+            {
+                SetResult(rolledBack: false);
+                AnsiConsole.MarkupLine("[dim]Dry run: nothing was rolled back.[/]");
+                return 0;
             }
 
             if (!parseResult.GetValue(autoApprove))
             {
-                if (Console.IsInputRedirected || !AnsiConsole.Profile.Capabilities.Interactive)
+                if (json is not null || Console.IsInputRedirected || !AnsiConsole.Profile.Capabilities.Interactive)
                 {
-                    AnsiConsole.MarkupLine("[red]✗[/] Rollback needs confirmation, but there is no interactive terminal. Pass [cyan]--auto-approve[/].");
+                    ConsoleDeploymentReporter.Instance.Error("Rollback needs confirmation, but there is no interactive terminal. Pass --auto-approve.");
                     return 1;
                 }
 
@@ -136,7 +172,7 @@ public static class RollbackCommand
             }
             catch (InvalidOperationException ex)
             {
-                AnsiConsole.MarkupLineInterpolated($"[red]✗[/] {ex.Message}");
+                ConsoleDeploymentReporter.Instance.Error(ex.Message);
                 return 1;
             }
 
@@ -167,6 +203,7 @@ public static class RollbackCommand
                           string.Join(", ", services.Where(s => s.State == ServiceRolloutState.RollbackFailed).Select(s => s.Name)),
                     ct: CancellationToken.None);
 
+                SetResult(rolledBack: ok);
                 AnsiConsole.WriteLine();
                 if (ok)
                 {
@@ -175,10 +212,10 @@ public static class RollbackCommand
                 }
 
                 var stuck = string.Join(", ", services.Where(s => s.State == ServiceRolloutState.RollbackFailed).Select(s => s.Name));
-                AnsiConsole.MarkupLineInterpolated($"[red]Rollback did not complete.[/] Check these services by hand: {stuck}");
+                ConsoleDeploymentReporter.Instance.Error($"Rollback did not complete. Check these services by hand: {stuck}");
                 return 3;
             }
-        });
+        }));
 
         return cmd;
     }

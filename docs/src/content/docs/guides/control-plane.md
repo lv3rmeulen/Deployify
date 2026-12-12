@@ -31,9 +31,12 @@ for every environment you want to manage from it.
 | Request | Preview (when it is made) | Run (once approved) |
 |---|---|---|
 | Promote `staging` → `prod` | `promote --from staging --to prod --dry-run` and `plan --env prod` | `promote --from staging --to prod`, then `apply --env prod --auto-approve --require-digest` |
-| Roll back `prod` | `status --env prod --limit 1` (the rollout to undo) | `rollback --env prod --auto-approve --rollout <id>` |
+| Roll back `prod` | `rollback --env prod --dry-run` (the rollout to undo and what it restores) | `rollback --env prod --auto-approve --rollout <id>` |
 
-Both get `--require-signature` when the environment's `RequireSignature` is set. A request whose
+All get `--require-signature` when the environment's `RequireSignature` is set, previews included.
+For a rollback it checks the images the rollback brings back, so one that would bring back an
+unsigned image is refused when it is requested, before anyone approves it, and checked again
+when it runs. A request whose
 preview finds a problem, such as an image with no recorded digest or a plan that `apply` would
 refuse, is not stored. A run stops at the first command that fails.
 
@@ -123,7 +126,7 @@ pages show it, but nobody can make requests for it or release its lock.
 | `RequiredApprovals` | `1` | Approvals a request needs before it runs. Set `0` for a request to run as soon as it is made. |
 | `Deployers` | only approvers | Who else may make requests: `user:<id>` for one user, `role:<name>` for everyone with a role or group claim, or `*` for everyone who can sign in. |
 | `Approvers` | nobody | Who may approve requests and release a lock that a run left behind: `user:<id>` or `role:<name>` entries (no `*`). Approvers may also make requests, but nobody can approve their own. |
-| `RequireSignature` | `false` | Pass `--require-signature` to promote and apply. |
+| `RequireSignature` | `false` | Pass `--require-signature` to promote, apply and rollback. |
 
 The control plane refuses to start when these rules can't be right: an entry that is a bare user
 name rather than `user:<id>` or `role:<name>`, `*` among the approvers, or `RequiredApprovals`

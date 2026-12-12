@@ -135,8 +135,23 @@ public sealed record Preview
 
     public DateTimeOffset? RolloutStartedAt { get; init; }
 
+    /// <summary>For a rollback: the services it restores, from <c>rollback --dry-run</c>.</summary>
+    public IReadOnlyList<PreviewRestore> Restores { get; init; } = [];
+
+    /// <summary>For a rollback: later rollouts exist, whose changes to these services are undone too.</summary>
+    public bool NewerRollouts { get; init; }
+
+    /// <summary>
+    /// With <see cref="Options.EnvironmentPolicy.RequireSignature"/>: whether the images a promote
+    /// or rollback brings in are signed. Null when not checked.
+    /// </summary>
+    public bool? SignaturesVerified { get; init; }
+
     public IReadOnlyList<PreviewMessage> Messages { get; init; } = [];
 }
+
+/// <summary>A service a rollback restores: to <paramref name="Revision"/>, or out of service when <paramref name="Removes"/>.</summary>
+public sealed record PreviewRestore(string Service, string? Revision, bool Removes);
 
 public sealed record PreviewImage(string Service, string Repository, string Tag, string? Digest, bool NeedsCopy, bool? SignatureVerified, string? Problem);
 
