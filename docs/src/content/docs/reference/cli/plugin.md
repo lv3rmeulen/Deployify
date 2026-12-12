@@ -96,6 +96,7 @@ deployify plugin install <targets> [options]
 | `--project-path`, `-p` | Path to the Aspire AppHost .csproj or its directory. | current directory |
 | `--local` | Install into the project's .deployify/plugins folder instead of ~/.deployify/plugins. | `false` |
 | `--prerelease` | Consider pre-release versions when picking the newest one. | `false` |
+| `--accept-new-signer` | Install a plugin even though the plugin index now names another signer than the one deployify-plugins.lock.json recorded, and lock the new one. Check with the publisher that they changed it first: a new signer is also what a takeover of their index entry looks like. | `false` |
 | `--index` | The plugin index to use instead of the public one (https://lv3rmeulen.github.io/Deployify/plugins/index.json): an https:// URL or a local path. Default: DEPLOYIFY_PLUGIN_INDEX. Another index needs --index-identity or --index-key. |  |
 | `--index-identity` | Who must have signed the index given with --index (keyless): the exact certificate identity, such as the workflow that signs it. Default: DEPLOYIFY_PLUGIN_INDEX_IDENTITY. |  |
 | `--index-issuer` | The OIDC issuer of --index-identity. Default: DEPLOYIFY_PLUGIN_INDEX_ISSUER, else GitHub Actions (https://token.actions.githubusercontent.com). |  |
@@ -124,6 +125,7 @@ deployify plugin update <targets> [options]
 | `--prerelease` | Consider pre-release versions when picking the newest one. | `false` |
 | `--check` | Only report what would be updated. Exits 2 when something can be updated, 0 when nothing can, 1 when a check failed. | `false` |
 | `--dry-run` | Simulate the operation without making changes. | `false` |
+| `--accept-new-signer` | Install a plugin even though the plugin index now names another signer than the one deployify-plugins.lock.json recorded, and lock the new one. Check with the publisher that they changed it first: a new signer is also what a takeover of their index entry looks like. | `false` |
 | `--index` | The plugin index to use instead of the public one (https://lv3rmeulen.github.io/Deployify/plugins/index.json): an https:// URL or a local path. Default: DEPLOYIFY_PLUGIN_INDEX. Another index needs --index-identity or --index-key. |  |
 | `--index-identity` | Who must have signed the index given with --index (keyless): the exact certificate identity, such as the workflow that signs it. Default: DEPLOYIFY_PLUGIN_INDEX_IDENTITY. |  |
 | `--index-issuer` | The OIDC issuer of --index-identity. Default: DEPLOYIFY_PLUGIN_INDEX_ISSUER, else GitHub Actions (https://token.actions.githubusercontent.com). |  |

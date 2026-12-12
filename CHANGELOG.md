@@ -248,7 +248,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   anything of the plugin runs, installs it into `~/.deployify/plugins/<id>/` (or the project's
   with `--local`), and locks it with its `source`. `deployify plugin install` without arguments
   installs every plugin the lock file records from an index, refusing files that don't match the
-  lock. Another index can be used with `--index` and `--index-identity`/`--index-key` (or
+  lock. The lock also pins the signer (`signerFingerprint`): when the index later names another
+  signer for a plugin, `plugin install`, `plugin update` and `update` refuse it before anything
+  of it runs, unless `--accept-new-signer` is passed after checking with the publisher. Another index can be used with `--index` and `--index-identity`/`--index-key` (or
   `DEPLOYIFY_PLUGIN_INDEX*`); unsigned indexes are never read. `tools/Deployify.PluginIndex`
   builds an index, verifying every package. Releases attach a signed
   `deployify-target-digitalocean-<version>-any.zip` package for the index.

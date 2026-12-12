@@ -106,8 +106,23 @@ public sealed record PluginLockSource
     /// <summary>The index URL. Another index than the public one needs its signer given again when installing.</summary>
     public required string Index { get; init; }
 
-    /// <summary>Who signed the package, for people reading the lock file. Checked against the index, not this.</summary>
+    /// <summary>Who signed the package, for people reading the lock file.</summary>
     public string? Signer { get; init; }
+
+    /// <summary>
+    /// <see cref="PluginSigner.Fingerprint"/> of the signer the package was checked against. A later
+    /// install or update whose index names another signer is refused unless the change is accepted.
+    /// </summary>
+    public string? SignerFingerprint { get; init; }
+
+    /// <summary>
+    /// True when <paramref name="signer"/> isn't the signer this plugin was locked with. False when
+    /// the lock doesn't record one. A lock without a fingerprint is compared by its description.
+    /// </summary>
+    public bool SignerChanged(PluginSigner signer)
+        => SignerFingerprint is { Length: > 0 } fingerprint
+            ? !string.Equals(fingerprint, signer.Fingerprint(), StringComparison.OrdinalIgnoreCase)
+            : Signer is { Length: > 0 } described && !string.Equals(described, signer.Describe(), StringComparison.Ordinal);
 }
 
 /// <summary>

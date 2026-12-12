@@ -377,6 +377,19 @@ public sealed record PluginSigner
         }
     }
 
+    /// <summary>
+    /// SHA-256 of what this signer accepts, lowercase hex: the public key, or the identity (or its
+    /// pattern) with the issuer. Two signers with the same fingerprint accept the same signatures;
+    /// the lock file keeps it, so a plugin whose signer changes in the index is noticed.
+    /// </summary>
+    public string Fingerprint()
+    {
+        var canonical = !string.IsNullOrWhiteSpace(PublicKey)
+            ? "key\n" + PublicKey.Trim().ReplaceLineEndings("\n")
+            : $"keyless\n{Identity?.Trim()}\n{IdentityRegexp?.Trim()}\n{Issuer?.Trim()}";
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(canonical)));
+    }
+
     /// <summary>For messages: "keyless, &lt;identity&gt;, issued by &lt;issuer&gt;" or "public key".</summary>
     public string Describe()
         => !string.IsNullOrWhiteSpace(PublicKey)

@@ -502,4 +502,57 @@ public sealed class PluginIndexTests : IDisposable
 
         PluginLockFile.Load(_root)!.Find("example")!.Source!.Index.ShouldBe(PluginIndexSource.DefaultUrl);
     }
+
+    // ---- the lock file remembers who signed a plugin ----
+
+    private const string KeyA = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaaaa\n-----END PUBLIC KEY-----";
+    private const string KeyB = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEbbbb\n-----END PUBLIC KEY-----";
+
+    [Fact]
+    public void A_signers_fingerprint_depends_on_what_it_accepts_and_nothing_else()
+    {
+        new PluginSigner { PublicKey = KeyA }.Fingerprint().ShouldBe(new PluginSigner { PublicKey = "  " + KeyA.Replace("\n", "\r\n") + "\n" }.Fingerprint());
+        new PluginSigner { PublicKey = KeyA }.Fingerprint().ShouldNotBe(new PluginSigner { PublicKey = KeyB }.Fingerprint());
+        Signer.Fingerprint().ShouldBe(new PluginSigner { Identity = Keyless, Issuer = PluginSigner.GitHubActionsIssuer }.Fingerprint());
+        Signer.Fingerprint().ShouldNotBe((Signer with { Issuer = "https://accounts.google.com" }).Fingerprint());
+        Signer.Fingerprint().ShouldNotBe(new PluginSigner { IdentityRegexp = Keyless, Issuer = PluginSigner.GitHubActionsIssuer }.Fingerprint());
+    }
+
+    [Fact]
+    public void A_lock_notices_a_new_signer()
+    {
+        var locked = new PluginLockSource { Index = PluginIndexSource.DefaultUrl, Signer = Signer.Describe(), SignerFingerprint = Signer.Fingerprint() };
+
+        locked.SignerChanged(Signer).ShouldBeFalse();
+        locked.SignerChanged(new PluginSigner { PublicKey = KeyB }).ShouldBeTrue();
+        locked.SignerChanged(Signer with { Identity = Keyless.Replace("acme", "evil") }).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void A_lock_without_a_fingerprint_compares_the_signer_it_describes()
+    {
+        var old = new PluginLockSource { Index = PluginIndexSource.DefaultUrl, Signer = Signer.Describe() };
+
+        old.SignerChanged(Signer).ShouldBeFalse();
+        old.SignerChanged(new PluginSigner { PublicKey = KeyA }).ShouldBeTrue();
+        new PluginLockSource { Index = PluginIndexSource.DefaultUrl }.SignerChanged(new PluginSigner { PublicKey = KeyA }).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task LockFile_KeepsTheSignersFingerprint()
+    {
+        var file = new PluginLockFile();
+        file.Plugins["example"] = new PluginLock
+        {
+            Plugin = "example",
+            Version = "1.0.0",
+            Sha256 = new(StringComparer.Ordinal) { ["any"] = new string('a', 64) },
+            Source = new PluginLockSource { Index = PluginIndexSource.DefaultUrl, Signer = Signer.Describe(), SignerFingerprint = Signer.Fingerprint() }
+        };
+        await file.SaveAsync(_root, Ct);
+
+        var json = await File.ReadAllTextAsync(PluginLockFile.PathFor(_root), Ct);
+        json.ShouldContain($"\"signerFingerprint\": \"{Signer.Fingerprint()}\"");
+        PluginLockFile.Load(_root)!.Find("example")!.Source!.SignerChanged(Signer).ShouldBeFalse();
+    }
 }

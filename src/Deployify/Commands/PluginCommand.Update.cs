@@ -48,6 +48,7 @@ public static partial class PluginCommand
         cmd.Options.Add(s_prerelease);
         cmd.Options.Add(CheckOption);
         cmd.Options.Add(GlobalOptions.DryRun);
+        cmd.Options.Add(AcceptNewSignerOption);
         AddIndexOptions(cmd);
 
         cmd.SetAction((parseResult, ct) => UpdatePluginsAsync(
@@ -65,7 +66,7 @@ public static partial class PluginCommand
 
     /// <summary>
     /// Updates the project's index-installed plugins. The parse result must come from a command
-    /// with the index options (<see cref="AddIndexOptions"/>). Returns 0, 1 when something failed,
+    /// with the index options (<see cref="AddIndexOptions"/>) and <see cref="AcceptNewSignerOption"/>. Returns 0, 1 when something failed,
     /// or <see cref="UpdatesAvailableExitCode"/> for <c>--check</c> with updates available.
     /// </summary>
     internal static async Task<int> UpdatePluginsAsync(ParseResult parseResult, string projectPath, PluginUpdateRequest request, CancellationToken ct)
@@ -147,6 +148,27 @@ public static partial class PluginCommand
 
             var update = entry.UpdateFor(current, request.Prerelease, request.Major);
             var notes = new List<string>();
+            if (entry.Signer is { } signer && locked.Source!.SignerChanged(signer))
+            {
+                if (parseResult.GetValue(AcceptNewSignerOption))
+                {
+                    notes.Add($"[yellow]new signer accepted: {Markup.Escape(signer.Describe())}[/]");
+                }
+                else
+                {
+                    // The same refusal the install would give, reported up front so --check and --dry-run show it.
+                    notes.Add($"[red]the index names another signer: {Markup.Escape(signer.Describe())} (locked: " +
+                              $"{Markup.Escape(locked.Source.Signer ?? "another")}); check with the publisher, then --accept-new-signer[/]");
+                    failed = true;
+                    if (update is not null)
+                    {
+                        table.AddRow($"[cyan]{Markup.Escape(id)}[/]", Markup.Escape(current), $"[red]{Markup.Escape(update.Version!)}[/]",
+                            string.Join(" ", notes));
+                        continue;
+                    }
+                }
+            }
+
             if (entry.FindVersion(current)?.Yanked is { } why)
             {
                 notes.Add($"[yellow]{Markup.Escape(current)} was withdrawn: {Markup.Escape(why)}[/]");

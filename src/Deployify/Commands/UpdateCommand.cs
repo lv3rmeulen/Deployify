@@ -44,6 +44,7 @@ public static class UpdateCommand
         cmd.Options.Add(PluginCommand.CheckOption);
         cmd.Options.Add(GlobalOptions.DryRun);
         cmd.Options.Add(source);
+        cmd.Options.Add(PluginCommand.AcceptNewSignerOption);
         PluginCommand.AddIndexOptions(cmd);
 
         cmd.SetAction(async (parseResult, ct) =>

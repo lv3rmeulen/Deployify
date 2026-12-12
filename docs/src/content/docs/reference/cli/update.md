@@ -27,6 +27,7 @@ deployify update [options]
 | `--check` | Only report what would be updated. Exits 2 when something can be updated, 0 when nothing can, 1 when a check failed. | `false` |
 | `--dry-run` | Simulate the operation without making changes. | `false` |
 | `--source` | With --self: the NuGet feed to look for Deployify in, a v3 service index URL or a folder of .nupkg files. Default: DEPLOYIFY_UPDATE_SOURCE, else https://api.nuget.org/v3/index.json. |  |
+| `--accept-new-signer` | Install a plugin even though the plugin index now names another signer than the one deployify-plugins.lock.json recorded, and lock the new one. Check with the publisher that they changed it first: a new signer is also what a takeover of their index entry looks like. | `false` |
 | `--index` | The plugin index to use instead of the public one (https://lv3rmeulen.github.io/Deployify/plugins/index.json): an https:// URL or a local path. Default: DEPLOYIFY_PLUGIN_INDEX. Another index needs --index-identity or --index-key. |  |
 | `--index-identity` | Who must have signed the index given with --index (keyless): the exact certificate identity, such as the workflow that signs it. Default: DEPLOYIFY_PLUGIN_INDEX_IDENTITY. |  |
 | `--index-issuer` | The OIDC issuer of --index-identity. Default: DEPLOYIFY_PLUGIN_INDEX_ISSUER, else GitHub Actions (https://token.actions.githubusercontent.com). |  |

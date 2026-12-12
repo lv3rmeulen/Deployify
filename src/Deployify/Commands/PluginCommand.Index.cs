@@ -40,6 +40,14 @@ public static partial class PluginCommand
         Description = "Consider pre-release versions when picking the newest one."
     };
 
+    /// <summary>Install or update a plugin whose index names another signer than the one it was locked with.</summary>
+    internal static readonly Option<bool> AcceptNewSignerOption = new("--accept-new-signer")
+    {
+        Description = $"Install a plugin even though the plugin index now names another signer than the one {PluginLockFile.FileName} " +
+                      "recorded, and lock the new one. Check with the publisher that they changed it first: a new signer is also what " +
+                      "a takeover of their index entry looks like."
+    };
+
     internal static void AddIndexOptions(Command cmd)
     {
         cmd.Options.Add(s_index);
@@ -128,6 +136,7 @@ public static partial class PluginCommand
         cmd.Options.Add(GlobalOptions.ProjectPath);
         cmd.Options.Add(local);
         cmd.Options.Add(s_prerelease);
+        cmd.Options.Add(AcceptNewSignerOption);
         AddIndexOptions(cmd);
 
         cmd.SetAction(async (parseResult, ct) =>
@@ -281,6 +290,24 @@ public static partial class PluginCommand
                         "package was republished on purpose, remove its hash from the lock file and install again.");
                 }
 
+                // Signed by the signer the index names; but is that still the one this project trusted?
+                // Checked before anything of the package runs.
+                if (locked?.Source is { } lockedSource && lockedSource.SignerChanged(staged.Signer))
+                {
+                    var was = lockedSource.Signer ?? "another signer";
+                    if (!parseResult.GetValue(AcceptNewSignerOption))
+                    {
+                        throw new PluginException(
+                            $"{staged.TargetId}: the plugin index now names another signer for it. {PluginLockFile.FileName} locked it " +
+                            $"signed by {was}; the index now says {staged.Signer.Describe()}. It was not installed. A publisher may move " +
+                            "to a new key or workflow, but a takeover of their index entry looks the same: check with them, then pass " +
+                            "--accept-new-signer.");
+                    }
+
+                    AnsiConsole.MarkupLineInterpolated(
+                        $"[yellow]![/] {staged.TargetId}: accepting a new signer, {staged.Signer.Describe()} (was {was}).");
+                }
+
                 // Signed by its publisher, so it may run: check it is what the index says it is.
                 var (info, error) = await ProbeAsync(
                     new DiscoveredPlugin(staged.TargetId, staged.Files.EntryPath, "plugin index") { Files = staged.Files }, locked: null, ct);
@@ -323,7 +350,12 @@ public static partial class PluginCommand
                         Plugin = info.Plugin.Name,
                         Version = info.Plugin.Version,
                         Sha256 = hashes,
-                        Source = new PluginLockSource { Index = loaded.Source.Url, Signer = staged.Signer.Describe() }
+                        Source = new PluginLockSource
+                        {
+                            Index = loaded.Source.Url,
+                            Signer = staged.Signer.Describe(),
+                            SignerFingerprint = staged.Signer.Fingerprint()
+                        }
                     };
                     LockChanged = true;
                 }

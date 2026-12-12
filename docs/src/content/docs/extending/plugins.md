@@ -75,10 +75,18 @@ that it reports the version and target the index promised, and, inside a project
   "sha256": { "any": "3f9a…" },
   "source": {
     "index": "https://lv3rmeulen.github.io/Deployify/plugins/index.json",
-    "signer": "keyless, /^https://github\\.com/acme/deployify-target-example/…$/, issued by https://token.actions.githubusercontent.com"
+    "signer": "keyless, /^https://github\\.com/acme/deployify-target-example/…$/, issued by https://token.actions.githubusercontent.com",
+    "signerFingerprint": "9c41…"
   }
 }
 ```
+
+`signerFingerprint` pins who the project trusts to sign the plugin. If the index later names
+another signer for it, `plugin install` and `plugin update` (and `deployify update`) refuse it
+before anything of the package runs, and say what changed. A publisher can legitimately move to
+a new key or release workflow, but a takeover of their index entry looks exactly the same, so
+check with the publisher first, then pass `--accept-new-signer` to install it and lock the new
+signer. `plugin update --check` and `--dry-run` report a changed signer too.
 
 With no arguments, `deployify plugin install` installs every plugin the lock file records from an
 index, at its locked version. That is the step for CI and for a new machine:
