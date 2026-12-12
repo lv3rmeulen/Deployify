@@ -107,6 +107,56 @@ jobs:
           path: ./artifacts/plugins/*.zip
           if-no-files-found: error
 
+  # Fills the release's description from CHANGELOG.md: the entries added since the previous tag
+  # (tools/release-notes.sh says how that tag is picked). They go between two marker comments, so
+  # text written in the release by hand stays, and re-running this job replaces only its own part.
+  release-notes:
+    name: Release notes
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Write the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          begin='<!-- deployify:release-notes:begin -->'
+          end='<!-- deployify:release-notes:end -->'
+
+          tools/release-notes.sh "$RELEASE_TAG" > "$RUNNER_TEMP/generated.md"
+
+          # The current description, without a block an earlier run wrote or trailing blank lines.
+          gh release view "$RELEASE_TAG" --repo "$REPO" --json body --jq .body \
+            | tr -d '\r' \
+            | awk -v b="$begin" -v e="$end" '
+                $0==b {skip=1; next}
+                $0==e {skip=0; next}
+                skip  {next}
+                /^[[:space:]]*$/ {blank = blank $0 "\n"; next}
+                {printf "%s%s\n", blank, $0; blank=""}' \
+            > "$RUNNER_TEMP/own.md"
+
+          {
+            if grep -q '[^[:space:]]' "$RUNNER_TEMP/own.md"; then
+              cat "$RUNNER_TEMP/own.md"
+              echo
+            fi
+            echo "$begin"
+            cat "$RUNNER_TEMP/generated.md"
+            echo "$end"
+          } > "$RUNNER_TEMP/notes.md"
+
+          gh release edit "$RELEASE_TAG" --repo "$REPO" --notes-file "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/generated.md" >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     name: Publish
     if: github.event_name == 'release'
