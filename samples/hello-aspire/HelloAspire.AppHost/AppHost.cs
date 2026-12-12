@@ -14,7 +14,7 @@ postgres.WithEnvironment("POSTGRES_DB", visitsDb.Resource.DatabaseName);
 var adminKey = builder.AddParameter("admin-key", secret: true);
 
 // A project resource: Deployify builds it into an image with `dotnet publish -t:PublishContainer`.
-builder.AddProject<Projects.HelloAspire_Api>("api")
+builder.AddDotnetProject("api", "../HelloAspire.Api/HelloAspire.Api.csproj")
     .WithReference(cache)
     .WaitFor(cache)
     .WithReference(visitsDb)

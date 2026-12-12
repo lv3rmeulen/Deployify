@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every place that pins the Aspire version. They have to move together: Deployify.Hosting builds
-# on Aspire's experimental pipeline APIs, and the samples' AppHost SDK, integrations and the
-# Aspire CLI in samples.yml must match Aspire.Hosting.
+# on Aspire's experimental pipeline APIs, and the samples' AppHost packages (Aspire.Hosting.AppHost,
+# Aspire.Hosting.Dotnet), integrations and the Aspire CLI in samples.yml must match Aspire.Hosting.
 #
 #   tools/aspire-version.sh            prints the pinned version; fails if the pins disagree
 #   tools/aspire-version.sh <version>  sets every pin to <version>
@@ -11,7 +11,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-packages=(Directory.Packages.props samples/*/Directory.Packages.props)
+# The AppHosts have their own Directory.Packages.props, so each can be copied out on its own.
+packages=(Directory.Packages.props samples/*/Directory.Packages.props samples/*/*.AppHost/Directory.Packages.props)
 apphosts=(samples/*/*.AppHost/*.AppHost.csproj)
 workflows=(.github/workflows/samples.yml)
 

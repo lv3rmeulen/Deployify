@@ -16,6 +16,7 @@
     <PackageReference Include="NSubstitute" />
     <PackageReference Include="Shouldly" />
     <PackageReference Include="GitHubActionsTestLogger" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Deployify.Hosting\Deployify.Hosting.csproj" />

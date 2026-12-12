@@ -108,7 +108,8 @@ internal sealed class SftpTransfer(FileTransferConfig config, FileTransferContex
             args.AddRange(["-o", "User=" + user]);
         }
 
-        args.Add(Host);
+        // "--" ends the options, so the host is never read as one (see FileTransfers.WhyNotHost).
+        args.AddRange(["--", Host]);
         return args;
     }
 

@@ -1,4 +1,4 @@
-<Project Sdk="Aspire.AppHost.Sdk/17.0.0">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -8,8 +8,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\AspireDeploy.Api\AspireDeploy.Api.csproj" />
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
+  </ItemGroup>
 
+  <ItemGroup>
     <!-- Built from this repository so the sample always runs the current code.
          In your own AppHost: <PackageReference Include="Deployify.Hosting" /> -->
     <ProjectReference Include="..\..\..\src\Deployify.Hosting\Deployify.Hosting.csproj" IsAspireProjectResource="false" />

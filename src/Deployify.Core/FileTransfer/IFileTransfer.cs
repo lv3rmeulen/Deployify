@@ -102,6 +102,11 @@ public static class FileTransfers
             errors.Add($"{setting}.port {config.Port} is not a port number");
         }
 
+        if (!string.IsNullOrWhiteSpace(config.Host) && WhyNotHost(config.Host.Trim()) is { } badHost)
+        {
+            errors.Add($"{setting}.host {badHost}");
+        }
+
         if (config.Method != FileTransferMethod.Ftps && !string.IsNullOrWhiteSpace(config.CaCertificateFile))
         {
             errors.Add($"{setting}.caCertificateFile only applies to Ftps");
@@ -122,6 +127,23 @@ public static class FileTransfers
 
     /// <summary>The host name without a <c>user@</c> in front.</summary>
     internal static string HostName(string host) => host[(host.LastIndexOf('@') + 1)..];
+
+    /// <summary>
+    /// Why <paramref name="host"/> can't be given to ssh, scp or sftp, or null when it can. A host
+    /// that starts with '-' would be read as an option (-oProxyCommand=…, which runs a command),
+    /// and one with spaces or control characters as more than one argument or a broken one.
+    /// </summary>
+    public static string? WhyNotHost(string host)
+    {
+        if (host.StartsWith('-'))
+        {
+            return $"'{host}' starts with '-', which ssh, scp and sftp would read as an option";
+        }
+
+        return host.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            ? $"'{host}' has a space or control character in it"
+            : null;
+    }
 
     /// <summary>
     /// The folders from the target's root down to <paramref name="remotePath"/>, which must be

@@ -1,6 +1,6 @@
 var builder = DistributedApplication.CreateBuilder(args);
 
-builder.AddProject<Projects.AspireDeploy_Api>("api")
+builder.AddDotnetProject("api", "../AspireDeploy.Api/AspireDeploy.Api.csproj")
     .WithExternalHttpEndpoints();
 
 // Adds the deployify-deploy step to `aspire deploy`. It deploys the active environment in

@@ -318,7 +318,8 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         var program = Program(action, args, Root);
         return host is null
             ? new ProcessSpec("bash", ["-s"]) { Stdin = program, Log = logger, LogTag = "host", Sensitive = sensitive, Timeout = timeout }
-            : new ProcessSpec("ssh", [.. SshArgs(config), host, "bash -s"])
+            // "--" ends the options, so the host is never read as one (see FileTransfers.WhyNotHost).
+            : new ProcessSpec("ssh", [.. SshArgs(config), "--", host, "bash -s"])
             {
                 Stdin = program, Log = logger, LogTag = "host", Sensitive = sensitive, Timeout = timeout
             };
@@ -373,7 +374,7 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
             args.AddRange(["-o", "User=" + config.UserName]);
         }
 
-        args.AddRange([Path.GetFileName(localArchive), $"{host}:{remotePath}"]);
+        args.AddRange(["--", Path.GetFileName(localArchive), $"{host}:{remotePath}"]);
         logger.LogInformation("Uploading {Archive} to {Host}", Path.GetFileName(localArchive), Where);
         (await processes.RunAsync(new ProcessSpec("scp", args)
             {

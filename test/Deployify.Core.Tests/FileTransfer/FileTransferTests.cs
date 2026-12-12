@@ -111,6 +111,26 @@ public sealed class FileTransferTests : IDisposable
 
     // ── SFTP ─────────────────────────────────────────────────────────────────
 
+    [Theory]
+    [InlineData("web01")]
+    [InlineData("deploy@web01.acme.internal")]
+    [InlineData("[fd00::1]")]
+    [InlineData("{host}")]
+    public void A_host_name_is_fine(string host) => FileTransfers.WhyNotHost(host).ShouldBeNull();
+
+    [Theory]
+    [InlineData("-oProxyCommand=touch /tmp/x", "would read as an option")]
+    [InlineData("-F/dev/null", "would read as an option")]
+    [InlineData("web01 -v", "space or control character")]
+    [InlineData("web01\nx", "space or control character")]
+    public void A_host_that_could_be_an_option_is_refused(string host, string why)
+        => FileTransfers.WhyNotHost(host.Replace("\\n", "\n")).ShouldNotBeNull().ShouldContain(why);
+
+    [Fact]
+    public void Validate_refuses_a_transfer_host_that_could_be_an_option()
+        => FileTransfers.Validate(new FileTransferConfig { Method = FileTransferMethod.Sftp, Host = "-oProxyCommand=x" }, "host.files", remote: true)
+            .ShouldHaveSingleItem().ShouldStartWith("host.files.host '-oProxyCommand=x' starts with '-'");
+
     [Fact]
     public async Task Sftp_PutsThePartFile_ThenRenamesIt()
     {
@@ -122,7 +142,7 @@ public sealed class FileTransferTests : IDisposable
 
         var call = fake.Calls.ShouldHaveSingleItem();
         call.FileName.ShouldBe("sftp");
-        call.Args.ShouldBe(["-b", "-", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-P", "2222", "-i", "/keys/id", "-o", "User=deploy", "deploy@web01"]);
+        call.Args.ShouldBe(["-b", "-", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-P", "2222", "-i", "/keys/id", "-o", "User=deploy", "--", "deploy@web01"]);
         call.WorkingDirectory.ShouldBe(_dir);
         call.Stdin.ShouldBe(
             "-rm \"/opt/deployify/api/incoming/r1.tar.gz.part\"\n" +

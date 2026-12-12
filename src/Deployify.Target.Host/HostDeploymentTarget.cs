@@ -214,6 +214,12 @@ public sealed class HostDeploymentTarget(ILogger<HostDeploymentTarget> logger)
             });
         }
 
+        if (host.Hosts.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => FileTransfers.WhyNotHost(h.Trim())).OfType<string>().ToList()
+            is { Count: > 0 } hostErrors)
+        {
+            results.Add(new ValidationResult { ArtifactName = "host.hosts", Errors = [.. hostErrors] });
+        }
+
         if (FileTransfers.Validate(host.Files, "host.files", remote: host.Hosts.Count > 0) is { Count: > 0 } fileErrors)
         {
             results.Add(new ValidationResult { ArtifactName = "host.files", Errors = [.. fileErrors] });

@@ -71,7 +71,7 @@ public sealed class LinuxHostTests
 
         var call = fake.Calls.Single();
         call.FileName.ShouldBe("ssh");
-        call.Args.ShouldBe(["-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-p", "2222", "-i", "/keys/id", "-l", "deploy", "web01", "bash -s"]);
+        call.Args.ShouldBe(["-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-p", "2222", "-i", "/keys/id", "-l", "deploy", "--", "web01", "bash -s"]);
         call.Stdin!.ShouldContain("DEPLOYIFY_ACTION=list");
     }
 
@@ -93,6 +93,7 @@ public sealed class LinuxHostTests
 
         changed.ShouldBeTrue();
         var scp = fake.Calls.Single(c => c.FileName == "scp");
+        scp.Args[^3].ShouldBe("--");
         scp.Args[^2].ShouldBe(Path.GetFileName(release.ArchivePath));
         scp.Args[^1].ShouldBe("web01:/opt/deployify/prod-api/incoming/v1.tar.gz");
         scp.WorkingDirectory.ShouldBe(Path.GetDirectoryName(release.ArchivePath));

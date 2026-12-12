@@ -5,7 +5,7 @@ Runs [Deployify](https://github.com/lv3rmeulen/Deployify) inside `aspire deploy`
 ```csharp
 var builder = DistributedApplication.CreateBuilder(args);
 
-builder.AddProject<Projects.Api>("api");
+builder.AddDotnetProject("api", "../Api/Api.csproj");
 
 builder.AddDeployify();   // deploys on `aspire deploy`
 
@@ -58,4 +58,5 @@ builder.AddDeployify(configure: o =>
 - Pruning is not done from `aspire deploy` yet; run `deployify apply --prune`.
 - When no `--output-path` is given, the integration pins Aspire's output folder to the default
   (`<AppHost>/aspire-output`) so the manifest is written where the step reads it.
-- Built on Aspire's experimental pipeline APIs (`ASPIREPIPELINES001`); pinned to Aspire.Hosting 13.6.5.
+- Built on Aspire's experimental pipeline APIs (`ASPIREPIPELINES001`); pinned to Aspire.Hosting 17.0.1. Use
+  the same Aspire version in your AppHost (`Aspire.Hosting.AppHost`).

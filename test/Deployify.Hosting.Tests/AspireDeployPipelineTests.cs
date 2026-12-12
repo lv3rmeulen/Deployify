@@ -82,7 +82,7 @@ public sealed class AspireDeployPipelineTests : IDisposable
         var target = FakeTarget();
 
         var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
-        builder.AddProject("api", apiProject);
+        builder.AddDotnetProject("api", apiProject);
         builder.AddDeployify(configure: o =>
         {
             o.AutoApprove = true;
@@ -113,6 +113,33 @@ public sealed class AspireDeployPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task DeployStep_StillReadsAProjectAddedWithTheObsoleteAddProject()
+    {
+        // Apps migrate to AddDotnetProject at their own pace; their manifests must keep deploying.
+        var ct = TestContext.Current.CancellationToken;
+        var apiProject = WriteProject("Api");
+        await WriteStateAsync(ct);
+        var target = FakeTarget();
+
+        var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
+#pragma warning disable CS0618 // Obsolete since Aspire 17: the point of this test.
+        builder.AddProject("api", apiProject);
+#pragma warning restore CS0618
+        builder.AddDeployify(configure: o =>
+        {
+            o.AutoApprove = true;
+            o.ImageTag = "build-42";
+        }).Resource.ConfigureServices = s => s.AddSingleton<IDeploymentTargetFactory>(new DeploymentTargetFactory([target]));
+
+        await RunAsync(builder, ct);
+
+        await target.Received(1).PublishAsync(
+            Arg.Is<AspireManifest>(m => m.Resources["api"].Path == apiProject && m.Resources["api"].IsBuiltImage),
+            Arg.Any<EnvironmentConfig>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await target.Received(1).ApplyAsync(Arg.Any<AspireManifest>(), Arg.Any<EnvironmentConfig>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task DeployStep_WithoutApproval_FailsBeforeChangingAnything()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -123,7 +150,7 @@ public sealed class AspireDeployPipelineTests : IDisposable
         var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
         var logs = new CapturingLoggerProvider();
         builder.Services.AddSingleton<ILoggerProvider>(logs);
-        builder.AddProject("api", apiProject);
+        builder.AddDotnetProject("api", apiProject);
         // A fixed tag, so the run doesn't depend on finding a commit SHA.
         builder.AddDeployify(configure: o => o.ImageTag = "build-42").Resource.ConfigureServices =
             s => s.AddSingleton<IDeploymentTargetFactory>(new DeploymentTargetFactory([target]));
@@ -148,7 +175,7 @@ public sealed class AspireDeployPipelineTests : IDisposable
         var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
         var logs = new CapturingLoggerProvider();
         builder.Services.AddSingleton<ILoggerProvider>(logs);
-        builder.AddProject("api", apiProject);
+        builder.AddDotnetProject("api", apiProject);
         builder.AddDeployify(configure: o =>
         {
             o.AutoApprove = true;

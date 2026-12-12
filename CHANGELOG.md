@@ -317,6 +317,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- `Deployify.Hosting` is built on Aspire 17.0.1 (was 13.6.5), so an AppHost that uses it must be on
+  Aspire 17.0.1 too. Deployify deploys projects added with Aspire 17's `AddDotnetProject` as it
+  does those added with the now obsolete `AddProject`. The resource server speaks the Aspire
+  17.0.1 dashboard contract, and the samples use `AddDotnetProject` on the plain .NET SDK
+  instead of the obsolete `Aspire.AppHost.Sdk`. Microsoft.Extensions and ASP.NET Core packages
+  move to 10.0.15 with it.
 - `deployify-state.json` format version 2, written only when an environment extends another.
   Earlier releases refuse such a file instead of deploying an environment without its base's
   settings; a file without layers is still written as version 1.

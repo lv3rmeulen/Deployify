@@ -2,7 +2,11 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
+  </ItemGroup>
   <!-- Outside this repository, add here:
          <PackageVersion Include="Deployify.Hosting" Version="..." />
-       with the version that pins the same Aspire version as Aspire.AppHost.Sdk in the AppHost. -->
+       with the version that pins the same Aspire version as Aspire.Hosting.AppHost above. -->
 </Project>

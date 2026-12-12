@@ -22,4 +22,4 @@ deployify destroy --auto-approve
 
 The AppHost references `src/Deployify.Hosting` as a project so the sample always runs the code in
 this repository. In your own AppHost, reference the `Deployify.Hosting` package instead (once it is on NuGet), at the
-version that pins the same Aspire version as your `Aspire.AppHost.Sdk`.
+version that pins the same Aspire version as your `Aspire.Hosting.AppHost` package.

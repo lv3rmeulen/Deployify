@@ -346,6 +346,16 @@ public sealed class HostDeploymentTargetTests
     }
 
     [Fact]
+    public async Task Validate_RefusesAHostThatSshWouldReadAsAnOption()
+    {
+        var config = Fixtures.Config(h => h.Hosts = ["web01", "-oProxyCommand=touch /tmp/x"]);
+
+        var results = await Fixtures.Target([]).ValidateAsync(Fixtures.Manifest(), config, Fixtures.TempDir(), Ct);
+
+        results.SelectMany(r => r.Errors).ShouldContain(e => e.Contains("starts with '-'", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Validate_ChecksHostFiles()
     {
         var remote = Fixtures.Config(h => h.Files = new FileTransferConfig { Method = FileTransferMethod.Share });

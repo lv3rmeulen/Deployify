@@ -555,9 +555,9 @@ jobs:
         with:
           global-json-file: global.json
 
-      # Same version as Aspire.AppHost.Sdk in the sample and Aspire.Hosting in Directory.Packages.props.
+      # Same version as Aspire.Hosting.AppHost in the sample and Aspire.Hosting in Directory.Packages.props.
       - name: Install the Aspire CLI
-        run: dotnet tool install --global Aspire.Cli --version 13.6.5
+        run: dotnet tool install --global Aspire.Cli --version 17.0.1
 
       - name: Build Deployify
         working-directory: .
