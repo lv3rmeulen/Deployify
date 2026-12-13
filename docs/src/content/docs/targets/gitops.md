@@ -44,7 +44,10 @@ Needs `git` (with access to the repository through your credential helper or SSH
 allowed to prompt) and, to register services, put secrets or a registry login
 (`kubernetes.registryCredentials`) in the cluster or wait, `kubectl`.
 Deployify works in its own clone (`gitops.checkoutDirectory`, by default under the temp folder) and
-resets it to the remote branch on every run.
+resets it to the remote branch on every run. A command holds a lock on the clone while it uses it, a
+`.lock` file beside the folder, so a `plan` or a drift check never resets it in the middle of an
+`apply`: the second command waits, up to ten minutes, and then fails saying the clone is in use. The
+operating system frees the lock when a process ends, so a crashed run never leaves it held.
 
 **Generate, validate, plan and diff** write the folder to `deployify-output/gitops/tree/`. `validate`
 builds each service folder with `kubectl kustomize`. `plan` and `diff` compare it with what is

@@ -24,6 +24,50 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
 
     public string CheckoutDirectory { get; } = checkoutDirectory;
 
+    /// <summary>How long <see cref="LockAsync"/> waits for another run to finish with the clone.</summary>
+    internal TimeSpan LockTimeout { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>The file <see cref="LockAsync"/> holds: next to the clone, since <c>git clean</c> empties it.</summary>
+    public string LockFile => System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(CheckoutDirectory)) + ".lock";
+
+    /// <summary>
+    /// Takes the clone for this run until the result is disposed, waiting while another run (or
+    /// another command in this one) has it. Every sequence that syncs the clone and then reads,
+    /// changes, commits or pushes it holds this throughout: a sync resets and cleans the working
+    /// tree, so one by plan or drift in the middle of an apply would throw the apply's changes
+    /// away and leave it nothing to commit. The operating system releases the lock if the
+    /// process dies; the file itself stays, so two runs never lock different files of the same name.
+    /// </summary>
+    public async Task<IAsyncDisposable> LockAsync(CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(LockFile)!);
+        var deadline = DateTime.UtcNow + LockTimeout;
+        var waiting = false;
+        while (true)
+        {
+            try
+            {
+                return new FileStream(LockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, bufferSize: 1);
+            }
+            catch (IOException) when (DateTime.UtcNow < deadline)
+            {
+                if (!waiting)
+                {
+                    waiting = true;
+                    logger.LogInformation("[git] Waiting for another Deployify run to finish with {Checkout}.", CheckoutDirectory);
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(200), ct);
+            }
+            catch (IOException ex)
+            {
+                throw new InvalidOperationException(
+                    $"Another Deployify run has been using the GitOps clone {CheckoutDirectory} for over " +
+                    $"{LockTimeout.TotalMinutes:0} minutes ({LockFile} is locked). Try again once it has finished.", ex);
+            }
+        }
+    }
+
     /// <summary>True when git is on PATH.</summary>
     public static Task<bool> IsAvailableAsync(IProcessRunner runner, CancellationToken ct = default)
         => runner.IsAvailableAsync("git", ["--version"], ct: ct);

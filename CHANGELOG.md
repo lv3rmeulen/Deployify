@@ -421,6 +421,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Argo CD and Flux, a `plan`, `diff` or `drift` that ran while an `apply` was working in the same
+  clone could reset the apply's changes before it committed them, so the apply reported success with
+  nothing deployed (or failed on git's `index.lock`). The control plane's previews and drift checks
+  made this likely. Every command now takes a lock on the clone (`{checkoutDirectory}.lock`, beside
+  it) for as long as it uses it, and waits up to ten minutes while another run has it.
 - A run that lost its state lock kept deploying. When the lock couldn't be renewed (the state
   backend was unreachable, say) another run could take it over once it expired, and both deployed
   to the same environment at once; only their state writes were kept apart. Now `apply`, `ci`,

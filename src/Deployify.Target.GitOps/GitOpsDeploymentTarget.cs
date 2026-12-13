@@ -345,6 +345,8 @@ public abstract partial class GitOpsDeploymentTarget
 
         var gitops = GetGitOpsConfig(config);
         var git = Git(config);
+        // Held until the comparison is done: an apply must not change the clone under it, nor it under an apply.
+        await using var clone = await git.LockAsync(ct);
         try
         {
             await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
@@ -421,6 +423,8 @@ public abstract partial class GitOpsDeploymentTarget
             }
 
             var git = Git(config);
+            // Held through registration, which applies the controller's objects from the clone.
+            await using var clone = await git.LockAsync(ct);
             await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
             var environment = EnvironmentDirectory(git, repoPath);
             await GitOpsTree.CopyIntoAsync(tree, environment, services.Select(s => s.ServiceName), ct);
@@ -624,6 +628,7 @@ public abstract partial class GitOpsDeploymentTarget
 
         var repoPath = RepoPath(config);
         var git = Git(config);
+        await using var clone = await git.LockAsync(ct);
         await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
         return [.. GitOpsTree.ListServices(EnvironmentDirectory(git, repoPath)).Select(s => new ManagedService(s, TargetId: $"{repoPath}/{s}"))];
     }
@@ -656,6 +661,8 @@ public abstract partial class GitOpsDeploymentTarget
 
         var repoPath = RepoPath(config);
         var git = Git(config);
+        // Taken only now: the controller's delete above can take minutes and doesn't touch the clone.
+        await using var clone = await git.LockAsync(ct);
         await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
         await GitOpsTree.RemoveAsync(EnvironmentDirectory(git, repoPath), service, ct);
         var commit = await git.CommitAsync(repoPath, CommitMessage(config, "remove", [service]), gitops.AuthorName, gitops.AuthorEmail, ct);

@@ -37,9 +37,14 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
     {
         var gitops = RequireRepo(config);
         var git = Git(config);
-        await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
-        var head = await git.HeadAsync(ct);
-        var existed = head is not null && Directory.Exists(Path.Combine(EnvironmentDirectory(git, RepoPath(config)), service));
+        string? head;
+        bool existed;
+        await using (await git.LockAsync(ct))
+        {
+            await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
+            head = await git.HeadAsync(ct);
+            existed = head is not null && Directory.Exists(Path.Combine(EnvironmentDirectory(git, RepoPath(config)), service));
+        }
 
         var snapshot = new ServiceSnapshot { ServiceName = service, Existed = existed, Revision = existed ? head : null };
         if (head is not null)
@@ -93,21 +98,25 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             var secretsChanged = await Kubernetes.SyncSecretsAsync(svc, config, kubectl, ct);
 
             var git = Git(config);
-            await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
-            var environment = EnvironmentDirectory(git, repoPath);
-            await GitOpsTree.CopyIntoAsync(tree, environment, [service], ct);
-
-            var created = await git.CommitAsync(repoPath, CommitMessage(config, "update", [service]), gitops.AuthorName, gitops.AuthorEmail, ct);
-            if (created is not null)
+            string commit;
+            await using (await git.LockAsync(ct))
             {
-                await git.PushAsync(gitops.Branch, ct);
-                Logger.LogInformation("[git] Pushed {Commit} ({Service}) to {Branch}.", ArgoCdManifests.Short(created), service, gitops.Branch);
-            }
+                await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
+                var environment = EnvironmentDirectory(git, repoPath);
+                await GitOpsTree.CopyIntoAsync(tree, environment, [service], ct);
 
-            var commit = created ?? await git.HeadAsync(ct) ?? throw new InvalidOperationException("The branch has no commit.");
-            if (gitops.Register)
-            {
-                await RegisterAsync(config, environment, [svc], ct);
+                var created = await git.CommitAsync(repoPath, CommitMessage(config, "update", [service]), gitops.AuthorName, gitops.AuthorEmail, ct);
+                if (created is not null)
+                {
+                    await git.PushAsync(gitops.Branch, ct);
+                    Logger.LogInformation("[git] Pushed {Commit} ({Service}) to {Branch}.", ArgoCdManifests.Short(created), service, gitops.Branch);
+                }
+
+                commit = created ?? await git.HeadAsync(ct) ?? throw new InvalidOperationException("The branch has no commit.");
+                if (gitops.Register)
+                {
+                    await RegisterAsync(config, environment, [svc], ct);
+                }
             }
 
             await RefreshAsync(Controller(config), config, [RegistrationName(config, service)], ct);
@@ -138,13 +147,20 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             RegistrationResource, RegistrationNamespace(config), RegistrationName(config, service), ct);
         var commit = revision;
         if (ControllerRevision(json) is { } seen && !ArgoCdManifests.SameCommit(seen, revision) &&
-            await Git(config).IsAncestorAsync(revision, seen, ct))
+            await IsAncestorAsync(Git(config), revision, seen, ct))
         {
             commit = seen;
         }
 
         var observation = Evaluate(json, commit);
         return observation with { Detail = observation.Detail is null ? null : $"{ControllerName}: {observation.Detail}" };
+    }
+
+    /// <summary>Asks the clone, which may fetch, so it takes the clone's lock.</summary>
+    private static async Task<bool> IsAncestorAsync(GitRunner git, string ancestor, string commit, CancellationToken ct)
+    {
+        await using var clone = await git.LockAsync(ct);
+        return await git.IsAncestorAsync(ancestor, commit, ct);
     }
 
     public async Task<string?> RestoreAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct = default)
@@ -166,26 +182,31 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         var gitops = RequireRepo(config);
         var repoPath = RepoPath(config);
         var git = Git(config);
-        await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
-        await git.RestorePathsAsync(before,
-            [$"{repoPath}/{snapshot.ServiceName}", $"{repoPath}/{GitOpsTree.RegistrationFolder}/{snapshot.ServiceName}.yaml"], ct);
-
-        var created = await git.CommitAsync(repoPath, CommitMessage(config, "roll back", [snapshot.ServiceName]),
-            gitops.AuthorName, gitops.AuthorEmail, ct);
-        if (created is null)
+        string? created;
+        await using (await git.LockAsync(ct))
         {
-            await RestartForSecretAsync(config, snapshot, secretRestored, ct);
-            return await git.HeadAsync(ct); // already as it was
-        }
+            await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
+            await git.RestorePathsAsync(before,
+                [$"{repoPath}/{snapshot.ServiceName}", $"{repoPath}/{GitOpsTree.RegistrationFolder}/{snapshot.ServiceName}.yaml"], ct);
 
-        await git.PushAsync(gitops.Branch, ct);
-        Logger.LogInformation("[git] Pushed {Commit}: {Service} back as it was at {Before}.",
-            ArgoCdManifests.Short(created), snapshot.ServiceName, ArgoCdManifests.Short(before));
+            created = await git.CommitAsync(repoPath, CommitMessage(config, "roll back", [snapshot.ServiceName]),
+                gitops.AuthorName, gitops.AuthorEmail, ct);
+            if (created is null)
+            {
+                var head = await git.HeadAsync(ct); // already as it was
+                await RestartForSecretAsync(config, snapshot, secretRestored, ct);
+                return head;
+            }
 
-        var registration = GitOpsTree.RegistrationFile(EnvironmentDirectory(git, repoPath), snapshot.ServiceName);
-        if (gitops.Register && File.Exists(registration))
-        {
-            await Controller(config).ApplyFileAsync(registration, ct);
+            await git.PushAsync(gitops.Branch, ct);
+            Logger.LogInformation("[git] Pushed {Commit}: {Service} back as it was at {Before}.",
+                ArgoCdManifests.Short(created), snapshot.ServiceName, ArgoCdManifests.Short(before));
+
+            var registration = GitOpsTree.RegistrationFile(EnvironmentDirectory(git, repoPath), snapshot.ServiceName);
+            if (gitops.Register && File.Exists(registration))
+            {
+                await Controller(config).ApplyFileAsync(registration, ct);
+            }
         }
 
         await RefreshAsync(Controller(config), config, [RegistrationName(config, snapshot.ServiceName)], ct);

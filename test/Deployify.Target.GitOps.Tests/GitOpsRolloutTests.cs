@@ -190,6 +190,49 @@ public sealed class GitOpsRolloutTests : IDisposable
         => Deployify.Target.Kubernetes.KubernetesSecretManifest.ReadData(json).ToDictionary(kv => kv.Key, kv => kv.Value.Reveal());
 
     [Fact]
+    public async Task APlan_WaitsWhileAnotherRunHasTheClone_InsteadOfWipingIt()
+    {
+        var target = Target();
+        await ApplyServiceAsync(target, Config("v1.0.0"), "api");
+        await target.GenerateAsync(Fixtures.Manifest(), Config("v2.0.0"), _dir.Path, Ct);
+
+        // Another run (an apply mid-way) has the clone, with an uncommitted change in it.
+        var other = new GitRunner(Checkout, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        var held = await other.LockAsync(Ct);
+        var changed = Path.Combine(Checkout, "deployify", "test", "api", "deployment.yaml");
+        await File.AppendAllTextAsync(changed, "# the apply's change\n", Ct);
+
+        var plan = target.DiffAsync(Fixtures.Manifest(), Config("v2.0.0"), _dir.Path, Ct);
+        await Task.Delay(TimeSpan.FromMilliseconds(600), Ct);
+
+        plan.IsCompleted.ShouldBeFalse();
+        (await File.ReadAllTextAsync(changed, Ct)).ShouldContain("# the apply's change"); // not reset under it
+        await held.DisposeAsync();
+        (await plan).ShouldContain(d => d.ServiceName == "api" && d.Kind == DiffKind.Changed);
+    }
+
+    [Fact]
+    public async Task TheCloneLock_GivesUpWithAClearMessage_AndIsFreeAgainOnceReleased()
+    {
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        var first = new GitRunner(Checkout, logger);
+        var second = new GitRunner(Checkout, logger) { LockTimeout = TimeSpan.FromMilliseconds(300) };
+
+        var held = await first.LockAsync(Ct);
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => second.LockAsync(Ct));
+        ex.Message.ShouldContain("Another Deployify run has been using the GitOps clone");
+
+        await held.DisposeAsync();
+        await using (await second.LockAsync(Ct))
+        {
+            File.Exists(second.LockFile).ShouldBeTrue();
+        }
+
+        File.Exists(first.LockFile).ShouldBeTrue(); // kept, so every run locks the same file
+        Path.GetDirectoryName(first.LockFile).ShouldBe(Path.GetDirectoryName(Path.GetFullPath(Checkout))); // beside the clone, not in it
+    }
+
+    [Fact]
     public async Task Restore_OfANewService_RemovesItsFolderAndApplication()
     {
         var target = Target();
