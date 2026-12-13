@@ -56,6 +56,13 @@ public sealed class ControlPlaneOptions
     /// </summary>
     public Dictionary<string, EnvironmentPolicy> Environments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Who may open the control plane and see every environment, request and run output:
+    /// <c>user:&lt;id&gt;</c>, <c>role:&lt;name&gt;</c> or <c>*</c> entries. The deployers and approvers
+    /// of any environment may always open it. Empty: everyone who can sign in.
+    /// </summary>
+    public List<string> Viewers { get; set; } = [];
+
     public ControlPlaneAuthOptions Auth { get; set; } = new();
 
     public EnvironmentPolicy Policy(string environment)
@@ -67,6 +74,11 @@ public sealed class ControlPlaneOptions
         if (string.IsNullOrWhiteSpace(Auth.UserIdClaimType))
         {
             yield return "ControlPlane:Auth:UserIdClaimType must name the claim with each user's ID, such as sub or oid.";
+        }
+
+        foreach (var problem in EnvironmentPolicy.CheckEntries(Viewers, allowEveryone: true))
+        {
+            yield return $"ControlPlane:Viewers: {problem}";
         }
 
         foreach (var (name, policy) in Environments)

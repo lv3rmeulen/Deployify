@@ -82,7 +82,8 @@ app.MapHub<ControlPlaneHub>(ControlPlaneHub.Path);
 app.MapGet("/healthz", () => Results.Text("ok")).AllowAnonymous();
 if (auth.Mode == AuthMode.OpenIdConnect)
 {
-    app.MapPost(SignOutEndpoint.Path, SignOutEndpoint.HandleAsync);
+    // Open to anyone signed in, so someone who isn't a viewer can sign out and in as someone else.
+    app.MapPost(SignOutEndpoint.Path, SignOutEndpoint.HandleAsync).RequireAuthorization(ControlPlanePolicies.SignedIn);
 }
 
 app.MapRazorComponents<App>()
@@ -171,12 +172,22 @@ static void AddAuthentication(WebApplicationBuilder builder, ControlPlaneAuthOpt
 
     authentication.AddScheme<AuthenticationSchemeOptions, HubTokenAuthenticationHandler>(HubTokenAuthenticationHandler.SchemeName, null);
 
+    // Every page, and anything else without its own rule, is for viewers (ControlPlane:Viewers).
+    var viewers = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder(browserScheme)
+        .RequireAuthenticatedUser()
+        .AddRequirements(new ViewerRequirement())
+        .Build();
+    builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, ViewerAuthorizationHandler>();
+    builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, ViewerDeniedResultHandler>();
     builder.Services.AddAuthorizationBuilder()
-        .SetFallbackPolicy(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder(browserScheme)
-            .RequireAuthenticatedUser()
-            .Build())
+        .SetDefaultPolicy(viewers)
+        .SetFallbackPolicy(viewers)
         .AddPolicy(ControlPlanePolicies.Hub, p => p
             .AddAuthenticationSchemes(HubTokenAuthenticationHandler.SchemeName, browserScheme)
+            .RequireAuthenticatedUser()
+            .AddRequirements(new ViewerRequirement()))
+        .AddPolicy(ControlPlanePolicies.SignedIn, p => p
+            .AddAuthenticationSchemes(browserScheme)
             .RequireAuthenticatedUser());
 }
 

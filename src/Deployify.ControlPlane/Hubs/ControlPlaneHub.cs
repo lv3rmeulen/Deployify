@@ -63,6 +63,9 @@ public sealed class HubNotifier(IHubContext<ControlPlaneHub, IControlPlaneClient
 
 public static class ControlPlanePolicies
 {
-    /// <summary>Signed in through the browser (cookie or development user) or with a hub token.</summary>
+    /// <summary>A viewer, signed in through the browser (cookie or development user) or with a hub token.</summary>
     public const string Hub = "ControlPlaneHub";
+
+    /// <summary>Signed in through the browser, viewer or not: for signing out.</summary>
+    public const string SignedIn = "ControlPlaneSignedIn";
 }

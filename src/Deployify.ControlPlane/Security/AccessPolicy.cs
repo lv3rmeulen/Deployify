@@ -7,6 +7,16 @@ namespace Deployify.ControlPlane.Security;
 /// <summary>The access rules, on their own so they can be tested without a web host.</summary>
 public static class AccessPolicy
 {
+    /// <summary>
+    /// Whether <paramref name="actor"/> may open the control plane: everyone when
+    /// <see cref="ControlPlaneOptions.Viewers"/> is empty, otherwise the viewers and the deployers
+    /// and approvers of any environment.
+    /// </summary>
+    public static bool CanView(Actor actor, ControlPlaneOptions options)
+        => options.Viewers.Count == 0 ||
+           actor.Matches(options.Viewers) ||
+           options.Environments.Values.Any(p => actor.Matches(p.Deployers) || actor.Matches(p.Approvers));
+
     /// <summary>Approvers and deployers. Nobody, for an environment the configuration doesn't list.</summary>
     public static bool CanRequest(Actor actor, EnvironmentPolicy policy)
         => !policy.IsViewOnly && (actor.Matches(policy.Deployers) || actor.Matches(policy.Approvers));

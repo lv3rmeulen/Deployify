@@ -174,4 +174,46 @@ public sealed class AccessPolicyTests
         problems.ShouldContain(p => p.Contains("qa needs 2 approval(s) but lists no Approvers"));
         problems.ShouldNotContain(p => p.Contains("dev"));
     }
+
+    [Fact]
+    public void Startup_refuses_viewers_named_by_name()
+    {
+        var options = new ControlPlaneOptions { Viewers = ["marie", "role:support", "*"] };
+
+        var problems = options.Validate().ToList();
+
+        problems.ShouldHaveSingleItem().ShouldContain("ControlPlane:Viewers: 'marie' must be user:<id>");
+    }
+
+    [Fact]
+    public void Without_viewers_everyone_signed_in_may_view()
+        => AccessPolicy.CanView(User("anyone"), new ControlPlaneOptions()).ShouldBeTrue();
+
+    [Fact]
+    public void With_viewers_only_they_and_the_deployers_and_approvers_may_view()
+    {
+        var options = new ControlPlaneOptions
+        {
+            Viewers = ["role:support", "user:auditor"],
+            Environments = { ["prod"] = s_prod }
+        };
+
+        AccessPolicy.CanView(User("anyone"), options).ShouldBeFalse();
+        AccessPolicy.CanView(User("ann", "Support"), options).ShouldBeTrue();
+        AccessPolicy.CanView(User("auditor"), options).ShouldBeTrue();
+        AccessPolicy.CanView(User("jan", "developers"), options).ShouldBeTrue(); // a deployer of prod
+        AccessPolicy.CanView(User("marie"), options).ShouldBeTrue();             // an approver of prod
+    }
+
+    [Fact]
+    public void A_star_among_the_deployers_lets_everyone_view()
+    {
+        var options = new ControlPlaneOptions
+        {
+            Viewers = ["role:support"],
+            Environments = { ["dev"] = new EnvironmentPolicy { RequiredApprovals = 0, Deployers = ["*"] } }
+        };
+
+        AccessPolicy.CanView(User("anyone"), options).ShouldBeTrue();
+    }
 }

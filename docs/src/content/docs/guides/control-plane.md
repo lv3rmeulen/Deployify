@@ -101,6 +101,7 @@ any other ASP.NET Core configuration source.
       "NameClaimType": "preferred_username",
       "RoleClaimType": "roles"
     },
+    "Viewers": [ "role:support", "role:developers" ],
     "Environments": {
       "staging": { "PromoteFrom": "dev", "RequiredApprovals": 0, "Deployers": [ "role:developers" ] },
       "prod": {
@@ -125,6 +126,7 @@ any other ASP.NET Core configuration source.
 | `DriftCheckInterval` | off | How often to run `deployify drift --all --no-notify` for the details of what drifted. Without it, the status your own scheduled drift checks record is shown, without the details. `--no-notify` sends no alerts and leaves that recorded status alone, so your [drift alerts](/Deployify/guides/drift-alerts/) keep working as before. |
 | `CommandTimeout` | 1 hour | How long one CLI command of a run may take. |
 | `HistoryLimit` | 50 | How many release records per environment the pages read. |
+| `Viewers` | everyone who can sign in | Who may open the control plane: `user:<id>`, `role:<name>` or `*` entries. The deployers and approvers of any environment may always open it. See [Who can see the control plane](#who-can-see-the-control-plane). |
 
 Per environment, under `Environments:<name>`. An environment that isn't listed is **view-only**: the
 pages show it, but nobody can make requests for it or release its lock.
@@ -137,8 +139,8 @@ pages show it, but nobody can make requests for it or release its lock.
 | `Approvers` | nobody | Who may approve requests and release a lock that a run left behind: `user:<id>` or `role:<name>` entries (no `*`). Approvers may also make requests, but nobody can approve their own. |
 | `RequireSignature` | `false` | Pass `--require-signature` to promote, apply and rollback. |
 
-The control plane refuses to start when these rules can't be right: an entry that is a bare user
-name rather than `user:<id>` or `role:<name>`, `*` among the approvers, or `RequiredApprovals`
+The control plane refuses to start when these rules can't be right: an entry (here or in `Viewers`)
+that is a bare user name rather than `user:<id>` or `role:<name>`, `*` among the approvers, or `RequiredApprovals`
 above 0 with no approvers, which would leave every request waiting forever.
 
 ### Sign-in
@@ -156,9 +158,21 @@ is refused. `NameClaimType` (default `preferred_username`) is only the name the 
 `RoleClaimType` is the claim for `role:` entries. Roles are the easiest way to manage access: with
 Entra ID, use app roles (the `roles` claim) or groups (the `groups` claim with group IDs).
 
-Everyone who can sign in sees every environment and request, including a run's live output. Limit
-who can sign in at the identity provider, for example with "Assignment required" on the Entra ID
-enterprise application.
+### Who can see the control plane
+
+A viewer sees every environment and request, including a run's live output. Without `Viewers`,
+everyone who can sign in is a viewer. To limit that, list who may look in `ControlPlane:Viewers`.
+The deployers and approvers of every environment are viewers too, so `Viewers` only needs the
+people who look without deploying, such as support or auditors. A `*` among an environment's
+deployers makes everyone who can sign in a viewer.
+
+Someone who signs in without being a viewer gets a page that says so, with a button to sign out
+and sign in as someone else. The live updates refuse them too. Someone taken off the list keeps a page
+that is already open until they reload it.
+
+`Viewers` limits who can use the control plane, not who can sign in. You can also limit that at
+the identity provider, for example with "Assignment required" on the Entra ID enterprise
+application.
 
 For local development only, `Auth:Mode: Development` signs everyone in as `DevelopmentUser` with
 `DevelopmentRoles`, without a password. The app refuses to start in this mode unless

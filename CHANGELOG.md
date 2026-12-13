@@ -13,6 +13,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- The control plane's `ControlPlane:Viewers` lists who may open it (`user:<id>`, `role:<name>` or
+  `*`), besides the deployers and approvers of its environments. Anyone else who signs in gets a
+  page that says they have no access, with a button to sign out. Without `Viewers`, everyone who
+  can sign in may still open it, as before.
 - `--expect-fingerprint` on `apply`, `promote` and `rollback`: the run refuses to start, before
   changing anything, unless what it would do matches the `fingerprint` that `plan --output json`,
   `promote --dry-run --output json` or `rollback --dry-run --output json` reported. The control

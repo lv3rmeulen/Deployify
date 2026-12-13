@@ -50,6 +50,11 @@
             .Where(e => actor.Matches(e.Value.Approvers))
             .Select(e => e.Key)
             .ToList();
-        return approverOf.Count == 0 ? "Deployer" : $"Approver ({string.Join(", ", approverOf)})";
+        if (approverOf.Count > 0)
+        {
+            return $"Approver ({string.Join(", ", approverOf)})";
+        }
+
+        return Options.Value.Environments.Values.Any(p => AccessPolicy.CanRequest(actor, p)) ? "Deployer" : "Viewer";
     }
 }
