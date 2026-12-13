@@ -39,7 +39,11 @@ For Flux, use `"target": "Flux"` and
 `"flux": { "namespace": "flux-system", "sourceName": null, "createSource": true, "secretRef": null, "interval": "1m", "timeout": "5m", "prune": true }`.
 `path` defaults to `deployify/{environment}`. `repoUrl` can't start with `-`, and `branch` must be
 a branch name git accepts (no spaces, `..`, `:`, `~`, `^`, `?`, `*` or `[`, and not starting with
-`-`): git would read either as an option otherwise. Init flags: the Kubernetes ones plus `--gitops-repo`,
+`-`): git would read either as an option otherwise. `repoUrl` can't hold a password or token
+(`https://user:token@…`) either: it is committed in the Application or GitRepository and applied
+to the cluster. Give git its credentials through your credential helper or SSH agent, Argo CD
+through its repository credentials, and Flux through a Secret named in `flux.secretRef`. A user
+name alone (`https://deploy@…`, `git@github.com:…`) is fine. Init flags: the Kubernetes ones plus `--gitops-repo`,
 `--gitops-branch` and `--gitops-path`.
 
 Needs `git` (with access to the repository through your credential helper or SSH agent; git is never

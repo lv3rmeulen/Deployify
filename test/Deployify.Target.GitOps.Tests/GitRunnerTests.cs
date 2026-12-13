@@ -67,6 +67,47 @@ public sealed class GitRunnerTests : IDisposable
     }
 
     [Theory]
+    [InlineData("https://deploy:s3cret-t0ken@git.example.com/config.git")]
+    [InlineData("https://x-access-token:s3cret-t0ken@github.com/acme/config.git")]
+    [InlineData("ssh://git:s3cret-t0ken@git.example.com/config.git")]
+    public async Task AUrlWithAPassword_IsRefused_WithoutRepeatingIt(string repoUrl)
+    {
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Runner().SyncAsync(repoUrl, "main", Ct));
+
+        ex.Message.ShouldContain("holds a password or token");
+        ex.Message.ShouldNotContain("s3cret-t0ken");
+        ex.Message.ShouldContain("***");
+        _git.Calls.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("https://git.example.com/acme/config.git")]
+    [InlineData("https://deploy@git.example.com/acme/config.git")] // the password comes from the credential helper
+    [InlineData("git@github.com:acme/config.git")]
+    [InlineData("ssh://git@github.com/acme/config.git")]
+    public void UrlsWithoutAPassword_AreFine(string repoUrl)
+    {
+        GitRunner.CheckRepoUrl(repoUrl).ShouldBe(repoUrl);
+        GitRunner.Redact(repoUrl).ShouldBe(repoUrl);
+    }
+
+    [Fact]
+    public async Task NothingIsGenerated_FromAUrlWithAPassword()
+    {
+        var config = Fixtures.Config(Deployify.Core.Models.DeploymentTargetType.Flux, _dir.File("checkout"),
+            gitops: new { repoUrl = "https://deploy:s3cret-t0ken@git.example.com/config.git", checkoutDirectory = _dir.File("checkout") });
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => Fixtures.Flux(_git).GenerateAsync(Fixtures.Manifest(), config, _dir.Path, Ct));
+
+        ex.Message.ShouldNotContain("s3cret-t0ken");
+        System.IO.Directory.Exists(GitOpsTree.TreeDirectory(_dir.Path)).ShouldBeFalse(); // no GitRepository holding it
+        var ping = await Fixtures.Flux(Fixtures.Tools()).PingAsync(config, Ct);
+        ping.Ok.ShouldBeFalse();
+        ping.Error!.ShouldContain("holds a password or token");
+    }
+
+    [Theory]
     [InlineData("--output=/tmp/x")]
     [InlineData("main")]
     [InlineData("HEAD~1")]

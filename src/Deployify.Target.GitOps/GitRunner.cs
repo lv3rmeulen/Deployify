@@ -80,12 +80,40 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
     // (--upload-pack=<command> runs a program), and not every command accepts '--' before its
     // arguments (checkout -B <branch>), so each is checked before any git command runs.
 
-    /// <summary>Throws unless <paramref name="repoUrl"/> can only be read as a repository.</summary>
+    /// <summary>
+    /// Throws unless <paramref name="repoUrl"/> can only be read as a repository and holds no
+    /// password: the URL is committed in the controller's objects (an Argo CD Application's
+    /// repoURL, a Flux GitRepository's url), applied to the cluster and printed in messages.
+    /// </summary>
     internal static string CheckRepoUrl(string repoUrl)
-        => string.IsNullOrWhiteSpace(repoUrl) || repoUrl.StartsWith('-') || repoUrl.Any(char.IsControl)
-            ? throw new InvalidOperationException(
-                $"targetConfig.gitops.repoUrl '{repoUrl}' isn't a repository URL: it can't be empty, start with '-' or hold control characters.")
-            : repoUrl;
+    {
+        if (string.IsNullOrWhiteSpace(repoUrl) || repoUrl.StartsWith('-') || repoUrl.Any(char.IsControl))
+        {
+            throw new InvalidOperationException(
+                $"targetConfig.gitops.repoUrl '{repoUrl}' isn't a repository URL: it can't be empty, start with '-' or hold control characters.");
+        }
+
+        if (HasPassword(repoUrl))
+        {
+            throw new InvalidOperationException(
+                $"targetConfig.gitops.repoUrl ({Redact(repoUrl)}) holds a password or token, which would be committed to the " +
+                "repository in the controller's objects and applied to the cluster. Take it out of the URL: git reads " +
+                "credentials from your credential helper or SSH agent, Argo CD from its repository credentials, and Flux " +
+                "from a Secret named in targetConfig.flux.secretRef.");
+        }
+
+        return repoUrl;
+    }
+
+    /// <summary>True when the URL carries a password (<c>https://user:token@host/…</c>); a user name alone is fine.</summary>
+    internal static bool HasPassword(string url)
+        => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.UserInfo.Contains(':', StringComparison.Ordinal);
+
+    /// <summary>The URL with any password replaced by <c>***</c>, for messages.</summary>
+    public static string Redact(string url)
+        => HasPassword(url) && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            ? new UriBuilder(uri) { Password = "***" }.Uri.ToString()
+            : url;
 
     /// <summary>Throws unless <paramref name="branch"/> is a branch name git accepts and can't take for an option.</summary>
     internal static string CheckBranch(string branch)

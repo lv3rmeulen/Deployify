@@ -234,9 +234,15 @@ public abstract partial class GitOpsDeploymentTarget
     private static GitOpsTargetConfig RequireRepo(EnvironmentConfig config)
     {
         var gitops = GetGitOpsConfig(config);
-        return string.IsNullOrWhiteSpace(gitops.RepoUrl)
-            ? throw new InvalidOperationException("targetConfig.gitops.repoUrl is not set: the GitOps targets need a config repository.")
-            : gitops;
+        if (string.IsNullOrWhiteSpace(gitops.RepoUrl))
+        {
+            throw new InvalidOperationException("targetConfig.gitops.repoUrl is not set: the GitOps targets need a config repository.");
+        }
+
+        // Before anything is generated: the URL goes into the committed Application or GitRepository.
+        GitRunner.CheckRepoUrl(gitops.RepoUrl);
+        GitRunner.CheckBranch(gitops.Branch);
+        return gitops;
     }
 
     /// <summary>The name of a service's Application or Kustomization: its namespace.</summary>
@@ -321,6 +327,15 @@ public abstract partial class GitOpsDeploymentTarget
         if (await MissingToolsAsync(config, gitops.Register, ct) is { } reason)
         {
             return (false, reason);
+        }
+
+        try
+        {
+            GitRunner.CheckRepoUrl(gitops.RepoUrl);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return (false, ex.Message);
         }
 
         var (ok, error) = await Git(config).CanReadAsync(gitops.RepoUrl, ct);
@@ -757,7 +772,7 @@ public abstract partial class GitOpsDeploymentTarget
         var repoPath = RepoPath(config);
         foreach (var e in explanations)
         {
-            e.AdditionalInfo["repository"] = $"{gitops.RepoUrl}@{gitops.Branch}:{repoPath}/{e.Name}";
+            e.AdditionalInfo["repository"] = $"{GitRunner.Redact(gitops.RepoUrl)}@{gitops.Branch}:{repoPath}/{e.Name}";
             e.AdditionalInfo["registration"] = $"{RegistrationKind} {RegistrationNamespace(config)}/{RegistrationName(config, e.Name)}";
         }
 
@@ -839,5 +854,5 @@ public abstract partial class GitOpsDeploymentTarget
 
     public async Task<IReadOnlyList<string>> DescribeKeptAsync(
         EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
-        => [.. await Kubernetes.DescribeKeptAsync(config, options, ct), $"the services' history in {GetGitOpsConfig(config).RepoUrl}"];
+        => [.. await Kubernetes.DescribeKeptAsync(config, options, ct), $"the services' history in {GitRunner.Redact(GetGitOpsConfig(config).RepoUrl)}"];
 }

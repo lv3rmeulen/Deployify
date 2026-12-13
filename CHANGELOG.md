@@ -485,6 +485,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   an option (one starting with `-`, such as `--upload-pack=<command>`, which runs a program), and
   only pass commit ids to git from the rollout journal and the controller's status. `git clone` and
   `git ls-remote` take the URL after `--`.
+- The Argo CD and Flux targets refuse a `gitops.repoUrl` that holds a password or token
+  (`https://user:token@host/…`), which was committed to the repository in the Application or
+  GitRepository, applied to the cluster and printed in messages. The error shows the URL with the
+  password as `***`; `explain` and `destroy` do too.
 - The host target and the `Sftp` file transport (`host.files`, `iis.files`) passed host names to
   `ssh`, `scp` and `sftp` in a place where a name starting with `-` was read as an option, so a
   host such as `-oProxyCommand=...` in the configuration ran a command on the machine running
