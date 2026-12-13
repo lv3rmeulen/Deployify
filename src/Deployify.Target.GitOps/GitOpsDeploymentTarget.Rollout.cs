@@ -104,6 +104,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             {
                 await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
                 var environment = EnvironmentDirectory(git, repoPath);
+                GitOpsTree.CheckPlacement(git.CheckoutDirectory, environment);
                 var changed = GitOpsTree.Compare(tree, environment, service);
                 await GitOpsTree.CopyIntoAsync(tree, environment, [service], ct);
 

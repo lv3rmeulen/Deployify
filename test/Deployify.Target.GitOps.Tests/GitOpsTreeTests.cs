@@ -181,6 +181,63 @@ public sealed class GitOpsTreeTests
         GitOpsTree.Compare(dir.File("tree"), dir.File("repo"), "api").ShouldBe(["b.yaml", "old.yaml"]);
     }
 
+    // ── Environments whose paths nest (deployify and deployify/staging) ───────
+
+    /// <summary>prod at repo/deployify with service api; staging at repo/deployify/staging with service web.</summary>
+    private static TempDir NestedRepository()
+    {
+        var dir = new TempDir();
+        Write(dir.File("repo", "deployify", "kustomization.yaml"), "resources: [api]\n");
+        Write(dir.File("repo", "deployify", "_registration", "api.yaml"), "app\n");
+        Write(dir.File("repo", "deployify", "api", "kustomization.yaml"), "resources: []\n");
+        Write(dir.File("repo", "deployify", "staging", "kustomization.yaml"), "resources: [web]\n");
+        Write(dir.File("repo", "deployify", "staging", "_registration", "web.yaml"), "app\n");
+        Write(dir.File("repo", "deployify", "staging", "web", "kustomization.yaml"), "resources: []\n");
+        Write(dir.File("tree", "staging", "deployment.yaml"), "kind: Deployment\n");
+        Write(dir.File("tree", "_registration", "staging.yaml"), "app\n");
+        return dir;
+    }
+
+    [Fact]
+    public async Task ANestedEnvironment_IsNeverOneOfTheOuterEnvironmentsServices()
+    {
+        using var dir = NestedRepository();
+        var prod = dir.File("repo", "deployify");
+
+        GitOpsTree.ListServices(prod).ShouldBe(["api"]); // not staging, so plan and prune leave it alone
+        await GitOpsTree.RemoveAsync(prod, "gone", Ct);
+        File.ReadAllText(Path.Combine(prod, "kustomization.yaml")).ShouldNotContain("staging");
+    }
+
+    [Fact]
+    public async Task AServiceNamedLikeANestedEnvironment_IsRefused_WithNothingChanged()
+    {
+        using var dir = NestedRepository();
+        var prod = dir.File("repo", "deployify");
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => GitOpsTree.CopyIntoAsync(dir.File("tree"), prod, ["staging"], Ct)))
+            .Message.ShouldContain("holds another environment");
+        (await Should.ThrowAsync<InvalidOperationException>(() => GitOpsTree.RemoveAsync(prod, "staging", Ct)))
+            .Message.ShouldContain("holds another environment");
+
+        File.Exists(Path.Combine(prod, "staging", "_registration", "web.yaml")).ShouldBeTrue();
+        File.Exists(Path.Combine(prod, "_registration", "staging.yaml")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void AnEnvironment_InsideAnotherEnvironmentsServiceFolder_IsRefused()
+    {
+        using var dir = NestedRepository();
+        var repo = dir.File("repo");
+
+        Should.Throw<InvalidOperationException>(() => GitOpsTree.CheckPlacement(repo, Path.Combine(repo, "deployify", "api")))
+            .Message.ShouldContain("deployify/api, which is a service folder of the environment in deployify");
+        Should.Throw<InvalidOperationException>(() => GitOpsTree.CheckPlacement(repo, Path.Combine(repo, "deployify", "api", "qa")));
+        GitOpsTree.CheckPlacement(repo, Path.Combine(repo, "deployify", "staging"));  // nested in prod's folder, but not in a service
+        GitOpsTree.CheckPlacement(repo, Path.Combine(repo, "deployify", "preview")); // new
+        GitOpsTree.CheckPlacement(repo, Path.Combine(repo, "clusters", "prod"));     // elsewhere
+    }
+
     private static void Write(string path, string content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

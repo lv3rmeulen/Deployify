@@ -37,7 +37,10 @@ They differ only in those objects and in how status is read:
 
 For Flux, use `"target": "Flux"` and
 `"flux": { "namespace": "flux-system", "sourceName": null, "createSource": true, "secretRef": null, "interval": "1m", "timeout": "5m", "prune": true }`.
-`path` defaults to `deployify/{environment}`. `repoUrl` can't start with `-`, and `branch` must be
+`path` defaults to `deployify/{environment}`. Environments can share a repository, even with
+nested paths (`deployify` and `deployify/staging`): a folder that holds another environment (it
+has a `_registration` folder) is never taken for a service. Apply refuses a path inside another
+environment's service folder, and a service whose folder would replace another environment. `repoUrl` can't start with `-`, and `branch` must be
 a branch name git accepts (no spaces, `..`, `:`, `~`, `^`, `?`, `*` or `[`, and not starting with
 `-`): git would read either as an option otherwise. `repoUrl` can't hold a password or token
 (`https://user:token@…`) either: it is committed in the Application or GitRepository and applied

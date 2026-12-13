@@ -523,6 +523,7 @@ public abstract partial class GitOpsDeploymentTarget
             await using var clone = await git.LockAsync(ct);
             await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
             var environment = EnvironmentDirectory(git, repoPath);
+            GitOpsTree.CheckPlacement(git.CheckoutDirectory, environment);
             var changed = services.ToDictionary(s => s.ServiceName, s => GitOpsTree.Compare(tree, environment, s.ServiceName), StringComparer.Ordinal);
             await GitOpsTree.CopyIntoAsync(tree, environment, services.Select(s => s.ServiceName), ct);
 

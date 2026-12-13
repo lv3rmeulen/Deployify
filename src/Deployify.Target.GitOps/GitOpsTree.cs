@@ -122,6 +122,49 @@ public static class GitOpsTree
         return sb.ToString();
     }
 
+    /// <summary>
+    /// True when <paramref name="folder"/> is an environment's folder: every environment keeps its
+    /// controller's objects in <see cref="RegistrationFolder"/>. Environments may share a
+    /// repository with nested paths (<c>deployify</c> and <c>deployify/staging</c>), so a folder
+    /// like this inside another environment is never one of that environment's services.
+    /// </summary>
+    internal static bool IsEnvironmentFolder(string folder) => Directory.Exists(Path.Combine(folder, RegistrationFolder));
+
+    /// <summary>
+    /// Throws when <paramref name="environmentDirectory"/> is, or is inside, a service folder of
+    /// another environment in the clone: that environment's next apply would replace the folder,
+    /// and this environment with it.
+    /// </summary>
+    public static void CheckPlacement(string repositoryRoot, string environmentDirectory)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryRoot));
+        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(environmentDirectory));
+        while (folder.Length > root.Length && Path.GetDirectoryName(folder) is { } parent)
+        {
+            if (File.Exists(Path.Combine(folder, KustomizationFile)) && !IsEnvironmentFolder(folder) && IsEnvironmentFolder(parent))
+            {
+                throw new InvalidOperationException(
+                    $"targetConfig.gitops.path puts this environment in {Path.GetRelativePath(root, environmentDirectory).Replace('\\', '/')}, " +
+                    $"inside {Path.GetRelativePath(root, folder).Replace('\\', '/')}, which is a service folder of the environment in " +
+                    $"{Path.GetRelativePath(root, parent).Replace('\\', '/')}: its next apply would replace it. Give the environments paths " +
+                    "that don't overlap, such as deployify/prod and deployify/staging.");
+            }
+
+            folder = parent;
+        }
+    }
+
+    /// <summary>Throws when <paramref name="folder"/>, about to be replaced or removed as a service, is an environment's.</summary>
+    private static void EnsureNotAnEnvironment(string folder, string service)
+    {
+        if (IsEnvironmentFolder(folder))
+        {
+            throw new InvalidOperationException(
+                $"The folder for service '{service}' ({folder}) holds another environment, whose path is nested in this one's: " +
+                "nothing was changed. Give the environments paths that don't overlap, or rename the service.");
+        }
+    }
+
     /// <summary>The service folders in an environment directory (those with a kustomization.yaml).</summary>
     public static IReadOnlyList<string> ListServices(string environmentDirectory)
     {
@@ -137,6 +180,7 @@ public static class GitOpsTree
                 .OfType<string>()
                 .Where(n => n != RegistrationFolder && !n.StartsWith('.'))
                 .Where(n => File.Exists(Path.Combine(environmentDirectory, n, KustomizationFile)))
+                .Where(n => !IsEnvironmentFolder(Path.Combine(environmentDirectory, n)))
                 .OrderBy(n => n, StringComparer.Ordinal)
         ];
     }
@@ -182,8 +226,14 @@ public static class GitOpsTree
     public static async Task CopyIntoAsync(
         string treeDirectory, string environmentDirectory, IEnumerable<string> services, CancellationToken ct = default)
     {
+        var names = services.ToList();
+        foreach (var service in names)
+        {
+            EnsureNotAnEnvironment(Path.Combine(environmentDirectory, service), service);
+        }
+
         Directory.CreateDirectory(Path.Combine(environmentDirectory, RegistrationFolder));
-        foreach (var service in services)
+        foreach (var service in names)
         {
             var target = Path.Combine(environmentDirectory, service);
             if (Directory.Exists(target))
@@ -218,6 +268,7 @@ public static class GitOpsTree
     public static async Task RemoveAsync(string environmentDirectory, string service, CancellationToken ct = default)
     {
         var folder = Path.Combine(environmentDirectory, service);
+        EnsureNotAnEnvironment(folder, service);
         if (Directory.Exists(folder))
         {
             Directory.Delete(folder, recursive: true);

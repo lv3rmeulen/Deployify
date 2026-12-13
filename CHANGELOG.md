@@ -430,6 +430,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Argo CD and Flux, environments with nested paths in the same repository (`deployify` and
+  `deployify/staging`) got in each other's way: the outer one listed the inner one as a service
+  (in its root `kustomization.yaml`, as removed in `plan`, and in the prune safety count), and a
+  service named like the inner environment's folder replaced it. A folder holding another
+  environment is no longer taken for a service, apply and destroy refuse to replace or delete one,
+  and apply refuses a path inside another environment's service folder.
 - On Argo CD and Flux, an `apply` that changed a service's Secret and then failed before pushing
   (someone else pushed first, say) left the new values in the cluster, where the old pods read them
   on their next restart. It now puts each changed Secret back as it was, also when the run is
