@@ -497,6 +497,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- The Argo CD and Flux targets keep their default clone in the user's local application data
+  (`~/.local/share/deployify/gitops` on Linux, `%LOCALAPPDATA%\deployify\gitops` on Windows),
+  created readable by its owner only, instead of the temp folder, which every user of a Linux
+  machine can write to: another user could create the clone's folder first, with git settings of
+  their own. Existing clones in the temp folder are no longer used; the first run clones again.
 - The Argo CD and Flux targets refuse a `gitops.repoUrl` or `gitops.branch` that git would read as
   an option (one starting with `-`, such as `--upload-pack=<command>`, which runs a program), and
   only pass commit ids to git from the rollout journal and the controller's status. `git clone` and

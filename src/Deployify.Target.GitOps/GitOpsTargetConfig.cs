@@ -20,9 +20,9 @@ public sealed class GitOpsTargetConfig
     public string? Path { get; set; }
 
     /// <summary>
-    /// Local clone Deployify works in. Null means a folder per environment and repository under
-    /// the system temp folder. It is Deployify's own: anything uncommitted in it is thrown away
-    /// on every run.
+    /// Local clone Deployify works in. Null means a folder per environment and repository in the
+    /// user's local application data (<c>~/.local/share/deployify/gitops</c> on Linux). It is
+    /// Deployify's own: anything uncommitted in it is thrown away on every run.
     /// </summary>
     public string? CheckoutDirectory { get; set; }
 

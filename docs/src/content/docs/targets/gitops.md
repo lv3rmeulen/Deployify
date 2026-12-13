@@ -54,7 +54,8 @@ name alone (`https://deploy@…`, `git@github.com:…`) is fine. Init flags: the
 Needs `git` (with access to the repository through your credential helper or SSH agent; git is never
 allowed to prompt) and, to register services, put secrets or a registry login
 (`kubernetes.registryCredentials`) in the cluster or wait, `kubectl`.
-Deployify works in its own clone (`gitops.checkoutDirectory`, by default under the temp folder) and
+Deployify works in its own clone (`gitops.checkoutDirectory`, by default in your local application
+data: `~/.local/share/deployify/gitops` on Linux, `%LOCALAPPDATA%\deployify\gitops` on Windows) and
 resets it to the remote branch on every run. A command holds a lock on the clone while it uses it, a
 `.lock` file beside the folder, so a `plan` or a drift check never resets it in the middle of an
 `apply`: the second command waits, up to ten minutes, and then fails saying the clone is in use. The

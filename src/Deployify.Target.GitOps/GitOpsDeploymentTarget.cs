@@ -229,7 +229,13 @@ public abstract partial class GitOpsDeploymentTarget
         return path;
     }
 
-    /// <summary>Deployify's clone: the configured folder, or one per environment and repository under the temp folder.</summary>
+    /// <summary>
+    /// Deployify's clone: the configured folder, or one per environment and repository in the
+    /// user's own application data (<c>~/.local/share/deployify/gitops</c> on Linux,
+    /// <c>%LOCALAPPDATA%\deployify\gitops</c> on Windows), as for the OpenShift and OVHcloud
+    /// kubeconfigs. Not the temp folder, which every user of a Linux machine can write to: someone
+    /// else could create the clone's folder first, with a git configuration of their own in it.
+    /// </summary>
     internal static string CheckoutDirectory(EnvironmentConfig config)
     {
         var gitops = GetGitOpsConfig(config);
@@ -240,7 +246,30 @@ public abstract partial class GitOpsDeploymentTarget
 
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(gitops.RepoUrl)))[..8];
         var name = new string((config.Name ?? "default").Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '-').ToArray());
-        return Path.Combine(Path.GetTempPath(), "deployify", "gitops", $"{name}-{hash}");
+        return Path.Combine(DefaultCheckoutRoot(), $"{name}-{hash}");
+    }
+
+    /// <summary>
+    /// <c>{LocalApplicationData}/deployify/gitops</c>, created readable by its owner only; the temp
+    /// folder only when there is no home directory (a container without one, say).
+    /// </summary>
+    internal static string DefaultCheckoutRoot()
+    {
+        var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var root = Path.Combine(string.IsNullOrEmpty(data) ? Path.GetTempPath() : data, "deployify", "gitops");
+        if (!Directory.Exists(root))
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                Directory.CreateDirectory(root);
+            }
+            else
+            {
+                Directory.CreateDirectory(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+
+        return root;
     }
 
     private static string EnvironmentDirectory(GitRunner git, string repoPath)

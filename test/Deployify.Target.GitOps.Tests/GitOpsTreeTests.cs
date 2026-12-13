@@ -182,6 +182,30 @@ public sealed class GitOpsTreeTests
         GitOpsTree.Compare(dir.File("tree"), dir.File("repo"), "api").ShouldBe(["b.yaml", "old.yaml"]);
     }
 
+    [Fact]
+    public void TheDefaultClone_IsInTheUsersOwnData_NotTheSharedTempFolder()
+    {
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, "unused", gitops: new { repoUrl = Fixtures.RepoUrl });
+        config.Name = "prod";
+
+        var checkout = GitOpsDeploymentTarget.CheckoutDirectory(config);
+
+        var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrEmpty(data))
+        {
+            checkout.ShouldStartWith(Path.Combine(data, "deployify", "gitops"));
+            checkout.ShouldNotStartWith(Path.GetTempPath());
+        }
+
+        Path.GetFileName(checkout).ShouldStartWith("prod-");
+        if (!OperatingSystem.IsWindows())
+        {
+            // Only the owner can see into it (when Deployify made it: on a developer's machine it may predate this).
+            var root = GitOpsDeploymentTarget.DefaultCheckoutRoot();
+            (File.GetUnixFileMode(root) & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)).ShouldBe(UnixFileMode.None);
+        }
+    }
+
     // ── The controller's names ───────────────────────────────────────────────
 
     [Theory]
