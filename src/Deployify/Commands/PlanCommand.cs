@@ -56,6 +56,7 @@ public static class PlanCommand
             }
 
             AnsiConsole.MarkupLine("[bold]Deployify Plan[/]\n");
+            var fingerprint = Fingerprints.ForApply(resolved, manifest);
 
             // PlanAsync writes artifacts to disk first, then diffs against the live cluster.
             // Targets treat an unreachable cluster as "everything is new" and log a
@@ -98,7 +99,7 @@ public static class PlanCommand
 
             if (json is not null)
             {
-                json.Result = ToJson(plan, resolved, strict, blocked, strategyErrors);
+                json.Result = ToJson(plan, resolved, strict, blocked, strategyErrors, fingerprint);
             }
 
             blocked |= strategyErrors.Count > 0;
@@ -111,7 +112,8 @@ public static class PlanCommand
 
     /// <summary>The <c>result</c> of <c>plan --output json</c>.</summary>
     internal static JsonPlan ToJson(
-        PlanResult plan, ResolvedContext resolved, bool strict, bool blocked, IReadOnlyList<string>? strategyErrors = null) => new(
+        PlanResult plan, ResolvedContext resolved, bool strict, bool blocked, IReadOnlyList<string>? strategyErrors = null,
+        string? fingerprint = null) => new(
         Create: plan.ToCreate,
         Update: plan.ToUpdate,
         Delete: plan.ToDelete,
@@ -132,7 +134,8 @@ public static class PlanCommand
                 ManifestDiagnosticSeverity.Warning => JsonSeverity.Warning,
                 _ => JsonSeverity.Info
             }, d.Message))],
-        Jobs: [.. plan.Jobs.Select(j => new JsonPlanJob(j.Name, j.Needs, j.After, j.WaitedOnBy))]);
+        Jobs: [.. plan.Jobs.Select(j => new JsonPlanJob(j.Name, j.Needs, j.After, j.WaitedOnBy))],
+        Fingerprint: fingerprint);
 
     private static void PrintSection(IReadOnlyList<string> items, string heading, Color color)
     {

@@ -36,6 +36,7 @@ public static class ApplyCommand
         cmd.Options.Add(imageTagOpt);
         cmd.Options.Add(GlobalOptions.RequireDigest);
         cmd.Options.Add(GlobalOptions.RequireSignature);
+        cmd.Options.Add(GlobalOptions.ExpectFingerprint);
         RolloutCli.AddTo(cmd);
         StateCli.AddPruneOptions(cmd);
 
@@ -82,6 +83,13 @@ public static class ApplyCommand
 
             var manifest = await resolved.LoadManifestAsync(ct);
             if (manifest is null || PlanOutput.UnpinnedBlocks(manifest, config, requireDigest))
+            {
+                return 1;
+            }
+
+            // Held to what was previewed: refuse before anything is built, pushed or changed.
+            if (Fingerprints.Blocks(parseResult.GetValue(GlobalOptions.ExpectFingerprint), Fingerprints.ForApply(resolved, manifest),
+                    $"What apply would deploy to {envName} (the AppHost, the environment's settings, Deployify or its plugins)"))
             {
                 return 1;
             }

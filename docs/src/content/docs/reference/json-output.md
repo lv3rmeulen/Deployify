@@ -114,6 +114,7 @@ Every command writes the same envelope; `result` holds the command's own documen
 | `blocked` | `true` when `apply` would refuse because of `manifestFindings`: an error, or a warning with `--strict`. The exit code is then `1`, and `blockedReason` and `error` say why. |
 | `manifestFindings` | What the manifest audit found: resources that won't be deployed and parameters without a value, each with `severity` `info` (listed under `ignoreResources`), `warning` (nothing deployed depends on it) or `error` (a deployed service does). |
 | `jobs` | [Run-once jobs](/Deployify/guides/jobs/) `apply` runs, in order, on every apply: each after the services in `needs` (deployed and healthy first) and the jobs in `after`, and before the resources in `waitedOnBy` and every other service. Running a job isn't a change, so it doesn't affect `upToDate`. |
+| `fingerprint` | SHA-256 of what `apply` would deploy: the AppHost's manifest, the environment's settings (with its base environments merged in), the Deployify version and the plugin lock file. The image digests `promote` records are left out; `promote`'s own fingerprint covers those. Pass it to `apply --expect-fingerprint` to hold a later run to this plan: [see below](#holding-a-run-to-its-preview). |
 
 To gate a pipeline on changes, test `upToDate`, or use `deployify ci --fail-on-changes`.
 
@@ -362,6 +363,7 @@ unknown `--rollout` ID fails with exit code `1` and `result: null`.
 | `images[].signaturesCopied` | How many cosign signatures this run copied to the target registry with the image; `0` when it already had them all. `null` when signatures aren't copied: the image stays in the same repository, the source environment doesn't sign images and `--require-signature` isn't set, or with `--dry-run`. |
 | `images[].signatureVerified` | With `--require-signature`: `true` when the image's signature verified where the target pulls it from (checked again after copying), `false` when that wasn't checked yet, such as with `--dry-run` for an image that is copied. `null` without `--require-signature`. |
 | `images[].problem` | Why the image can't be promoted, such as a missing digest. Any problem means nothing is promoted and the exit code is `1`; the `images` list still shows which ones. |
+| `fingerprint` | SHA-256 of the images the promotion copies and records: each one's source, target and digest. Pass it to `promote --expect-fingerprint`. |
 
 ## rollback
 
@@ -391,6 +393,20 @@ says what the rollback would do and changes nothing.
 | `services` | The services the rollback restores: back to `revision`, or out of service when `removes` is `true` (the service was new in the rollout). Empty when the rollout has nothing left to roll back; the exit code is then `0`. |
 | `newerRollouts` | `true` when later rollouts exist: their changes to these services are undone too. |
 | `signaturesVerified` | With `--require-signature`: `true` when every image the rollback brings back has a trusted signature, `false` when one doesn't or the release history can't say which images those are (the exit code is then `1` and `error` says why). `null` without `--require-signature`, or when no built image is brought back. |
+| `fingerprint` | SHA-256 of what the rollback undoes: the rollout, the revision each service goes back to, and the newer rollouts it undoes with it. Pass it to `rollback --expect-fingerprint`. |
+
+## Holding a run to its preview
+
+`plan`, `promote --dry-run` and `rollback --dry-run` each report a `fingerprint`. Passed back to
+`apply`, `promote` or `rollback` as `--expect-fingerprint`, it makes the run refuse to start,
+before it builds, copies or changes anything, when what it would do has changed since the
+preview: a commit to the AppHost, an edit to the environment's settings, another Deployify
+version or plugin, a new image published in the source environment, or a newer rollout. That is
+how the [control plane](/Deployify/guides/control-plane/) makes sure an approved request does what
+its approvers saw.
+
+A fingerprint covers what is deployed, not the live state: a resource changed by hand is put back
+either way. Fingerprints aren't comparable across Deployify versions.
 
 ## history
 

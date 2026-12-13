@@ -64,6 +64,7 @@ public static class PromoteCommand
         cmd.Options.Add(imageTagOpt);
         cmd.Options.Add(copyWithOpt);
         cmd.Options.Add(GlobalOptions.RequireSignature);
+        cmd.Options.Add(GlobalOptions.ExpectFingerprint);
         cmd.Options.Add(GlobalOptions.DryRun);
         cmd.Options.Add(GlobalOptions.Output);
 
@@ -143,6 +144,16 @@ public static class PromoteCommand
             }
 
             var entries = ImagePromotion.Plan(manifest, source, from, target);
+            var fingerprint = DeploymentFingerprint.ForPromote(entries.Select(e => new DeploymentFingerprint.PromotedImage(
+                e.Service, e.SourceRepository, e.SourceTag, e.TargetRepository, e.TargetTag, e.Digest)));
+
+            // Held to what was previewed: refuse before anything is verified, copied or recorded.
+            if (Fingerprints.Blocks(parseResult.GetValue(GlobalOptions.ExpectFingerprint), fingerprint,
+                    $"The images a promotion from {from} to {to} would copy and record"))
+            {
+                return 1;
+            }
+
             var copied = new HashSet<string>(StringComparer.Ordinal);
             var attestationsCopied = new Dictionary<string, int>(StringComparer.Ordinal);
             var signaturesCopied = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -454,7 +465,9 @@ public static class PromoteCommand
         string? copyTool, IEnumerable<ImagePromotionEntry> entries, IReadOnlySet<string> copied,
         IReadOnlyDictionary<string, int>? attestationsCopied = null, IReadOnlyDictionary<string, int>? signaturesCopied = null,
         IReadOnlyDictionary<string, bool>? signatureVerified = null) => new(
-        from, to, tag, dryRun, promoted, recorded, copyTool,
+        from, to, tag, dryRun, promoted, recorded, copyTool, Fingerprint: DeploymentFingerprint.ForPromote(entries.Select(e =>
+            new DeploymentFingerprint.PromotedImage(e.Service, e.SourceRepository, e.SourceTag, e.TargetRepository, e.TargetTag, e.Digest))),
+        Images:
         [.. entries.Select(e => new JsonPromotedImage(e.Service, e.TargetRepository, e.TargetTag, e.Digest,
             e.SourceRepository, e.SourceTag, e.NeedsCopy, e.AlreadyPromoted, copied.Contains(e.Service), e.Problem,
             attestationsCopied is not null && attestationsCopied.TryGetValue(e.Service, out var n) ? n : null,

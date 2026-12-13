@@ -13,6 +13,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- `--expect-fingerprint` on `apply`, `promote` and `rollback`: the run refuses to start, before
+  changing anything, unless what it would do matches the `fingerprint` that `plan --output json`,
+  `promote --dry-run --output json` or `rollback --dry-run --output json` reported. The control
+  plane passes the fingerprints of a request's preview to its run, so an approved request does
+  what its approvers saw: a change to the AppHost, the environment's settings, Deployify or its
+  plugins, a newly published source image, or a newer rollout since the preview stops the run.
 - Environments can expire: `ttl` (such as `"ttl": "3d"`) gives an environment a time to live after
   its last deploy, and environments that extend it inherit it. Every deploy, promotion and
   rollback records when it ran in the environment's state, and `deployify env expire` destroys the

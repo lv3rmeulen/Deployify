@@ -9,10 +9,19 @@ namespace Deployify.ControlPlane.Tests;
 
 public sealed class CliCommandsTests
 {
+    private static readonly Preview s_preview = new()
+    {
+        At = DateTimeOffset.UnixEpoch,
+        Fingerprints = new System.Collections.Generic.Dictionary<string, string>
+        {
+            ["plan"] = Json.PlanFingerprint, ["promote"] = Json.PromoteFingerprint, ["rollback"] = Json.RollbackFingerprint
+        }
+    };
+
     private static DeploymentRequest Promote(string? tag = null) => new()
     {
         Id = "x", Kind = RequestKind.Promote, Environment = "prod", FromEnvironment = "staging", ImageTag = tag,
-        RequestedBy = "jan", RequestedAt = DateTimeOffset.UnixEpoch
+        RequestedBy = "jan", RequestedAt = DateTimeOffset.UnixEpoch, Preview = s_preview
     };
 
     [Fact]
@@ -21,8 +30,9 @@ public sealed class CliCommandsTests
         var commands = CliCommands.ForRun(Promote("5d07be1"), new EnvironmentPolicy());
 
         commands.Count.ShouldBe(2);
-        commands[0].ShouldBe(["promote", "--from", "staging", "--to", "prod", "--image-tag", "5d07be1"]);
-        commands[1].ShouldBe(["apply", "--env", "prod", "--auto-approve", "--require-digest"]);
+        commands[0].ShouldBe(["promote", "--from", "staging", "--to", "prod", "--image-tag", "5d07be1",
+            "--expect-fingerprint", Json.PromoteFingerprint]);
+        commands[1].ShouldBe(["apply", "--env", "prod", "--auto-approve", "--require-digest", "--expect-fingerprint", Json.PlanFingerprint]);
     }
 
     [Fact]
@@ -30,7 +40,8 @@ public sealed class CliCommandsTests
     {
         var commands = CliCommands.ForRun(Promote(), new EnvironmentPolicy { RequireSignature = true });
 
-        commands[0].ShouldBe(["promote", "--from", "staging", "--to", "prod", "--require-signature"]);
+        commands[0].ShouldBe(["promote", "--from", "staging", "--to", "prod", "--require-signature",
+            "--expect-fingerprint", Json.PromoteFingerprint]);
         commands[1].ShouldContain("--require-signature");
     }
 
@@ -40,7 +51,25 @@ public sealed class CliCommandsTests
         var request = Promote() with { Kind = RequestKind.Rollback, FromEnvironment = null, RolloutId = "20261204-101500-prod" };
 
         CliCommands.ForRun(request, new EnvironmentPolicy()).ShouldHaveSingleItem()
-            .ShouldBe(["rollback", "--env", "prod", "--auto-approve", "--rollout", "20261204-101500-prod"]);
+            .ShouldBe(["rollback", "--env", "prod", "--auto-approve", "--rollout", "20261204-101500-prod",
+                "--expect-fingerprint", Json.RollbackFingerprint]);
+    }
+
+    [Fact]
+    public void A_request_without_the_fingerprints_of_its_preview_cant_run()
+    {
+        Should.Throw<InvalidOperationException>(() => CliCommands.ForRun(Promote() with { Preview = null }, new EnvironmentPolicy()))
+            .Message.ShouldContain("no valid fingerprint of its 'promote' preview");
+
+        var tampered = s_preview with
+        {
+            Fingerprints = new System.Collections.Generic.Dictionary<string, string>
+            {
+                ["plan"] = "--auto-approve", ["promote"] = Json.PromoteFingerprint
+            }
+        };
+        Should.Throw<InvalidOperationException>(() => CliCommands.ForRun(Promote() with { Preview = tampered }, new EnvironmentPolicy()))
+            .Message.ShouldContain("'plan' preview");
     }
 
     [Fact]

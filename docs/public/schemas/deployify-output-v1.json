@@ -435,6 +435,14 @@
             }
           }
         },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of what apply would deploy: the AppHost's manifest, the environment's settings, the Deployify version and the plugin lock file, without the image digests promote records. Pass it to apply --expect-fingerprint to hold a later run to this plan."
+        },
         "jobs": {
           "type": "array",
           "description": "Run-once jobs (database migrations), in the order apply runs them on every apply: after the services in needs and the jobs in after, before waitedOnBy and the other services.",
@@ -1007,6 +1015,11 @@
         "images"
       ],
       "properties": {
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the images the promotion copies and records, by digest. Pass it to promote --expect-fingerprint to hold a later run to this dry run."
+        },
         "from": {
           "type": "string"
         },
@@ -1164,6 +1177,11 @@
         "newerRollouts": {
           "type": "boolean",
           "description": "Later rollouts exist; their changes to these services are undone too."
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of what the rollback undoes: the rollout, the revision each service goes back to, and the newer rollouts it undoes with it. Pass it to rollback --expect-fingerprint to hold a later run to this dry run."
         },
         "signaturesVerified": {
           "type": [

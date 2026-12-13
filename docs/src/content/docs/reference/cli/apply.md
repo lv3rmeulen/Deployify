@@ -30,6 +30,7 @@ deployify apply [options]
 | `--image-tag`, `-i` | Deploy this image tag instead of the environment's configured tag, for example one promoted from another environment. |  |
 | `--require-digest` | Fail instead of deploying a built image by tag when no published digest is recorded for it (for example after 'deployify promote'). | `false` |
 | `--require-signature` | Fail unless every image the environment builds is pinned by digest and has a cosign signature that the environment's signing settings trust (signing.publicKey, or signing.identity and signing.issuer). Needs cosign. | `false` |
+| `--expect-fingerprint` | Refuse to start unless what this run would do has the fingerprint given: the 'fingerprint' that 'plan --output json' (for apply), 'promote --dry-run --output json' (for promote) or 'rollback --dry-run --output json' (for rollback) reported. Holds an approved run to what was previewed. |  |
 | `--no-health-gate` | Deploy without waiting for services to become healthy and without automatic rollback. | `false` |
 | `--no-rollback` | Wait for health, but leave a failed deployment in place instead of rolling it back. | `false` |
 | `--health-timeout` | Seconds each service may take to become healthy before the rollout fails (default: 600). | `600` |

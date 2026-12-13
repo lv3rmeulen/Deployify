@@ -3,6 +3,7 @@ using System.CommandLine;
 using System.Linq;
 using System.Threading;
 using Deployify.Commands.Json;
+using Deployify.Core.Deployments;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.Rollouts;
@@ -36,6 +37,7 @@ public static class RollbackCommand
         cmd.Options.Add(GlobalOptions.Target);
         cmd.Options.Add(GlobalOptions.AllowUnverified);
         cmd.Options.Add(GlobalOptions.RequireSignature);
+        cmd.Options.Add(GlobalOptions.ExpectFingerprint);
         cmd.Options.Add(GlobalOptions.DryRun);
         cmd.Options.Add(GlobalOptions.Output);
         cmd.Options.Add(rolloutId);
@@ -103,13 +105,25 @@ public static class RollbackCommand
                             s.State is not (ServiceRolloutState.RolledBack or ServiceRolloutState.RevertedByPlatform))
                 .ToList();
             var requireSignature = parseResult.GetValue(GlobalOptions.RequireSignature);
+            var newer = rollouts.TakeWhile(r => r.Record.Id != record.Id).Select(r => r.Record.Id).ToList();
+            var fingerprint = DeploymentFingerprint.ForRollback(record.Id,
+                toRestore.Select(s => (s.Name, s.Snapshot!.Existed ? s.Snapshot.Revision : null)), newer);
             bool? signaturesVerified = null;
             void SetResult(bool rolledBack) => json?.Result = new JsonRollback(
                 record.Id, JsonOutput.Name(record.State), record.StartedAt, dryRun, rolledBack,
                 [.. toRestore.Select(s => new JsonRollbackService(
                     s.Name, s.Snapshot!.Existed ? s.Snapshot.Revision : null, Removes: !s.Snapshot.Existed))],
                 NewerRollouts: rollouts.Count > 0 && rollouts[0].Record.Id != record.Id,
-                signaturesVerified);
+                signaturesVerified,
+                fingerprint);
+
+            // Held to what was previewed, newer rollouts included: refuse before anything is checked or restored.
+            if (Fingerprints.Blocks(parseResult.GetValue(GlobalOptions.ExpectFingerprint), fingerprint,
+                    $"What rolling back {record.Id} would undo"))
+            {
+                SetResult(rolledBack: false);
+                return 1;
+            }
 
             if (toRestore.Count == 0)
             {

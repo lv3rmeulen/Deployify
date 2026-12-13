@@ -151,7 +151,34 @@ public sealed class RequestServiceTests : IDisposable
 
         request.RolloutId.ShouldBe("20261204-101500-prod");
         await WaitUntilFinishedAsync(request);
-        _f.Cli.RunCommands.ShouldHaveSingleItem().ShouldBe(["rollback", "--env", "staging", "--auto-approve", "--rollout", "20261204-101500-prod"]);
+        _f.Cli.RunCommands.ShouldHaveSingleItem().ShouldBe(["rollback", "--env", "staging", "--auto-approve", "--rollout", "20261204-101500-prod",
+            "--expect-fingerprint", Json.RollbackFingerprint]);
+    }
+
+    [Fact]
+    public async Task A_run_is_held_to_the_fingerprints_its_preview_reported()
+    {
+        var request = (await _f.Requests.CreateAsync(s_jan, new RequestInput(RequestKind.Promote, "staging", "dev", null, null, null), "", Ct)).Request!;
+
+        request.Preview!.Fingerprints.ShouldBe(new System.Collections.Generic.Dictionary<string, string>
+        {
+            ["promote"] = Json.PromoteFingerprint, ["plan"] = Json.PlanFingerprint
+        });
+        await WaitUntilFinishedAsync(request);
+        _f.Cli.RunCommands[0][0].ShouldBe("promote");
+        _f.Cli.RunCommands[0].TakeLast(2).ShouldBe(["--expect-fingerprint", Json.PromoteFingerprint]);
+        _f.Cli.RunCommands[1][0].ShouldBe("apply");
+        _f.Cli.RunCommands[1].TakeLast(2).ShouldBe(["--expect-fingerprint", Json.PlanFingerprint]);
+    }
+
+    [Fact]
+    public async Task A_preview_without_fingerprints_is_refused()
+    {
+        _f.Cli.When("plan", new CliResult(0, Json.Plan.Replace($"\"fingerprint\": \"{Json.PlanFingerprint}\"", "\"jobs\": []"), ""));
+
+        var result = await _f.Requests.CreateAsync(s_jan, new RequestInput(RequestKind.Promote, "staging", "dev", null, null, null), "", Ct);
+
+        result.Error!.ShouldContain("deployify plan reported no fingerprint");
     }
 
     [Fact]

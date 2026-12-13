@@ -30,13 +30,22 @@ for every environment you want to manage from it.
 
 | Request | Preview (when it is made) | Run (once approved) |
 |---|---|---|
-| Promote `staging` → `prod` | `promote --from staging --to prod --dry-run` and `plan --env prod` | `promote --from staging --to prod`, then `apply --env prod --auto-approve --require-digest` |
-| Roll back `prod` | `rollback --env prod --dry-run` (the rollout to undo and what it restores) | `rollback --env prod --auto-approve --rollout <id>` |
+| Promote `staging` → `prod` | `promote --from staging --to prod --dry-run` and `plan --env prod` | `promote --from staging --to prod`, then `apply --env prod --auto-approve --require-digest`, each with `--expect-fingerprint` |
+| Roll back `prod` | `rollback --env prod --dry-run` (the rollout to undo and what it restores) | `rollback --env prod --auto-approve --rollout <id> --expect-fingerprint <fingerprint>` |
 
 All get `--require-signature` when the environment's `RequireSignature` is set, previews included.
 For a rollback it checks the images the rollback brings back, so one that would bring back an
 unsigned image is refused when it is requested, before anyone approves it, and checked again
-when it runs. A request whose
+when it runs.
+
+**An approved request does what its approvers saw, or nothing.** Each preview command reports a
+[fingerprint](/Deployify/reference/json-output/#holding-a-run-to-its-preview) of what it would do,
+and the run passes each back to its command as `--expect-fingerprint`. If anything changed between
+the preview and the run (a commit to the AppHost, the environment's settings, the Deployify
+version or its plugins, a new image in the source environment, a newer rollout), the run stops
+before changing anything, and the request has to be made and approved again.
+
+A request whose
 preview finds a problem, such as an image with no recorded digest or a plan that `apply` would
 refuse, is not stored. A run stops at the first command that fails.
 

@@ -18,17 +18,22 @@ public static class CliCommands
         var signature = policy.RequireSignature ? new[] { "--require-signature" } : [];
         return request.Kind switch
         {
+            // Each command is held to what its preview reported (see Preview.Fingerprints): apply to
+            // the plan, promote to its dry run, rollback to its dry run.
             RequestKind.Promote =>
             [
                 [
                     "promote", "--from", request.FromEnvironment!, "--to", request.Environment,
-                    .. Tag(request.ImageTag), .. signature
+                    .. Tag(request.ImageTag), .. signature, .. Expect(request, "promote")
                 ],
-                ["apply", "--env", request.Environment, "--auto-approve", "--require-digest", .. signature]
+                ["apply", "--env", request.Environment, "--auto-approve", "--require-digest", .. signature, .. Expect(request, "plan")]
             ],
             RequestKind.Rollback =>
             [
-                ["rollback", "--env", request.Environment, "--auto-approve", .. Rollout(request.RolloutId), .. signature]
+                [
+                    "rollback", "--env", request.Environment, "--auto-approve", .. Rollout(request.RolloutId), .. signature,
+                    .. Expect(request, "rollback")
+                ]
             ],
             _ => throw new NotSupportedException($"Unknown request kind {request.Kind}.")
         };
@@ -59,6 +64,19 @@ public static class CliCommands
     };
 
     public static IReadOnlyList<string> DriftCheck => ["drift", "--all", "--no-notify", "--output", "json"];
+
+    /// <summary>
+    /// <c>--expect-fingerprint</c> with the fingerprint <paramref name="command"/>'s preview reported.
+    /// A request without one (made before previews reported them) or with one that isn't (its
+    /// stored record was changed) can't run: it would no longer be held to what was approved.
+    /// </summary>
+    private static string[] Expect(DeploymentRequest request, string command)
+        => request.Preview?.Fingerprints.GetValueOrDefault(command) is { } fingerprint &&
+           Core.Deployments.DeploymentFingerprint.IsFingerprint(fingerprint)
+            ? ["--expect-fingerprint", fingerprint]
+            : throw new InvalidOperationException(
+                $"This request has no valid fingerprint of its '{command}' preview, so it can't be held to what was approved. " +
+                "Cancel it and make it again.");
 
     // Checked again here, not only when a request is made: a stored request could have been changed
     // in the state backend since, and a value that looks like an option must never reach the CLI.
@@ -114,6 +132,9 @@ public static class CliCommands
                 Str(i, "problem")))];
 
     public static string? PromoteTag(JsonObject envelope) => Str(envelope["result"] as JsonObject, "imageTag");
+
+    /// <summary>The <c>fingerprint</c> a preview document reports (plan, promote, rollback); null when it has none.</summary>
+    public static string? Fingerprint(JsonObject envelope) => Str(envelope["result"] as JsonObject, "fingerprint");
 
     public static PlanSummary? Plan(JsonObject envelope)
     {

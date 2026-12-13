@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Deployify.Commands;
 using Deployify.Commands.Json;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Deployments;
 using Deployify.Core.Models;
 using Deployify.Core.Rollouts;
 using Deployify.Core.SecretBackends;
@@ -614,6 +615,72 @@ public sealed class JsonOutputTests
 
         await using var state = new StateSession(dir, "staging", null);
         await PublishedImageStore.SaveAsync(state, images, Ct);
+    }
+
+    // ── fingerprints: an approved run does what was previewed ───────────────────
+
+    private static async Task<string> PlanFingerprintAsync(string dir, string env)
+    {
+        var run = await RunJsonAsync("plan", "--project-path", dir, "--env", env);
+        run.ExitCode.ShouldBe(0, run.Stderr);
+        var fingerprint = run.Result.GetProperty("fingerprint").GetString()!;
+        DeploymentFingerprint.IsFingerprint(fingerprint).ShouldBeTrue(fingerprint);
+        return fingerprint;
+    }
+
+    [Fact]
+    public async Task Plan_Fingerprint_StaysTheSame_WhenPromoteRecordsDigests_AndChangesWithTheSettings()
+    {
+        using var dir = new TempDir();
+        await WritePromotableStateAsync(dir.Path, ("api", ApiDigest), ("worker", WorkerDigest));
+
+        var before = await PlanFingerprintAsync(dir.Path, "prod");
+        (await PlanFingerprintAsync(dir.Path, "prod")).ShouldBe(before);
+
+        // What the control plane runs between preview and apply: the digests are promote's to pin.
+        (await RunJsonAsync("promote", "--project-path", dir.Path, "--from", "staging", "--to", "prod")).ExitCode.ShouldBe(0);
+        (await PlanFingerprintAsync(dir.Path, "prod")).ShouldBe(before);
+
+        // Anything else that changes what apply deploys changes it.
+        await Harness.WriteStateAsync(dir.Path, new DeployifyStateFile
+        {
+            ActiveEnvironment = "staging",
+            Environments =
+            {
+                ["staging"] = Harness.NomadConfig(registry: Registry),
+                ["prod"] = Harness.NomadConfig("http://nomad.prod:4646", ns: "shop", registry: Registry)
+            }
+        }, Ct);
+        (await PlanFingerprintAsync(dir.Path, "prod")).ShouldNotBe(before);
+    }
+
+    [Fact]
+    public async Task Promote_WithTheFingerprintItWasPreviewedWith_Runs_AndAfterTheSourceMovedOnRefuses()
+    {
+        using var dir = new TempDir();
+        await WritePromotableStateAsync(dir.Path, ("api", ApiDigest), ("worker", WorkerDigest));
+
+        var preview = await RunJsonAsync("promote", "--project-path", dir.Path, "--from", "staging", "--to", "prod", "--dry-run");
+        preview.ExitCode.ShouldBe(0, preview.Stderr);
+        var fingerprint = preview.Result.GetProperty("fingerprint").GetString()!;
+        DeploymentFingerprint.IsFingerprint(fingerprint).ShouldBeTrue();
+
+        // staging publishes a new api image at the same tag after the preview was approved.
+        await WritePromotableStateAsync(dir.Path, ("api", "sha256:" + new string('c', 64)), ("worker", WorkerDigest));
+
+        var run = await RunJsonAsync("promote", "--project-path", dir.Path, "--from", "staging", "--to", "prod",
+            "--expect-fingerprint", fingerprint);
+
+        run.ExitCode.ShouldBe(1);
+        run.Json.GetProperty("error").GetString()!.ShouldContain("changed since it was previewed");
+        var history = await RunJsonAsync("history", "--project-path", dir.Path, "--env", "prod");
+        history.Result.GetProperty("releases").GetArrayLength().ShouldBe(0); // nothing was recorded
+
+        var again = await RunJsonAsync("promote", "--project-path", dir.Path, "--from", "staging", "--to", "prod", "--dry-run");
+        var current = again.Result.GetProperty("fingerprint").GetString()!;
+        current.ShouldNotBe(fingerprint);
+        (await RunJsonAsync("promote", "--project-path", dir.Path, "--from", "staging", "--to", "prod", "--expect-fingerprint", current))
+            .ExitCode.ShouldBe(0);
     }
 
     [Fact]

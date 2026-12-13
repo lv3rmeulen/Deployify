@@ -47,7 +47,8 @@ internal sealed record JsonPlan(
     bool Blocked,
     string? BlockedReason,
     IReadOnlyList<JsonManifestFinding> ManifestFindings,
-    IReadOnlyList<JsonPlanJob> Jobs);
+    IReadOnlyList<JsonPlanJob> Jobs,
+    string? Fingerprint);
 
 /// <summary>A run-once job apply runs, in order: after <c>needs</c> and the jobs in <c>after</c>.</summary>
 internal sealed record JsonPlanJob(string Name, IReadOnlyList<string> Needs, IReadOnlyList<string> After, IReadOnlyList<string> WaitedOnBy);
@@ -172,7 +173,8 @@ internal sealed record JsonPromotion(
     bool Promoted,
     int Recorded,
     string? CopyTool,
-    IReadOnlyList<JsonPromotedImage> Images);
+    IReadOnlyList<JsonPromotedImage> Images,
+    string Fingerprint);
 
 internal sealed record JsonPromotedImage(
     string Service,
@@ -206,7 +208,8 @@ internal sealed record JsonRollback(
     bool RolledBack,
     IReadOnlyList<JsonRollbackService> Services,
     bool NewerRollouts,
-    bool? SignaturesVerified);
+    bool? SignaturesVerified,
+    string Fingerprint);
 
 /// <param name="Revision">The revision it goes back to; null when <see cref="Removes"/>.</param>
 /// <param name="Removes">The service is new in the rollout, so the rollback takes it out of service.</param>

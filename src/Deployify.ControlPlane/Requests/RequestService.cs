@@ -295,6 +295,14 @@ public sealed class RequestService(
             }
 
             messages.AddRange(CliCommands.Messages(envelope, command));
+            if (CliCommands.Fingerprint(envelope) is { } fingerprint)
+            {
+                preview = preview with
+                {
+                    Fingerprints = new Dictionary<string, string>(preview.Fingerprints) { [command] = fingerprint }
+                };
+            }
+
             switch (command)
             {
                 case "promote":
@@ -321,6 +329,13 @@ public sealed class RequestService(
             return (preview, failed is null
                 ? $"The preview failed: {string.Join("; ", results.Where(r => !r.Ok).Select(r => r.Stderr.Trim()).Where(s => s.Length > 0).DefaultIfEmpty("a command failed"))}"
                 : $"The preview found a problem: {failed.Text}");
+        }
+
+        // The run is held to these; without them it couldn't be.
+        if (commands.Select(c => c[0]).FirstOrDefault(c => !preview.Fingerprints.ContainsKey(c)) is { } unpinned)
+        {
+            return (preview, $"deployify {unpinned} reported no fingerprint, so the run couldn't be held to this preview. " +
+                             "The control plane needs a Deployify CLI that reports one.");
         }
 
         if (preview.Images.FirstOrDefault(i => i.Problem is not null) is { } problem)

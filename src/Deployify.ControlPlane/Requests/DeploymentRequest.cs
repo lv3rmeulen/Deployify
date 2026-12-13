@@ -147,6 +147,13 @@ public sealed record Preview
     /// </summary>
     public bool? SignaturesVerified { get; init; }
 
+    /// <summary>
+    /// What the preview's commands reported they would do, by command (<c>plan</c>, <c>promote</c>,
+    /// <c>rollback</c>): the run passes each back as <c>--expect-fingerprint</c>, so an approved
+    /// request does what its approvers saw or nothing at all. See <see cref="Core.Deployments.DeploymentFingerprint"/>.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Fingerprints { get; init; } = new Dictionary<string, string>();
+
     public IReadOnlyList<PreviewMessage> Messages { get; init; } = [];
 }
 

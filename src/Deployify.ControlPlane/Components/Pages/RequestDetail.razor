@@ -393,6 +393,13 @@ else
         Check Pass(string title, string detail = "") => new("Pass", "badge ok", title, detail);
         Check Note(string title, string detail = "") => new("Note", "badge warn", title, detail);
 
+        // Every stored preview has them (see RequestService.PreviewAsync); the run passes them back.
+        if (preview.Fingerprints.Count > 0)
+        {
+            yield return Pass("Held to this preview",
+                "the run stops before changing anything if what it would do has changed since; approve again then");
+        }
+
         if (r.Kind == RequestKind.Promote)
         {
             var unpinned = preview.Images.Where(i => i.Digest is null).Select(i => i.Service).ToList();

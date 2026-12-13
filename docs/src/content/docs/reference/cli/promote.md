@@ -27,6 +27,7 @@ deployify promote [options]
 | `--image-tag`, `-i` | Tag to promote, for example the commit SHA. Defaults to the source environment's configured tag. |  |
 | `--copy-with` | Tool that copies images when the target uses another registry: crane \| skopeo \| docker. Defaults to the first one installed, in that order. |  |
 | `--require-signature` | Fail unless every image the environment builds is pinned by digest and has a cosign signature that the environment's signing settings trust (signing.publicKey, or signing.identity and signing.issuer). Needs cosign. | `false` |
+| `--expect-fingerprint` | Refuse to start unless what this run would do has the fingerprint given: the 'fingerprint' that 'plan --output json' (for apply), 'promote --dry-run --output json' (for promote) or 'rollback --dry-run --output json' (for rollback) reported. Holds an approved run to what was previewed. |  |
 | `--dry-run` | Simulate the operation without making changes. | `false` |
 | `--output`, `-o` | Output format: text \| json. With json, stdout gets one JSON document (see the JSON output reference) and the human-readable output goes to stderr. | `Text` |
 

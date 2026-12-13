@@ -166,6 +166,11 @@ internal sealed class FakeCli : IDeployifyCli
 
 internal static class Json
 {
+    // What the CLI's previews report, and the run passes back as --expect-fingerprint.
+    public const string PlanFingerprint = "1111111111111111111111111111111111111111111111111111111111111111";
+    public const string PromoteFingerprint = "2222222222222222222222222222222222222222222222222222222222222222";
+    public const string RollbackFingerprint = "3333333333333333333333333333333333333333333333333333333333333333";
+
     public static string PromotePreview(string tag = "5d07be1", string? problem = null, bool? signatureVerified = true) => $$"""
         {
           "schemaVersion": 1, "command": "promote", "success": {{(problem is null ? "true" : "false")}}, "exitCode": {{(problem is null ? 0 : 1)}},
@@ -173,6 +178,7 @@ internal static class Json
           "diagnostics": [ { "severity": "warning", "message": "worker has no health check" } ],
           "result": {
             "from": "staging", "to": "prod", "imageTag": "{{tag}}", "dryRun": true, "promoted": false, "recorded": 0, "copyTool": "crane",
+            "fingerprint": "{{PromoteFingerprint}}",
             "images": [
               { "service": "api", "repository": "prod.azurecr.io/shop/api", "tag": "{{tag}}", "digest": "sha256:b8120000000000000000000000000000000000000000000000000000000c3f",
                 "sourceRepository": "staging.azurecr.io/shop/api", "sourceTag": "{{tag}}", "needsCopy": true, "alreadyPromoted": false, "copied": false,
@@ -190,7 +196,8 @@ internal static class Json
           "result": {
             "create": [], "update": ["api", "worker"], "delete": ["old"], "unchanged": ["redis"],
             "unknown": [ { "service": "web", "reason": "timed out" } ], "skipped": [],
-            "upToDate": false, "deletesOnApply": true, "blocked": false, "blockedReason": null, "manifestFindings": []
+            "upToDate": false, "deletesOnApply": true, "blocked": false, "blockedReason": null, "manifestFindings": [],
+            "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111"
           }
         }
         """;
@@ -202,7 +209,7 @@ internal static class Json
           "error": {{(error is null ? "null" : $"\"{error}\"")}}, "environment": "prod", "target": null,
           "diagnostics": [{{(error is null ? "" : $"{{\"severity\": \"error\", \"message\": \"{error}\"}}")}}],
           "result": { "rolloutId": "20261204-101500-prod", "state": "succeeded", "startedAt": "2026-12-04T10:15:00+00:00",
-            "dryRun": true, "rolledBack": false, "newerRollouts": false,
+            "dryRun": true, "rolledBack": false, "newerRollouts": false, "fingerprint": "{{RollbackFingerprint}}",
             "signaturesVerified": {{(signaturesVerified is { } v ? (v ? "true" : "false") : "null")}},
             "services": [{{(nothingLeft ? "" : """
               { "service": "api", "revision": "api-6d9f", "removes": false },

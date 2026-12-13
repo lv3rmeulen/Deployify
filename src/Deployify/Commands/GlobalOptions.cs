@@ -49,6 +49,14 @@ public static class GlobalOptions
         DefaultValueFactory = _ => false
     };
 
+    public static readonly Option<string?> ExpectFingerprint = new("--expect-fingerprint")
+    {
+        Description = "Refuse to start unless what this run would do has the fingerprint given: the 'fingerprint' that " +
+                      "'plan --output json' (for apply), 'promote --dry-run --output json' (for promote) or 'rollback --dry-run --output json' " +
+                      "(for rollback) reported. " +
+                      "Holds an approved run to what was previewed."
+    };
+
     public static readonly Option<bool> RequireDigest = new("--require-digest")
     {
         Description = "Fail instead of deploying a built image by tag when no published digest is recorded for it " +
