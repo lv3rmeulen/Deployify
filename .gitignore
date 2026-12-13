@@ -435,3 +435,6 @@ deployify-output/
 
 # The plugin index the docs workflow builds into the site (plugin-index/README.md)
 docs/public/plugins/
+
+# Files Claude writes for you to read or download, not part of the repository.
+Claude outputs/
