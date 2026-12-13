@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
+using Deployify.Core.SecretBackends;
 using Deployify.Tests.Shared;
 using Shouldly;
 using Xunit;
@@ -142,6 +143,51 @@ public sealed class GitOpsRolloutTests : IDisposable
         int.Parse(Git(_dir.Path, "--git-dir", Remote, "rev-list", "--count", "main").Trim())
             .ShouldBe(int.Parse(history) + 1); // a new commit, history kept
     }
+
+    [Fact]
+    public async Task Restore_PutsTheSecretBack_AndRestartsThePods()
+    {
+        // The Secret lives in the cluster, not in the repository: the cluster below keeps it.
+        string? secretJson = null;
+        var version = 0;
+        _kubectl
+            .When(s => s.Args.Contains("--server-side") && s.Stdin?.Contains("pg-secrets") == true && s.Stdin.Contains("Secret"), s =>
+            {
+                if (s.Stdin != secretJson)
+                {
+                    secretJson = s.Stdin;
+                    version++;
+                }
+
+                return new ProcessResult(0, version.ToString(System.Globalization.CultureInfo.InvariantCulture), "");
+            })
+            .When(s => s.Args.Contains("secret") && s.Args.Contains("pg-secrets") && s.Args.Contains("json"),
+                _ => new ProcessResult(0, secretJson ?? "", ""))
+            .When(s => s.Args.Contains("secret") && s.Args.Contains("pg-secrets") && s.Args.Any(a => a.Contains("resourceVersion")),
+                _ => new ProcessResult(0, secretJson is null ? "" : version.ToString(System.Globalization.CultureInfo.InvariantCulture), ""));
+        var target = Target();
+        var before = Config();
+        before.Secrets.Backend = SecretBackendType.KubernetesSecret;
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), before, _dir.Path, Ct);
+        (await target.ApplyServiceAsync(Fixtures.ManifestWithSecret(), before, _dir.Path, "pg", Ct)).Success.ShouldBeTrue();
+
+        var after = Config("v2.0.0");
+        after.Secrets.Backend = SecretBackendType.KubernetesSecret;
+        after.Parameters["pg-password"] = "a-new-password";
+        var snapshot = await target.CaptureAsync(Fixtures.ManifestWithSecret(), after, "pg", Ct);
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), after, _dir.Path, Ct);
+        (await target.ApplyServiceAsync(Fixtures.ManifestWithSecret(), after, _dir.Path, "pg", Ct)).Success.ShouldBeTrue();
+        KubernetesSecret(secretJson!)["pg-password"].ShouldBe("a-new-password");
+        _kubectl.Calls.Clear();
+
+        await target.RestoreAsync(after, snapshot, Ct);
+
+        KubernetesSecret(secretJson!)["pg-password"].ShouldBe(Fixtures.Secret);
+        _kubectl.Calls.ShouldContain(c => c.Args.Contains("restart") && c.Args.Contains("deployment/pg"));
+    }
+
+    private static IReadOnlyDictionary<string, string> KubernetesSecret(string json)
+        => Deployify.Target.Kubernetes.KubernetesSecretManifest.ReadData(json).ToDictionary(kv => kv.Key, kv => kv.Value.Reveal());
 
     [Fact]
     public async Task Restore_OfANewService_RemovesItsFolderAndApplication()

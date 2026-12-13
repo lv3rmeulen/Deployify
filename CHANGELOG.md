@@ -39,7 +39,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   Fly.io and Radius plugins: `apply`, `ci` and `aspire deploy` deploy one service at a time and
   wait for it to be healthy, and a failure puts back the services the rollout touched. Argo CD and
   Flux make a commit per service and watch the controller take it up; a rollback is a new commit
-  restoring the service's folder. DigitalOcean deploys one component per deployment on the spec
+  restoring the service's folder, and puts back the service's Secret, which lives in the cluster
+  rather than the repository, and restarts its pods when that changed it. DigitalOcean deploys one component per deployment on the spec
   that serves; Render uses its own rollback to the previous deploy; Fly.io puts each Machine back
   on its previous config; Radius deploys one container per `rad deploy` and puts a container back as
   `rad resource show` printed it. A deployment that DigitalOcean or Render keep from going live

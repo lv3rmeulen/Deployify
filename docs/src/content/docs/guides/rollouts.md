@@ -117,8 +117,12 @@ controller's status: the service is healthy once its Application or Kustomizatio
 commit (or a later one, since the next service's commit follows) and reports it healthy. The commits
 must be pushed (`gitops.push`), and kubectl must be able to read the controller's objects. Rolling
 back is a new commit that puts the service's folder and registration back as they were when the
-rollout started; history is never rewritten. A service the rollout added is removed as prune removes
-it. `gitops.wait` doesn't apply to a rollout, which always waits.
+rollout started; history is never rewritten. A service's Secret (with the `KubernetesSecret`
+backend, for example) is applied with kubectl rather than committed, so the rollback also applies
+the values it had when the
+rollout started (kept in memory only, so a later `deployify rollback` doesn't restore them) and
+restarts the service's pods when that changed it. Key Vault–backed Secrets are managed by the CSI
+driver and aren't restored. A service the rollout added is removed as prune removes it. `gitops.wait` doesn't apply to a rollout, which always waits.
 
 On the Render plugin, a revision is a Render deploy. A deploy that fails to build, start or pass its
 health check never takes traffic: Render keeps the previous one live, which counts as reverted by the

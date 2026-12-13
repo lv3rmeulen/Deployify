@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -6,6 +7,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
+using Deployify.Core.SecretBackends;
+using Deployify.Target.Kubernetes;
 using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.GitOps;
@@ -21,6 +24,13 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
 {
     /// <summary>Snapshot data: the branch's commit when the rollout started.</summary>
     private const string CommitData = "commit";
+    private const string NamespaceData = "namespace";
+
+    /// <summary>
+    /// The values of each service's out-of-band Secret when the rollout captured it, by
+    /// <c>namespace/service</c>. Only in memory: a rollback in the same run puts them back, as Helm's does.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, SensitiveValue>> _secretBefore = new();
 
     public async Task<ServiceSnapshot> CaptureAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct = default)
@@ -35,6 +45,26 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         if (head is not null)
         {
             snapshot.Data[CommitData] = head;
+        }
+
+        // The Secret isn't in the repository (its values are applied with kubectl), so reverting
+        // the commit wouldn't put it back: keep its values to restore them.
+        if (existed &&
+            (await GenerateServicesAsync(manifest, config, ct)).FirstOrDefault(s => s.ServiceName == service) is
+            { UsesSecretRefs: true, UsesKeyVaultCsi: false } svc)
+        {
+            snapshot.Data[NamespaceData] = svc.Namespace;
+            try
+            {
+                if (await Kubectl(config).GetSecretDataAsync(svc.Namespace, KubernetesManifestGenerator.SecretName(svc), ct) is { } secret)
+                {
+                    _secretBefore[$"{svc.Namespace}/{service}"] = secret;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.LogWarning("Could not read the Secret of {Name} ({Message}); a rollback will not restore it.", service, ex.Message);
+            }
         }
 
         return snapshot;
@@ -131,6 +161,8 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             return null;
         }
 
+        var secretRestored = await RestoreSecretAsync(config, snapshot, ct);
+
         var gitops = RequireRepo(config);
         var repoPath = RepoPath(config);
         var git = Git(config);
@@ -142,6 +174,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             gitops.AuthorName, gitops.AuthorEmail, ct);
         if (created is null)
         {
+            await RestartForSecretAsync(config, snapshot, secretRestored, ct);
             return await git.HeadAsync(ct); // already as it was
         }
 
@@ -156,7 +189,39 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         }
 
         await RefreshAsync(Controller(config), config, [RegistrationName(config, snapshot.ServiceName)], ct);
+        await RestartForSecretAsync(config, snapshot, secretRestored, ct);
         return created;
+    }
+
+    /// <summary>Puts the service's Secret back as captured. True when that changed it.</summary>
+    private async Task<bool> RestoreSecretAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct)
+    {
+        if (!snapshot.Data.TryGetValue(NamespaceData, out var ns) ||
+            !_secretBefore.TryGetValue($"{ns}/{snapshot.ServiceName}", out var secret))
+        {
+            return false;
+        }
+
+        var kubectl = Kubectl(config);
+        var name = $"{snapshot.ServiceName}-secrets";
+        var before = await kubectl.GetResourceVersionAsync("secret", ns, name, ct);
+        var after = await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Build(ns, name, secret,
+            new Dictionary<string, string> { ["app"] = snapshot.ServiceName }), ct);
+        Logger.LogInformation("Restored Secret {Namespace}/{Name}.", ns, name);
+        return before != after;
+    }
+
+    /// <summary>
+    /// The controller can't see a change to an out-of-band Secret: restart the pods that read it,
+    /// as an apply that changes one does.
+    /// </summary>
+    private async Task RestartForSecretAsync(EnvironmentConfig config, ServiceSnapshot snapshot, bool secretRestored, CancellationToken ct)
+    {
+        if (secretRestored && snapshot.Data.TryGetValue(NamespaceData, out var ns) &&
+            !await Kubectl(config).RolloutRestartAsync(snapshot.ServiceName, ns, ct))
+        {
+            Logger.LogWarning("The Secret of {Name} was restored but its pods could not be restarted.", snapshot.ServiceName);
+        }
     }
 
     /// <summary>False: the controller applies whatever the branch says; undoing a commit is Deployify's job.</summary>
