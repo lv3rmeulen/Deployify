@@ -37,7 +37,9 @@ They differ only in those objects and in how status is read:
 
 For Flux, use `"target": "Flux"` and
 `"flux": { "namespace": "flux-system", "sourceName": null, "createSource": true, "secretRef": null, "interval": "1m", "timeout": "5m", "prune": true }`.
-`path` defaults to `deployify/{environment}`. Init flags: the Kubernetes ones plus `--gitops-repo`,
+`path` defaults to `deployify/{environment}`. `repoUrl` can't start with `-`, and `branch` must be
+a branch name git accepts (no spaces, `..`, `:`, `~`, `^`, `?`, `*` or `[`, and not starting with
+`-`): git would read either as an option otherwise. Init flags: the Kubernetes ones plus `--gitops-repo`,
 `--gitops-branch` and `--gitops-path`.
 
 Needs `git` (with access to the repository through your credential helper or SSH agent; git is never

@@ -37,7 +37,7 @@ public sealed class GitOpsDeploymentTargetTests
         File.Exists(Path.Combine(checkout, "deployify", "test", "api", "deployment.yaml")).ShouldBeTrue();
         File.Exists(Path.Combine(checkout, "deployify", "test", "_registration", "worker.yaml")).ShouldBeTrue();
 
-        Git(fake, "clone").Args.ShouldBe(["clone", "--no-checkout", Fixtures.RepoUrl, checkout]);
+        Git(fake, "clone").Args.ShouldBe(["clone", "--no-checkout", "--", Fixtures.RepoUrl, checkout]);
         Git(fake, "commit").Args.ShouldContain("deployify/test");
         Git(fake, "push").Args.ShouldContain("HEAD:refs/heads/main");
         Git(fake, "push").Env!["GIT_TERMINAL_PROMPT"].ShouldBe("0");

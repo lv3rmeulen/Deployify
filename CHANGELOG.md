@@ -481,6 +481,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- The Argo CD and Flux targets refuse a `gitops.repoUrl` or `gitops.branch` that git would read as
+  an option (one starting with `-`, such as `--upload-pack=<command>`, which runs a program), and
+  only pass commit ids to git from the rollout journal and the controller's status. `git clone` and
+  `git ls-remote` take the URL after `--`.
 - The host target and the `Sftp` file transport (`host.files`, `iis.files`) passed host names to
   `ssh`, `scp` and `sftp` in a place where a name starting with `-` was read as an option, so a
   host such as `-oProxyCommand=...` in the configuration ran a command on the machine running

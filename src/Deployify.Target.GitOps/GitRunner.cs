@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Processes;
@@ -72,10 +73,43 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
     public static Task<bool> IsAvailableAsync(IProcessRunner runner, CancellationToken ct = default)
         => runner.IsAvailableAsync("git", ["--version"], ct: ct);
 
+    // ── What reaches git's command line ───────────────────────────────────────
+    //
+    // The repository URL and branch come from the settings, and commits from the rollout journal
+    // and the controller's status. Git reads a value that starts with '-' as an option
+    // (--upload-pack=<command> runs a program), and not every command accepts '--' before its
+    // arguments (checkout -B <branch>), so each is checked before any git command runs.
+
+    /// <summary>Throws unless <paramref name="repoUrl"/> can only be read as a repository.</summary>
+    internal static string CheckRepoUrl(string repoUrl)
+        => string.IsNullOrWhiteSpace(repoUrl) || repoUrl.StartsWith('-') || repoUrl.Any(char.IsControl)
+            ? throw new InvalidOperationException(
+                $"targetConfig.gitops.repoUrl '{repoUrl}' isn't a repository URL: it can't be empty, start with '-' or hold control characters.")
+            : repoUrl;
+
+    /// <summary>Throws unless <paramref name="branch"/> is a branch name git accepts and can't take for an option.</summary>
+    internal static string CheckBranch(string branch)
+    {
+        var invalid = string.IsNullOrWhiteSpace(branch) || branch.StartsWith('-') || branch.StartsWith('/') || branch.EndsWith('/') ||
+                      branch.EndsWith('.') || branch.EndsWith(".lock", StringComparison.Ordinal) || branch == "@" ||
+                      branch.Contains("..", StringComparison.Ordinal) || branch.Contains("@{", StringComparison.Ordinal) ||
+                      branch.Contains("//", StringComparison.Ordinal) ||
+                      branch.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c is '~' or '^' or ':' or '?' or '*' or '[' or '\\');
+        return invalid
+            ? throw new InvalidOperationException(
+                $"targetConfig.gitops.branch '{branch}' isn't a branch name git accepts, such as 'main' or 'deploy/prod'.")
+            : branch;
+    }
+
+    /// <summary>True when <paramref name="commit"/> is a commit id (4 to 64 hex digits), full or abbreviated.</summary>
+    internal static bool IsCommitId(string? commit)
+        => commit is { Length: >= 4 and <= 64 } && commit.All(char.IsAsciiHexDigit);
+
     /// <summary>Checks that the repository can be read with the user's credentials.</summary>
     public async Task<(bool Ok, string? Error)> CanReadAsync(string repoUrl, CancellationToken ct = default)
     {
-        var result = await RunAsync(["ls-remote", "--heads", repoUrl], ct, inCheckout: false);
+        CheckRepoUrl(repoUrl);
+        var result = await RunAsync(["ls-remote", "--heads", "--", repoUrl], ct, inCheckout: false);
         return result.Ok ? (true, null) : (false, $"git can't read {repoUrl}: {result.ErrorOrOutput.Trim()}");
     }
 
@@ -86,10 +120,12 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
     /// </summary>
     public async Task<bool> SyncAsync(string repoUrl, string branch, CancellationToken ct = default)
     {
+        CheckRepoUrl(repoUrl);
+        CheckBranch(branch);
         if (!Directory.Exists(System.IO.Path.Combine(CheckoutDirectory, ".git")))
         {
             Directory.CreateDirectory(CheckoutDirectory);
-            (await RunAsync(["clone", "--no-checkout", repoUrl, CheckoutDirectory], ct, inCheckout: false))
+            (await RunAsync(["clone", "--no-checkout", "--", repoUrl, CheckoutDirectory], ct, inCheckout: false))
                 .EnsureSuccess($"git clone {repoUrl}");
         }
         else
@@ -152,6 +188,12 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
     /// </summary>
     public async Task<bool> IsAncestorAsync(string ancestor, string commit, CancellationToken ct = default)
     {
+        // The commit a controller reports comes from the cluster: anything but an id isn't one.
+        if (!IsCommitId(ancestor) || !IsCommitId(commit))
+        {
+            return false;
+        }
+
         for (var attempt = 0; attempt < 2; attempt++)
         {
             var result = await RunAsync(["merge-base", "--is-ancestor", ancestor, commit], ct);
@@ -175,6 +217,11 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
     /// </summary>
     public async Task RestorePathsAsync(string commit, IReadOnlyList<string> paths, CancellationToken ct = default)
     {
+        if (!IsCommitId(commit))
+        {
+            throw new InvalidOperationException($"'{commit}' isn't a commit id, so nothing can be restored from it.");
+        }
+
         foreach (var path in paths)
         {
             (await RunAsync(["rm", "-r", "-q", "--ignore-unmatch", "--", path], ct)).EnsureSuccess("git rm");
@@ -189,6 +236,7 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
     /// <summary>Pushes the current commit to <paramref name="branch"/>. Throws when the push is rejected.</summary>
     public async Task PushAsync(string branch, CancellationToken ct = default)
     {
+        CheckBranch(branch);
         var result = await RunAsync(["push", "--porcelain", "origin", $"HEAD:refs/heads/{branch}"], ct);
         if (result.Ok)
         {
