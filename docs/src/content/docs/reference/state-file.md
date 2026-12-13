@@ -135,7 +135,13 @@ deployify env expire --auto-approve --volumes  # destroy the expired ones, data 
 
 `env expire` asks the state backends of the environments that have a `ttl`, so it also finds an
 environment the state file doesn't list, such as a PR environment that only existed in a CI run:
-it rebuilds that one from the environment it extended. It reads the `ttl` from the settings when
+it rebuilds that one from the environment it extended, and its inherited `ttl` applies.
+
+An environment the state file lists expires only by a `ttl` it sets itself. A long-lived
+environment that extends the same base as your PR environments, such as a `staging` extending
+`preview`, inherits the base's `ttl` but is never destroyed for it: `env expire --dry-run` and
+`env list` say that its `ttl` is inherited. To let a listed environment expire, set `ttl` in it,
+even when the value is the same as its base's. It reads the `ttl` from the settings when
 it runs, so a longer one, `"ttl": "never"` (or `null`) in an environment, or `"protected": true`
 keeps an environment. A deploy that comes in while `env expire` runs keeps it too. A local state
 backend only works when the deploys and `env expire` run on the same machine; use a remote one in CI.

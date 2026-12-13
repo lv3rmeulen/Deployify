@@ -32,8 +32,13 @@ public sealed class EnvExpireTests : IDisposable
     private Task<int> RunAsync(params string[] args)
         => CommandRunner.BuildFull().InvokeAsync([.. args, "--project-path", _dir.Path], Ct);
 
-    /// <summary>prod, an abstract preview with a Ttl, and (optionally) pr-1 extending it, as the GitHub Action adds it.</summary>
-    private async Task WriteStateAsync(string? ttl = "1h", bool withPr = true, bool protectedPreview = false, string? prodTtl = null)
+    /// <summary>
+    /// prod, an abstract preview with a Ttl, (optionally) pr-1 extending it, as the GitHub Action
+    /// adds it, and (optionally) a long-lived staging that extends preview too.
+    /// </summary>
+    private async Task WriteStateAsync(
+        string? ttl = "1h", bool withPr = true, bool protectedPreview = false, string? prodTtl = null,
+        bool withStaging = false, string? stagingTtl = null)
     {
         var preview = Harness.NomadConfig(address: _nomad.Address);
         preview.Abstract = true;
@@ -51,6 +56,17 @@ public sealed class EnvExpireTests : IDisposable
         if (withPr)
         {
             state.Environments["pr-1"] = Deployify.Core.Services.StateManager.CreateExtending(preview, "preview");
+        }
+
+        if (withStaging)
+        {
+            var staging = Deployify.Core.Services.StateManager.CreateExtending(preview, "preview");
+            if (stagingTtl is not null)
+            {
+                staging.Ttl = stagingTtl;
+            }
+
+            state.Environments["staging"] = staging;
         }
 
         await Harness.WriteStateAsync(_dir.Path, state, Ct);
@@ -137,11 +153,68 @@ public sealed class EnvExpireTests : IDisposable
 
         // The Ttl was turned off since, or the environment protected: either way it stays. Another
         // environment with a Ttl keeps the backend in the scan.
-        await WriteStateAsync(ttl: ttl, protectedPreview: protectedPreview, prodTtl: "30d");
+        await WriteStateAsync(ttl: ttl, withPr: false, protectedPreview: protectedPreview, prodTtl: "30d");
 
         (await RunAsync("env", "expire", "--auto-approve")).ShouldBe(0);
 
         _nomad.Purged.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Expire_KeepsAListedEnvironment_ThatOnlyInheritsItsTtl()
+    {
+        // staging extends the base PR environments extend: it inherits the Ttl, but it is listed
+        // in the state file, so the inherited Ttl doesn't expire it. pr-1, which isn't, expires.
+        await WriteStateAsync(withStaging: true);
+        (await RunAsync("apply", "--env", "staging", "--auto-approve", "--no-health-gate")).ShouldBe(0);
+        (await RunAsync("apply", "--env", "pr-1", "--auto-approve", "--no-health-gate")).ShouldBe(0);
+        await AgeAsync("staging", TimeSpan.FromDays(30));
+        await AgeAsync("pr-1", TimeSpan.FromDays(30));
+        await WriteStateAsync(withPr: false, withStaging: true);
+
+        var candidates = await Deployify.Commands.EnvExpireCommand.FindAsync(
+            await new Deployify.Core.Services.StateManager().LoadFileAsync(_dir.Path, Ct), _dir.Path, null, Ct);
+        candidates.Single(c => c.Environment == "staging").Skip.ShouldNotBeNull().ShouldContain("inherited from 'preview'");
+        candidates.Single(c => c.Environment == "pr-1").Expired(DateTimeOffset.UtcNow).ShouldBeTrue();
+
+        (await RunAsync("env", "expire", "--auto-approve")).ShouldBe(0);
+
+        (await RecordAsync("pr-1")).ShouldBeNull();
+        (await RecordAsync("staging")).ShouldNotBeNull(); // destroy would have removed it
+    }
+
+    [Fact]
+    public async Task Expire_DestroysAListedEnvironment_ThatSetsItsOwnTtl()
+    {
+        await WriteStateAsync(withPr: false, withStaging: true, stagingTtl: "30m");
+        (await RunAsync("apply", "--env", "staging", "--auto-approve", "--no-health-gate")).ShouldBe(0);
+        await AgeAsync("staging", TimeSpan.FromHours(1));
+
+        (await RunAsync("env", "expire", "--auto-approve")).ShouldBe(0);
+
+        _nomad.Jobs.ShouldBeEmpty();
+        (await RecordAsync("staging")).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("""{ "extends": "preview" }""", false)]
+    [InlineData("""{ "extends": "preview", "ttl": "1h" }""", true)] // the same value as the base still counts
+    [InlineData("""{ "extends": "preview", "TTL": "2d" }""", true)]
+    public void A_ttl_counts_as_the_environments_own_only_when_its_layer_sets_it(string staging, bool own)
+    {
+        var json = $$"""
+            {
+              "activeEnvironment": "staging",
+              "environments": {
+                "preview": { "abstract": true, "target": "Nomad", "ttl": "1h" },
+                "staging": {{staging}}
+              }
+            }
+            """;
+        var file = Deployify.Core.Services.StateManager.Read(System.Text.Encoding.UTF8.GetBytes(json), "deployify-state.json");
+
+        EnvironmentExpiry.SetsOwnTtl(file.Environments["staging"]).ShouldBe(own);
+        EnvironmentExpiry.SetsOwnTtl(file.Environments["preview"]).ShouldBeTrue();
     }
 
     [Fact]

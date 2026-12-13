@@ -24,7 +24,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   what its approvers saw: a change to the AppHost, the environment's settings, Deployify or its
   plugins, a newly published source image, or a newer rollout since the preview stops the run.
 - Environments can expire: `ttl` (such as `"ttl": "3d"`) gives an environment a time to live after
-  its last deploy, and environments that extend it inherit it. Every deploy, promotion and
+  its last deploy, and environments that extend it inherit it. An environment that
+  `deployify-state.json` lists only expires by a `ttl` it sets itself, so a `ttl` on a base
+  shared with PR environments never expires a long-lived environment that extends it too.
+  Every deploy, promotion and
   rollback records when it ran in the environment's state, and `deployify env expire` destroys the
   environments whose time is up (`--dry-run` lists them, `--volumes` takes their data too). It
   finds PR environments that only existed in a CI run through the state backend and rebuilds them

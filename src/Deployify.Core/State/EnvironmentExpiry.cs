@@ -69,6 +69,17 @@ public static class EnvironmentExpiry
         return true;
     }
 
+    /// <summary>
+    /// True when the environment sets its <see cref="EnvironmentConfig.Ttl"/> itself rather than
+    /// only inheriting one: it extends nothing, or its own layer in the state file names
+    /// <c>ttl</c>. <c>env expire</c> expires an environment the state file lists only when this is
+    /// true, so a <c>ttl</c> on a shared base reaches the PR environments made from it, never the
+    /// long-lived environments that happen to extend it too.
+    /// </summary>
+    public static bool SetsOwnTtl(EnvironmentConfig config)
+        => config.Extends is null ||
+           (config.Loaded is { } loaded && EnvironmentInheritance.FindKey(loaded.Own, nameof(EnvironmentConfig.Ttl)) is not null);
+
     /// <summary>The environment's TTL; throws for one that can't be read.</summary>
     public static TimeSpan? TtlOf(EnvironmentConfig config)
         => TryParseTtl(config.Ttl, out var ttl, out var error) ? ttl : throw new InvalidOperationException(error);

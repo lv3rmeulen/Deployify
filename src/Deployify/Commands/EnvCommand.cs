@@ -75,7 +75,10 @@ public static class EnvCommand
 
                 if (cfg.Ttl is { Length: > 0 } ttl && !ttl.Equals("never", StringComparison.OrdinalIgnoreCase))
                 {
-                    label += $" [dim](ttl {Markup.Escape(ttl)})[/]";
+                    // An inherited Ttl only expires the environments the file doesn't list (see env expire).
+                    label += cfg.Abstract || EnvironmentExpiry.SetsOwnTtl(cfg)
+                        ? $" [dim](ttl {Markup.Escape(ttl)})[/]"
+                        : $" [dim](ttl {Markup.Escape(ttl)} inherited, doesn't expire)[/]";
                 }
 
                 var address = Markup.Escape(GetDisplayAddress(cfg));

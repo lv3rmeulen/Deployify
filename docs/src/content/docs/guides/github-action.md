@@ -182,7 +182,9 @@ happened (a failed job, a closed fork PR) keeps it for good. Give the base a
 [`ttl`](/Deployify/reference/state-file/#expiring-environments), such as `"ttl": "3d"`, and run the
 action in `preview-expire` mode on a schedule. It runs `deployify env expire --auto-approve
 --volumes`, which destroys every PR environment whose last deploy is older than its `ttl`, with its
-data. The next push to the pull request deploys it again.
+data. The next push to the pull request deploys it again. Environments listed in
+`deployify-state.json` don't expire through the base's `ttl`, only through one they set
+themselves, so a `staging` that extends the same base is safe.
 
 ```yaml
 # .github/workflows/preview-expire.yml

@@ -174,7 +174,9 @@ internal static class EnvExpireCommand
     /// <summary>
     /// The environments the state backends hold a last deploy of, with when they expire. Only the
     /// backends of environments that have a Ttl are asked, and an environment's Ttl is read from
-    /// its settings now (its own, or the environment it extended), never from the record.
+    /// its settings now, never from the record. An environment the state file lists expires only
+    /// by a Ttl it sets itself; one it doesn't list (a PR environment from a CI run) by the Ttl of
+    /// the environment it extended.
     /// </summary>
     internal static async Task<IReadOnlyList<Candidate>> FindAsync(
         DeployifyStateFile file, string stateDirectory, Action<string>? onWarning, CancellationToken ct)
@@ -246,6 +248,13 @@ internal static class EnvExpireCommand
         if (ttl is null)
         {
             return Skipped("no Ttl");
+        }
+
+        // A listed environment that only inherits its Ttl (staging extending a base that PR
+        // environments extend too) wasn't meant to be destroyed: it has to set the Ttl itself.
+        if (own is not null && !EnvironmentExpiry.SetsOwnTtl(own))
+        {
+            return Skipped($"its Ttl is inherited from '{own.Extends}'; set ttl in {record.Environment} itself to let it expire");
         }
 
         if (config.Protected)
