@@ -186,4 +186,14 @@ default, `kubernetes`, only does blue-green, which runs `previewPause` worth of 
 be installed in the cluster. Switching an existing service to Flagger recreates its Service,
 briefly.
 
+Flux's own health check doesn't follow the analysis: a Canary reports its outcome in its
+`Promoted` condition and phase, not the `Ready` condition Flux reads, so the Kustomization is
+ready as soon as Flagger starts and stays ready when Flagger rolls back. The health gate (and
+`gitops.wait`) therefore also reads the Canary: a service is healthy once Flagger has promoted the
+version the deploy committed (or initialized the primary on a first deploy) and failed when
+Flagger rolled it back. Deployify notes the Canary's `lastAppliedSpec` before each commit, so a
+result about the previous version doesn't count. When the commit changed nothing Flagger analyses
+(the Deployment's pod template, its ConfigMap or its Secret), Flagger never starts an analysis; the
+gate then accepts the last result after two analysis intervals and 30 seconds.
+
 With either controller, `gitops.wait` waits the strategy's pauses on top of `waitTimeoutSeconds`.

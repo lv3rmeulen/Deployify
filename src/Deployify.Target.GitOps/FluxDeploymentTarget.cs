@@ -80,6 +80,58 @@ public sealed class FluxDeploymentTarget : GitOpsDeploymentTarget
                "Set targetConfig.flux.prune to true and apply, then remove the service again, or delete its objects yourself.";
     }
 
+    // ── Flagger's verdict, which the Kustomization's health doesn't include ────
+
+    private protected override async Task<(bool Watch, string? Marker)> ProgressiveMarkerAsync(
+        EnvironmentConfig config, string service, CancellationToken ct)
+    {
+        if (!RolloutStrategies.For(config, service).IsProgressive)
+        {
+            return (false, null);
+        }
+
+        try
+        {
+            return (true, FlaggerStatus.AppliedSpec(
+                await Controller(config).GetJsonAsync(FlaggerStatus.Resource, RegistrationName(config, service), service, ct)));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Without it the gate can't tell a stale result from the new one; it still waits for Flagger to finish.
+            Logger.LogWarning("Could not read the Flagger Canary of {Name} ({Message}).", service, ex.Message);
+            return (true, null);
+        }
+    }
+
+    private protected override async Task<HealthObservation?> ProgressiveStatusAsync(
+        EnvironmentConfig config, string service, FlaggerExpectation? expected, CancellationToken ct)
+    {
+        if (!RolloutStrategies.For(config, service).IsProgressive)
+        {
+            return null;
+        }
+
+        try
+        {
+            var json = await Controller(config).GetJsonAsync(FlaggerStatus.Resource, RegistrationName(config, service), service, ct);
+            return FlaggerStatus.Evaluate(json, expected, DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return HealthObservation.Progressing($"could not read the Flagger Canary: {ex.Message}");
+        }
+    }
+
+    /// <summary>Flagger looks for a new version once per analysis interval: allow two, and some slack.</summary>
+    private protected override TimeSpan ProgressiveGrace(EnvironmentConfig config, string service)
+    {
+        var strategy = RolloutStrategies.For(config, service);
+        var interval = strategy.Kind == RolloutStrategyKind.Canary && strategy.Steps.Count > 0
+            ? strategy.Steps[0].Pause
+            : Durations.TryParse(GetFluxConfig(config).Flagger.Interval, out var i) ? i : TimeSpan.FromMinutes(1);
+        return interval * 2 + TimeSpan.FromSeconds(30);
+    }
+
     /// <summary>Flagger, which must be installed in the cluster.</summary>
     protected override string? StrategyUnsupportedReason(KubernetesServiceManifest svc, RolloutStrategy strategy, EnvironmentConfig config)
         => ProgressiveDelivery.FlaggerUnsupportedReason(svc, strategy, GetFluxConfig(config).Flagger);

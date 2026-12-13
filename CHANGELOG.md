@@ -238,7 +238,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   Helm (canary), Nomad and Nomad + Consul (Nomad canaries), Azure Container Apps and Cloud Run
   (exact revision traffic splits, with a preview address). On AWS ECS they map to ECS's own
   `CANARY`, `LINEAR` and `BLUE_GREEN` deployments; on Argo CD and Flux, Deployify commits an
-  Argo Rollouts `Rollout` or a Flagger `Canary`. `plan`, `apply`, `ci` and `aspire deploy` refuse
+  Argo Rollouts `Rollout` or a Flagger `Canary`; on Flux the health gate follows the Canary's
+  analysis, which the Kustomization's health doesn't include, so a canary Flagger rolls back fails
+  the rollout. `plan`, `apply`, `ci` and `aspire deploy` refuse
   a strategy the target can't run, before anything changes. `status --output json` adds
   `strategy`, `candidate`, `trafficPercent` and `previewUrl` to rollout services.
 - Google Cloud Run target (`CloudRun`): each HTTP service becomes a Cloud Run service from a

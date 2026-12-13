@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -135,6 +136,49 @@ public abstract partial class GitOpsDeploymentTarget
     /// </summary>
     protected virtual bool DeletingMayLeaveItRunning => false;
 
+    // ── Progressive delivery the registration's health doesn't cover (Flagger) ─
+
+    /// <summary>What each commit changed for the progressive-delivery controller, by <c>service@commit</c>; in memory.</summary>
+    private readonly ConcurrentDictionary<string, FlaggerExpectation> _expectations = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Before a commit: whether the service has a progressive-delivery object whose outcome the
+    /// registration's health doesn't include, and what it reports now (Flagger's lastAppliedSpec).
+    /// </summary>
+    private protected virtual Task<(bool Watch, string? Marker)> ProgressiveMarkerAsync(
+        EnvironmentConfig config, string service, CancellationToken ct) => Task.FromResult((false, (string?)null));
+
+    /// <summary>Once the registration is healthy at the commit: that object's verdict, or null when there is none.</summary>
+    private protected virtual Task<HealthObservation?> ProgressiveStatusAsync(
+        EnvironmentConfig config, string service, FlaggerExpectation? expected, CancellationToken ct)
+        => Task.FromResult<HealthObservation?>(null);
+
+    /// <summary>How long the progressive-delivery controller may take to notice a new version.</summary>
+    private protected virtual TimeSpan ProgressiveGrace(EnvironmentConfig config, string service) => TimeSpan.Zero;
+
+    private static string ExpectationKey(string service, string commit) => $"{service}@{commit}";
+
+    /// <summary>Remembers, for the health checks of <paramref name="commit"/>, what it changed for the service.</summary>
+    private void Expect(EnvironmentConfig config, string service, string commit, (bool Watch, string? Marker) marker, bool changed)
+    {
+        if (marker.Watch)
+        {
+            _expectations[ExpectationKey(service, commit)] = new FlaggerExpectation(marker.Marker, changed, ProgressiveGrace(config, service));
+        }
+    }
+
+    /// <summary>A healthy registration counts only once the progressive-delivery controller agrees.</summary>
+    private async Task<HealthObservation> WithProgressiveAsync(
+        EnvironmentConfig config, string service, string commit, HealthObservation observed, CancellationToken ct)
+        => observed.State == HealthState.Healthy &&
+           await ProgressiveStatusAsync(config, service, _expectations.GetValueOrDefault(ExpectationKey(service, commit)), ct) is { } verdict
+            ? verdict
+            : observed;
+
+    /// <summary>Files whose change makes Flagger analyse the service again (its Secret is applied out of band).</summary>
+    private static bool ChangesWorkload(IEnumerable<string> changedFiles)
+        => changedFiles.Any(f => f is "deployment.yaml" or "configmap.yaml");
+
     /// <summary>Asks the controller to look at the repository now rather than at its next poll. Best effort.</summary>
     protected abstract Task RefreshAsync(
         ControllerClient client, EnvironmentConfig config, IReadOnlyList<string> registrationNames, CancellationToken ct);
@@ -203,7 +247,7 @@ public abstract partial class GitOpsDeploymentTarget
 
     private KubectlRunner Kubectl(EnvironmentConfig config) => new(KubernetesConfig(config), Logger, Processes);
 
-    private ControllerClient Controller(EnvironmentConfig config) => new(KubernetesConfig(config), Logger, Processes);
+    private protected ControllerClient Controller(EnvironmentConfig config) => new(KubernetesConfig(config), Logger, Processes);
 
     private Task<bool> GitAvailableAsync(CancellationToken ct) => GitRunner.IsAvailableAsync(Processes, ct);
 
@@ -430,6 +474,16 @@ public abstract partial class GitOpsDeploymentTarget
             RequireRepo(config);
             var repoPath = RepoPath(config);
 
+            // What Flagger reports before this deploy, to tell its next analysis from the last one.
+            var markers = new Dictionary<string, (bool Watch, string? Marker)>(StringComparer.Ordinal);
+            if (gitops.Wait)
+            {
+                foreach (var svc in services)
+                {
+                    markers[svc.ServiceName] = await ProgressiveMarkerAsync(config, svc.ServiceName, ct);
+                }
+            }
+
             // Secrets first, so the pods find them when the controller starts them.
             var kubectl = Kubectl(config);
             foreach (var svc in services)
@@ -445,6 +499,7 @@ public abstract partial class GitOpsDeploymentTarget
             await using var clone = await git.LockAsync(ct);
             await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
             var environment = EnvironmentDirectory(git, repoPath);
+            var changed = services.ToDictionary(s => s.ServiceName, s => GitOpsTree.Compare(tree, environment, s.ServiceName), StringComparer.Ordinal);
             await GitOpsTree.CopyIntoAsync(tree, environment, services.Select(s => s.ServiceName), ct);
 
             var created = await git.CommitAsync(repoPath, CommitMessage(config, "update", services.Select(s => s.ServiceName)),
@@ -465,6 +520,12 @@ public abstract partial class GitOpsDeploymentTarget
             }
 
             commit = created ?? await git.HeadAsync(ct) ?? throw new InvalidOperationException("The branch has no commit.");
+            foreach (var (service, marker) in markers)
+            {
+                // Flagger also analyses again when only the service's Secret changed.
+                Expect(config, service, commit, marker,
+                    (created is not null && ChangesWorkload(changed[service])) || secretsChanged.Any(s => s.ServiceName == service));
+            }
 
             if (gitops.Register)
             {
@@ -565,7 +626,8 @@ public abstract partial class GitOpsDeploymentTarget
                 HealthObservation seen;
                 try
                 {
-                    seen = Evaluate(await controller.GetJsonAsync(RegistrationResource, ns, RegistrationName(config, svc.ServiceName), ct), commit);
+                    seen = await WithProgressiveAsync(config, svc.ServiceName, commit,
+                        Evaluate(await controller.GetJsonAsync(RegistrationResource, ns, RegistrationName(config, svc.ServiceName), ct), commit), ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

@@ -95,6 +95,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         {
             var repoPath = RepoPath(config);
             var kubectl = Kubectl(config);
+            var marker = await ProgressiveMarkerAsync(config, service, ct); // before the Secret, which Flagger watches too
             var secretsChanged = await Kubernetes.SyncSecretsAsync(svc, config, kubectl, ct);
 
             var git = Git(config);
@@ -103,6 +104,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             {
                 await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
                 var environment = EnvironmentDirectory(git, repoPath);
+                var changed = GitOpsTree.Compare(tree, environment, service);
                 await GitOpsTree.CopyIntoAsync(tree, environment, [service], ct);
 
                 var created = await git.CommitAsync(repoPath, CommitMessage(config, "update", [service]), gitops.AuthorName, gitops.AuthorEmail, ct);
@@ -113,6 +115,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
                 }
 
                 commit = created ?? await git.HeadAsync(ct) ?? throw new InvalidOperationException("The branch has no commit.");
+                Expect(config, service, commit, marker, (created is not null && ChangesWorkload(changed)) || secretsChanged);
                 if (gitops.Register)
                 {
                     await RegisterAsync(config, environment, [svc], ct);
@@ -153,7 +156,8 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         }
 
         var observation = Evaluate(json, commit);
-        return observation with { Detail = observation.Detail is null ? null : $"{ControllerName}: {observation.Detail}" };
+        observation = observation with { Detail = observation.Detail is null ? null : $"{ControllerName}: {observation.Detail}" };
+        return await WithProgressiveAsync(config, service, revision, observation, ct);
     }
 
     /// <summary>Asks the clone, which may fetch, so it takes the clone's lock.</summary>
@@ -177,6 +181,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             return null;
         }
 
+        var marker = await ProgressiveMarkerAsync(config, snapshot.ServiceName, ct);
         var secretRestored = await RestoreSecretAsync(config, snapshot, ct);
 
         var gitops = RequireRepo(config);
@@ -186,17 +191,27 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         await using (await git.LockAsync(ct))
         {
             await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
+            var folder = Path.Combine(EnvironmentDirectory(git, repoPath), snapshot.ServiceName);
+            var workloadBefore = WorkloadFiles(folder);
             await git.RestorePathsAsync(before,
                 [$"{repoPath}/{snapshot.ServiceName}", $"{repoPath}/{GitOpsTree.RegistrationFolder}/{snapshot.ServiceName}.yaml"], ct);
+            var workloadChanged = WorkloadFiles(folder) != workloadBefore;
 
             created = await git.CommitAsync(repoPath, CommitMessage(config, "roll back", [snapshot.ServiceName]),
                 gitops.AuthorName, gitops.AuthorEmail, ct);
             if (created is null)
             {
                 var head = await git.HeadAsync(ct); // already as it was
+                if (head is not null)
+                {
+                    Expect(config, snapshot.ServiceName, head, marker, secretRestored);
+                }
+
                 await RestartForSecretAsync(config, snapshot, secretRestored, ct);
                 return head;
             }
+
+            Expect(config, snapshot.ServiceName, created, marker, workloadChanged || secretRestored);
 
             await git.PushAsync(gitops.Branch, ct);
             Logger.LogInformation("[git] Pushed {Commit}: {Service} back as it was at {Before}.",
@@ -213,6 +228,12 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         await RestartForSecretAsync(config, snapshot, secretRestored, ct);
         return created;
     }
+
+    /// <summary>The service's Deployment and ConfigMap as text, to tell whether a restore changed what Flagger analyses.</summary>
+    private static string WorkloadFiles(string folder)
+        => string.Concat(new[] { "deployment.yaml", "configmap.yaml" }
+            .Select(f => Path.Combine(folder, f))
+            .Select(f => File.Exists(f) ? File.ReadAllText(f).ReplaceLineEndings("\n") : "\0"));
 
     /// <summary>Puts the service's Secret back as captured. True when that changed it.</summary>
     private async Task<bool> RestoreSecretAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct)
