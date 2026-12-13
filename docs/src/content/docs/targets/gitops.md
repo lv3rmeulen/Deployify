@@ -37,7 +37,9 @@ They differ only in those objects and in how status is read:
 
 For Flux, use `"target": "Flux"` and
 `"flux": { "namespace": "flux-system", "sourceName": null, "createSource": true, "secretRef": null, "interval": "1m", "timeout": "5m", "prune": true }`.
-`path` defaults to `deployify/{environment}`. Environments can share a repository, even with
+`path` defaults to `deployify/{environment}`. `argocd.namespace` and `flux.namespace` must be
+Kubernetes namespace names, and `flux.sourceName` and `flux.secretRef` Kubernetes object names;
+plan says which setting isn't. Environments can share a repository, even with
 nested paths (`deployify` and `deployify/staging`): a folder that holds another environment (it
 has a `_registration` folder) is never taken for a service. Apply refuses a path inside another
 environment's service folder, and a service whose folder would replace another environment. `repoUrl` can't start with `-`, and `branch` must be

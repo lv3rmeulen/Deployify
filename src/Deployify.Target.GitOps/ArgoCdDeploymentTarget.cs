@@ -42,6 +42,14 @@ public sealed class ArgoCdDeploymentTarget : GitOpsDeploymentTarget
 
     protected override string RegistrationNamespace(EnvironmentConfig config) => GetArgoCdConfig(config).Namespace;
 
+    protected override IEnumerable<string> SettingsProblems(EnvironmentConfig config)
+    {
+        if (KubernetesNames.NamespaceProblem("targetConfig.argocd.namespace", GetArgoCdConfig(config).Namespace) is { } problem)
+        {
+            yield return problem;
+        }
+    }
+
     protected override string RenderServiceRegistration(KubernetesServiceManifest svc, EnvironmentConfig config, string repoPath)
         => ArgoCdManifests.Application(svc, GetGitOpsConfig(config), GetArgoCdConfig(config), repoPath,
             RolloutStrategies.For(config, svc.ServiceName));

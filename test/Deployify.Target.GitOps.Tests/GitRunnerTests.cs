@@ -107,6 +107,50 @@ public sealed class GitRunnerTests : IDisposable
         ping.Error!.ShouldContain("holds a password or token");
     }
 
+    [Fact]
+    public async Task AnEqualLengthChange_ThatGitsFileStatsMiss_IsStillCommitted()
+    {
+        // What happened in a quick second deploy: the new deployment.yaml (v1.0.0 -> v2.0.0, the
+        // same length) landed on the inode the deleted folder freed, in the same second, so its
+        // size and times matched what git's index recorded and git took it for unchanged. Here git
+        // is told to look at size and mtime only, and the mtime is put back, to make that certain.
+        var repo = _dir.File("repo");
+        System.IO.Directory.CreateDirectory(System.IO.Path.Combine(repo, "deployify", "prod", "api"));
+        RunGit(repo, "init", "--quiet", "--initial-branch=main");
+        RunGit(repo, "config", "core.checkStat", "minimal");
+        RunGit(repo, "config", "core.trustctime", "false");
+        var file = System.IO.Path.Combine(repo, "deployify", "prod", "api", "deployment.yaml");
+        await System.IO.File.WriteAllTextAsync(file, "image: app:v1.0.0\n", Ct);
+        var git = new GitRunner(repo, NullLogger.Instance);
+        (await git.CommitAsync("deployify/prod", "first", "t", "t@example.com", Ct)).ShouldNotBeNull();
+        System.IO.File.SetLastWriteTimeUtc(file, new DateTime(2026, 12, 13, 12, 0, 0, DateTimeKind.Utc));
+        RunGit(repo, "update-index", "--refresh");
+        var stamp = System.IO.File.GetLastWriteTimeUtc(file);
+
+        await System.IO.File.WriteAllTextAsync(file, "image: app:v2.0.0\n", Ct);
+        System.IO.File.SetLastWriteTimeUtc(file, stamp);
+
+        var commit = await git.CommitAsync("deployify/prod", "second", "t", "t@example.com", Ct);
+
+        commit.ShouldNotBeNull();
+        RunGit(repo, "show", "HEAD:deployify/prod/api/deployment.yaml").ShouldContain("v2.0.0");
+    }
+
+    private static string RunGit(string directory, params string[] args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        process.ExitCode.ShouldBe(0, $"git {string.Join(' ', args)}: {process.StandardError.ReadToEnd()}");
+        return output;
+    }
+
     [Theory]
     [InlineData("--output=/tmp/x")]
     [InlineData("main")]

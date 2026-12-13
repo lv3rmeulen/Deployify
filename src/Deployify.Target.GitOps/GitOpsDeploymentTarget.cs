@@ -119,6 +119,21 @@ public abstract partial class GitOpsDeploymentTarget
     }
 
     /// <summary>
+    /// What is wrong with the controller's settings that go into its objects and kubectl's
+    /// arguments (its namespace, object names); empty when nothing is.
+    /// </summary>
+    protected virtual IEnumerable<string> SettingsProblems(EnvironmentConfig config) => [];
+
+    /// <summary>Throws, listing every problem, when <see cref="SettingsProblems"/> finds any.</summary>
+    private void CheckSettings(EnvironmentConfig config)
+    {
+        if (SettingsProblems(config).ToList() is { Count: > 0 } problems)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, problems));
+        }
+    }
+
+    /// <summary>
     /// Why the controller won't take up a pushed commit on its own, so nothing that waits for it
     /// (a rollout's health gate, <c>gitops.wait</c>) could finish; null when it will.
     /// </summary>
@@ -293,6 +308,7 @@ public abstract partial class GitOpsDeploymentTarget
         IReadOnlyList<KubernetesServiceManifest> services, EnvironmentConfig config, string outputDirectory, CancellationToken ct)
     {
         RequireRepo(config);
+        CheckSettings(config);
         var repoPath = RepoPath(config);
         return await GitOpsTree.WriteAsync(
             services, svc => RenderServiceRegistration(svc, config, repoPath), RenderEnvironmentRegistration(config),
@@ -332,6 +348,7 @@ public abstract partial class GitOpsDeploymentTarget
         try
         {
             GitRunner.CheckRepoUrl(gitops.RepoUrl);
+            CheckSettings(config);
         }
         catch (InvalidOperationException ex)
         {
@@ -810,6 +827,7 @@ public abstract partial class GitOpsDeploymentTarget
     public async Task DeleteServiceAsync(EnvironmentConfig config, string service, DeleteOptions options, CancellationToken ct = default)
     {
         var gitops = RequireRepo(config);
+        CheckSettings(config);
         if (await MissingToolsAsync(config, gitops.Register, ct) is { } reason)
         {
             throw new InvalidOperationException(reason);

@@ -430,6 +430,16 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Argo CD and Flux, an `apply` could leave out a change and report the service as already up
+  to date. A file rewritten with an equal-length change (a new version tag) within the same second
+  as the last write, on a disk location the filesystem reused, looked untouched to git, which
+  judges files by size and times. Deployify now has git re-read the files of the environment's
+  folder before committing.
+- `argocd.namespace`, `flux.namespace`, `flux.sourceName` and `flux.secretRef` were written into
+  the controller's objects as given, so a typo could change what the YAML said or reach kubectl as
+  an option. Generate, apply, destroy and `ping` now refuse a value that isn't a Kubernetes name
+  (a namespace: lowercase letters, digits and `-`; an object name may also have `.`) and name the
+  setting.
 - On Argo CD and Flux, environments with nested paths in the same repository (`deployify` and
   `deployify/staging`) got in each other's way: the outer one listed the inner one as a service
   (in its root `kustomization.yaml`, as removed in `plan`, and in the prune safety count), and a

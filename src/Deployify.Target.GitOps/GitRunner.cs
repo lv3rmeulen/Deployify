@@ -189,6 +189,11 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
     public async Task<string?> CommitAsync(string path, string message, string authorName, string authorEmail, CancellationToken ct = default)
     {
         (await RunAsync(["add", "--all", "--", path], ct)).EnsureSuccess("git add");
+        // git judges a tracked file unchanged by its size and times, to the second: a file rewritten
+        // with an equal-length change (a version tag) in the same second, on an inode the
+        // filesystem reused, looks untouched, and the change wouldn't be committed. Re-read
+        // the contents of the tracked files instead; the folder is small.
+        (await RunAsync(["add", "--renormalize", "--", path], ct)).EnsureSuccess("git add --renormalize");
         var staged = await RunAsync(["diff", "--cached", "--quiet", "--", path], ct);
         if (staged.Ok)
         {

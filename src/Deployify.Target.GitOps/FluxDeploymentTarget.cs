@@ -44,6 +44,29 @@ public sealed class FluxDeploymentTarget : GitOpsDeploymentTarget
 
     protected override string RegistrationNamespace(EnvironmentConfig config) => GetFluxConfig(config).Namespace;
 
+    protected override IEnumerable<string> SettingsProblems(EnvironmentConfig config)
+    {
+        var flux = GetFluxConfig(config);
+        if (KubernetesNames.NamespaceProblem("targetConfig.flux.namespace", flux.Namespace) is { } ns)
+        {
+            yield return ns;
+        }
+
+        // The GitRepository's name: the setting, or else the namespace prefix.
+        var source = FluxManifests.SourceName(flux, KubernetesConfig(config));
+        if (KubernetesNames.NameProblem(
+                string.IsNullOrWhiteSpace(flux.SourceName) ? "targetConfig.flux.sourceName (the kubernetes.namespacePrefix)" : "targetConfig.flux.sourceName",
+                source) is { } name)
+        {
+            yield return name;
+        }
+
+        if (!string.IsNullOrWhiteSpace(flux.SecretRef) && KubernetesNames.NameProblem("targetConfig.flux.secretRef", flux.SecretRef) is { } secret)
+        {
+            yield return secret;
+        }
+    }
+
     protected override string RenderServiceRegistration(KubernetesServiceManifest svc, EnvironmentConfig config, string repoPath)
         => FluxManifests.Kustomization(svc, GetFluxConfig(config), KubernetesConfig(config), repoPath);
 

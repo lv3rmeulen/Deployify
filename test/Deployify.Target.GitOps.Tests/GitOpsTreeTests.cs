@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.SecretBackends;
 using Deployify.Tests.Shared;
@@ -179,6 +180,44 @@ public sealed class GitOpsTreeTests
         Write(dir.File("repo", "_registration", "api.yaml"), "app\r\n");
 
         GitOpsTree.Compare(dir.File("tree"), dir.File("repo"), "api").ShouldBe(["b.yaml", "old.yaml"]);
+    }
+
+    // ── The controller's names ───────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("argocd", "namespace", "argo cd\nkind: Secret", "targetConfig.argocd.namespace")]
+    [InlineData("argocd", "namespace", "-n", "targetConfig.argocd.namespace")]
+    [InlineData("flux", "namespace", "Flux-System", "targetConfig.flux.namespace")]
+    [InlineData("flux", "secretRef", "repo-auth\n    extra: true", "targetConfig.flux.secretRef")]
+    [InlineData("flux", "sourceName", "my source", "targetConfig.flux.sourceName")]
+    public async Task AControllerNameThatIsntAKubernetesName_StopsGenerate_BeforeAnyYamlIsWritten(
+        string controller, string setting, string value, string named)
+    {
+        using var dir = new TempDir();
+        var target = controller == "flux" ? DeploymentTargetType.Flux : DeploymentTargetType.ArgoCd;
+        var settings = new System.Collections.Generic.Dictionary<string, object> { [setting] = value };
+        var config = Fixtures.Config(target, dir.File("checkout"), controller: settings);
+        IDeploymentTarget gitops = target == DeploymentTargetType.Flux
+            ? Fixtures.Flux(new FakeProcessRunner())
+            : Fixtures.Argo(new FakeProcessRunner());
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => gitops.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct));
+
+        ex.Message.ShouldContain(named);
+        ex.Message.ShouldContain("isn't a Kubernetes");
+        Directory.Exists(GitOpsTree.TreeDirectory(dir.Path)).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("argocd")]
+    [InlineData("flux-system")]
+    [InlineData("gitops-2")]
+    public void KubernetesNames_InUse_AreFine(string name)
+    {
+        KubernetesNames.IsLabel(name).ShouldBeTrue();
+        KubernetesNames.IsSubdomain(name).ShouldBeTrue();
+        KubernetesNames.IsSubdomain("repo-auth.flux").ShouldBeTrue();
+        KubernetesNames.IsLabel("repo-auth.flux").ShouldBeFalse(); // a namespace can't have dots
     }
 
     // ── Environments whose paths nest (deployify and deployify/staging) ───────
