@@ -469,6 +469,10 @@ public abstract partial class GitOpsDeploymentTarget
         string commit;
         var secretsChanged = new List<KubernetesServiceManifest>();
         var gitops = GetGitOpsConfig(config);
+        // Each Secret as it was, to put back when the run fails before the repository has the new
+        // version: otherwise the old pods would pick up the new values whenever they restart.
+        var secretsBefore = new Dictionary<KubernetesServiceManifest, IReadOnlyDictionary<string, SensitiveValue>>();
+        var published = false;
         try
         {
             RequireRepo(config);
@@ -488,6 +492,11 @@ public abstract partial class GitOpsDeploymentTarget
             var kubectl = Kubectl(config);
             foreach (var svc in services)
             {
+                if (await ReadSecretAsync(kubectl, svc, ct) is { } before)
+                {
+                    secretsBefore[svc] = before;
+                }
+
                 if (await Kubernetes.SyncSecretsAsync(svc, config, kubectl, ct))
                 {
                     secretsChanged.Add(svc);
@@ -519,6 +528,10 @@ public abstract partial class GitOpsDeploymentTarget
                     ArgoCdManifests.Short(created), ControllerName);
             }
 
+            // From here the repository holds what the Secrets go with (or, with push off, the
+            // commit a pipeline will push): a later failure leaves them as they are.
+            published = true;
+
             commit = created ?? await git.HeadAsync(ct) ?? throw new InvalidOperationException("The branch has no commit.");
             foreach (var (service, marker) in markers)
             {
@@ -532,8 +545,18 @@ public abstract partial class GitOpsDeploymentTarget
                 await RegisterAsync(config, environment, services, ct);
             }
         }
+        catch (OperationCanceledException) when (!published)
+        {
+            await PutSecretsBackAsync(config, secretsBefore.Where(s => secretsChanged.Contains(s.Key)));
+            throw;
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (!published)
+            {
+                await PutSecretsBackAsync(config, secretsBefore.Where(s => secretsChanged.Contains(s.Key)));
+            }
+
             return Fail(services, ex.Message);
         }
 
@@ -571,6 +594,51 @@ public abstract partial class GitOpsDeploymentTarget
 
         DeploymentResult Succeeded(KubernetesServiceManifest svc, string sha)
             => new() { ServiceName = svc.ServiceName, DeploymentId = $"commit/{ArgoCdManifests.Short(sha)}", Success = true };
+    }
+
+    /// <summary>The values of the service's out-of-band Secret, or null when it has none or it can't be read.</summary>
+    private async Task<IReadOnlyDictionary<string, SensitiveValue>?> ReadSecretAsync(
+        KubectlRunner kubectl, KubernetesServiceManifest svc, CancellationToken ct)
+    {
+        if (!svc.UsesSecretRefs || svc.UsesKeyVaultCsi)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await kubectl.GetSecretDataAsync(svc.Namespace, KubernetesManifestGenerator.SecretName(svc), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning("Could not read the Secret of {Name} ({Message}); if the deploy fails it can't be put back.",
+                svc.ServiceName, ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>Applies the Secrets' earlier values again. Best effort: the run has failed already.</summary>
+    private async Task PutSecretsBackAsync(
+        EnvironmentConfig config, IEnumerable<KeyValuePair<KubernetesServiceManifest, IReadOnlyDictionary<string, SensitiveValue>>> secrets)
+    {
+        var kubectl = Kubectl(config);
+        foreach (var (svc, values) in secrets)
+        {
+            var name = KubernetesManifestGenerator.SecretName(svc);
+            try
+            {
+                // Not on the run's token: a cancelled run must still undo this.
+                await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Build(svc.Namespace, name, values,
+                    new Dictionary<string, string> { ["app"] = svc.ServiceName }), CancellationToken.None);
+                Logger.LogWarning("Put the Secret {Namespace}/{Name} back as it was, since the new version wasn't published.",
+                    svc.Namespace, name);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError("Could not put the Secret {Namespace}/{Name} back ({Message}): it holds the new values, " +
+                                "which the running pods read when they restart.", svc.Namespace, name, ex.Message);
+            }
+        }
     }
 
     private static List<DeploymentResult> Fail(IEnumerable<KubernetesServiceManifest> services, string error)

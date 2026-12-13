@@ -430,6 +430,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Argo CD and Flux, an `apply` that changed a service's Secret and then failed before pushing
+  (someone else pushed first, say) left the new values in the cluster, where the old pods read them
+  on their next restart. It now puts each changed Secret back as it was, also when the run is
+  cancelled.
 - On Flux, `destroy` and `apply --prune` reported a service removed while it kept running when its
   Kustomization had `prune` off (`flux.prune: false`): deleting such a Kustomization leaves what it
   applied in the cluster. They now refuse that service and change nothing, saying to set

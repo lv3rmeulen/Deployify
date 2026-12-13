@@ -159,6 +159,52 @@ public sealed class GitOpsDeploymentTargetTests
         results.ShouldAllBe(r => !r.Success && r.Error!.Contains("Run apply again"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASecretChangedForAnApply_IsPutBack_WhenTheNewVersionIsntPushed(bool pushFails)
+    {
+        // The cluster holds the old password; apply changes it before committing.
+        string? current = Deployify.Target.Kubernetes.KubernetesSecretManifest.Build("test-pg", "pg-secrets",
+            new System.Collections.Generic.Dictionary<string, Deployify.Core.SecretBackends.SensitiveValue> { ["pg-password"] = new("old-password") });
+        var version = 1;
+        var fake = Fixtures.Tools()
+            .When(s => s.Args.Contains("--server-side") && s.Stdin?.Contains("pg-secrets") == true && s.Stdin.Contains("Secret"), s =>
+            {
+                if (s.Stdin != current)
+                {
+                    current = s.Stdin;
+                    version++;
+                }
+
+                return new ProcessResult(0, version.ToString(System.Globalization.CultureInfo.InvariantCulture), "");
+            })
+            .When(s => s.Args.Contains("secret") && s.Args.Contains("pg-secrets") && s.Args.Contains("json"), _ => new ProcessResult(0, current!, ""))
+            .When(s => s.Args.Contains("secret") && s.Args.Contains("pg-secrets") && s.Args.Any(a => a.Contains("resourceVersion")),
+                _ => new ProcessResult(0, version.ToString(System.Globalization.CultureInfo.InvariantCulture), ""))
+            .When(s => s.FileName == "git" && s.Args.Contains("push"),
+                _ => pushFails ? new ProcessResult(1, "", " ! [rejected] HEAD -> main (fetch first)") : new ProcessResult(0, "", ""));
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, dir.File("checkout"), backend: Deployify.Core.SecretBackends.SecretBackendType.KubernetesSecret);
+        config.Parameters["pg-password"] = "new-password";
+        var target = Fixtures.Argo(fake);
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), config, dir.Path, Ct);
+
+        var results = await target.ApplyAsync(Fixtures.ManifestWithSecret(), config, dir.Path, Ct);
+
+        var password = Deployify.Target.Kubernetes.KubernetesSecretManifest.ReadData(current!)["pg-password"].Reveal();
+        if (pushFails)
+        {
+            results.ShouldAllBe(r => !r.Success && r.Error!.Contains("Someone else pushed"));
+            password.ShouldBe("old-password"); // the old pods keep the values they go with
+        }
+        else
+        {
+            results.ShouldAllBe(r => r.Success);
+            password.ShouldBe("new-password");
+        }
+    }
+
     // ── wait ─────────────────────────────────────────────────────────────────
 
     [Fact]

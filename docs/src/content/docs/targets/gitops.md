@@ -80,7 +80,10 @@ commits everything at once as before; with `autoSync` off it doesn't wait either
 **Secrets** must stay out of git, so the `Inline` backend is refused for services with secrets: use
 `KubernetesSecret`, `Vault` or `KeyVault`. As on the Kubernetes target, the `{service}-secrets` Secret
 is applied out of band before the commit (it is not in the repository, so the controller never prunes
-it), and the pods are restarted when only those values changed.
+it), and the pods are restarted when only those values changed. If apply then fails before the new
+version is pushed (a rejected push, say), it puts the Secret back as it was, so the running pods
+don't pick up values meant for a version that never shipped when they next restart. A rollout does
+the same when it rolls a service back.
 
 **Destroy** and `apply --prune` delete the service's Application or Kustomization and wait while the
 controller removes what it deployed (including the namespace), then remove the folder and push. With
