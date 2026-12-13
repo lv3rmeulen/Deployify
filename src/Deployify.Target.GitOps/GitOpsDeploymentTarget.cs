@@ -123,6 +123,18 @@ public abstract partial class GitOpsDeploymentTarget
     /// </summary>
     protected virtual string? ControllerWontSyncReason(EnvironmentConfig config) => null;
 
+    /// <summary>
+    /// Why deleting this per-service object (its JSON as the cluster has it) would leave what it
+    /// deployed running, or null when deleting it removes them. Destroy and prune count on that.
+    /// </summary>
+    protected virtual string? WhyDeletingLeavesItRunning(string registrationJson) => null;
+
+    /// <summary>
+    /// True when <see cref="WhyDeletingLeavesItRunning"/> has anything to check. Argo CD's
+    /// Applications always carry the finalizer that deletes their resources.
+    /// </summary>
+    protected virtual bool DeletingMayLeaveItRunning => false;
+
     /// <summary>Asks the controller to look at the repository now rather than at its next poll. Best effort.</summary>
     protected abstract Task RefreshAsync(
         ControllerClient client, EnvironmentConfig config, IReadOnlyList<string> registrationNames, CancellationToken ct);
@@ -660,7 +672,17 @@ public abstract partial class GitOpsDeploymentTarget
         if (gitops.Register)
         {
             var name = RegistrationName(config, service);
-            await Controller(config).DeleteAsync(RegistrationResource, RegistrationNamespace(config), name, s_deleteTimeout, ct);
+            var controller = Controller(config);
+            // Checked on the object in the cluster, which may predate the settings: it decides what deleting it does.
+            if (DeletingMayLeaveItRunning &&
+                await controller.GetJsonAsync(RegistrationResource, RegistrationNamespace(config), name, ct) is { } live &&
+                WhyDeletingLeavesItRunning(live) is { } leftRunning)
+            {
+                throw new InvalidOperationException(
+                    $"Not removing {service}: {leftRunning} Nothing was changed.");
+            }
+
+            await controller.DeleteAsync(RegistrationResource, RegistrationNamespace(config), name, s_deleteTimeout, ct);
             Logger.LogInformation("[{Controller}] Deleted {Kind} {Namespace}/{Name}.", ControllerName, RegistrationKind,
                 RegistrationNamespace(config), name);
         }

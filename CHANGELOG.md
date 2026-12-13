@@ -428,6 +428,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Flux, `destroy` and `apply --prune` reported a service removed while it kept running when its
+  Kustomization had `prune` off (`flux.prune: false`): deleting such a Kustomization leaves what it
+  applied in the cluster. They now refuse that service and change nothing, saying to set
+  `flux.prune` to `true` and apply first.
 - On Argo CD and Flux, a `plan`, `diff` or `drift` that ran while an `apply` was working in the same
   clone could reset the apply's changes before it committed them, so the apply reported success with
   nothing deployed (or failed on git's `index.lock`). The control plane's previews and drift checks

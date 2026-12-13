@@ -84,7 +84,10 @@ it), and the pods are restarted when only those values changed.
 
 **Destroy** and `apply --prune` delete the service's Application or Kustomization and wait while the
 controller removes what it deployed (including the namespace), then remove the folder and push. With
-`register` off only the folder is removed; delete the object where it is managed.
+`register` off only the folder is removed; delete the object where it is managed. On Flux, a
+Kustomization with `prune` off leaves everything it applied running when it is deleted, so destroy and
+prune refuse such a service and change nothing: set `flux.prune` to `true` and apply first. Argo CD
+Applications always remove their resources, whatever `argocd.prune` says.
 
 Canary and blue-green are run by a controller in the cluster: Argo Rollouts with Argo CD, Flagger
 with Flux. Deployify commits a `Rollout` or a Flagger `Canary` next to the service's manifests. For

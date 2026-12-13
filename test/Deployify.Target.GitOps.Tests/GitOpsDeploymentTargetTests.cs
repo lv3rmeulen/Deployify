@@ -296,6 +296,40 @@ public sealed class GitOpsDeploymentTargetTests
         Git(fake, "push").ShouldNotBeNull();
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task DeleteService_OnFlux_IsRefused_WhenItsKustomizationWouldLeaveItRunning(bool prune, bool refused)
+    {
+        var fake = Fixtures.Tools()
+            .When(s => s.Args.Contains("get") && s.Args.Contains(FluxManifests.KustomizationResource) && s.Args.Contains("test-worker"),
+                _ => new ProcessResult(0, $$"""{ "metadata": { "name": "test-worker" }, "spec": { "prune": {{(prune ? "true" : "false")}} } }""", ""));
+        using var dir = new TempDir();
+        var checkout = dir.File("checkout");
+        var config = Fixtures.Config(DeploymentTargetType.Flux, checkout);
+        var target = Fixtures.Flux(fake);
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+        var environment = Path.Combine(checkout, "deployify", "test");
+        Directory.CreateDirectory(Path.Combine(checkout, ".git"));
+        await GitOpsTree.CopyIntoAsync(GitOpsTree.TreeDirectory(dir.Path), environment, ["api", "worker"], Ct);
+
+        var delete = target.DeleteServiceAsync(config, "worker", new DeleteOptions(), Ct);
+
+        if (refused)
+        {
+            (await Should.ThrowAsync<System.InvalidOperationException>(delete)).Message.ShouldContain("prune off");
+            fake.Calls.ShouldNotContain(c => c.Args.Contains("delete"));
+            Directory.Exists(Path.Combine(environment, "worker")).ShouldBeTrue();
+            fake.Calls.ShouldNotContain(c => c.FileName == "git" && c.Args.Contains("commit"));
+        }
+        else
+        {
+            await delete;
+            fake.Calls.ShouldContain(c => c.Args.Contains("delete") && c.Args.Contains("test-worker"));
+            Directory.Exists(Path.Combine(environment, "worker")).ShouldBeFalse();
+        }
+    }
+
     // ── status ───────────────────────────────────────────────────────────────
 
     [Theory]

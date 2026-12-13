@@ -58,6 +58,28 @@ public sealed class FluxDeploymentTarget : GitOpsDeploymentTarget
 
     protected override string? ControllerRevision(string? json) => FluxManifests.Revision(json);
 
+    /// <summary>
+    /// A Kustomization with prune off leaves everything it applied in the cluster when it is
+    /// deleted, so destroy and prune would report a service removed that is still running.
+    /// </summary>
+    protected override bool DeletingMayLeaveItRunning => true;
+
+    protected override string? WhyDeletingLeavesItRunning(string registrationJson)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(registrationJson);
+        if (!doc.RootElement.TryGetProperty("spec", out var spec) ||
+            !spec.TryGetProperty("prune", out var prune) || prune.ValueKind != System.Text.Json.JsonValueKind.False)
+        {
+            return null;
+        }
+
+        var name = doc.RootElement.TryGetProperty("metadata", out var metadata) && metadata.TryGetProperty("name", out var n)
+            ? n.GetString()
+            : null;
+        return $"its Kustomization {name} has prune off, so deleting it would leave everything it applied running. " +
+               "Set targetConfig.flux.prune to true and apply, then remove the service again, or delete its objects yourself.";
+    }
+
     /// <summary>Flagger, which must be installed in the cluster.</summary>
     protected override string? StrategyUnsupportedReason(KubernetesServiceManifest svc, RolloutStrategy strategy, EnvironmentConfig config)
         => ProgressiveDelivery.FlaggerUnsupportedReason(svc, strategy, GetFluxConfig(config).Flagger);
