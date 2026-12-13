@@ -40,7 +40,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   wait for it to be healthy, and a failure puts back the services the rollout touched. Argo CD and
   Flux make a commit per service and watch the controller take it up; a rollback is a new commit
   restoring the service's folder, and puts back the service's Secret, which lives in the cluster
-  rather than the repository, and restarts its pods when that changed it. DigitalOcean deploys one component per deployment on the spec
+  rather than the repository, and restarts its pods when that changed it. With Argo CD's
+  `autoSync` off, nothing syncs the commits, so apply deploys without a rollout and says why.
+  DigitalOcean deploys one component per deployment on the spec
   that serves; Render uses its own rollback to the previous deploy; Fly.io puts each Machine back
   on its previous config; Radius deploys one container per `rad deploy` and puts a container back as
   `rad resource show` printed it. A deployment that DigitalOcean or Render keep from going live
@@ -389,6 +391,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- `rollback` refuses, before restoring anything, where a health-gated rollout can't run: the
+  target's CLI or API token is missing, the remote can't be reached, or on Argo CD and Flux the
+  commits aren't pushed or Argo CD's `autoSync` is off. It used to restore the first service and
+  then fail or wait out its health timeout. `rollback --dry-run` says so too, so the control plane
+  never offers a rollback that can't run.
 - With `AddDeployify()` in the AppHost, a resource another one waits for with `WaitForCompletion`
   is no longer deployed as a long-running service (which restarted it each time it exited): it
   runs once per apply as a [run-once job](https://lv3rmeulen.github.io/Deployify/guides/jobs/). On

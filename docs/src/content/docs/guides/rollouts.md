@@ -159,5 +159,7 @@ deployify rollback --rollout <id>       # undo a specific one
 ```
 
 `rollback` restores every service the rollout touched that isn't already back, in reverse order,
-and waits for each one to be healthy. It exits `0` when everything is restored and `3` when a
+and waits for each one to be healthy. Where a rollout can't run (the target's CLI or API token is
+missing, say, or Argo CD's `autoSync` is off), it refuses before restoring anything and says why;
+`--dry-run` does too. It exits `0` when everything is restored and `3` when a
 service could not be.

@@ -182,6 +182,24 @@ public sealed class GitOpsDeploymentTargetTests
     }
 
     [Fact]
+    public async Task Wait_IsSkipped_WhenArgoCdDoesntSyncOnItsOwn()
+    {
+        var fake = Fixtures.Tools()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("-o"), _ => new ProcessResult(0, Application("OutOfSync", "Healthy"), ""));
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, dir.File("checkout"),
+            gitops: new { repoUrl = Fixtures.RepoUrl, checkoutDirectory = dir.File("checkout"), wait = true, waitTimeoutSeconds = 30 },
+            controller: new { autoSync = false });
+        var target = Fixtures.Argo(fake);
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        results.ShouldAllBe(r => r.Success); // committed and pushed, without waiting 30s for a sync nobody starts
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("get") && c.Args.Contains(ArgoCdManifests.Resource) && c.Args.Contains("test-api"));
+    }
+
+    [Fact]
     public async Task Wait_GivesUp_AfterTheTimeout()
     {
         var fake = Fixtures.Tools()

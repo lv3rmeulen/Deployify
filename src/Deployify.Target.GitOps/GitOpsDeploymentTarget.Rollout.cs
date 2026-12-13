@@ -249,8 +249,8 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
     public Task<bool> HasNativeRollbackAsync(EnvironmentConfig config, CancellationToken ct = default) => Task.FromResult(false);
 
     /// <summary>
-    /// A rollout watches the controller, so the commits must be pushed and kubectl must be able to
-    /// read the controller's objects.
+    /// A rollout watches the controller, so the commits must be pushed, the controller must take
+    /// them up on its own, and kubectl must be able to read the controller's objects.
     /// </summary>
     public async Task<string?> GetUnavailableReasonAsync(EnvironmentConfig config, CancellationToken ct = default)
     {
@@ -263,6 +263,11 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         if (!gitops.Push)
         {
             return $"targetConfig.gitops.push is off, so {ControllerName} never sees the commits";
+        }
+
+        if (ControllerWontSyncReason(config) is { } reason)
+        {
+            return reason;
         }
 
         return await MissingToolsAsync(config, needKubectl: true, ct);

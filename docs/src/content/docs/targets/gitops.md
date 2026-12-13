@@ -72,8 +72,10 @@ registered and then watched until the controller has taken it up (or a later com
 service healthy. A service that fails puts the services before it back, each in a new commit that
 restores its folder and registration as they were when the rollout started; history is never
 rewritten, and `deployify rollback` works the same way. A service the rollout added is removed as
-prune removes it. Rollouts need `push` on and kubectl; `gitops.wait` only applies to
-`apply --no-health-gate`, which commits everything at once as before.
+prune removes it. Rollouts need `push` on and kubectl and, on Argo CD, `autoSync` on: without it
+Argo CD doesn't sync a commit until someone does, so apply deploys everything at once, as with
+`--no-health-gate`, and says why. `gitops.wait` only applies to `apply --no-health-gate`, which
+commits everything at once as before; with `autoSync` off it doesn't wait either.
 
 **Secrets** must stay out of git, so the `Inline` backend is refused for services with secrets: use
 `KubernetesSecret`, `Vault` or `KeyVault`. As on the Kubernetes target, the `{service}-secrets` Secret

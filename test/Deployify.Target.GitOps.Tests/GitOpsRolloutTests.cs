@@ -251,6 +251,16 @@ public sealed class GitOpsRolloutTests : IDisposable
     public async Task WithoutPush_ThereIsNoRollout()
         => (await Target().GetUnavailableReasonAsync(Config(push: false), Ct))!.ShouldContain("push is off");
 
+    [Fact]
+    public async Task WithoutAutoSync_ThereIsNoRollout_SinceArgoCdWouldNeverSyncTheCommit()
+    {
+        var manual = Config();
+        manual.TargetConfig["argocd"] = Fixtures.Element(new { autoSync = false });
+
+        (await Target().GetUnavailableReasonAsync(manual, Ct))!.ShouldContain("autoSync is off");
+        (await Target().GetUnavailableReasonAsync(Config(), Ct)).ShouldBeNull();
+    }
+
     private static string Application(string revision, string health) => JsonSerializer.Serialize(new
     {
         status = new

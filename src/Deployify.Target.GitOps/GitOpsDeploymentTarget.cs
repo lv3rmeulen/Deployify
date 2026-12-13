@@ -117,6 +117,12 @@ public abstract partial class GitOpsDeploymentTarget
         return svc is null ? null : StrategyUnsupportedReason(svc, strategy, config);
     }
 
+    /// <summary>
+    /// Why the controller won't take up a pushed commit on its own, so nothing that waits for it
+    /// (a rollout's health gate, <c>gitops.wait</c>) could finish; null when it will.
+    /// </summary>
+    protected virtual string? ControllerWontSyncReason(EnvironmentConfig config) => null;
+
     /// <summary>Asks the controller to look at the repository now rather than at its next poll. Best effort.</summary>
     protected abstract Task RefreshAsync(
         ControllerClient client, EnvironmentConfig config, IReadOnlyList<string> registrationNames, CancellationToken ct);
@@ -464,13 +470,18 @@ public abstract partial class GitOpsDeploymentTarget
             await RefreshAsync(Controller(config), config, names, ct);
         }
 
-        var results = gitops.Wait && gitops.Push
+        var wontSync = ControllerWontSyncReason(config);
+        var results = gitops.Wait && gitops.Push && wontSync is null
             ? await WaitAsync(config, services, commit, ct)
             : [.. services.Select(s => Succeeded(s, commit))];
 
         if (gitops.Wait && !gitops.Push)
         {
             Logger.LogWarning("Not waiting for {Controller}: the commit wasn't pushed.", ControllerName);
+        }
+        else if (gitops.Wait && wontSync is not null)
+        {
+            Logger.LogWarning("Not waiting for {Controller}: {Reason}.", ControllerName, wontSync);
         }
 
         // The controller can't see a change to an out-of-band Secret: restart the pods that read it.

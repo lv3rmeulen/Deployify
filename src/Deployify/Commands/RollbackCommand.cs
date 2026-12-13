@@ -157,6 +157,18 @@ public static class RollbackCommand
                 }
             }
 
+            // A rollback restores each service and then waits for it to be healthy, as a rollout
+            // does: where a rollout can't run (a CLI or token missing, Argo CD's autoSync off,
+            // GitOps push off), the rollback would change things and then fail or time out.
+            // A dry run says so too, so a preview never offers a rollback that can't run.
+            if (await rollout.GetUnavailableReasonAsync(resolved.Config, ct) is { } unavailable)
+            {
+                SetResult(rolledBack: false);
+                ConsoleDeploymentReporter.Instance.Error(
+                    $"Can't roll back {record.Id} on {resolved.Target.DisplayName}: {unavailable}. Nothing was changed.");
+                return 1;
+            }
+
             if (dryRun)
             {
                 SetResult(rolledBack: false);

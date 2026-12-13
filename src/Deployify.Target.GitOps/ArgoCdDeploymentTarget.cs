@@ -55,6 +55,15 @@ public sealed class ArgoCdDeploymentTarget : GitOpsDeploymentTarget
         IReadOnlyList<(string FileName, string Content)> files)
         => ProgressiveDelivery.ArgoRollouts(svc, strategy, files);
 
+    /// <summary>
+    /// Without <c>autoSync</c>, Argo CD only notices a commit (OutOfSync) until someone syncs it,
+    /// so a health gate waiting for it would run out of time and roll back every time.
+    /// </summary>
+    protected override string? ControllerWontSyncReason(EnvironmentConfig config)
+        => GetArgoCdConfig(config).AutoSync
+            ? null
+            : "targetConfig.argocd.autoSync is off, so Argo CD doesn't sync the commits until someone syncs them";
+
     /// <summary>Argo CD reads the repository itself (with credentials configured in Argo CD); nothing is shared.</summary>
     protected override string? RenderEnvironmentRegistration(EnvironmentConfig config) => null;
 
