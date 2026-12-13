@@ -548,6 +548,48 @@ public sealed class GcsStateBackendContractTests : StateBackendContractTests
     }
 
     [Fact]
+    public async Task AnExpiredGcloudToken_IsReplaced_AndTheRequestSentAgain()
+    {
+        var issued = 0;
+        var gcloud = new FakeProcessRunner().When(
+            s => s.Args.Contains("print-access-token"),
+            _ => new ProcessResult(0, $"ya29.token-{++issued}\n", ""));
+        using var backend = new GcsStateBackend(new GcsStateConfig { Bucket = "deploy-state" }, _gcs.Handler, gcloud);
+        await backend.WriteAsync("deployify/prod/a.json", [1], null, Ct);
+        _gcs.RejectedTokens.Add("ya29.token-1"); // it expired while the backend still held it
+
+        var tag = await backend.WriteAsync("deployify/prod/b.json", [2], null, Ct);
+
+        tag.ShouldNotBeNullOrEmpty();
+        gcloud.Calls.Count.ShouldBe(2);
+        _gcs.Handler.Requests.Last().Request.Headers.Authorization!.ToString().ShouldBe("Bearer ya29.token-2");
+        _delays.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ARejectedToken_IsAskedForAgainOnlyOnce()
+    {
+        var gcloud = new FakeProcessRunner().When(["print-access-token"], new ProcessResult(0, "ya29.revoked\n", ""));
+        _gcs.RejectedTokens.Add("ya29.revoked");
+        using var backend = new GcsStateBackend(new GcsStateConfig { Bucket = "deploy-state" }, _gcs.Handler, gcloud);
+
+        var ex = await Should.ThrowAsync<StateBackendException>(() => backend.ReadAsync("deployify/prod/a.json", Ct));
+
+        ex.Message.ShouldContain("(401)");
+        gcloud.Calls.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task AConfiguredToken_IsNotReplaced()
+    {
+        _gcs.RejectedTokens.Add("ya29.token");
+
+        await Should.ThrowAsync<StateBackendException>(() => _backend.ReadAsync("deployify/prod/a.json", Ct));
+
+        _gcs.Handler.Requests.Count.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task WithoutGcloud_ItSaysHowToSignIn()
     {
         var none = new FakeProcessRunner();
@@ -597,12 +639,20 @@ public sealed class GcsStateBackendContractTests : StateBackendContractTests
         /// <summary>How many of the next requests are answered with 429.</summary>
         public int RateLimitNext { get; set; }
 
+        /// <summary>Bearer tokens answered with 401, as an expired or revoked one is.</summary>
+        public HashSet<string> RejectedTokens { get; } = [];
+
         public FakeGcsBucket() => Handler = new FakeHttpHandler(Handle);
 
         private HttpResponseMessage Handle(HttpRequestMessage req, string? body)
         {
             lock (_objects)
             {
+                if (req.Headers.Authorization?.Parameter is { } bearer && RejectedTokens.Contains(bearer))
+                {
+                    return FakeHttpHandler.Text(HttpStatusCode.Unauthorized, "Invalid Credentials");
+                }
+
                 if (RateLimitNext > 0)
                 {
                     RateLimitNext--;

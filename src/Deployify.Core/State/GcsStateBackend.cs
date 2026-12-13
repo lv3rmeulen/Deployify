@@ -157,10 +157,13 @@ public sealed class GcsStateBackend : IStateBackend, IDisposable
 
     /// <summary>
     /// Sends a request, retrying while GCS answers 429. GCS allows about one write per second to
-    /// one object; a 429 means the change was not made, so sending it again is safe.
+    /// one object; a 429 means the change was not made, so sending it again is safe. A 401 with a
+    /// gcloud token is sent once more with a fresh one: gcloud may hand out a cached token that
+    /// expires sooner than this backend keeps it, and a rejected request changed nothing either.
     /// </summary>
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, byte[]? body, CancellationToken ct)
     {
+        var refreshed = false;
         for (var attempt = 0; ; attempt++)
         {
             using var req = new HttpRequestMessage(method, url);
@@ -184,6 +187,15 @@ public sealed class GcsStateBackend : IStateBackend, IDisposable
             catch (HttpRequestException ex)
             {
                 throw new StateBackendException($"Cannot reach {Description}: {ex.Message}", ex);
+            }
+
+            if (resp.StatusCode == HttpStatusCode.Unauthorized && _token is null && !refreshed)
+            {
+                resp.Dispose();
+                refreshed = true;
+                _bearer = null;
+                attempt--; // not a rate-limit retry
+                continue;
             }
 
             if (resp.StatusCode != HttpStatusCode.TooManyRequests || attempt >= RateLimitRetries)

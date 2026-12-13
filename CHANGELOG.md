@@ -77,7 +77,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   Cloud Storage bucket (`"State": { "Backend": "Gcs", "Gcs": { "Bucket": "..." } }`), so teams
   on Google Cloud no longer need a bucket elsewhere. Writes and deletes are conditional on the
   object's generation. It signs in with `State.Gcs.AccessToken` (or `DEPLOYIFY_STATE_GCS_TOKEN`),
-  or else with the gcloud CLI's account; `Project` bills a Requester Pays bucket and `Endpoint`
+  or else with the gcloud CLI's account, getting a fresh gcloud token when GCS rejects one as
+  expired; `Project` bills a Requester Pays bucket and `Endpoint`
   points at a private endpoint or an emulator. A write that GCS refuses because the object
   changes too often is sent again after a short wait. A literal access token in
   `deployify-state.json` is reported and moved to `env:DEPLOYIFY_STATE_GCS_TOKEN` like the other
