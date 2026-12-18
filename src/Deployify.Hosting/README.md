@@ -61,5 +61,5 @@ builder.AddDeployify(configure: o =>
   deployed stays deployed, and the next run continues the prune.
 - When no `--output-path` is given, the integration pins Aspire's output folder to the default
   (`<AppHost>/aspire-output`) so the manifest is written where the step reads it.
-- Built on Aspire's experimental pipeline APIs (`ASPIREPIPELINES001`); pinned to Aspire.Hosting 17.0.1. Use
+- Built on Aspire's experimental pipeline APIs (`ASPIREPIPELINES001`); pinned to Aspire.Hosting 17.0.2. Use
   the same Aspire version in your AppHost (`Aspire.Hosting.AppHost`).

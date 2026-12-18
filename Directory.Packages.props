@@ -28,9 +28,9 @@
   </ItemGroup>
   <ItemGroup Label="Aspire">
     <!-- Pinned: Deployify.Hosting builds on Aspire's experimental pipeline APIs (ASPIREPIPELINES001). -->
-    <PackageVersion Include="Aspire.Hosting" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting" Version="17.0.2" />
     <!-- AddDotnetProject, which replaces the obsolete AddProject; the hosting tests use both. -->
-    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
   </ItemGroup>
   <ItemGroup Label="Kubernetes">
     <!-- Writes the Kubernetes target's manifests from typed models. -->

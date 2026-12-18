@@ -3,9 +3,9 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.1" />
-    <PackageVersion Include="Aspire.Hosting.Redis" Version="17.0.1" />
-    <PackageVersion Include="Aspire.Npgsql" Version="17.0.1" />
-    <PackageVersion Include="Aspire.StackExchange.Redis" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Hosting.Redis" Version="17.0.2" />
+    <PackageVersion Include="Aspire.Npgsql" Version="17.0.2" />
+    <PackageVersion Include="Aspire.StackExchange.Redis" Version="17.0.2" />
   </ItemGroup>
 </Project>

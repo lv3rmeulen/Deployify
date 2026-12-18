@@ -123,5 +123,5 @@ it off for one run on an environment that prunes.
   another one waits for with `WaitForCompletion` as a [run-once job](/Deployify/guides/jobs/), from
   `aspire deploy` and from its own CLI alike. Tools other than Deployify that read the manifest
   see an extra resource of a type they don't know.
-- Built on Aspire's experimental pipeline APIs (`ASPIREPIPELINES001`); pinned to Aspire.Hosting 17.0.1. Use
+- Built on Aspire's experimental pipeline APIs (`ASPIREPIPELINES001`); pinned to Aspire.Hosting 17.0.2. Use
   the same Aspire version in your AppHost (`Aspire.Hosting.AppHost`).

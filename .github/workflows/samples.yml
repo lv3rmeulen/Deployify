@@ -557,7 +557,7 @@ jobs:
 
       # Same version as Aspire.Hosting.AppHost in the sample and Aspire.Hosting in Directory.Packages.props.
       - name: Install the Aspire CLI
-        run: dotnet tool install --global Aspire.Cli --version 17.0.1
+        run: dotnet tool install --global Aspire.Cli --version 17.0.2
 
       - name: Build Deployify
         working-directory: .

@@ -1,4 +1,4 @@
-// Copied unchanged from dotnet/aspire at tag v17.0.1:
+// Copied unchanged from dotnet/aspire at tag v17.0.2:
 //   src/Aspire.Hosting/Dashboard/proto/dashboard_service.proto
 // Licensed to the .NET Foundation under the MIT license. Keep it in step with the
 // Aspire.Hosting version in Directory.Packages.props: the dashboard image and this

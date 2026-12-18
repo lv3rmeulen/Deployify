@@ -404,10 +404,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   a target that can't run jobs (plugin targets, Argo CD and Flux) the deploy now stops with an
   error naming the job; set `serviceOverrides.{name}.runOnce` to `false` to keep deploying it as a
   service.
-- `Deployify.Hosting` is built on Aspire 17.0.1 (was 13.6.5), so an AppHost that uses it must be on
-  Aspire 17.0.1 too. Deployify deploys projects added with Aspire 17's `AddDotnetProject` as it
+- `Deployify.Hosting` is built on Aspire 17.0.2 (was 13.6.5), so an AppHost that uses it must be on
+  Aspire 17.0.2 too. Deployify deploys projects added with Aspire 17's `AddDotnetProject` as it
   does those added with the now obsolete `AddProject`. The resource server speaks the Aspire
-  17.0.1 dashboard contract, and the samples use `AddDotnetProject` on the plain .NET SDK
+  17.0.2 dashboard contract, and the samples use `AddDotnetProject` on the plain .NET SDK
   instead of the obsolete `Aspire.AppHost.Sdk`. Microsoft.Extensions and ASP.NET Core packages
   move to 10.0.15 with it.
 - `deployify-state.json` format version 2, written only when an environment extends another.
