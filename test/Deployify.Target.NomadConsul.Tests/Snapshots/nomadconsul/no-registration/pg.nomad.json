@@ -52,7 +52,7 @@
             },
             "Templates": [
               {
-                "EmbeddedTmpl": "{{ with nomadVar \"nomad/jobs/pg\" -}}\nPOSTGRES_PASSWORD={{ index . \"POSTGRES_PASSWORD\" }}\n{{- end }}\n",
+                "EmbeddedTmpl": "{{ with nomadVar \"nomad/jobs/pg\" -}}\nPOSTGRES_PASSWORD={{ index . \"@@deployify-secrets-rev@@__POSTGRES_PASSWORD\" }}\n{{- end }}\n",
                 "DestPath": "secrets/deployify.env",
                 "Envvars": true,
                 "ChangeMode": "restart"

@@ -9,6 +9,8 @@ Generates one job file per service (`<service>.nomad.json`) using the Docker dri
 it through the Nomad HTTP API. A job file is the JSON that Nomad's job API takes, so you can also
 run one by hand with `nomad job run -json api.nomad.json`. When `registryPassword` is set, the
 file holds a placeholder instead of the password, which Deployify fills in when it submits the job.
+A job that reads secrets can't be run by hand: its template names the revision of the secrets with
+a placeholder too, which only `plan` and `apply` fill in.
 
 ```json
 "targetConfig": {
@@ -46,6 +48,12 @@ Notes:
   images that aren't on a public registry. The password is never written to the generated
   job file — the file holds a placeholder and the real value is filled in, in memory, when
   the job is sent to Nomad. If `registryPassword` is empty, `DEPLOYIFY_REGISTRY_PASSWORD` is used.
+- **Secrets.** Secret parameters go to the job's Nomad Variable (`nomad/jobs/<job>`) and the
+  task's template reads them, so they never appear in a job file. Each set of values is a revision
+  (`r<n>__<KEY>`) that only the job version deployed with it reads: new secrets roll out with the
+  job, as a rolling update or canaries, instead of restarting the running allocations, `plan`
+  shows the job as changed, and a version that `auto_revert` goes back to keeps its old secrets.
+  The newest 5 revisions are kept, plus any the running version still reads.
 - **Ownership.** Generated jobs carry `meta { deployify-managed = "true" }`; `plan` only ever
   proposes deleting jobs with that marker.
 

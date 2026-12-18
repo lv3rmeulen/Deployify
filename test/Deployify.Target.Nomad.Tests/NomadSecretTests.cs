@@ -64,7 +64,8 @@ public sealed class NomadSecretTests
         var template = file.Template().ShouldNotBeNull();
         var data = (string)template["EmbeddedTmpl"]!;
         data.ShouldContain("nomadVar \"nomad/jobs/api\"");
-        data.ShouldContain("ConnectionStrings__db={{ index . \"ConnectionStrings__db\" | replaceAll \"@@deployify-svc:pg@@\" $svc0 }}");
+        // The revision of the secrets is filled in when the job is planned or submitted.
+        data.ShouldContain("ConnectionStrings__db={{ index . \"@@deployify-secrets-rev@@__ConnectionStrings__db\" | replaceAll \"@@deployify-svc:pg@@\" $svc0 }}");
         ((bool?)template["Envvars"]).ShouldBe(true);
         ((string?)template["DestPath"]).ShouldBe("secrets/deployify.env");
         ((string?)file.Env()!["PLAIN"]).ShouldBe("hello");
@@ -98,8 +99,8 @@ public sealed class NomadSecretTests
     {
         NomadVariables.TemplateData("api", new[] { "B", "A-1" }).ShouldBe(
             "{{ with nomadVar \"nomad/jobs/api\" -}}\n" +
-            "A-1={{ index . \"A-1\" }}\n" +
-            "B={{ index . \"B\" }}\n" +
+            "A-1={{ index . \"@@deployify-secrets-rev@@__A-1\" }}\n" +
+            "B={{ index . \"@@deployify-secrets-rev@@__B\" }}\n" +
             "{{- end }}\n");
     }
 

@@ -39,7 +39,7 @@ stores them its own way:
 | AzureContainerApps | `configuration.secrets`, referenced with `secretRef` |
 | digitalocean (plugin) | `SECRET` environment variables in the app spec, which App Platform encrypts; the spec file Deployify writes masks them |
 | AwsEcs | SSM Parameter Store SecureStrings under `secretsPrefix` (default `/deployify/<cluster>`), written by `apply` and referenced from the task definition's `secrets`. The execution role needs `ssm:GetParameters` |
-| Nomad / NomadConsul | Nomad Variables at `nomad/jobs/<job>`, written by `apply` and read by the job's template (Nomad 1.4+) |
+| Nomad / NomadConsul | Nomad Variables at `nomad/jobs/<job>`, written by `apply` and read by the job's template (Nomad 1.4+). Each set of values is a revision (`r<n>__<KEY>`) that only the job version deployed with it reads, so new secrets roll out with the job instead of restarting the running allocations |
 
 `explain` masks secret values.
 

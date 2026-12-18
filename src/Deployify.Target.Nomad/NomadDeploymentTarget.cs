@@ -141,7 +141,7 @@ public sealed class NomadDeploymentTarget(
                 continue;
             }
 
-            var (diffType, error) = await TryPlanAsync(client, paths[job.Name], ct);
+            var (diffType, error) = await TryPlanAsync(client, job.Name, paths[job.Name], SecretValues(job), ct);
             entries.Add(diffType switch
             {
                 null => new DiffEntry { ServiceName = job.Name, Kind = DiffKind.Unknown, Reason = error },
@@ -159,12 +159,17 @@ public sealed class NomadDeploymentTarget(
         return entries;
     }
 
-    /// <summary>Nomad's diff type ("None", "Added", "Edited"…), or null and the reason when the plan call fails.</summary>
-    private async Task<(string? DiffType, string? Error)> TryPlanAsync(NomadClient client, string jobPath, CancellationToken ct)
+    /// <summary>
+    /// Nomad's diff type ("None", "Added", "Edited"…), or null and the reason when the plan call fails.
+    /// A job whose secrets changed is planned with the new revision of them, so it shows as changed.
+    /// </summary>
+    private async Task<(string? DiffType, string? Error)> TryPlanAsync(
+        NomadClient client, string jobName, string jobPath, IReadOnlyDictionary<string, string> secrets, CancellationToken ct)
     {
         try
         {
-            return (await client.PlanJobAsync(jobPath, ct), null);
+            var revision = secrets.Count > 0 ? await NomadSecretRevisions.PeekAsync(client, jobName, secrets, ct) : null;
+            return (await client.PlanJobAsync(jobPath, revision, ct), null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -189,7 +194,10 @@ public sealed class NomadDeploymentTarget(
         return results;
     }
 
-    /// <summary>Writes the job's secrets and submits the job file that plan wrote.</summary>
+    /// <summary>
+    /// Stages the job's secrets as a new revision, next to the ones running allocations read, and
+    /// submits the job file that plan wrote, naming that revision.
+    /// </summary>
     private async Task<DeploymentResult> ApplyOneAsync(
         NomadClient client, NomadJob job, string outputDirectory, CancellationToken ct)
     {
@@ -206,14 +214,11 @@ public sealed class NomadDeploymentTarget(
 
         try
         {
-            // Secrets first: the job's template block reads them when the task starts.
-            if (job.SecretEnv.Count > 0)
-            {
-                await client.PutVariableAsync(NomadVariables.JobPath(job.Name),
-                    job.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString()), ct);
-            }
-
-            var evalId = await client.SubmitJobAsync(jobPath, ct);
+            // Secrets first: the new job version's template reads them when its tasks start. The
+            // running version keeps reading its own revision, so it doesn't restart.
+            var secrets = SecretValues(job);
+            var revision = secrets.Count > 0 ? await NomadSecretRevisions.StageAsync(client, job.Name, secrets, ct) : null;
+            var evalId = await client.SubmitJobAsync(jobPath, revision, ct);
             return new DeploymentResult { ServiceName = job.Name, DeploymentId = evalId, Success = true };
         }
         catch (Exception ex)
@@ -396,6 +401,10 @@ public sealed class NomadDeploymentTarget(
         var cfg = GetConfig(config);
         return new NomadResourceSource(BuildClient(cfg), cfg, options, loggers.CreateLogger<NomadResourceSource>());
     }
+
+    /// <summary>The job's secret env vars with their values, for its Nomad Variable.</summary>
+    private static Dictionary<string, string> SecretValues(NomadJob job)
+        => job.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.Ordinal);
 
     private static NomadTargetConfig GetConfig(EnvironmentConfig config)
     {

@@ -42,7 +42,9 @@ the secret version it was deployed with, so the previous revision reads the prev
 On Nomad, jobs get `auto_revert = true` in their update block by default (`"autoRevert": false`
 under `targetConfig.nomad` or `targetConfig.nomadconsul` turns it off). A revision is a job
 version; rolling back reverts the job, which Nomad registers as a new version, and Deployify waits
-for that one. Job secrets in Nomad Variables are put back first. Nomad keeps no history of a
+for that one. Each job version reads its own revision of the job's secrets in Nomad Variables, so
+new secrets never reach the version that is running, and a version Nomad's `auto_revert` goes back
+to still finds the secrets it was deployed with. Job secrets are also put back first. Nomad keeps no history of a
 variable, so before a rollout changes a job, Deployify copies its secrets to
 `deployify/rollback/<job>/v<version>` (a path the job's own tasks can't read; the newest 5 copies
 are kept) and the journal records only that path, which lets `deployify rollback` restore them

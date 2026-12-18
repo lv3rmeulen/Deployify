@@ -52,7 +52,8 @@ public static partial class ServiceDiscovery
 
     /// <summary>
     /// Builds the template text that writes the task's env file: discovered variables, then
-    /// secrets from Nomad Variables, whose values may also contain tokens.
+    /// secrets from Nomad Variables (one revision of them, see <see cref="NomadSecretRevisions"/>),
+    /// whose values may also contain tokens.
     /// </summary>
     public static string TemplateData(
         string jobName,
@@ -85,7 +86,7 @@ public static partial class ServiceDiscovery
             {
                 // The variable holds the value with its tokens; swap them for the looked-up hosts.
                 // index works for any key, including ones that aren't Go identifiers.
-                sb.Append(key).Append("={{ index . \"").Append(key).Append('"');
+                sb.Append(key).Append("={{ index . \"").Append(NomadSecretRevisions.TemplateKey(key)).Append('"');
                 foreach (var service in References(value))
                 {
                     sb.Append(" | replaceAll \"").Append(Token(service)).Append("\" ").Append(vars[service]);

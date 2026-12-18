@@ -430,6 +430,17 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Nomad and Nomad + Consul, changed secrets reached the running allocations at once: `apply`
+  overwrote the job's Nomad Variable before submitting the job, so every running allocation
+  restarted together with the new values and the old image, skipping the rolling update and any
+  canaries, while `plan` reported the job as unchanged. When Nomad's `auto_revert` then reverted a
+  failed deployment, the old version kept the new secrets. A job's secrets are now kept as
+  revisions in its variable (`r<n>__<KEY>`), and each job version reads its own: new secrets are
+  added next to the ones the running version reads, `plan` shows the job as changed, and a
+  reverted version finds its old secrets. The newest 5 revisions are kept, plus any the running
+  version still reads. The first `apply` after upgrading rolls out every job that has secrets
+  once. A job file's template names its revision with a placeholder that `plan` and `apply` fill
+  in, so a job file with secrets can no longer be run by hand with `nomad job run -json`.
 - On Argo CD and Flux, an `apply` could leave out a change and report the service as already up
   to date. A file rewritten with an equal-length change (a new version tag) within the same second
   as the last write, on a disk location the filesystem reused, looked untouched to git, which

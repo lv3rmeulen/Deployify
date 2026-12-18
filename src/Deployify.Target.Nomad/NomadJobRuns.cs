@@ -73,9 +73,6 @@ public static class NomadJobRuns
         long version;
         try
         {
-            var (_, job) = await client.ReadJobFileAsync(jobPath, ct);
-            mainTask = MainTask(job);
-
             // Nomad won't change a job's type: a job that ran as a service is purged first.
             if (await client.GetJobJsonAsync(name, ct) is { } existing && TypeOf(existing) is { } type && type != "batch")
             {
@@ -83,10 +80,10 @@ public static class NomadJobRuns
                 request.OnProgress?.Invoke($"removed the {type} job {name} from when it ran as a service");
             }
 
-            if (secrets.Count > 0)
-            {
-                await client.PutVariableAsync(NomadVariables.JobPath(name), secrets, ct);
-            }
+            // The run reads its own revision of the secrets (see NomadSecretRevisions).
+            var revision = secrets.Count > 0 ? await NomadSecretRevisions.StageAsync(client, name, secrets, ct) : null;
+            var (_, job) = await client.ReadJobFileAsync(jobPath, revision, ct);
+            mainTask = MainTask(job);
 
             await client.SubmitJobAsync(ToBatch(job, name, runId), ct);
             version = (await client.GetJobAsync(name, ct))?.Version

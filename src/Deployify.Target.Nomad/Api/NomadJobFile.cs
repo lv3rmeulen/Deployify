@@ -55,9 +55,24 @@ public static class NomadJobFile
     /// Reads a job file and returns the job object, with the registry password placeholder
     /// replaced by <paramref name="registryPassword"/> when one is given.
     /// </summary>
-    public static async Task<(string JobId, JsonObject Job)> ReadAsync(string path, string? registryPassword, CancellationToken ct)
+    public static Task<(string JobId, JsonObject Job)> ReadAsync(string path, string? registryPassword, CancellationToken ct)
+        => ReadAsync(path, registryPassword, secretsRevision: null, ct);
+
+    /// <summary>
+    /// Reads a job file and returns the job object, with the registry password placeholder
+    /// replaced by <paramref name="registryPassword"/> and the secrets revision placeholder by
+    /// <paramref name="secretsRevision"/> (see <see cref="NomadSecretRevisions"/>), when given.
+    /// </summary>
+    public static async Task<(string JobId, JsonObject Job)> ReadAsync(
+        string path, string? registryPassword, string? secretsRevision, CancellationToken ct)
     {
         var text = await File.ReadAllTextAsync(path, ct);
+        if (secretsRevision is not null)
+        {
+            // Neither the placeholder nor a revision name ("r3") needs JSON escaping.
+            text = text.Replace(NomadSecretRevisions.Placeholder, secretsRevision, StringComparison.Ordinal);
+        }
+
         if (registryPassword is not null)
         {
             // The placeholder needs no JSON escaping, so its quoted form is exact.

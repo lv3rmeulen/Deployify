@@ -224,6 +224,123 @@ public sealed class NomadRolloutTests
         (await target.HasNativeRollbackAsync(Fixtures.NomadConfig(), Ct)).ShouldBeTrue();
     }
 
+    // ── Secrets per job version ──────────────────────────────────────────────
+
+    [Fact]
+    public async Task NewSecrets_DontReachTheRunningVersion_AndAnAutoRevertFindsTheOldOnes()
+    {
+        using var dir = new TempDir();
+        using var nomad = new FakeNomadApi { JobExists = false };
+        using var client = Client(nomad);
+        var path = await SecretJobFileAsync(dir.Path);
+
+        // Version 0 runs with the old password.
+        var r1 = await NomadSecretRevisions.StageAsync(client, "api", new Dictionary<string, string> { ["DB"] = "old" }, Ct);
+        await client.SubmitJobAsync(path, r1, Ct);
+
+        // Apply with a new password: written next to the old one, which the running version keeps reading.
+        var r2 = await NomadSecretRevisions.StageAsync(client, "api", new Dictionary<string, string> { ["DB"] = "new" }, Ct);
+        await client.SubmitJobAsync(path, r2, Ct);
+
+        r1.ShouldBe("r1");
+        r2.ShouldBe("r2");
+        nomad.Variable.ShouldBe(new Dictionary<string, string> { ["r1__DB"] = "old", ["r2__DB"] = "new" }, ignoreOrder: true);
+        NomadSecretRevisions.ReferencedBy(nomad.Specs[0]).ShouldBe([1]);
+        NomadSecretRevisions.ReferencedBy(nomad.Specs[1]).ShouldBe([2]);
+
+        // Nomad's auto_revert registers version 0's spec again, which still finds the old password.
+        await client.RevertJobAsync("api", 0, Ct);
+        NomadSecretRevisions.ReferencedBy(nomad.SubmittedJob).ShouldBe([1]);
+        nomad.Variable!["r1__DB"].ShouldBe("old");
+    }
+
+    [Fact]
+    public async Task Apply_WithUnchangedSecrets_DoesNotRewriteTheVariable()
+    {
+        using var dir = new TempDir();
+        using var nomad = new FakeNomadApi { JobExists = false, Variable = new() { ["r3__DB"] = "same" } };
+        using var client = Client(nomad);
+
+        var revision = await NomadSecretRevisions.StageAsync(client, "api", new Dictionary<string, string> { ["DB"] = "same" }, Ct);
+
+        revision.ShouldBe("r3");
+        nomad.Requests.ShouldNotContain(r => r.Method == "PUT");
+    }
+
+    [Fact]
+    public async Task Plan_SeesChangedSecrets_AsANewRevision_WithoutWritingThem()
+    {
+        using var nomad = new FakeNomadApi { Variable = new() { ["r1__DB"] = "old" } };
+        using var client = Client(nomad);
+
+        (await NomadSecretRevisions.PeekAsync(client, "api", new Dictionary<string, string> { ["DB"] = "new" }, Ct)).ShouldBe("r2");
+        (await NomadSecretRevisions.PeekAsync(client, "api", new Dictionary<string, string> { ["DB"] = "old" }, Ct)).ShouldBe("r1");
+        nomad.Requests.ShouldNotContain(r => r.Method == "PUT");
+    }
+
+    [Fact]
+    public async Task Staging_KeepsTheRevisionTheRegisteredVersionReads()
+    {
+        using var dir = new TempDir();
+        using var nomad = new FakeNomadApi { JobExists = false };
+        using var client = Client(nomad);
+        var path = await SecretJobFileAsync(dir.Path);
+        await client.SubmitJobAsync(path, await NomadSecretRevisions.StageAsync(client, "api",
+            new Dictionary<string, string> { ["DB"] = "v1" }, Ct), Ct);
+
+        // Six more sets of secrets whose rollouts never replaced version 0.
+        for (var n = 2; n <= 7; n++)
+        {
+            await NomadSecretRevisions.StageAsync(client, "api", new Dictionary<string, string> { ["DB"] = $"v{n}" }, Ct);
+        }
+
+        nomad.Variable!["r1__DB"].ShouldBe("v1");
+        nomad.Variable.Keys.ShouldNotContain("r2__DB");
+    }
+
+    [Fact]
+    public async Task Submit_WithoutARevision_OfAJobThatReadsSecrets_IsRefused()
+    {
+        using var dir = new TempDir();
+        using var nomad = new FakeNomadApi();
+        using var client = Client(nomad);
+        var path = await SecretJobFileAsync(dir.Path);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => client.SubmitJobAsync(path, null, Ct));
+        await Should.ThrowAsync<InvalidOperationException>(() => client.PlanJobAsync(path, null, Ct));
+        nomad.Requests.ShouldNotContain(r => r.Method == "POST");
+    }
+
+    /// <summary>A job file for "api" whose template reads DB from the job's secrets.</summary>
+    private static Task<string> SecretJobFileAsync(string dir)
+        => Api.NomadJobFile.WriteAsync(new Api.NomadApiJob
+        {
+            Id = "api",
+            Name = "api",
+            Namespace = "default",
+            Datacenters = ["dc1"],
+            Meta = [],
+            TaskGroups =
+            [
+                new Api.NomadTaskGroup
+                {
+                    Name = "api",
+                    Count = 1,
+                    Tasks =
+                    [
+                        new Api.NomadTask
+                        {
+                            Name = "api",
+                            Driver = "docker",
+                            Config = new Dictionary<string, object> { ["image"] = "api:1" },
+                            Templates = [NomadVariables.Template("api", ["DB"])],
+                            Resources = new Api.NomadResources { Cpu = 100, MemoryMB = 64 }
+                        }
+                    ]
+                }
+            ]
+        }, dir, Ct);
+
     /// <summary>Nomad matches JSON field names case-insensitively, and the client sends camelCase.</summary>
     private static JsonElement Prop(JsonElement e, string name)
         => e.EnumerateObject().First(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).Value;
@@ -267,6 +384,12 @@ public sealed class NomadRolloutTests
         private const string JobVarPath = "nomad/jobs/api";
 
         public List<(string Method, string Path, string Body)> Requests { get; } = [];
+
+        /// <summary>The job last registered with POST /v1/jobs (its JSON), which GET /v1/job/api returns.</summary>
+        public string? SubmittedJob { get; set; }
+
+        /// <summary>The spec of every version registered with POST /v1/jobs; a revert registers an old one again.</summary>
+        public Dictionary<long, string> Specs { get; } = [];
 
         public FakeNomadApi()
         {
@@ -345,11 +468,31 @@ public sealed class NomadRolloutTests
             switch (method, path)
             {
                 case ("GET", "/v1/job/api"):
-                    return JobExists
-                        ? (200, $"{{\"ID\":\"api\",\"Version\":{JobVersion},\"Status\":\"running\",\"Stop\":false}}")
-                        : (404, "job not found");
+                    if (!JobExists)
+                    {
+                        return (404, "job not found");
+                    }
+
+                    var job = SubmittedJob is null ? new System.Text.Json.Nodes.JsonObject { ["ID"] = "api" }
+                        : System.Text.Json.Nodes.JsonNode.Parse(SubmittedJob)!.AsObject();
+                    job["Version"] = JobVersion;
+                    job["Status"] = "running";
+                    job["Stop"] = false;
+                    return (200, job.ToJsonString());
+                case ("POST", "/v1/jobs"):
+                    SubmittedJob = Prop(JsonDocument.Parse(body).RootElement, "Job").GetRawText();
+                    JobVersion = JobExists ? JobVersion + 1 : 0;
+                    JobExists = true;
+                    Specs[JobVersion] = SubmittedJob;
+                    return (200, "{\"EvalID\":\"e0\"}");
                 case ("POST", "/v1/job/api/revert"):
+                    var to = Prop(JsonDocument.Parse(body).RootElement, "JobVersion").GetInt64();
                     JobVersion++;
+                    if (Specs.TryGetValue(to, out var spec))
+                    {
+                        SubmittedJob = Specs[JobVersion] = spec;
+                    }
+
                     return (200, "{\"EvalID\":\"e1\"}");
                 case ("DELETE", "/v1/job/api"):
                     return (200, "{\"EvalID\":\"e2\"}");

@@ -133,7 +133,7 @@ public sealed class NomadRollout(ILogger logger)
             logger.LogInformation("Stopped the canaries of {Job} (version {Version}).", job, waiting.JobVersion);
         }
 
-        // Secrets first, so the reverted allocations render the old values.
+        // Secrets first, so the reverted allocations find the revision they read.
         await RestoreVariablesAsync(client, @namespace, snapshot, ct);
 
         var info = await client.GetJobAsync(job, ct);
@@ -280,19 +280,33 @@ public sealed class NomadRollout(ILogger logger)
 
         var path = NomadVariables.JobPath(job);
         var now = await client.GetVariableItemsAsync(path, ct);
-        if (SameItems(before, now))
+        if (before is null)
+        {
+            if (now is not null)
+            {
+                await client.DeleteVariableAsync(path, ct);
+                logger.LogInformation("Removed the secrets of {Job}, which had none before.", job);
+            }
+
+            return;
+        }
+
+        // The old items go back over the current ones. Items added since (the rollout's own
+        // revision, see NomadSecretRevisions) stay until a later apply drops them: allocations
+        // still running the rolled-out version read them, and removing them would restart those
+        // allocations with empty secrets while the revert replaces them.
+        var restored = now is null ? new Dictionary<string, string>() : new Dictionary<string, string>(now);
+        foreach (var (key, value) in before)
+        {
+            restored[key] = value;
+        }
+
+        if (SameItems(restored, now))
         {
             return; // unchanged: rewriting would restart the tasks for nothing
         }
 
-        if (before is null)
-        {
-            await client.DeleteVariableAsync(path, ct);
-        }
-        else
-        {
-            await client.PutVariableAsync(path, before, ct);
-        }
+        await client.PutVariableAsync(path, restored, ct);
 
         logger.LogInformation("Restored the secrets of {Job}.", job);
     }

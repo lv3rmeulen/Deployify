@@ -85,10 +85,13 @@ public sealed class NomadClient : IDisposable
     /// <summary>
     /// Asks Nomad what submitting the job file at <paramref name="jobPath"/> would change, using
     /// the job plan API. Returns Nomad's diff type: "None", "Added", "Edited" or "Deleted".
+    /// <paramref name="secretsRevision"/> is the revision of the job's secrets the job would read
+    /// (see <see cref="NomadSecretRevisions"/>); null for a job without secrets.
     /// </summary>
-    public async Task<string> PlanJobAsync(string jobPath, CancellationToken ct = default)
+    public async Task<string> PlanJobAsync(string jobPath, string? secretsRevision, CancellationToken ct = default)
     {
-        var (jobId, job) = await ReadJobAsync(jobPath, ct);
+        var (jobId, job) = await ReadJobAsync(jobPath, secretsRevision, ct);
+        EnsureSecretsRevision(jobId, job);
         var resp = await _http.PostAsync($"v1/job/{Uri.EscapeDataString(jobId)}/plan?{Ns}",
             JsonBody(new JsonObject { ["Job"] = job, ["Diff"] = true }), ct);
         await EnsureSuccessAsync(resp, "plan", ct);
@@ -100,26 +103,42 @@ public sealed class NomadClient : IDisposable
             : "None";
     }
 
-    /// <summary>Reads a job file, with the registry password filled in.</summary>
-    public Task<(string JobId, JsonObject Job)> ReadJobFileAsync(string jobPath, CancellationToken ct = default)
-        => ReadJobAsync(jobPath, ct);
+    /// <summary>Reads a job file, with the registry password and the secrets revision filled in.</summary>
+    public Task<(string JobId, JsonObject Job)> ReadJobFileAsync(
+        string jobPath, string? secretsRevision, CancellationToken ct = default)
+        => ReadJobAsync(jobPath, secretsRevision, ct);
 
     /// <summary>Registers <paramref name="job"/> as it is (POST /v1/jobs) and returns the evaluation ID.</summary>
     public async Task<string> SubmitJobAsync(JsonObject job, CancellationToken ct = default)
     {
+        EnsureSecretsRevision(job["ID"]?.GetValue<string>() ?? "", job);
         var submitResp = await _http.PostAsync($"v1/jobs?{Ns}", JsonBody(new JsonObject { ["Job"] = job }), ct);
         await EnsureSuccessAsync(submitResp, "submit", ct);
         using var doc = JsonDocument.Parse(await submitResp.Content.ReadAsStringAsync(ct));
         return doc.RootElement.TryGetProperty("EvalID", out var id) ? id.GetString() ?? string.Empty : string.Empty;
     }
 
-    public async Task<string> SubmitJobAsync(string jobPath, CancellationToken ct = default)
+    /// <summary>
+    /// Registers the job file at <paramref name="jobPath"/>, reading revision
+    /// <paramref name="secretsRevision"/> of its secrets (null for a job without secrets).
+    /// </summary>
+    public async Task<string> SubmitJobAsync(string jobPath, string? secretsRevision, CancellationToken ct = default)
     {
-        var (_, job) = await ReadJobAsync(jobPath, ct);
-        var submitResp = await _http.PostAsync($"v1/jobs?{Ns}", JsonBody(new JsonObject { ["Job"] = job }), ct);
-        await EnsureSuccessAsync(submitResp, "submit", ct);
-        using var doc = JsonDocument.Parse(await submitResp.Content.ReadAsStringAsync(ct));
-        return doc.RootElement.TryGetProperty("EvalID", out var id) ? id.GetString() ?? string.Empty : string.Empty;
+        var (_, job) = await ReadJobAsync(jobPath, secretsRevision, ct);
+        return await SubmitJobAsync(job, ct);
+    }
+
+    /// <summary>
+    /// A job whose template still names no secrets revision would render empty secrets, so it is
+    /// never sent to Nomad: its secrets must be staged first (see <see cref="NomadSecretRevisions"/>).
+    /// </summary>
+    private static void EnsureSecretsRevision(string jobId, JsonObject job)
+    {
+        if (job.ToJsonString().Contains(NomadSecretRevisions.Placeholder, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Job '{jobId}' reads secrets, but no revision of them was given; stage the secrets before sending the job.");
+        }
     }
 
     /// <summary>
@@ -469,6 +488,10 @@ public sealed class NomadClient : IDisposable
     /// <summary>Reads a job file, with the registry password placeholder swapped for the real secret.</summary>
     private Task<(string JobId, JsonObject Job)> ReadJobAsync(string jobPath, CancellationToken ct)
         => NomadJobFile.ReadAsync(jobPath, _registryPassword, ct);
+
+    /// <summary>Reads a job file, with the registry password and the secrets revision filled in.</summary>
+    private Task<(string JobId, JsonObject Job)> ReadJobAsync(string jobPath, string? secretsRevision, CancellationToken ct)
+        => NomadJobFile.ReadAsync(jobPath, _registryPassword, secretsRevision, ct);
 
     private static StringContent JsonBody(JsonObject body)
         => new(body.ToJsonString(), Encoding.UTF8, "application/json");

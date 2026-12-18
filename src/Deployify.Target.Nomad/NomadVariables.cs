@@ -9,7 +9,9 @@ namespace Deployify.Target.Nomad;
 /// Secret env vars for Nomad jobs live in Nomad Variables at <c>nomad/jobs/{job}</c>, a path
 /// every task of that job can read through its workload identity without an extra ACL policy.
 /// The job file only carries a <c>template</c> that reads them back into the task's
-/// environment, so no secret is written to the output directory. Needs Nomad 1.4 or later.
+/// environment, so no secret is written to the output directory. The items are kept as revisions
+/// (see <see cref="NomadSecretRevisions"/>), so new secrets only reach a new job version. Needs
+/// Nomad 1.4 or later.
 /// </summary>
 public static class NomadVariables
 {
@@ -24,7 +26,7 @@ public static class NomadVariables
         foreach (var key in keys.Order(System.StringComparer.Ordinal))
         {
             // index works for any key, including ones that aren't Go identifiers.
-            sb.Append(key).Append("={{ index . \"").Append(key).Append("\" }}\n");
+            sb.Append(key).Append("={{ index . \"").Append(NomadSecretRevisions.TemplateKey(key)).Append("\" }}\n");
         }
 
         sb.Append("{{- end }}\n");
