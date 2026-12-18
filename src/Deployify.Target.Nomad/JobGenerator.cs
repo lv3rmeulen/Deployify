@@ -356,14 +356,28 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
     }
 
     /// <summary>
-    /// The Docker/Podman <c>auth</c> block, or null when no credentials are configured or the
-    /// image is on a public registry. The password is a placeholder (see <see cref="NomadJobFile"/>).
+    /// The Docker/Podman <c>auth</c> block for pulling <paramref name="image"/>, or null when no
+    /// credentials are configured or the image isn't on the registry they are for. The password is
+    /// a placeholder (see <see cref="NomadJobFile"/>).
     /// </summary>
+    /// <remarks>
+    /// The credentials belong to one registry: <paramref name="server"/> when it is set, otherwise
+    /// the one Deployify pushes to (<paramref name="containerRegistry"/>), otherwise Docker Hub. Only
+    /// images on that registry get them. Sending them anywhere else breaks the pull (Docker Hub turns
+    /// down wrong credentials even for a public image such as Aspire's
+    /// <c>docker.io/library/postgres</c>), and leaving them off a private image on that registry does too.
+    /// </remarks>
     public static List<Dictionary<string, string>>? RegistryAuth(
         string image, string? username, string? passwordSource, string? server, string? containerRegistry)
     {
         var password = Secrets.Resolve(passwordSource, "DEPLOYIFY_REGISTRY_PASSWORD");
-        if (username is null || password is null || IsPublicRegistry(image))
+        if (username is null || password is null)
+        {
+            return null;
+        }
+
+        var registry = RegistryHost(string.IsNullOrWhiteSpace(server) ? containerRegistry : server);
+        if (!string.Equals(ImageRegistry(image), registry, StringComparison.Ordinal))
         {
             return null;
         }
@@ -375,10 +389,51 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             {
                 ["username"] = username,
                 ["password"] = NomadJobFile.RegistryPasswordPlaceholder,
-                ["server_address"] = server ?? DeriveServerAddress(image, containerRegistry)
+                ["server_address"] = string.IsNullOrWhiteSpace(server)
+                    ? registry == DockerHub ? "https://index.docker.io/v1/" : $"https://{registry}"
+                    : server
             }
         ];
     }
+
+    /// <summary>Docker Hub, as <see cref="ImageRegistry"/> and <see cref="RegistryHost"/> name it.</summary>
+    internal const string DockerHub = "docker.io";
+
+    /// <summary>
+    /// The registry <paramref name="image"/> is pulled from, by Docker's rule: the first part of the
+    /// name when it looks like a host (it has a dot or a port, or is <c>localhost</c>), otherwise
+    /// Docker Hub. Lowercase, with Docker Hub's other names folded into <see cref="DockerHub"/>.
+    /// </summary>
+    internal static string ImageRegistry(string image)
+    {
+        var slash = image.IndexOf('/');
+        return slash > 0 && IsHost(image[..slash]) ? Normalize(image[..slash]) : DockerHub;
+    }
+
+    /// <summary>
+    /// The registry a setting names: <c>https://myregistry.azurecr.io</c>, <c>ghcr.io/owner</c>,
+    /// <c>localhost:5000</c>, or a Docker Hub namespace such as <c>owner</c>. Docker Hub when empty.
+    /// </summary>
+    internal static string RegistryHost(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return DockerHub;
+        }
+
+        var text = value.Trim();
+        var scheme = text.IndexOf("://", StringComparison.Ordinal);
+        var host = (scheme >= 0 ? text[(scheme + 3)..] : text).Split('/')[0];
+        return IsHost(host) ? Normalize(host) : DockerHub;
+    }
+
+    private static bool IsHost(string part)
+        => part.Contains('.') || part.Contains(':') || part.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+
+    private static string Normalize(string host)
+        => host.ToLowerInvariant() is "index.docker.io" or "registry-1.docker.io" or "registry.hub.docker.com"
+            ? DockerHub
+            : host.ToLowerInvariant();
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -397,39 +452,4 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             args.ValueKind == JsonValueKind.Array
             ? args.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.String).Select(a => a.GetString()!)
             : [];
-
-    /// <summary>
-    /// True for well-known public registries that don't need credentials. Sending Docker
-    /// Hub credentials to them can make the pull fail.
-    /// </summary>
-    internal static bool IsPublicRegistry(string image)
-        => image.StartsWith("mcr.microsoft.com/", StringComparison.OrdinalIgnoreCase) ||
-            image.StartsWith("ghcr.io/", StringComparison.OrdinalIgnoreCase) ||
-            image.StartsWith("gcr.io/", StringComparison.OrdinalIgnoreCase) ||
-            image.StartsWith("quay.io/", StringComparison.OrdinalIgnoreCase) ||
-            image.StartsWith("daprio/", StringComparison.OrdinalIgnoreCase) ||
-            image.StartsWith("redis:", StringComparison.OrdinalIgnoreCase) ||
-            image.StartsWith("postgres:", StringComparison.OrdinalIgnoreCase) ||
-            image.StartsWith("nginx:", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Derives the registry server address Nomad matches credentials against.
-    /// Images without a registry host are on Docker Hub.
-    /// </summary>
-    internal static string DeriveServerAddress(string image, string? containerRegistry)
-    {
-        var firstSegment = (containerRegistry ?? image).Split('/')[0];
-        if (firstSegment.Contains('.') || firstSegment.Contains(':'))
-        {
-            if (firstSegment.Equals("docker.io", StringComparison.OrdinalIgnoreCase))
-            {
-                return "https://index.docker.io/v1/";
-            }
-
-            return firstSegment.StartsWith("http", StringComparison.OrdinalIgnoreCase)
-                ? firstSegment : $"https://{firstSegment}";
-        }
-
-        return "https://index.docker.io/v1/";
-    }
 }

@@ -430,6 +430,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Nomad and Nomad + Consul, registry credentials went to the wrong images. With
+  `registryUsername` and `registryPassword` set, Aspire's container images
+  (`docker.io/library/postgres:…`) got the credentials of the registry in `containerRegistry`,
+  which Docker Hub turns down even for a public image, so they failed to pull. Images on
+  `ghcr.io`, `gcr.io` and `quay.io` counted as public and got no credentials, so private images
+  there failed to pull too. The credentials now go to every image on the registry they are for
+  (`registryServer`, otherwise `containerRegistry`'s registry, otherwise Docker Hub) and to no
+  other. Images on a private registry that `containerRegistry` doesn't name need `registryServer`.
 - On Nomad and Nomad + Consul, changed secrets reached the running allocations at once: `apply`
   overwrote the job's Nomad Variable before submitting the job, so every running allocation
   restarted together with the new values and the old image, skipping the rolling update and any

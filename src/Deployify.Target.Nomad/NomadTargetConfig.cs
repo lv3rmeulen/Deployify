@@ -20,9 +20,9 @@ public sealed class NomadTargetConfig
 
     /// <summary>
     /// Docker registry username. When set together with <see cref="RegistryPassword"/>,
-    /// an <c>auth { username = ... password = ... }</c> block is emitted inside every
-    /// Docker task config so Nomad agents can pull from private registries without
-    /// requiring a prior <c>docker login</c> on the host.
+    /// an <c>auth { username = ... password = ... }</c> block is emitted inside the Docker
+    /// task config of every image on that registry (see <see cref="RegistryServer"/>), so Nomad
+    /// agents can pull from it without requiring a prior <c>docker login</c> on the host.
     /// </summary>
     public string? RegistryUsername { get; set; }
 
@@ -33,10 +33,9 @@ public sealed class NomadTargetConfig
     public string? RegistryPassword { get; set; }
 
     /// <summary>
-    /// Docker registry server address for the auth block.
-    /// Deployify derives this automatically from containerRegistry or the image name.
-    /// Override explicitly for private registries, e.g. "https://myregistry.azurecr.io".
-    /// Leave null for Docker Hub.
+    /// The registry <see cref="RegistryUsername"/> and <see cref="RegistryPassword"/> are for, such as
+    /// "https://myregistry.azurecr.io". When unset, they are for the registry in containerRegistry, or
+    /// Docker Hub without one. Only images on that registry get the auth block.
     /// </summary>
     public string? RegistryServer { get; set; }
 

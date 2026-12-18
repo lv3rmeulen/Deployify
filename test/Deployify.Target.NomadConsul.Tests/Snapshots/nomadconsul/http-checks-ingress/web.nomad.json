@@ -76,13 +76,6 @@
                 "--api",
                 "http://localhost:20000"
               ],
-              "auth": [
-                {
-                  "username": "ci",
-                  "password": "__DEPLOYIFY_REGISTRY_PASSWORD__",
-                  "server_address": "https://reg.example.com"
-                }
-              ],
               "ports": [
                 "http"
               ]

@@ -45,7 +45,11 @@ Notes:
   default `/health`) or `none`. Aspire's `MapDefaultEndpoints()` only maps `/health` in the
   Development environment, so `http` checks fail in production unless you map it yourself.
 - **Private registries.** `registryUsername` / `registryPassword` add an `auth` block for
-  images that aren't on a public registry. The password is never written to the generated
+  images on the registry they are for: `registryServer` when set (such as
+  `"https://myregistry.azurecr.io"`), otherwise the registry in `containerRegistry`, otherwise
+  Docker Hub. Images on any other registry, such as Aspire's `docker.io/library/postgres`, get no
+  credentials, because a registry turns down credentials meant for another one even for a public
+  image. The password is never written to the generated
   job file — the file holds a placeholder and the real value is filled in, in memory, when
   the job is sent to Nomad. If `registryPassword` is empty, `DEPLOYIFY_REGISTRY_PASSWORD` is used.
 - **Secrets.** Secret parameters go to the job's Nomad Variable (`nomad/jobs/<job>`) and the
