@@ -69,41 +69,45 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
 
             job.Image = ServiceImage.For(name, resource, config);
 
-            // Ports: the service's HTTP binding first, since that's the one Consul registers.
-            if (resource.Bindings is not null)
+            // Ports: the service's HTTP binding first, registered under the job's name; every other
+            // binding is a Connect service of its own (see MeshServices).
+            foreach (var (label, binding, mesh) in MeshServices(name, resource))
             {
-                foreach (var (label, binding) in resource.Bindings.OrderBy(b => b.Value.IsHttp ? 0 : 1))
+                job.Ports.Add(new ConsulPort
                 {
-                    job.Ports.Add(new ConsulPort
-                    {
-                        Label = SanitizeLabel(label),
-                        ContainerPort = ports[(name, label)],
-                        Protocol = binding.IsHttp ? "http" : binding.Protocol ?? "tcp",
-                        IsHttp = binding.IsHttp
-                    });
+                    Label = SanitizeLabel(label),
+                    ServiceName = mesh,
+                    ContainerPort = ports[(name, label)],
+                    Protocol = binding.IsHttp ? "http" : binding.Protocol ?? "tcp",
+                    IsHttp = binding.IsHttp
+                });
+            }
+
+            // Upstreams: one loopback listener per binding of each dependency, so a reference to
+            // any of its bindings reaches that binding.
+            var localPort = consulCfg.UpstreamBasePort;
+            var upstreamPorts = new Dictionary<(string Resource, string Binding), int>();
+            foreach (var dep in job.Dependencies)
+            {
+                foreach (var (label, _, mesh) in MeshServices(dep, manifest.Resources[dep]))
+                {
+                    job.Upstreams.Add(new ConsulUpstream { DestinationName = mesh, LocalBindPort = localPort });
+                    job.Env[$"NOMAD_UPSTREAM_ADDR_{mesh.ToUpperInvariant().Replace('-', '_')}"] = $"localhost:{localPort}";
+                    upstreamPorts[(dep, label)] = localPort;
+                    localPort++;
                 }
             }
 
-            // Upstreams: one loopback listener per dependency.
-            var localPort = consulCfg.UpstreamBasePort;
-            foreach (var dep in job.Dependencies)
-            {
-                job.Upstreams.Add(new ConsulUpstream { DestinationName = dep, LocalBindPort = localPort });
-                job.Env[$"NOMAD_UPSTREAM_ADDR_{dep.ToUpperInvariant().Replace('-', '_')}"] = $"localhost:{localPort}";
-                localPort++;
-            }
-
             // Placeholders: our own bindings are local; dependencies go through their upstream.
-            var upstreamPorts = job.Upstreams.ToDictionary(u => u.DestinationName, u => u.LocalBindPort);
             var resolver = new PlaceholderResolver(manifest, ports, new EndpointStrategy
             {
                 Host = _ => "localhost",
-                Port = (res, _, containerPort) =>
-                    res != name && upstreamPorts.TryGetValue(res, out var up) ? up : containerPort,
+                Port = (res, binding, containerPort) =>
+                    res != name && upstreamPorts.TryGetValue((res, binding), out var up) ? up : containerPort,
                 // Envoy hands the upstream to the app as plain HTTP on loopback; mTLS is
                 // handled by the mesh, so an https placeholder still becomes http://.
                 Url = (res, binding, scheme, containerPort) =>
-                    res != name && upstreamPorts.TryGetValue(res, out var up)
+                    res != name && upstreamPorts.TryGetValue((res, binding), out var up)
                         ? $"{(scheme is "http" or "https" ? "http" : scheme)}://localhost:{up}"
                         : null
             }, ParameterResolution.For(config));
@@ -244,8 +248,14 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             Networks = [new NomadNetwork { Mode = "bridge" }],
             Volumes = NomadVolumes.Group(job.Volumes),
             // Consul service + Connect sidecar (one per service).
+            // The job's own service carries the check and the upstreams; each further binding is a
+            // Connect service of its own, with its own sidecar, so callers can reach it.
             Services = job.Ports.Count > 0 || job.Upstreams.Count > 0
-                ? [Service(job, cfg, RolloutStrategies.For(config, job.Name).IsProgressive)]
+                ?
+                [
+                    Service(job, cfg, RolloutStrategies.For(config, job.Name).IsProgressive),
+                    .. job.Ports.Skip(1).Select(p => BindingService(p, RolloutStrategies.For(config, job.Name).IsProgressive))
+                ]
                 : null,
             Tasks = tasks
         };
@@ -306,6 +316,15 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             }
         };
     }
+
+    /// <summary>A further binding's Connect service: its container port behind a sidecar of its own, no check.</summary>
+    private static NomadService BindingService(ConsulPort port, bool canaryTags) => new()
+    {
+        Name = port.ServiceName,
+        PortLabel = port.ContainerPort.ToString(CultureInfo.InvariantCulture),
+        CanaryTags = canaryTags ? [JobGenerator.CanaryTag] : null,
+        Connect = new NomadConsulConnect { SidecarService = new NomadSidecarService() }
+    };
 
     private static NomadTask MainTask(ConsulJob job, EnvironmentConfig config, NomadConsulTargetConfig cfg, string driver)
     {
@@ -388,6 +407,20 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
     };
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The Connect services a resource registers, one per binding: its HTTP binding (or its first)
+    /// under the resource's own name, every other one as <c>{name}-{binding}</c>, so a caller can
+    /// reach each binding through an upstream of its own.
+    /// </summary>
+    internal static IEnumerable<(string Label, AspireBinding Binding, string Service)> MeshServices(string name, AspireResource resource)
+        => (resource.Bindings ?? [])
+            .OrderBy(b => b.Value.IsHttp ? 0 : 1)
+            .Select((b, i) => (b.Key, b.Value, i == 0 ? name : $"{name}-{ServiceNamePart(b.Key)}"));
+
+    /// <summary>Consul service names keep lowercase letters, digits and '-'.</summary>
+    private static string ServiceNamePart(string label)
+        => new(label.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray());
 
     private static string SanitizeLabel(string label)
         => new(label.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());

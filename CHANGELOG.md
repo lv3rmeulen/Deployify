@@ -430,6 +430,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Nomad + Consul, only a service's first binding was reachable through the mesh: each service
+  registered one Connect service, for its HTTP (or first) port, and a dependent had one upstream
+  per dependency. A reference to another binding, such as `{api.bindings.grpc.url}` or a
+  management port, resolved to that upstream and so reached the first port instead. Each further
+  binding now registers as a Connect service of its own (`<service>-<binding>`, with its own
+  sidecar), and dependents get an upstream for each binding. Upstream loopback ports are handed
+  out in order, so a dependent's ports move when a dependency gains bindings; with Consul's
+  default-deny intentions, allow the new `<service>-<binding>` names too. A dependency with no
+  bindings no longer gets an upstream to a service that was never registered.
 - On Nomad in `raw_exec` mode, a deployed app didn't start, or didn't change. The job ran
   `local/<service>`, but a .NET app's executable is named after its assembly; a zip made on
   Windows carries no executable bit; and `deployify package` only found output published with no

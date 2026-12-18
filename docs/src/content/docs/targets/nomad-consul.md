@@ -27,12 +27,17 @@ Generates Nomad job files (`<service>.nomad.json`, the JSON that Nomad's job API
 
 Init flags: `--nc-nomad-address`, `--nc-nomad-token`, `--nc-nomad-namespace`, `--nc-datacenter`, `--nc-consul-address`, `--nc-consul-token`, `--nc-ingress-gateway`
 
+A service registers one Connect service per binding: its HTTP binding (or its first) under the
+service's own name, and each other binding as `<service>-<binding>` (such as `api-grpc`), with a
+sidecar of its own. A dependent gets an upstream for each of them, on consecutive loopback ports,
+so a reference to any binding, such as `{api.bindings.grpc.url}`, reaches that binding.
+
 No service port is mapped to the host: the Connect sidecar is the only way into a service, so
 Consul's mTLS and intentions apply to every connection. From outside the mesh, services are
 reached only through the ingress gateway. A `tcp` health check connects to the allocation's own
 address (`address_mode = "alloc"`), which only its node can reach, and an `http` check goes through
 the sidecar (`expose`). With Consul's default-deny intentions, allow each service to reach its
-upstreams, and the ingress gateway to reach the services it exposes.
+upstreams (each `<service>-<binding>` name included), and the ingress gateway to reach the services it exposes.
 
 With `enableIngressGateway`, one extra job (named `ingressGatewayName`) runs a Consul ingress
 gateway with a TCP listener for every HTTP endpoint marked external in the AppHost.

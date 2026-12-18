@@ -167,6 +167,59 @@ public sealed class ConsulJobFileContentTests
         check.ContainsKey("PortLabel").ShouldBeFalse();
     }
 
+    // ── Every binding through the mesh ────────────────────────────────────────
+
+    private const string TwoBindingsJson = """
+        {
+          "resources": {
+            "api": {
+              "type": "container.v0",
+              "image": "api:1",
+              "bindings": {
+                "http": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 8080 },
+                "grpc": { "scheme": "http", "protocol": "tcp", "transport": "http2", "targetPort": 5001 }
+              }
+            },
+            "web": {
+              "type": "container.v0",
+              "image": "web:1",
+              "env": {
+                "API_HTTP": "{api.bindings.http.url}",
+                "API_GRPC": "{api.bindings.grpc.url}",
+                "API_GRPC_PORT": "{api.bindings.grpc.port}"
+              },
+              "references": [ { "name": "api" } ]
+            }
+          }
+        }
+        """;
+
+    private static AspireManifest TwoBindings() => System.Text.Json.JsonSerializer.Deserialize<AspireManifest>(TwoBindingsJson)!;
+
+    [Fact]
+    public async Task EachFurtherBinding_IsAConnectServiceOfItsOwn()
+    {
+        var api = await JobAsync(TwoBindings(), "api");
+
+        var services = api.Group["Services"]!.AsArray();
+        services.Select(s => ((string)s!["Name"]!, (string)s["PortLabel"]!)).ShouldBe([("api", "8080"), ("api-grpc", "5001")]);
+        services[1]!["Connect"]!["SidecarService"].ShouldNotBeNull();
+        services[1]!.AsObject().ContainsKey("Checks").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AReferenceToAFurtherBinding_GoesThroughItsOwnUpstream()
+    {
+        var web = await JobAsync(TwoBindings(), "web");
+
+        var upstreams = web.Service!["Connect"]!["SidecarService"]!["Proxy"]!["Upstreams"]!.AsArray();
+        upstreams.Select(u => ((string)u!["DestinationName"]!, (int)u["LocalBindPort"]!)).ShouldBe([("api", 20000), ("api-grpc", 20001)]);
+        ((string?)web.Env()!["API_HTTP"]).ShouldBe("http://localhost:20000");
+        ((string?)web.Env()!["API_GRPC"]).ShouldBe("http://localhost:20001");
+        ((string?)web.Env()!["API_GRPC_PORT"]).ShouldBe("20001");
+        ((string?)web.Env()!["NOMAD_UPSTREAM_ADDR_API_GRPC"]).ShouldBe("localhost:20001");
+    }
+
     // ── Upstreams ─────────────────────────────────────────────────────────────
 
     private static string[] UpstreamNames(NomadJobJson job)

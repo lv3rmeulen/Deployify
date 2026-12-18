@@ -88,6 +88,10 @@ public sealed class ConsulJob
 public sealed class ConsulPort
 {
     public string Label { get; set; } = string.Empty;
+
+    /// <summary>The Connect service the binding registers as: the job's name for its first, <c>{job}-{binding}</c> for the others.</summary>
+    public string ServiceName { get; set; } = string.Empty;
+
     public int ContainerPort { get; set; }
     public string Protocol { get; set; } = "tcp";
 

@@ -41,6 +41,13 @@
                 }
               }
             }
+          },
+          {
+            "Name": "api-metrics",
+            "PortLabel": "9090",
+            "Connect": {
+              "SidecarService": {}
+            }
           }
         ],
         "Tasks": [

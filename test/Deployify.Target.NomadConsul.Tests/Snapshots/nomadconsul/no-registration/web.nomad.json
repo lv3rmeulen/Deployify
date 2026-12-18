@@ -38,8 +38,12 @@
                       "LocalBindPort": 20000
                     },
                     {
-                      "DestinationName": "pg",
+                      "DestinationName": "api-metrics",
                       "LocalBindPort": 20001
+                    },
+                    {
+                      "DestinationName": "pg",
+                      "LocalBindPort": 20002
                     }
                   ]
                 }
@@ -60,7 +64,8 @@
             },
             "Env": {
               "NOMAD_UPSTREAM_ADDR_API": "localhost:20000",
-              "NOMAD_UPSTREAM_ADDR_PG": "localhost:20001",
+              "NOMAD_UPSTREAM_ADDR_API_METRICS": "localhost:20001",
+              "NOMAD_UPSTREAM_ADDR_PG": "localhost:20002",
               "API_URL": "http://localhost:20000"
             },
             "Resources": {
