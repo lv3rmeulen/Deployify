@@ -36,6 +36,10 @@ Smaller limitations are described on the page they apply to:
   app-level settings such as ingress. ([Rollouts](/Deployify/guides/rollouts/))
 - On Nomad with `registerServices: false`, services reach each other on `localhost`, which only
   works on a single node. ([Nomad](/Deployify/targets/nomad/))
+- On Nomad and Nomad + Consul, a service with a volume always runs on the node that holds its host
+  volume, so it can't move to another node when that one is down, and it has no canary or
+  blue-green. Creating the host volume needs Nomad 1.10 or later; on older Nomad, configure the
+  host volumes on the clients and set `createVolumes` to `false`. ([Nomad](/Deployify/targets/nomad/))
 - Canary and blue-green aren't available on Docker Compose, IIS, the host target, DigitalOcean App
   Platform, Fly.io, Radius, Railway, Render or plugin targets, and Helm has no blue-green. On Kubernetes, canary weights are rounded to whole
   pods; on Nomad, the canaries' share is fixed for the whole rollout.

@@ -58,6 +58,15 @@ public sealed class NomadConsulDeploymentTarget(
 
         var path = await Generator.WriteJobAsync(job, request.Config, cfg, Path.Combine(request.OutputDirectory, "jobs"), ct);
         using var client = BuildNomadClient(cfg);
+        try
+        {
+            await EnsureVolumesAsync(client, cfg, job.Volumes, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return JobRunResult.Failed(ex.Message, job.Name);
+        }
+
         return await NomadJobRuns.RunAsync(client, path, job.Name,
             job.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString()), request, Clock(), JobPollDelay, ct);
     }
@@ -267,14 +276,14 @@ public sealed class NomadConsulDeploymentTarget(
 
         foreach (var job in jobs)
         {
-            results.Add(await ApplyOneAsync(nomadClient, job, outputDirectory, ct));
+            results.Add(await ApplyOneAsync(nomadClient, cfg, job, outputDirectory, ct));
         }
 
         return results;
     }
 
     private async Task<DeploymentResult> ApplyOneAsync(
-        NomadClient nomadClient, ConsulJob job, string outputDirectory, CancellationToken ct)
+        NomadClient nomadClient, NomadConsulTargetConfig cfg, ConsulJob job, string outputDirectory, CancellationToken ct)
     {
         var jobPath = Path.Combine(outputDirectory, NomadJobFile.FileName(job.Name));
         if (!File.Exists(jobPath))
@@ -289,6 +298,9 @@ public sealed class NomadConsulDeploymentTarget(
 
         try
         {
+            // Volumes first: Nomad can only place the job on the node that has them.
+            await EnsureVolumesAsync(nomadClient, cfg, job.Volumes, ct);
+
             // Secrets first: the new job version's template reads them when its tasks start. The
             // running version keeps reading its own revision, so it doesn't restart.
             var secrets = SecretValues(job);
@@ -341,7 +353,7 @@ public sealed class NomadConsulDeploymentTarget(
                                   (!job.Ports[0].IsHttp || !cfg.HealthCheckType.Equals("none", StringComparison.OrdinalIgnoreCase));
 
         using var client = BuildNomadClient(cfg);
-        var result = await ApplyOneAsync(client, job, outputDirectory, ct);
+        var result = await ApplyOneAsync(client, cfg, job, outputDirectory, ct);
         if (!result.Success)
         {
             return new AppliedRevision { ServiceName = service, Success = false, Error = result.Error };
@@ -393,9 +405,12 @@ public sealed class NomadConsulDeploymentTarget(
     /// <summary>The canary count is in the job's update block, so the share is fixed for the whole rollout.</summary>
     public TrafficPrecision Precision => TrafficPrecision.Fixed;
 
-    public Task<string?> GetStrategyUnsupportedReasonAsync(
+    /// <summary>A service with a volume has no canary or blue-green: the new version would share its data.</summary>
+    public async Task<string?> GetStrategyUnsupportedReasonAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, RolloutStrategy strategy, CancellationToken ct = default)
-        => Task.FromResult<string?>(null);
+        => (await Generator.GenerateAsync(manifest, config, GetConfig(config), ct)).FirstOrDefault(j => j.Name == service) is { } job
+            ? NomadVolumes.StrategyUnsupportedReason(job.Volumes)
+            : null;
 
     /// <summary>Submits the job, whose update block asks for canaries; Nomad starts them next to the running allocations.</summary>
     public Task<AppliedRevision> StartCandidateAsync(
@@ -487,7 +502,10 @@ public sealed class NomadConsulDeploymentTarget(
                             $"{u.DestinationName}→localhost:{u.LocalBindPort}")),
                     ["ingressGateway"] = job.ExposeViaIngressGateway
                         ? cfg.IngressGatewayName
-                        : "disabled"
+                        : "disabled",
+                    ["volumes"] = job.Volumes.Count == 0
+                        ? "none"
+                        : string.Join(", ", job.Volumes.Select(v => $"{v.Source}→{v.Target}{(v.ReadOnly ? " (read-only)" : "")}"))
                 }
             })
         ];
@@ -517,6 +535,10 @@ public sealed class NomadConsulDeploymentTarget(
         => await CompareWithClusterAsync(manifest, config, GetConfig(config), outputDirectory, ct);
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>Creates the host volumes Nomad doesn't have yet, unless they come from the clients' configuration.</summary>
+    private Task EnsureVolumesAsync(NomadClient client, NomadConsulTargetConfig cfg, IReadOnlyList<NomadVolume> volumes, CancellationToken ct)
+        => cfg.CreateVolumes ? NomadVolumes.EnsureAsync(client, volumes, cfg.Datacenters, logger, ct, JobPollDelay) : Task.CompletedTask;
 
     /// <summary>The job's secret env vars with their values, for its Nomad Variable.</summary>
     private static Dictionary<string, string> SecretValues(ConsulJob job)

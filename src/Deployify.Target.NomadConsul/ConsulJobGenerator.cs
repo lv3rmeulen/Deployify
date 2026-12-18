@@ -138,6 +138,9 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
 
             unresolved.UnionWith(resolver.Unresolved);
 
+            job.Volumes = [.. NomadVolumes.Read(name, resource, logger)];
+            NomadVolumes.WarnIfShared(name, job.Volumes, job.Count, logger);
+
             if (resource.HasDaprSidecar)
             {
                 job.DaprEnabled = true;
@@ -239,6 +242,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             // only way in is the Connect sidecar, so mTLS and intentions always apply. Envoy reaches
             // the app on localhost inside the allocation's network namespace.
             Networks = [new NomadNetwork { Mode = "bridge" }],
+            Volumes = NomadVolumes.Group(job.Volumes),
             // Consul service + Connect sidecar (one per service).
             Services = job.Ports.Count > 0 || job.Upstreams.Count > 0
                 ? [Service(job, cfg, RolloutStrategies.For(config, job.Name).IsProgressive)]
@@ -327,6 +331,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             Config = taskConfig,
             Env = job.Env.Count > 0 ? new Dictionary<string, string>(job.Env, StringComparer.Ordinal) : null,
             Templates = job.SecretEnv.Count > 0 ? [NomadVariables.Template(job.Name, job.SecretEnv.Keys)] : null,
+            VolumeMounts = NomadVolumes.Mounts(job.Volumes),
             Resources = new NomadResources { Cpu = cfg.DefaultCpu, MemoryMB = cfg.DefaultMemory }
         };
     }

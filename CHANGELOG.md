@@ -430,6 +430,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Nomad and Nomad + Consul, volumes were ignored: a resource's `WithVolume` or `WithDataVolume`
+  never reached its job, so a database kept its data only until its allocation was replaced or
+  moved. Each volume now becomes a Nomad host volume of the same name that the job mounts, which
+  keeps the service on the node that holds its data. `apply` creates missing host volumes (Nomad
+  1.10 or later) unless `createVolumes` is `false`, `destroy --volumes` deletes them, and a
+  service with a writable volume refuses canary and blue-green. Bind mounts are left out with a
+  warning. `init` now writes `createVolumes` into the target's settings.
 - On Nomad and Nomad + Consul, registry credentials went to the wrong images. With
   `registryUsername` and `registryPassword` set, Aspire's container images
   (`docker.io/library/postgres:…`) got the credentials of the registry in `containerRegistry`,

@@ -71,6 +71,13 @@ public sealed class NomadConsulTargetConfig
     public int DefaultCpu { get; set; } = 256;
     public int DefaultMemory { get; set; } = 256;
 
+    /// <summary>
+    /// When true (the default), <c>apply</c> creates each host volume a service mounts that Nomad
+    /// doesn't have yet (a dynamic host volume, Nomad 1.10 or later), on a node in the datacenters.
+    /// Set to false when the host volumes are in the Nomad clients' configuration instead.
+    /// </summary>
+    public bool CreateVolumes { get; set; } = true;
+
     // ── Registry auth ─────────────────────────────────────────────────────────
 
     /// <summary>

@@ -29,13 +29,17 @@ public sealed class NomadClient : IDisposable
     {
         _logger = logger;
         _registryPassword = registryPassword;
-        Ns = string.IsNullOrWhiteSpace(@namespace) ? "default" : @namespace;
+        NamespaceName = string.IsNullOrWhiteSpace(@namespace) ? "default" : @namespace;
+        Ns = NamespaceName;
         _http = new HttpClient { BaseAddress = new Uri(address.TrimEnd('/') + "/") };
         if (!string.IsNullOrWhiteSpace(token))
         {
             _http.DefaultRequestHeaders.Add("X-Nomad-Token", token);
         }
     }
+
+    /// <summary>The namespace every call works in.</summary>
+    private string NamespaceName { get; }
 
     private string Ns => $"namespace={Uri.EscapeDataString(field)}";
 
@@ -335,6 +339,70 @@ public sealed class NomadClient : IDisposable
         await EnsureSuccessAsync(resp, $"delete variable {path}", ct);
     }
 
+    // ── Host volumes ──────────────────────────────────────────────────────────
+
+    /// <summary>The namespace's dynamic host volumes (GET /v1/volumes?type=host). Volumes from a client's configuration aren't listed.</summary>
+    public async Task<IReadOnlyList<NomadHostVolume>> ListHostVolumesAsync(CancellationToken ct = default)
+    {
+        var resp = await _http.GetAsync($"v1/volumes?type=host&{Ns}", ct);
+        await EnsureSuccessAsync(resp, "list host volumes", ct);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return
+        [
+            .. doc.RootElement.EnumerateArray().Select(v => new NomadHostVolume(
+                v.TryGetProperty("ID", out var id) ? id.GetString() ?? "" : "",
+                v.TryGetProperty("Name", out var n) ? n.GetString() ?? "" : "",
+                v.TryGetProperty("State", out var s) ? s.GetString() : null))
+        ];
+    }
+
+    /// <summary>
+    /// Creates a dynamic host volume in the namespace with Nomad's default plugin (a folder on the
+    /// node) on a node that meets <paramref name="constraints"/> (PUT /v1/volume/host/create). Returns its ID.
+    /// </summary>
+    public async Task<string> CreateHostVolumeAsync(
+        string name, IReadOnlyList<Api.NomadConstraint>? constraints, CancellationToken ct = default)
+    {
+        var volume = new JsonObject { ["Name"] = name, ["Namespace"] = NamespaceName };
+        if (constraints is { Count: > 0 })
+        {
+            volume["Constraints"] = JsonSerializer.SerializeToNode(constraints);
+        }
+
+        var resp = await _http.PutAsync($"v1/volume/host/create?{Ns}", JsonBody(new JsonObject { ["Volume"] = volume }), ct);
+        await EnsureSuccessAsync(resp, $"create host volume {name}", ct);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.TryGetProperty("Volume", out var v) && v.TryGetProperty("ID", out var id)
+            ? id.GetString() ?? ""
+            : throw new HttpRequestException($"Nomad created host volume {name} but returned no ID.");
+    }
+
+    /// <summary>A host volume's state ("pending", "ready", "unavailable"), or null when Nomad doesn't know it.</summary>
+    public async Task<string?> GetHostVolumeStateAsync(string id, CancellationToken ct = default)
+    {
+        var resp = await _http.GetAsync($"v1/volume/host/{Uri.EscapeDataString(id)}?{Ns}", ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        await EnsureSuccessAsync(resp, $"read host volume {id}", ct);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.TryGetProperty("State", out var s) ? s.GetString() : null;
+    }
+
+    /// <summary>Deletes a dynamic host volume and its data (DELETE /v1/volume/host/:id). Fails while an allocation uses it.</summary>
+    public async Task DeleteHostVolumeAsync(string id, CancellationToken ct = default)
+    {
+        var resp = await _http.DeleteAsync($"v1/volume/host/{Uri.EscapeDataString(id)}?{Ns}", ct);
+        await EnsureSuccessAsync(resp, $"delete host volume {id}", ct);
+    }
+
     // ── Resource server ───────────────────────────────────────────────────────
 
     /// <summary>Raw JSON of every job in the namespace with its meta (GET /v1/jobs?meta=true). Throws when Nomad can't be reached.</summary>
@@ -519,6 +587,9 @@ public sealed class NomadClient : IDisposable
 
 /// <summary>The parts of a Nomad job the rollout needs.</summary>
 public sealed record NomadJobInfo(long Version, string Status, bool Stop);
+
+/// <summary>A dynamic host volume, as GET /v1/volumes?type=host lists it.</summary>
+public sealed record NomadHostVolume(string Id, string Name, string? State);
 
 /// <summary>One deployment of a job, with its task groups' allocation counts added up.</summary>
 public sealed record NomadDeploymentInfo(

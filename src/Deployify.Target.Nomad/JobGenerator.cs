@@ -105,6 +105,18 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                     "Pass it as an environment variable instead to keep it in Nomad Variables.", name);
             }
 
+            var volumes = NomadVolumes.Read(name, resource, logger);
+            if (volumes.Count > 0 && nc.DeploymentMode == NomadDeploymentMode.RawExec)
+            {
+                logger.LogWarning(
+                    "{Service} has a volume, which raw_exec tasks can't mount; it is left out.", name);
+            }
+            else
+            {
+                job.Volumes = [.. volumes];
+                NomadVolumes.WarnIfShared(name, volumes, job.Count, logger);
+            }
+
             if (resource.Bindings is not null)
             {
                 foreach (var (label, binding) in resource.Bindings)
@@ -204,6 +216,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                     Name = job.Name,
                     Count = job.Count,
                     Update = UpdateStrategy(nc.AutoRevert, RolloutStrategies.For(config, job.Name), job.Count),
+                    Volumes = rawExec ? null : NomadVolumes.Group(job.Volumes),
                     Networks = job.Ports.Count > 0
                         ?
                         [
@@ -351,6 +364,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                         nc.ServiceProvider)
                 ]
                 : null,
+            VolumeMounts = rawExec ? null : NomadVolumes.Mounts(job.Volumes),
             Resources = new NomadResources { Cpu = nc.DefaultCpu, MemoryMB = nc.DefaultMemory }
         };
     }

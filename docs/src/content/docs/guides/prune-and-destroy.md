@@ -40,7 +40,7 @@ deployify destroy                               # asks you to type the environme
 deployify destroy --auto-approve                # required without an interactive terminal
 deployify destroy --service worker,api          # only these services
 deployify destroy --keep-secrets                # keep Nomad variables / SSM parameters
-deployify destroy --volumes                     # Compose: also remove data volumes
+deployify destroy --volumes                     # also remove data volumes (Compose, Nomad, ...)
 ```
 
 Destroy takes the environment lock, lists what the inventory records and what the platform marks
@@ -56,7 +56,7 @@ What each target removes, and keeps:
 
 | Target | Removes | Keeps |
 |---|---|---|
-| Nomad, Nomad + Consul | purges each job; its `nomad/jobs/<job>` variable and rollback copies (unless `--keep-secrets`) | the namespace |
+| Nomad, Nomad + Consul | purges each job; its `nomad/jobs/<job>` variable and rollback copies (unless `--keep-secrets`); with `--volumes`, the host volumes it mounts that Nomad created through its API | the namespace, host volumes by default |
 | Kubernetes | each service's namespace (only ones labeled `app.kubernetes.io/managed-by=deployify`) | the `<prefix>-system` secrets namespace, Vault / Key Vault secrets |
 | Compose | the services' containers, then the project network; volumes with `--volumes` | images, volumes by default |
 | AWS ECS | `delete-service --force`, every revision of its task definition family, its SSM parameters under `<secretsPrefix>/<service>` and, with the `SecretsManager` backend, its secret (deleted after a 7-day recovery window); both unless `--keep-secrets` | the cluster, networking, load balancers, log groups, generated parameter values |

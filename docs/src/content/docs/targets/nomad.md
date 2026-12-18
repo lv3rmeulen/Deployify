@@ -58,6 +58,15 @@ Notes:
   job, as a rolling update or canaries, instead of restarting the running allocations, `plan`
   shows the job as changed, and a version that `auto_revert` goes back to keeps its old secrets.
   The newest 5 revisions are kept, plus any the running version still reads.
+- **Volumes.** Each volume a resource has in the AppHost (`WithVolume`, `WithDataVolume`) becomes a
+  Nomad host volume of the same name that the job mounts, so the service always runs on the node
+  that holds its data. `apply` creates a missing host volume in the job's namespace, on a node in
+  `datacenters` (Nomad 1.10 or later). With `"createVolumes": false`, Deployify creates nothing and
+  the host volumes must be in the Nomad clients' configuration. Bind mounts are left out with a
+  warning, as they name files on your machine, and `raw_exec` tasks can't mount volumes. A
+  service with a writable volume has no canary or blue-green: the new version would run next to
+  the old one and write to the same data. `destroy` keeps the host volumes unless you pass
+  `--volumes`.
 - **Ownership.** Generated jobs carry `meta { deployify-managed = "true" }`; `plan` only ever
   proposes deleting jobs with that marker.
 

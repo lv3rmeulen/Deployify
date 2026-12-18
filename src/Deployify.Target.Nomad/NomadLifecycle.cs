@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -11,7 +12,7 @@ namespace Deployify.Target.Nomad;
 /// Destroy and prune for Nomad, shared by the Nomad and Nomad + Consul targets. Ownership is
 /// the <see cref="NomadClient.ManagedMetaKey"/> job meta every generated job carries; deleting
 /// a service purges its job and, unless secrets are kept, its Nomad Variable and the rollback
-/// copies of it.
+/// copies of it. Its host volumes hold data, so they are deleted only with <c>--volumes</c>.
 /// </summary>
 public static class NomadLifecycle
 {
@@ -19,13 +20,23 @@ public static class NomadLifecycle
         => [.. (await client.GetManagedJobNamesAsync(ct)).Select(n => new ManagedService(n))];
 
     public static async Task DeleteServiceAsync(
-        NomadClient client, string job, DeleteOptions options, ILogger logger, CancellationToken ct)
+        NomadClient client, string job, DeleteOptions options, ILogger logger, CancellationToken ct,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
-        if (await client.GetJobAsync(job, ct) is not null)
+        // The volumes it mounts are read from the job before it goes; with --volumes they go too.
+        var volumes = new List<string>();
+        if (await client.GetJobJsonAsync(job, ct) is { } jobJson)
         {
+            if (options.RemoveVolumes)
+            {
+                volumes.AddRange(NomadVolumes.Sources(jobJson));
+            }
+
             await client.StopJobAsync(job, purge: true, ct);
             logger.LogInformation("Purged Nomad job {Job}.", job);
         }
+
+        await NomadVolumes.DeleteAsync(client, volumes, logger, ct, delay);
 
         if (options.KeepSecrets)
         {
@@ -49,6 +60,11 @@ public static class NomadLifecycle
     public static IReadOnlyList<string> DescribeKept(string @namespace, DeleteOptions options)
     {
         var kept = new List<string> { $"the Nomad namespace '{@namespace}' and anything not created by Deployify" };
+        if (!options.RemoveVolumes)
+        {
+            kept.Add("the services' Nomad host volumes, with their data (pass --volumes to delete them)");
+        }
+
         if (options.KeepSecrets)
         {
             kept.Add("the services' Nomad Variables (--keep-secrets)");

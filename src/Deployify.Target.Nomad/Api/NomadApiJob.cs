@@ -25,6 +25,10 @@ public sealed class NomadTaskGroup
     public required int Count { get; init; }
     public NomadUpdateStrategy? Update { get; init; }
     public List<NomadNetwork>? Networks { get; init; }
+
+    /// <summary>Host volumes the group's tasks mount, by the name their <c>volume_mount</c> uses.</summary>
+    public Dictionary<string, NomadVolumeRequest>? Volumes { get; init; }
+
     public List<NomadService>? Services { get; init; }
     /// <summary>Null for an ingress gateway group, whose only task is the one Nomad injects.</summary>
     public List<NomadTask>? Tasks { get; init; }
@@ -99,6 +103,7 @@ public sealed class NomadTask
     public required Dictionary<string, object> Config { get; init; }
     public Dictionary<string, string>? Env { get; init; }
     public List<NomadTemplate>? Templates { get; init; }
+    public List<NomadVolumeMount>? VolumeMounts { get; init; }
     public required NomadResources Resources { get; init; }
     public NomadTaskLifecycle? Lifecycle { get; init; }
 }
@@ -178,4 +183,31 @@ public sealed class NomadConsulIngressListener
 public sealed class NomadConsulIngressService
 {
     public required string Name { get; init; }
+}
+
+// ── Volumes ───────────────────────────────────────────────────────────────────
+
+/// <summary>A group's <c>volume</c> block: a host volume, by the name Nomad knows it under.</summary>
+public sealed class NomadVolumeRequest
+{
+    public required string Name { get; init; }
+    public required string Type { get; init; }
+    public required string Source { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool ReadOnly { get; init; }
+}
+
+/// <summary>A task's <c>volume_mount</c> block.</summary>
+public sealed class NomadVolumeMount
+{
+    public required string Volume { get; init; }
+    public required string Destination { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool ReadOnly { get; init; }
+}
+
+/// <summary>A placement constraint, here for where a new host volume goes.</summary>
+public sealed class NomadConstraint
+{
+    public required string LTarget { get; init; }
+    public required string RTarget { get; init; }
+    public required string Operand { get; init; }
 }

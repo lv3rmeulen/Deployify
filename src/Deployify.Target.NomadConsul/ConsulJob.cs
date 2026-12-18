@@ -60,6 +60,9 @@ public sealed class ConsulJob
     /// <summary>Container arguments from the manifest (placeholders already resolved).</summary>
     public List<string> Args { get; set; } = [];
 
+    /// <summary>Host volumes the task mounts (see <see cref="Deployify.Target.Nomad.NomadVolumes"/>).</summary>
+    public List<Deployify.Target.Nomad.NomadVolume> Volumes { get; set; } = [];
+
     /// <summary>
     /// True for the single synthetic job that runs the Consul ingress gateway in front of
     /// every service with <see cref="ExposeViaIngressGateway"/> set.

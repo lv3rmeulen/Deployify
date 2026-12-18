@@ -33,7 +33,7 @@ public static class DestroyCommand
         };
         var volumes = new Option<bool>("--volumes")
         {
-            Description = "Also remove data volumes (Compose). They are kept by default.",
+            Description = "Also remove data volumes (Compose, Nomad host volumes) and the databases some targets keep. They are kept by default.",
             DefaultValueFactory = _ => false
         };
         var autoApprove = new Option<bool>("--auto-approve")

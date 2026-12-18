@@ -27,6 +27,6 @@ deployify destroy [options]
 | `--dry-run` | Simulate the operation without making changes. | `false` |
 | `--service`, `-s` | Only destroy these services (comma-separated or repeated). Default: all of them. |  |
 | `--keep-secrets` | Keep the services' platform-side secrets (Nomad variables, SSM parameters, Secrets Manager secrets). | `false` |
-| `--volumes` | Also remove data volumes (Compose). They are kept by default. | `false` |
+| `--volumes` | Also remove data volumes (Compose, Nomad host volumes) and the databases some targets keep. They are kept by default. | `false` |
 | `--auto-approve` | Destroy without typing the environment name to confirm. Required when there is no interactive terminal. | `false` |
 

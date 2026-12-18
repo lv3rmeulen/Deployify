@@ -95,6 +95,13 @@ public sealed class NomadTargetConfig
     /// <summary>Memory (MB) reserved for each task. Defaults to 256.</summary>
     public int DefaultMemory { get; set; } = 256;
 
+    /// <summary>
+    /// When true (the default), <c>apply</c> creates each host volume a service mounts that Nomad
+    /// doesn't have yet (a dynamic host volume, Nomad 1.10 or later), on a node in the datacenters.
+    /// Set to false when the host volumes are in the Nomad clients' configuration instead.
+    /// </summary>
+    public bool CreateVolumes { get; set; } = true;
+
     /// <summary>Artifact store configuration for raw_exec deployments.</summary>
     public ArtifactStoreConfig? ArtifactStore { get; set; }
 }

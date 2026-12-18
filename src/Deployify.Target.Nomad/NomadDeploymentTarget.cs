@@ -44,7 +44,17 @@ public sealed class NomadDeploymentTarget(
         }
 
         var path = await jobGenerator.WriteJobAsync(job, request.Config, Path.Combine(request.OutputDirectory, "jobs"), ct);
-        using var client = BuildClient(GetConfig(request.Config));
+        var cfg = GetConfig(request.Config);
+        using var client = BuildClient(cfg);
+        try
+        {
+            await EnsureVolumesAsync(client, cfg, job.Volumes, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return JobRunResult.Failed(ex.Message, job.Name);
+        }
+
         return await NomadJobRuns.RunAsync(client, path, job.Name,
             job.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString()), request, Clock(), JobPollDelay, ct);
     }
@@ -188,18 +198,18 @@ public sealed class NomadDeploymentTarget(
 
         foreach (var job in jobs)
         {
-            results.Add(await ApplyOneAsync(client, job, outputDirectory, ct));
+            results.Add(await ApplyOneAsync(client, cfg, job, outputDirectory, ct));
         }
 
         return results;
     }
 
     /// <summary>
-    /// Stages the job's secrets as a new revision, next to the ones running allocations read, and
-    /// submits the job file that plan wrote, naming that revision.
+    /// Creates the job's missing host volumes, stages its secrets as a new revision next to the ones
+    /// running allocations read, and submits the job file that plan wrote, naming that revision.
     /// </summary>
     private async Task<DeploymentResult> ApplyOneAsync(
-        NomadClient client, NomadJob job, string outputDirectory, CancellationToken ct)
+        NomadClient client, NomadTargetConfig cfg, NomadJob job, string outputDirectory, CancellationToken ct)
     {
         // Read the file plan already wrote — do not regenerate
         var jobPath = Path.Combine(outputDirectory, NomadJobFile.FileName(job.Name));
@@ -214,6 +224,9 @@ public sealed class NomadDeploymentTarget(
 
         try
         {
+            // Volumes first: Nomad can only place the job on the node that has them.
+            await EnsureVolumesAsync(client, cfg, job.Volumes, ct);
+
             // Secrets first: the new job version's template reads them when its tasks start. The
             // running version keeps reading its own revision, so it doesn't restart.
             var secrets = SecretValues(job);
@@ -248,8 +261,9 @@ public sealed class NomadDeploymentTarget(
             return new AppliedRevision { ServiceName = service, Success = false, Error = "not a Nomad job in this manifest" };
         }
 
-        using var client = BuildClient(GetConfig(config));
-        var result = await ApplyOneAsync(client, job, outputDirectory, ct);
+        var cfg = GetConfig(config);
+        using var client = BuildClient(cfg);
+        var result = await ApplyOneAsync(client, cfg, job, outputDirectory, ct);
         if (!result.Success)
         {
             return new AppliedRevision { ServiceName = service, Success = false, Error = result.Error };
@@ -288,9 +302,12 @@ public sealed class NomadDeploymentTarget(
     /// <summary>The canary count is in the job's update block, so the share is fixed for the whole rollout.</summary>
     public TrafficPrecision Precision => TrafficPrecision.Fixed;
 
-    public Task<string?> GetStrategyUnsupportedReasonAsync(
+    /// <summary>A service with a volume has no canary or blue-green: the new version would share its data.</summary>
+    public async Task<string?> GetStrategyUnsupportedReasonAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, RolloutStrategy strategy, CancellationToken ct = default)
-        => Task.FromResult<string?>(null);
+        => (await jobGenerator.GenerateAsync(manifest, config, ct)).FirstOrDefault(j => j.Name == service) is { } job
+            ? NomadVolumes.StrategyUnsupportedReason(job.Volumes)
+            : null;
 
     /// <summary>Submits the job, whose update block asks for canaries; Nomad starts them next to the running allocations.</summary>
     public Task<AppliedRevision> StartCandidateAsync(
@@ -376,7 +393,7 @@ public sealed class NomadDeploymentTarget(
                     .ToDictionary(kv => kv.Key, kv => ServiceDiscovery.ForDisplay(kv.Value)),
                 Ports = [.. j.Ports.Select(p => p.To.HasValue ? $"{p.Label}:{p.To}" : p.Label)],
                 Dependencies = j.Dependencies,
-                AdditionalInfo = new Dictionary<string, string> { ["namespace"] = cfg.Namespace, ["datacenters"] = string.Join(", ", cfg.Datacenters), ["mode"] = cfg.DeploymentMode.ToString() }
+                AdditionalInfo = new Dictionary<string, string> { ["namespace"] = cfg.Namespace, ["datacenters"] = string.Join(", ", cfg.Datacenters), ["mode"] = cfg.DeploymentMode.ToString(), ["volumes"] = Describe(j.Volumes) }
             })
         ];
     }
@@ -401,6 +418,14 @@ public sealed class NomadDeploymentTarget(
         var cfg = GetConfig(config);
         return new NomadResourceSource(BuildClient(cfg), cfg, options, loggers.CreateLogger<NomadResourceSource>());
     }
+
+    /// <summary>Creates the host volumes Nomad doesn't have yet, unless they come from the clients' configuration.</summary>
+    private Task EnsureVolumesAsync(NomadClient client, NomadTargetConfig cfg, IReadOnlyList<NomadVolume> volumes, CancellationToken ct)
+        => cfg.CreateVolumes ? NomadVolumes.EnsureAsync(client, volumes, cfg.Datacenters, logger, ct, JobPollDelay) : Task.CompletedTask;
+
+    /// <summary>For explain: each volume and where it is mounted.</summary>
+    private static string Describe(IReadOnlyList<NomadVolume> volumes)
+        => volumes.Count == 0 ? "none" : string.Join(", ", volumes.Select(v => $"{v.Source}→{v.Target}{(v.ReadOnly ? " (read-only)" : "")}"));
 
     /// <summary>The job's secret env vars with their values, for its Nomad Variable.</summary>
     private static Dictionary<string, string> SecretValues(NomadJob job)

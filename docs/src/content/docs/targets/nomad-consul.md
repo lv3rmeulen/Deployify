@@ -37,6 +37,8 @@ upstreams, and the ingress gateway to reach the services it exposes.
 With `enableIngressGateway`, one extra job (named `ingressGatewayName`) runs a Consul ingress
 gateway with a TCP listener for every HTTP endpoint marked external in the AppHost.
 `healthCheckType` works as for the `Nomad` target (`tcp` by default). Secrets work as on the
-`Nomad` target too: one revision of them per job version, in the job's Nomad Variable.
+`Nomad` target too: one revision of them per job version, in the job's Nomad Variable. Volumes
+work as on the `Nomad` target as well: host volumes, created by `apply` unless `createVolumes` is
+`false`.
 
 Canary and blue-green use Nomad's own canaries, as on the Nomad target; see [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).

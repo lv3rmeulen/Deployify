@@ -67,7 +67,8 @@
           "HealthCheckTimeout": "2s",
           "BasePort": 8080,
           "DefaultCpu": 256,
-          "DefaultMemory": 256
+          "DefaultMemory": 256,
+          "CreateVolumes": true
         }
       },
       "Protected": false,

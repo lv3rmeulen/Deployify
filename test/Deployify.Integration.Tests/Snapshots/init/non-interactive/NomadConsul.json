@@ -62,6 +62,7 @@
           "IngressGatewayName": "ingress-gateway",
           "DefaultCpu": 256,
           "DefaultMemory": 256,
+          "CreateVolumes": true,
           "RegisterServices": true,
           "HealthCheckType": "tcp",
           "AutoRevert": true,

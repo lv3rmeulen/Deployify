@@ -30,6 +30,9 @@ public sealed class NomadJob
     /// <summary>Container arguments from the manifest (placeholders already resolved).</summary>
     public List<string> Args { get; set; } = [];
 
+    /// <summary>Host volumes the task mounts (see <see cref="NomadVolumes"/>).</summary>
+    public List<NomadVolume> Volumes { get; set; } = [];
+
     /// <summary>True for Aspire project resources (built by deployify publish).</summary>
     public bool IsProject { get; set; }
 

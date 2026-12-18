@@ -83,6 +83,34 @@ public sealed class ConsulJobFileContentTests
         ((int?)(await SingleAsync("myapp", config: config)).Group["Count"]).ShouldBe(3);
     }
 
+    // ── Volumes ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Volumes_AreHostVolumesOfTheGroup_MountedIntoTheTask()
+    {
+        var manifest = System.Text.Json.JsonSerializer.Deserialize<AspireManifest>("""
+            {
+              "resources": {
+                "pg": {
+                  "type": "container.v0",
+                  "image": "docker.io/library/postgres:17.6",
+                  "bindings": { "tcp": { "scheme": "tcp", "protocol": "tcp", "transport": "tcp", "targetPort": 5432 } },
+                  "volumes": [ { "name": "pg-data", "target": "/var/lib/postgresql/data", "readOnly": false } ]
+                }
+              }
+            }
+            """)!;
+
+        var pg = await JobAsync(manifest);
+
+        var volume = pg.Group["Volumes"]!["pg-data"]!;
+        ((string?)volume["Type"]).ShouldBe("host");
+        ((string?)volume["Source"]).ShouldBe("pg-data");
+        var mount = pg.Task()["VolumeMounts"]!.AsArray().Single()!;
+        ((string?)mount["Volume"]).ShouldBe("pg-data");
+        ((string?)mount["Destination"]).ShouldBe("/var/lib/postgresql/data");
+    }
+
     // ── Bridge networking ─────────────────────────────────────────────────────
 
     [Fact]
