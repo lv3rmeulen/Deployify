@@ -43,6 +43,12 @@ public sealed class NomadJob
     /// </summary>
     public bool UseHostNetwork { get; set; }
 
+    /// <summary>
+    /// When true the task gets dynamic host ports mapped to its container ports, which callers look up
+    /// with the address (see <see cref="ServiceDiscovery"/>). Otherwise its host ports are fixed.
+    /// </summary>
+    public bool DynamicPorts { get; set; }
+
     // ── Dapr ──────────────────────────────────────────────────────────────────
     public bool DaprEnabled { get; set; }
     public string? DaprAppId { get; set; }
@@ -70,6 +76,9 @@ public sealed class NomadPort
     public string Label { get; set; } = string.Empty;
     public int? Static { get; set; }
     public int? To { get; set; }
+
+    /// <summary>The client host network a dynamic port binds on; null for the default one.</summary>
+    public string? HostNetwork { get; set; }
 
     /// <summary>Aspire marked the binding external (meant to be reached from outside).</summary>
     public bool IsExternal { get; set; }

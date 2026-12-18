@@ -52,6 +52,23 @@ public sealed class NomadTargetConfig
     public bool RegisterServices { get; set; } = true;
 
     /// <summary>
+    /// A Nomad client <c>host_network</c> (such as a private network) for the ports of bindings
+    /// the AppHost doesn't mark external, so only those marked external listen on the nodes'
+    /// default network. Each client needs a host network of this name. Null (the default) puts every
+    /// port on the default network. Applies to services on dynamic host ports.
+    /// </summary>
+    public string? InternalHostNetwork { get; set; }
+
+    /// <summary>
+    /// When true, Docker and Podman tasks keep host networking and fixed host ports (from
+    /// <see cref="BasePort"/> or the AppHost), as before Deployify used dynamic ports: for a load
+    /// balancer or firewall that expects a service on a known port of every node. Two services that
+    /// take the same port then never share a node, and canary and blue-green aren't available.
+    /// Defaults to false.
+    /// </summary>
+    public bool FixedPorts { get; set; }
+
+    /// <summary>
     /// Health check type: "tcp" (default) checks the service's port is open, "http" calls
     /// <see cref="HealthCheckPath"/>, "none" registers the service without a check.
     /// TCP is the default because Aspire's ServiceDefaults only map /health in the

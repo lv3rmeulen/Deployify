@@ -63,25 +63,28 @@ public sealed class ServiceDiscoveryTests
         var (job, file) = await RenderAsync("web", Config());
 
         job.Env.Keys.ShouldBe(new[] { "LITERAL" });
-        job.DiscoveredEnv["services__api__http__0"].ShouldBe($"http://{ServiceDiscovery.Token("api")}:8080");
+        job.DiscoveredEnv["services__api__http__0"]
+            .ShouldBe($"http://{ServiceDiscovery.Token("api")}:{ServiceDiscovery.PortToken("api", "http", 8080)}");
 
         file.Env()!.ContainsKey("services__api__http__0").ShouldBeFalse();
         var template = file.Template().ShouldNotBeNull();
         var data = (string)template["EmbeddedTmpl"]!;
         data.ShouldContain("range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"api\"");
-        data.ShouldContain("services__api__http__0=http://{{ $svc0 }}:8080");
+        // The host and the host port come from the same registration: its address, and its port tag.
+        data.ShouldContain("{{ range .Tags }}{{ if . | regexMatch \"^deployify-port-http=\" }}{{ $svc0_http = . | replaceAll \"deployify-port-http=\" \"\" }}{{ end }}{{ end }}");
+        data.ShouldContain("services__api__http__0=http://{{ $svc0 }}:{{ $svc0_http }}");
         data.ShouldNotContain("nomadVar");
         ((string?)template["ChangeMode"]).ShouldBe("restart");
     }
 
     [Fact]
-    public async Task ConnectionString_UsesLookedUpHost()
+    public async Task ConnectionString_UsesLookedUpHostAndPort()
     {
         var (job, file) = await RenderAsync("api", Config());
 
         job.Env.Keys.ShouldBe(new[] { "PLAIN" });
         var data = (string)file.Template()!["EmbeddedTmpl"]!;
-        data.ShouldContain("ConnectionStrings__cache={{ $svc0 }}:6379");
+        data.ShouldContain("ConnectionStrings__cache={{ $svc0 }}:{{ $svc0_tcp }}");
         data.ShouldContain("\"cache\"");
     }
 

@@ -14,11 +14,13 @@ namespace Deployify.Target.Nomad;
 
 /// <summary>Generates Nomad job files (the job API's JSON) from an <see cref="AspireManifest"/>.</summary>
 /// <remarks>
-/// Every Docker task runs with host networking and a fixed port. A reference to another
-/// service gets that service's address from the service catalog at runtime (see
-/// <see cref="ServiceDiscovery"/>), so services can run on different nodes. With
-/// <c>registerServices: false</c> nothing is registered to look up, and services reach
-/// each other on <c>localhost:&lt;port&gt;</c>, which only works on a single node.
+/// A Docker or Podman task gets dynamic host ports mapped to its container ports, and a reference
+/// to another service gets that service's address and host port from the service catalog at
+/// runtime (see <see cref="ServiceDiscovery"/>), so services can run on different nodes, side by
+/// side and next to their canaries. With <c>registerServices: false</c> nothing is registered to
+/// look up: tasks use host networking and fixed ports, and services reach each other on
+/// <c>localhost:&lt;port&gt;</c>, which only works on a single node. A service with a Dapr sidecar
+/// keeps host networking and a fixed port too, as the sidecar reaches it on localhost.
 /// For mTLS between services use the NomadConsul target, which routes through Consul Connect.
 /// </remarks>
 public sealed class JobGenerator(ILogger<JobGenerator> logger)
@@ -44,8 +46,16 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 .Select(r => r.Key)
                 .ToHashSet(StringComparer.Ordinal)
             : [];
+        // Of those, the ones on dynamic host ports: their port is looked up too.
+        var dynamic = discoverable.Where(n => UsesDynamicPorts(nc, manifest.Resources[n])).ToHashSet(StringComparer.Ordinal);
         var resolver = new PlaceholderResolver(manifest, ports,
-            new EndpointStrategy { Host = n => discoverable.Contains(n) ? ServiceDiscovery.Token(n) : "localhost" },
+            new EndpointStrategy
+            {
+                Host = n => discoverable.Contains(n) ? ServiceDiscovery.Token(n) : "localhost",
+                PortText = (n, binding, containerPort) => dynamic.Contains(n)
+                    ? ServiceDiscovery.PortToken(n, SanitizeLabel(binding), containerPort)
+                    : null
+            },
             ParameterResolution.For(config));
 
         var jobs = new List<NomadJob>();
@@ -66,7 +76,8 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 Count = overrides?.Count ?? 1,
                 Dependencies = resource.References?.Select(r => r.Name).ToList() ?? [],
                 IsProject = resource.IsProject,
-                UseHostNetwork = nc.DeploymentMode == NomadDeploymentMode.Docker
+                DynamicPorts = UsesDynamicPorts(nc, resource),
+                UseHostNetwork = nc.DeploymentMode == NomadDeploymentMode.Docker && !UsesDynamicPorts(nc, resource)
             };
 
             job.Image = ServiceImage.For(name, resource, config);
@@ -125,8 +136,10 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                     job.Ports.Add(new NomadPort
                     {
                         Label = SanitizeLabel(label),
-                        Static = port,
+                        Static = job.DynamicPorts ? null : port,
                         To = port,
+                        // A port nobody outside should reach goes on the private host network, when there is one.
+                        HostNetwork = job.DynamicPorts && !binding.IsExternal ? nc.InternalHostNetwork : null,
                         IsExternal = binding.IsExternal,
                         IsHttp = binding.IsHttp
                     });
@@ -163,6 +176,15 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             }
 
             jobs.Add(job);
+        }
+
+        // Fixed host ports are taken node-wide: two services on the same one never share a node.
+        foreach (var clash in jobs.SelectMany(j => j.Ports.Where(p => p.Static is not null).Select(p => (Job: j.Name, Port: p.Static!.Value)))
+                     .GroupBy(x => x.Port).Where(g => g.Select(x => x.Job).Distinct().Count() > 1))
+        {
+            logger.LogWarning(
+                "{Services} all take host port {Port}, so Nomad never places them on the same node.",
+                string.Join(", ", clash.Select(x => x.Job).Distinct()), clash.Key);
         }
 
         foreach (var placeholder in resolver.Unresolved)
@@ -223,7 +245,15 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                             new NomadNetwork
                             {
                                 Mode = "host",
-                                ReservedPorts = [.. job.Ports.Select(p => new NomadNetworkPort { Label = p.Label, Value = p.Static ?? 0 })]
+                                // Fixed host ports, or dynamic ones mapped to the container port, which
+                                // let two services that listen on the same port, and a canary next to
+                                // the running allocation, share a node.
+                                ReservedPorts = job.DynamicPorts
+                                    ? null
+                                    : [.. job.Ports.Select(p => new NomadNetworkPort { Label = p.Label, Value = p.Static ?? 0 })],
+                                DynamicPorts = job.DynamicPorts
+                                    ? [.. job.Ports.Select(p => new NomadNetworkPort { Label = p.Label, To = p.To ?? 0, HostNetwork = p.HostNetwork })]
+                                    : null
                             }
                         ]
                         : null,
@@ -280,7 +310,12 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             Name = job.Name,
             PortLabel = servicePort.Label,
             Provider = nc.ServiceProvider,
-            CanaryTags = canaryTags ? [CanaryTag] : null,
+            // The host ports of a service on dynamic ports, for ServiceDiscovery. Canary allocations
+            // register their canary tags instead of their tags, so those carry them too.
+            Tags = job.DynamicPorts ? ServiceDiscovery.PortTags(job.Ports.Select(p => p.Label)) : null,
+            CanaryTags = canaryTags
+                ? [CanaryTag, .. job.DynamicPorts ? ServiceDiscovery.PortTags(job.Ports.Select(p => p.Label)) : []]
+                : null,
             Checks = checkType == "none"
                 ? null
                 :
@@ -450,6 +485,15 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             : host.ToLowerInvariant();
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// True when the resource's container gets dynamic host ports mapped to its container ports: a
+    /// Docker or Podman task whose service is registered, so callers can look its ports up. Dapr
+    /// sidecars reach their app on localhost, so a service with one keeps host networking. So does
+    /// every service with <c>fixedPorts</c>.
+    /// </summary>
+    internal static bool UsesDynamicPorts(NomadTargetConfig nc, AspireResource resource)
+        => nc.DeploymentMode == NomadDeploymentMode.Docker && nc.RegisterServices && !nc.FixedPorts && !resource.HasDaprSidecar;
 
     internal static NomadTargetConfig ReadConfig(EnvironmentConfig config)
         => config.TargetConfig.TryGetValue("nomad", out var raw) && raw is JsonElement el

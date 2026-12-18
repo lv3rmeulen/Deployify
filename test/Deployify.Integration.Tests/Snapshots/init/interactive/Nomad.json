@@ -59,6 +59,7 @@
           "RegistryPassword": "env:REG_PW",
           "ServiceProvider": "consul",
           "RegisterServices": true,
+          "FixedPorts": false,
           "HealthCheckType": "tcp",
           "AutoRevert": true,
           "HealthCheckPath": "/healthz",

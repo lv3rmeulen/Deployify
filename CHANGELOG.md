@@ -430,6 +430,19 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Nomad, every Docker task used host networking and a fixed host port. A canary needed the same
+  port on another node, so on a cluster without a spare node a canary or blue-green rollout
+  waited out Nomad's 15-minute progress deadline and failed. Two containers that listen on the
+  same port (two Redis) never fit on one node, and every service, databases included, listened on
+  every interface of its node. Docker and Podman tasks now get dynamic host ports mapped to their
+  container ports. Each service registers its host ports as `deployify-port-<label>` tags, and the
+  template that fills in another service's address now takes its port from the same registration.
+  `internalHostNetwork` puts the ports of bindings that the AppHost doesn't mark external on a
+  Nomad client host network of that name. A service with a Dapr sidecar, `"fixedPorts": true`,
+  `"registerServices": false` or `raw_exec` keeps fixed ports, and Deployify now refuses canary
+  and blue-green for it instead of letting the rollout time out. Anything that reached a service
+  on its fixed port, such as a load balancer, needs `"fixedPorts": true` or the service catalog.
+  The first `apply` after upgrading rolls out every Docker job once.
 - On Nomad and Nomad + Consul, volumes were ignored: a resource's `WithVolume` or `WithDataVolume`
   never reached its job, so a database kept its data only until its allocation was replaced or
   moved. Each volume now becomes a Nomad host volume of the same name that the job mounts, which

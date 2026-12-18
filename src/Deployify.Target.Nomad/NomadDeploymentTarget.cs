@@ -302,12 +302,24 @@ public sealed class NomadDeploymentTarget(
     /// <summary>The canary count is in the job's update block, so the share is fixed for the whole rollout.</summary>
     public TrafficPrecision Precision => TrafficPrecision.Fixed;
 
-    /// <summary>A service with a volume has no canary or blue-green: the new version would share its data.</summary>
+    /// <summary>
+    /// No canary or blue-green for a service with a volume (the new version would share its data) or
+    /// on fixed host ports (the new version couldn't run on the same node as the old one).
+    /// </summary>
     public async Task<string?> GetStrategyUnsupportedReasonAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, RolloutStrategy strategy, CancellationToken ct = default)
-        => (await jobGenerator.GenerateAsync(manifest, config, ct)).FirstOrDefault(j => j.Name == service) is { } job
-            ? NomadVolumes.StrategyUnsupportedReason(job.Volumes)
-            : null;
+    {
+        if ((await jobGenerator.GenerateAsync(manifest, config, ct)).FirstOrDefault(j => j.Name == service) is not { } job)
+        {
+            return null;
+        }
+
+        return NomadVolumes.StrategyUnsupportedReason(job.Volumes)
+               ?? (job.Ports.Count > 0 && !job.DynamicPorts
+                   ? $"it takes fixed host ports ({string.Join(", ", job.Ports.Select(p => p.Static))}), so its new version " +
+                     "can't run on the same node as the old one (a service with a Dapr sidecar, fixedPorts, registerServices: false or raw_exec)"
+                   : null);
+    }
 
     /// <summary>Submits the job, whose update block asks for canaries; Nomad starts them next to the running allocations.</summary>
     public Task<AppliedRevision> StartCandidateAsync(

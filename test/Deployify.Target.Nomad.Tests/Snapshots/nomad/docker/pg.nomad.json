@@ -24,10 +24,10 @@
         "Networks": [
           {
             "Mode": "host",
-            "ReservedPorts": [
+            "DynamicPorts": [
               {
                 "Label": "tcp",
-                "Value": 5432
+                "To": 5432
               }
             ]
           }
@@ -37,6 +37,9 @@
             "Name": "pg",
             "PortLabel": "tcp",
             "Provider": "consul",
+            "Tags": [
+              "deployify-port-tcp=${NOMAD_HOST_PORT_tcp}"
+            ],
             "Checks": [
               {
                 "Type": "tcp",
@@ -56,7 +59,9 @@
             "Driver": "docker",
             "Config": {
               "image": "postgres:17",
-              "network_mode": "host"
+              "ports": [
+                "tcp"
+              ]
             },
             "Templates": [
               {

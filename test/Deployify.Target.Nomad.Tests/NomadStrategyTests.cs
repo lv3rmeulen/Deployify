@@ -48,7 +48,8 @@ public sealed class NomadStrategyTests
         var update = job.Group["Update"]!.AsObject();
         ((int)update["Canary"]!).ShouldBe(1);
         ((bool)update["AutoPromote"]!).ShouldBeFalse();
-        NomadJobJson.Strings(job.Service!["CanaryTags"]).ShouldBe([JobGenerator.CanaryTag]);
+        // Canaries register these instead of their tags, so they carry the port tags too.
+        NomadJobJson.Strings(job.Service!["CanaryTags"]).ShouldBe([JobGenerator.CanaryTag, "deployify-port-http=${NOMAD_HOST_PORT_http}"]);
     }
 
     [Fact]

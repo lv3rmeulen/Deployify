@@ -131,6 +131,13 @@ public sealed class EndpointStrategy
     /// is plain <c>http://app-name</c> with no port. Return null to use host + port.
     /// </summary>
     public Func<string, string, string, int, string?>? Url { get; init; }
+
+    /// <summary>
+    /// Optional text for the port used to reach <c>(resource, binding)</c>, given its container
+    /// port, for a target that fills it in only at runtime (a placeholder its own templating
+    /// replaces). Return null to use <see cref="Port"/>. <c>targetPort</c> is never affected.
+    /// </summary>
+    public Func<string, string, int, string?>? PortText { get; init; }
 }
 
 /// <summary>

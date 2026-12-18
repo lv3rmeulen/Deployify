@@ -92,15 +92,101 @@ public sealed class JobFileContentTests
     }
 
     [Fact]
-    public async Task Network_HasAStaticPortPerBinding()
+    public async Task Network_HasADynamicPortPerBinding_MappedToTheContainerPort()
     {
         var job = await JobAsync(Fixtures.SimpleManifest(), Fixtures.NomadConfig(), "api");
 
         ((string?)job.Network!["Mode"]).ShouldBe("host");
-        job.PortLabels.ShouldBe(["http", "https"]);
-        job.Network["ReservedPorts"]!.AsArray().ShouldAllBe(p => (int)p!["Value"]! > 0);
+        job.Network.ContainsKey("ReservedPorts").ShouldBeFalse();
+        var ports = job.Network["DynamicPorts"]!.AsArray();
+        ports.Select(p => ((string)p!["Label"]!, (int)p["To"]!)).ShouldBe([("http", 8080), ("https", 8443)]);
+        ports.ShouldAllBe(p => !p!.AsObject().ContainsKey("Value"));
+
+        // Docker maps them; the container has its own network, not the host's.
+        job.Config().ContainsKey("network_mode").ShouldBeFalse();
+        NomadJobJson.Strings(job.Config()["ports"]).ShouldBe(["http", "https"]);
     }
 
+    [Fact]
+    public async Task Service_RegistersEachHostPortAsATag()
+        => NomadJobJson.Strings((await JobAsync(Fixtures.SimpleManifest(), Fixtures.NomadConfig(), "api")).Service!["Tags"])
+            .ShouldBe(["deployify-port-http=${NOMAD_HOST_PORT_http}", "deployify-port-https=${NOMAD_HOST_PORT_https}"]);
+
+    [Fact]
+    public async Task InternalHostNetwork_TakesThePortsNotMarkedExternal()
+    {
+        var manifest = Fixtures.SimpleManifest();
+        manifest.Resources["api"].Bindings!["http"].IsExternal = true;
+        var config = Fixtures.WithTargetConfig(Fixtures.DefaultConfig(DeploymentTargetType.Nomad), "nomad", new
+        {
+            datacenters = new[] { "dc1" }, deploymentMode = "Docker", internalHostNetwork = "private"
+        });
+
+        var ports = (await JobAsync(manifest, config, "api")).Network!["DynamicPorts"]!.AsArray();
+
+        ports.Single(p => (string)p!["Label"]! == "http")!.AsObject().ContainsKey("HostNetwork").ShouldBeFalse();
+        ((string?)ports.Single(p => (string)p!["Label"]! == "https")!["HostNetwork"]).ShouldBe("private");
+    }
+
+    [Fact]
+    public async Task WithoutServiceRegistration_PortsAreFixed_OnTheHostsNetwork()
+    {
+        var config = Fixtures.WithTargetConfig(Fixtures.DefaultConfig(DeploymentTargetType.Nomad), "nomad", new
+        {
+            datacenters = new[] { "dc1" }, deploymentMode = "Docker", registerServices = false
+        });
+
+        var job = await JobAsync(Fixtures.SimpleManifest(), config, "api");
+
+        job.Network!["ReservedPorts"]!.AsArray().Select(p => (int)p!["Value"]!).ShouldBe([8080, 8443]);
+        job.Network.ContainsKey("DynamicPorts").ShouldBeFalse();
+        ((string?)job.Config()["network_mode"]).ShouldBe("host");
+    }
+
+    [Fact]
+    public async Task FixedPorts_KeepsFixedPortsOnTheHostsNetwork()
+    {
+        var config = Fixtures.WithTargetConfig(Fixtures.DefaultConfig(DeploymentTargetType.Nomad), "nomad", new
+        {
+            datacenters = new[] { "dc1" }, deploymentMode = "Docker", fixedPorts = true
+        });
+
+        var job = await JobAsync(Fixtures.SimpleManifest(), config, "api");
+
+        job.Network!["ReservedPorts"]!.AsArray().Select(p => (int)p!["Value"]!).ShouldBe([8080, 8443]);
+        ((string?)job.Config()["network_mode"]).ShouldBe("host");
+        job.Service!.ContainsKey("Tags").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AServiceWithADaprSidecar_KeepsFixedPortsOnTheHostsNetwork()
+    {
+        var manifest = Fixtures.SingleService("api");
+        manifest.Resources["api"].Annotations = new() { ["dapr/enabled"] = "true" };
+
+        var job = await JobAsync(manifest, Fixtures.NomadConfig());
+
+        job.Network!["ReservedPorts"]!.AsArray().Single()!["Value"]!.GetValue<int>().ShouldBe(8080);
+        ((string?)job.Config()["network_mode"]).ShouldBe("host");
+        job.Service!.ContainsKey("Tags").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task CanaryAndBlueGreen_AreRefused_OnFixedHostPorts()
+    {
+        var manifest = Fixtures.SingleService("api");
+        var target = new NomadDeploymentTarget(_sut, NSubstitute.Substitute.For<Deployify.Core.Interfaces.IPublisher>(),
+            NullLogger<NomadDeploymentTarget>.Instance, NullLoggerFactory.Instance);
+        var canary = new RolloutStrategy(
+            RolloutStrategyKind.Canary, [], System.TimeSpan.FromMinutes(1), System.TimeSpan.FromMinutes(5));
+        var ct = TestContext.Current.CancellationToken;
+
+        (await target.GetStrategyUnsupportedReasonAsync(manifest, Fixtures.NomadConfig(), "api", canary, ct)).ShouldBeNull();
+
+        manifest.Resources["api"].Annotations = new() { ["dapr/enabled"] = "true" };
+        (await target.GetStrategyUnsupportedReasonAsync(manifest, Fixtures.NomadConfig(), "api", canary, ct))
+            .ShouldNotBeNull().ShouldContain("fixed host ports (8080)");
+    }
     [Fact]
     public async Task Count_ComesFromTheServiceOverride()
     {

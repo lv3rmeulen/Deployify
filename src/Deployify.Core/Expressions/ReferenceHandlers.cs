@@ -177,14 +177,16 @@ public sealed class BindingsHandler : IReferenceHandler
 
         var strategy = resolver.Strategy;
         var scheme = binding.EffectiveScheme;
+        var port = strategy.PortText?.Invoke(resourceName, bindingName, containerPort)
+                   ?? strategy.Port(resourceName, bindingName, containerPort).ToString();
         var text = property switch
         {
             "targetPort" => containerPort.ToString(),
-            "port" => strategy.Port(resourceName, bindingName, containerPort).ToString(),
+            "port" => port,
             "host" => strategy.Host(resourceName),
             "scheme" => scheme,
             "url" => strategy.Url?.Invoke(resourceName, bindingName, scheme, containerPort)
-                     ?? $"{scheme}://{strategy.Host(resourceName)}:{strategy.Port(resourceName, bindingName, containerPort)}",
+                     ?? $"{scheme}://{strategy.Host(resourceName)}:{port}",
             _ => throw new ExpressionException(ExpressionDiagnosticKind.UnsupportedProperty,
                 $"Unknown binding property '{property}'. Supported: url, host, port, targetPort, scheme.")
         };

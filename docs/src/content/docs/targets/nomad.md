@@ -21,6 +21,7 @@ a placeholder too, which only `plan` and `apply` fill in.
     "datacenters": ["dc1"],
     "deploymentMode": "Docker",
     "healthCheckType": "tcp",
+    "internalHostNetwork": "private",
     "registryUsername": "myuser",
     "registryPassword": "env:REGISTRY_PASSWORD"
   }
@@ -31,16 +32,28 @@ Init flags: `--nomad-address`, `--nomad-token`, `--nomad-namespace`, `--nomad-da
 
 Notes:
 
-- **Networking.** Docker tasks use host networking and each service gets its own static port
-  (starting at `basePort`, default 8080). Services find each other through the service catalog,
-  so jobs can run on different nodes: a reference such as `{api.bindings.http.url}` is written
-  into the task's template, which looks up the node `api` is registered on
-  (`nomadService`, or Consul's `service` when `serviceProvider` is `consul`) when the task
-  starts. If a dependency moves, the task restarts with its new address. This needs
-  `registerServices` (on by default) and Nomad 1.4 or later. With `registerServices: false`,
-  services reach each other on `localhost:<port>`, which only works on a single node.
+- **Networking.** Each Docker or Podman task gets dynamic host ports from Nomad, mapped to the
+  ports the container listens on (from the AppHost, or from `basePort`, default 8080). Services
+  find each other through the service catalog, so jobs can run on any node, several on one node,
+  and next to their canaries: a reference such as `{api.bindings.http.url}` is written into the
+  task's template, which looks up an instance of `api` (`nomadService`, or Consul's `service`
+  when `serviceProvider` is `consul`) when the task starts and takes its address and host port,
+  which the service registers as a `deployify-port-<label>` tag. If a dependency moves, the task
+  restarts with its new address. This needs `registerServices` (on by default) and Nomad 1.4 or
+  later. A load balancer in front of the services reads them from the catalog the same way.
   Container `args` can't be templated, so a service address in `args` stays on `localhost`;
-  pass it as an environment variable instead (see [known limitations](/Deployify/reference/known-limitations/#nomad-container-args)). For mTLS between services use the `NomadConsul` target.
+  pass it as an environment variable instead (see [known limitations](/Deployify/reference/known-limitations/#nomad-container-args)).
+- **Fixed ports.** A task keeps host networking and fixed host ports when you set
+  `"fixedPorts": true` (for a load balancer or firewall that expects a service on a known port of
+  every node), when its service has a Dapr sidecar (which reaches it on localhost), with
+  `"registerServices": false` (services then reach each other on `localhost:<port>`, which only
+  works on a single node), and in `raw_exec` mode. Two services on the same fixed port never share
+  a node (Deployify warns), and such a service has no canary or blue-green.
+- **Exposure.** Without a service mesh, every host port is reachable at the node's address. Set
+  `internalHostNetwork` to the name of a Nomad client `host_network` (such as a private network)
+  to put the ports of bindings that the AppHost doesn't mark external there, so only external
+  ones listen on the default network. For mTLS and intentions between services use the
+  `NomadConsul` target.
 - **Health checks.** `healthCheckType` is `tcp` (default), `http` (uses `healthCheckPath`,
   default `/health`) or `none`. Aspire's `MapDefaultEndpoints()` only maps `/health` in the
   Development environment, so `http` checks fail in production unless you map it yourself.

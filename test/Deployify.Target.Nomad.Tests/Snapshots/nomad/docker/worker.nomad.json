@@ -27,7 +27,6 @@
             "Driver": "docker",
             "Config": {
               "image": "registry.example.com/myapp/worker:1",
-              "network_mode": "host",
               "args": [
                 "--mode",
                 "fast",

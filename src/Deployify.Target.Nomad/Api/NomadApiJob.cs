@@ -61,6 +61,9 @@ public sealed class NomadNetworkPort
     public required string Label { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int Value { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int To { get; init; }
+
+    /// <summary>The client host network the port binds on (its <c>host_network</c>); null for the default.</summary>
+    public string? HostNetwork { get; init; }
 }
 
 public sealed class NomadService
@@ -68,6 +71,7 @@ public sealed class NomadService
     public required string Name { get; init; }
     public string? PortLabel { get; init; }
     public string? Provider { get; init; }
+    public List<string>? Tags { get; init; }
     public List<NomadServiceCheck>? Checks { get; init; }
     public NomadConsulConnect? Connect { get; init; }
 

@@ -53,6 +53,7 @@
           "DeploymentMode": "Docker",
           "ServiceProvider": "nomad",
           "RegisterServices": true,
+          "FixedPorts": false,
           "HealthCheckType": "tcp",
           "AutoRevert": true,
           "HealthCheckPath": "/health",

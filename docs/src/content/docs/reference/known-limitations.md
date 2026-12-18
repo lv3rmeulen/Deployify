@@ -40,6 +40,10 @@ Smaller limitations are described on the page they apply to:
   volume, so it can't move to another node when that one is down, and it has no canary or
   blue-green. Creating the host volume needs Nomad 1.10 or later; on older Nomad, configure the
   host volumes on the clients and set `createVolumes` to `false`. ([Nomad](/Deployify/targets/nomad/))
+- On Nomad, a service with a Dapr sidecar, `fixedPorts`, `registerServices: false` or `raw_exec`
+  uses fixed host ports: two such services on the same port never share a node, and it has no
+  canary or blue-green. Without `internalHostNetwork`, every service's host ports are reachable
+  at its node's address. ([Nomad](/Deployify/targets/nomad/))
 - Canary and blue-green aren't available on Docker Compose, IIS, the host target, DigitalOcean App
   Platform, Fly.io, Radius, Railway, Render or plugin targets, and Helm has no blue-green. On Kubernetes, canary weights are rounded to whole
   pods; on Nomad, the canaries' share is fixed for the whole rollout.
