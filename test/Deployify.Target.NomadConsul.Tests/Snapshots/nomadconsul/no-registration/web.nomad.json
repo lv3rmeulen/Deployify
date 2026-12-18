@@ -22,13 +22,7 @@
         },
         "Networks": [
           {
-            "Mode": "bridge",
-            "DynamicPorts": [
-              {
-                "Label": "http",
-                "To": 3000
-              }
-            ]
+            "Mode": "bridge"
           }
         ],
         "Services": [
@@ -62,9 +56,6 @@
               "args": [
                 "--api",
                 "http://localhost:20000"
-              ],
-              "ports": [
-                "http"
               ]
             },
             "Env": {

@@ -22,17 +22,7 @@
         },
         "Networks": [
           {
-            "Mode": "bridge",
-            "DynamicPorts": [
-              {
-                "Label": "http",
-                "To": 8080
-              },
-              {
-                "Label": "metrics",
-                "To": 9090
-              }
-            ]
+            "Mode": "bridge"
           }
         ],
         "Services": [
@@ -58,11 +48,7 @@
             "Name": "api",
             "Driver": "podman",
             "Config": {
-              "image": "reg.example.com/app/api:v1.0.0",
-              "ports": [
-                "http",
-                "metrics"
-              ]
+              "image": "reg.example.com/app/api:v1.0.0"
             },
             "Env": {
               "NOMAD_UPSTREAM_ADDR_PG": "localhost:20000",

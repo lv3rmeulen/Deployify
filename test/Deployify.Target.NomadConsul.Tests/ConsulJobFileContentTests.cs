@@ -89,19 +89,14 @@ public sealed class ConsulJobFileContentTests
     public async Task Network_IsBridge() => ((string?)(await SingleAsync("api")).Network!["Mode"]).ShouldBe("bridge");
 
     [Fact]
-    public async Task Port_MapsToTheContainerPort_WithoutAStaticHostPort()
+    public async Task NoPortIsMappedToTheHost_SoTheSidecarIsTheOnlyWayIn()
     {
-        var network = (await SingleAsync("api")).Network!;
+        var job = await SingleAsync("api");
 
-        network.ContainsKey("ReservedPorts").ShouldBeFalse();
-        var port = network["DynamicPorts"]!.AsArray().Single()!;
-        ((string?)port["Label"]).ShouldBe("http");
-        ((int?)port["To"]).ShouldBe(8080);
+        job.Network!.ContainsKey("ReservedPorts").ShouldBeFalse();
+        job.Network.ContainsKey("DynamicPorts").ShouldBeFalse();
+        job.Config().ContainsKey("ports").ShouldBeFalse();
     }
-
-    [Fact]
-    public async Task Ports_AreListedInTheDriverConfig()
-        => NomadJobJson.Strings((await SingleAsync("api")).Config()["ports"]).ShouldBe(["http"]);
 
     // ── Consul service + Connect ──────────────────────────────────────────────
 
@@ -119,12 +114,13 @@ public sealed class ConsulJobFileContentTests
         => (await SingleAsync("api")).Service!["Connect"]!["SidecarService"].ShouldNotBeNull();
 
     [Fact]
-    public async Task TcpCheck_UsesThePortLabel()
+    public async Task TcpCheck_ConnectsToTheAllocationsOwnAddress()
     {
         var check = (await SingleAsync("api")).Check!;
 
         ((string?)check["Type"]).ShouldBe("tcp");
-        ((string?)check["PortLabel"]).ShouldBe("http");
+        ((string?)check["AddressMode"]).ShouldBe("alloc");
+        ((string?)check["PortLabel"]).ShouldBe("8080");
         check.ContainsKey("Expose").ShouldBeFalse();
     }
 

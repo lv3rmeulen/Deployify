@@ -22,13 +22,7 @@
         },
         "Networks": [
           {
-            "Mode": "bridge",
-            "DynamicPorts": [
-              {
-                "Label": "http",
-                "To": 3000
-              }
-            ]
+            "Mode": "bridge"
           }
         ],
         "Services": [
@@ -38,7 +32,8 @@
             "Checks": [
               {
                 "Type": "tcp",
-                "PortLabel": "http",
+                "PortLabel": "3000",
+                "AddressMode": "alloc",
                 "Interval": 10000000000,
                 "Timeout": 2000000000,
                 "CheckRestart": {
@@ -74,9 +69,6 @@
               "args": [
                 "--api",
                 "http://localhost:20000"
-              ],
-              "ports": [
-                "http"
               ]
             },
             "Env": {

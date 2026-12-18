@@ -22,17 +22,7 @@
         },
         "Networks": [
           {
-            "Mode": "bridge",
-            "DynamicPorts": [
-              {
-                "Label": "http",
-                "To": 8080
-              },
-              {
-                "Label": "metrics",
-                "To": 9090
-              }
-            ]
+            "Mode": "bridge"
           }
         ],
         "Services": [
@@ -42,7 +32,8 @@
             "Checks": [
               {
                 "Type": "tcp",
-                "PortLabel": "http",
+                "PortLabel": "8080",
+                "AddressMode": "alloc",
                 "Interval": 10000000000,
                 "Timeout": 2000000000,
                 "CheckRestart": {
@@ -77,10 +68,6 @@
                   "password": "__DEPLOYIFY_REGISTRY_PASSWORD__",
                   "server_address": "https://reg.example.com"
                 }
-              ],
-              "ports": [
-                "http",
-                "metrics"
               ]
             },
             "Env": {

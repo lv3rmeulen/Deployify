@@ -22,13 +22,7 @@
         },
         "Networks": [
           {
-            "Mode": "bridge",
-            "DynamicPorts": [
-              {
-                "Label": "tcp",
-                "To": 5432
-              }
-            ]
+            "Mode": "bridge"
           }
         ],
         "Services": [
@@ -38,7 +32,8 @@
             "Checks": [
               {
                 "Type": "tcp",
-                "PortLabel": "tcp",
+                "PortLabel": "5432",
+                "AddressMode": "alloc",
                 "Interval": 10000000000,
                 "Timeout": 2000000000,
                 "CheckRestart": {
@@ -57,10 +52,7 @@
             "Name": "pg",
             "Driver": "docker",
             "Config": {
-              "image": "postgres:17",
-              "ports": [
-                "tcp"
-              ]
+              "image": "postgres:17"
             },
             "Templates": [
               {

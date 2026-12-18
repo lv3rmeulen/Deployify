@@ -22,13 +22,7 @@
         },
         "Networks": [
           {
-            "Mode": "bridge",
-            "DynamicPorts": [
-              {
-                "Label": "tcp",
-                "To": 5432
-              }
-            ]
+            "Mode": "bridge"
           }
         ],
         "Services": [
@@ -45,10 +39,7 @@
             "Name": "pg",
             "Driver": "podman",
             "Config": {
-              "image": "postgres:17",
-              "ports": [
-                "tcp"
-              ]
+              "image": "postgres:17"
             },
             "Templates": [
               {

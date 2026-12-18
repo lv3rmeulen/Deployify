@@ -22,17 +22,7 @@
         },
         "Networks": [
           {
-            "Mode": "bridge",
-            "DynamicPorts": [
-              {
-                "Label": "http",
-                "To": 8080
-              },
-              {
-                "Label": "metrics",
-                "To": 9090
-              }
-            ]
+            "Mode": "bridge"
           }
         ],
         "Services": [
@@ -78,10 +68,6 @@
                   "password": "__DEPLOYIFY_REGISTRY_PASSWORD__",
                   "server_address": "https://reg.example.com"
                 }
-              ],
-              "ports": [
-                "http",
-                "metrics"
               ]
             },
             "Env": {

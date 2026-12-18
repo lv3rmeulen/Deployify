@@ -76,6 +76,9 @@ public sealed class NomadServiceCheck
     public required string Type { get; init; }
     public string? Path { get; init; }
     public string? PortLabel { get; init; }
+
+    /// <summary>"alloc" checks the allocation's own address (bridge networking) rather than a host port.</summary>
+    public string? AddressMode { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Expose { get; init; }
     public required long Interval { get; init; }
     public required long Timeout { get; init; }

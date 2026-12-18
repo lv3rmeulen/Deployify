@@ -516,6 +516,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- On Nomad + Consul, every service's ports were also published on its node, on a dynamic host
+  port, so anyone who could reach the node could connect to the service directly and get around
+  Consul Connect's mTLS and intentions. The jobs no longer map any port to the host: the Connect
+  sidecar is the only way in, and from outside the mesh only the ingress gateway
+  (`enableIngressGateway`) reaches a service. TCP health checks now connect to the allocation's
+  own address (`address_mode = "alloc"`), which only its node can reach; HTTP checks still go
+  through the sidecar.
 - The Argo CD and Flux targets keep their default clone in the user's local application data
   (`~/.local/share/deployify/gitops` on Linux, `%LOCALAPPDATA%\deployify\gitops` on Windows),
   created readable by its owner only, instead of the temp folder, which every user of a Linux

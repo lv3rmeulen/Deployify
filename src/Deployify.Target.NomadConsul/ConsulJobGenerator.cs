@@ -235,17 +235,10 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             Name = job.Name,
             Count = job.Count,
             Update = JobGenerator.UpdateStrategy(cfg.AutoRevert, RolloutStrategies.For(config, job.Name), job.Count),
-            // Bridge mode is required for Connect.
-            Networks =
-            [
-                new NomadNetwork
-                {
-                    Mode = "bridge",
-                    DynamicPorts = job.Ports.Count > 0
-                        ? [.. job.Ports.Select(p => new NomadNetworkPort { Label = p.Label, To = p.ContainerPort })]
-                        : null
-                }
-            ],
+            // Bridge mode is required for Connect. The app's ports are not mapped to the host: the
+            // only way in is the Connect sidecar, so mTLS and intentions always apply. Envoy reaches
+            // the app on localhost inside the allocation's network namespace.
+            Networks = [new NomadNetwork { Mode = "bridge" }],
             // Consul service + Connect sidecar (one per service).
             Services = job.Ports.Count > 0 || job.Upstreams.Count > 0
                 ? [Service(job, cfg, RolloutStrategies.For(config, job.Name).IsProgressive)]
@@ -268,9 +261,12 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 {
                     Type = http ? "http" : "tcp",
                     Path = http ? cfg.HealthCheckPath : null,
-                    // An HTTP check is routed through the sidecar so it works in bridge mode.
+                    // An HTTP check is routed through the sidecar so it works in bridge mode. A TCP
+                    // check connects to the allocation's own address, which only its node reaches:
+                    // no port is mapped to the host for it.
                     Expose = http,
-                    PortLabel = http ? null : servicePort.Label,
+                    AddressMode = http ? null : "alloc",
+                    PortLabel = http ? null : servicePort.ContainerPort.ToString(CultureInfo.InvariantCulture),
                     Interval = NomadDuration.Parse(cfg.HealthCheckInterval),
                     Timeout = NomadDuration.Parse(cfg.HealthCheckTimeout),
                     CheckRestart = JobGenerator.CheckRestart()
@@ -322,11 +318,6 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 config.ContainerRegistry) is { } auth)
         {
             taskConfig["auth"] = auth;
-        }
-
-        if (job.Ports.Count > 0)
-        {
-            taskConfig["ports"] = job.Ports.Select(p => p.Label).ToList();
         }
 
         return new NomadTask
