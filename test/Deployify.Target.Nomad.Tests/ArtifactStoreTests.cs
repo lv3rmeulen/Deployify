@@ -49,7 +49,7 @@ public sealed class ArtifactStoreTests
     }
 
     [Fact]
-    public async Task Job_CommandUsesLocalPath_WhenArtifactUrlSet()
+    public async Task Job_RunsTheLauncherFromTheArtifact_WithTheShell()
     {
         using var dir = new TempDir();
         var config = Fixtures.NomadConfigWithMode(NomadDeploymentMode.RawExec);
@@ -61,7 +61,27 @@ public sealed class ArtifactStoreTests
         var job = await NomadJobJson.ReadAsync(
             await _sut.WriteJobAsync(jobs[0], config, dir.Path, TestContext.Current.CancellationToken));
 
-        ((string?)job.Config()["command"]).ShouldBe("local/myapp");
+        ((string?)job.Config()["command"]).ShouldBe("/bin/sh");
+        NomadJobJson.Strings(job.Config()["args"]).ShouldBe(["local/deployify-start.sh"]);
+    }
+
+    [Fact]
+    public async Task Job_ChecksTheArtifactsChecksum()
+    {
+        using var dir = new TempDir();
+        var config = Fixtures.NomadConfigWithMode(NomadDeploymentMode.RawExec);
+        config.ServiceOverrides["myapp"] = new ServiceOverride
+        {
+            ArtifactUrl = "https://artifacts.example.com/api-v1.0.0-0a1b2c3d4e5f.zip",
+            ArtifactChecksum = "sha256:" + new string('a', 64)
+        };
+        var jobs = await _sut.GenerateAsync(Fixtures.SingleService(), config, TestContext.Current.CancellationToken);
+        var job = await NomadJobJson.ReadAsync(
+            await _sut.WriteJobAsync(jobs[0], config, dir.Path, TestContext.Current.CancellationToken));
+
+        var options = job.Task()["Artifacts"]!.AsArray().Single()!["GetterOptions"]!;
+        ((string?)options["checksum"]).ShouldBe("sha256:" + new string('a', 64));
+        ((string?)options["archive"]).ShouldBe("zip");
     }
 
     [Fact]

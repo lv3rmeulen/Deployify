@@ -1,6 +1,6 @@
 ---
 title: deployify package
-description: "Zip build output and upload to the artifact store (raw_exec Nomad deployments only)."
+description: "Publish each project for Linux, zip it and upload it to the artifact store (raw_exec Nomad deployments only)."
 sidebar:
   label: package
   order: 8
@@ -10,7 +10,7 @@ sidebar:
 Generated from the command definitions by `tools/Deployify.DocGen`; don't edit by hand. Run `dotnet run --project tools/Deployify.DocGen` after changing a command.
 :::
 
-Zip build output and upload to the artifact store (raw_exec Nomad deployments only).
+Publish each project for Linux, zip it and upload it to the artifact store (raw_exec Nomad deployments only).
 
 ```
 deployify package [options]
@@ -25,6 +25,7 @@ deployify package [options]
 | `--target`, `-t` | Deployment target: nomad \| kubernetes \| helm \| argocd \| flux \| ovhcloud \| compose \| awsecs \| azurecontainerapps \| nomadconsul \| iis \| cloudrun \| host \| openshift, or the ID of a plugin target. |  |
 | `--allow-unverified` | Start target plugins that deployify-plugins.lock.json has no hash for, with a warning each time (a plugin whose files don't match its locked hash is still refused). Run 'deployify plugin lock' instead to verify them. | `false` |
 | `--dry-run` | Simulate the operation without making changes. | `false` |
-| `--publish-dir` | Directory containing the published binaries. Defaults to the dotnet publish output directory (bin/Release/net*/publish) for each project found in the manifest. |  |
+| `--publish-dir` | Use output you already published instead of publishing each project: the folder itself, or with several projects a folder holding one subfolder per service. |  |
+| `--runtime`, `-r` | Runtime the projects are published for, self-contained (default: linux-x64). |  |
 | `--image-tag`, `-i` | Version used in the artifact file names (defaults to the environment's image tag). |  |
 

@@ -54,7 +54,10 @@
             "Name": "pg",
             "Driver": "raw_exec",
             "Config": {
-              "command": "local/pg"
+              "command": "/bin/sh",
+              "args": [
+                "local/deployify-start.sh"
+              ]
             },
             "Templates": [
               {

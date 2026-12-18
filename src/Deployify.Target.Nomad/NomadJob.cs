@@ -64,11 +64,8 @@ public sealed class NomadJob
     /// </summary>
     public string? ArtifactUrl { get; set; }
 
-    /// <summary>
-    /// The binary path inside the unzipped archive that raw_exec should invoke.
-    /// Defaults to <c>local/{ServiceName}</c>.
-    /// </summary>
-    public string? ArtifactBinaryPath { get; set; }
+    /// <summary>The artifact's checksum (<c>sha256:&lt;hex&gt;</c>), which Nomad checks the download against.</summary>
+    public string? ArtifactChecksum { get; set; }
 }
 
 public sealed class NomadPort

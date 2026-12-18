@@ -67,7 +67,10 @@
               }
             ],
             "Config": {
-              "command": "local/api"
+              "command": "/bin/sh",
+              "args": [
+                "local/deployify-start.sh"
+              ]
             },
             "Env": {
               "PLAIN": "hello \"quoted\" %{x} ${y}",

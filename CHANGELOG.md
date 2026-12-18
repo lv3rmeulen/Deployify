@@ -430,6 +430,19 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Nomad in `raw_exec` mode, a deployed app didn't start, or didn't change. The job ran
+  `local/<service>`, but a .NET app's executable is named after its assembly; a zip made on
+  Windows carries no executable bit; and `deployify package` only found output published with no
+  runtime (`bin/Release/net*/publish`). `package` uploaded `<service>-<tag>.zip`, so with the
+  same tag (`latest` by default) it replaced the zip in place: the job didn't change, so Nomad
+  didn't redeploy, and a rollback ran the new build. Nothing checked what the nodes downloaded,
+  although `raw_exec` runs it unsandboxed. `package` now publishes each project itself
+  (`--runtime`, default `linux-x64`, self-contained), adds a `deployify-start.sh` launcher that
+  the job runs with `/bin/sh`, names each zip after its content's hash, and saves its SHA-256 as
+  `serviceOverrides.<name>.artifactChecksum`, which the job's artifact checks. `--publish-dir`
+  still takes your own output (one subfolder per service when there are several projects), and
+  `--image-tag` no longer changes the environment's image tag. Container resources, which
+  `raw_exec` can't run, now get a warning.
 - On Nomad, every Docker task used host networking and a fixed host port. A canary needed the same
   port on another node, so on a cluster without a spare node a canary or blue-green rollout
   waited out Nomad's 15-minute progress deadline and failed. Two containers that listen on the

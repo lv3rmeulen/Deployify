@@ -173,6 +173,22 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             if (overrides?.ArtifactUrl is not null)
             {
                 job.ArtifactUrl = overrides.ArtifactUrl;
+                job.ArtifactChecksum = overrides.ArtifactChecksum;
+            }
+
+            if (nc.DeploymentMode == NomadDeploymentMode.RawExec)
+            {
+                if (!resource.IsProject)
+                {
+                    logger.LogWarning(
+                        "{Service} is a container, which raw_exec can't run; its job won't start. Run it with " +
+                        "deploymentMode Docker, or outside Nomad.", name);
+                }
+                else if (job.ArtifactUrl is null)
+                {
+                    logger.LogWarning(
+                        "{Service} has no artifact yet, so its raw_exec job has nothing to run. Run 'deployify package' first.", name);
+                }
             }
 
             jobs.Add(job);
@@ -340,11 +356,10 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
         var taskConfig = new Dictionary<string, object>(StringComparer.Ordinal);
         if (rawExec)
         {
-            taskConfig["command"] = job.ArtifactBinaryPath ?? $"local/{job.Name}";
-            if (job.Args.Count > 0)
-            {
-                taskConfig["args"] = job.Args.ToList();
-            }
+            // The launcher deployify package puts in the artifact starts the app, whatever its
+            // executable is called and whether or not the zip kept its executable bit.
+            taskConfig["command"] = RawExecPackage.Shell;
+            taskConfig["args"] = new List<string> { RawExecPackage.ScriptPath }.Concat(job.Args).ToList();
         }
         else
         {
@@ -385,7 +400,9 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                         RelativeDest = "local/",
                         // go-getter expects the archive format here; "true" is not a format and
                         // leaves the zip packed, so the binary is never found.
-                        GetterOptions = new Dictionary<string, string>(StringComparer.Ordinal) { ["archive"] = "zip" }
+                        GetterOptions = job.ArtifactChecksum is { } checksum
+                            ? new Dictionary<string, string>(StringComparer.Ordinal) { ["archive"] = "zip", ["checksum"] = checksum }
+                            : new Dictionary<string, string>(StringComparer.Ordinal) { ["archive"] = "zip" }
                     }
                 ]
                 : null,

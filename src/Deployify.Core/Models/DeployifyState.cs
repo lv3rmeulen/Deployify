@@ -371,6 +371,12 @@ public sealed class ServiceOverride
     /// Used by the Nomad raw_exec job generator to emit the <c>artifact { source }</c> block.
     /// </summary>
     public string? ArtifactUrl { get; set; }
+
+    /// <summary>
+    /// Checksum of the artifact at <see cref="ArtifactUrl"/> (<c>sha256:&lt;hex&gt;</c>), written by
+    /// <c>deployify package</c>. Nomad refuses a download that doesn't match it.
+    /// </summary>
+    public string? ArtifactChecksum { get; set; }
 }
 
 public enum DeploymentMode

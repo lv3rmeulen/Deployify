@@ -2,11 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.CommandLine;
 using System.IO;
-using System.IO.Compression;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Models;
+using Deployify.Core.Processes;
 using Deployify.Core.Services;
 using Deployify.Target.Nomad;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,33 +16,41 @@ using Spectre.Console;
 namespace Deployify.Commands;
 
 /// <summary>
-/// Zips the published build output for each project service and uploads the zip
-/// to the configured artifact store. The artifact URL is written back to
-/// <c>deployify-state.json</c> so the next <c>generate</c>/<c>plan</c> picks it up
-/// and adds the artifact that downloads it to the Nomad job.
+/// Publishes each project service for Linux, zips the output with a launcher
+/// (<see cref="RawExecPackage"/>) and uploads the zip to the configured artifact store. The
+/// artifact's URL and checksum are written back to <c>deployify-state.json</c> so the next
+/// <c>generate</c>/<c>plan</c> adds the artifact that downloads it to the Nomad job.
 ///
 /// Only applicable when the active environment targets Nomad with
 /// <c>deploymentMode: RawExec</c> and an <c>artifactStore</c> is configured.
 /// </summary>
 public static class PackageCommand
 {
+    /// <summary>The runtime projects are published for when <c>--runtime</c> isn't given.</summary>
+    public const string DefaultRuntime = "linux-x64";
+
     public static Command Build()
     {
         var publishDirOpt = new Option<string?>("--publish-dir")
         {
-            Description = "Directory containing the published binaries. " +
-                "Defaults to the dotnet publish output directory (bin/Release/net*/publish) " +
-                "for each project found in the manifest."
+            Description = "Use output you already published instead of publishing each project: the folder itself, " +
+                "or with several projects a folder holding one subfolder per service."
+        };
+
+        var runtimeOpt = new Option<string?>("--runtime", "-r")
+        {
+            Description = $"Runtime the projects are published for, self-contained (default: {DefaultRuntime})."
         };
 
         var cmd = new Command("package",
-            "Zip build output and upload to the artifact store (raw_exec Nomad deployments only).");
+            "Publish each project for Linux, zip it and upload it to the artifact store (raw_exec Nomad deployments only).");
         cmd.Options.Add(GlobalOptions.ProjectPath);
         cmd.Options.Add(GlobalOptions.Environment);
         cmd.Options.Add(GlobalOptions.Target);
         cmd.Options.Add(GlobalOptions.AllowUnverified);
         cmd.Options.Add(GlobalOptions.DryRun);
         cmd.Options.Add(publishDirOpt);
+        cmd.Options.Add(runtimeOpt);
         var imageTagOpt = new Option<string?>("--image-tag", "-i")
         {
             Description = "Version used in the artifact file names (defaults to the environment's image tag)."
@@ -56,6 +64,7 @@ public static class PackageCommand
             var targetOpt = parseResult.GetValue(GlobalOptions.Target);
             var dryRun = parseResult.GetValue(GlobalOptions.DryRun);
             var publishDir = parseResult.GetValue(publishDirOpt);
+            var runtime = parseResult.GetValue(runtimeOpt) ?? DefaultRuntime;
             var tagOverride = parseResult.GetValue(imageTagOpt);
 
             ResolvedContext resolved;
@@ -71,10 +80,8 @@ public static class PackageCommand
             }
 
             var (_, config, envName, targetType, _, directory) = resolved;
-            if (tagOverride is not null)
-            {
-                config.ImageTag = tagOverride;
-            }
+            // Only names the files; the environment's own image tag stays as it is.
+            var tag = string.IsNullOrWhiteSpace(tagOverride) ? config.ImageTag : tagOverride.Trim();
 
             if (targetType != DeploymentTargetType.Nomad)
             {
@@ -116,87 +123,101 @@ public static class PackageCommand
             var logger = resolved.Services.GetRequiredService<ILogger<PackageLog>>();
             var store = ArtifactStoreFactory.Create(nomadCfg.ArtifactStore, logger);
 
-            // Track uploaded URLs to write back to state
-            var uploadedUrls = new Dictionary<string, string>();
-            var tempZips = new List<string>();
+            var projects = new List<(string Name, string ProjectFile)>();
+            foreach (var (name, resource) in manifest.Resources)
+            {
+                if (resource.IsProject && resource.Path is not null)
+                {
+                    projects.Add((name, ResolveProjectPath(resolved.AppHostDirectory, resource.Path)));
+                }
+            }
+
+            var uploaded = new Dictionary<string, (string Url, string Checksum)>();
+            var work = Path.Combine(Path.GetTempPath(), $"deployify-package-{Guid.NewGuid():N}");
 
             try
             {
-                foreach (var (name, resource) in manifest.Resources)
+                foreach (var (name, projectFile) in projects)
                 {
-                    if (!resource.IsProject || resource.Path is null)
+                    AnsiConsole.MarkupInterpolated($"[bold]Packaging[/] [cyan]{name}[/]... ");
+
+                    string sourceDir;
+                    if (publishDir is not null)
                     {
+                        var root = Path.GetFullPath(publishDir);
+                        sourceDir = Directory.Exists(Path.Combine(root, name)) ? Path.Combine(root, name) : root;
+                        if (!Directory.Exists(sourceDir))
+                        {
+                            AnsiConsole.MarkupLineInterpolated($"[red]✗[/] {sourceDir} doesn't exist.");
+                            return 1;
+                        }
+
+                        if (sourceDir == root && projects.Count > 1)
+                        {
+                            AnsiConsole.MarkupLineInterpolated(
+                                $"[red]✗[/] {root} has no [cyan]{name}[/] folder; with several projects, --publish-dir needs one per service.");
+                            return 1;
+                        }
+                    }
+                    else if (dryRun)
+                    {
+                        AnsiConsole.MarkupLineInterpolated($"[dim](dry-run) would publish {projectFile} for {runtime} and upload it[/]");
                         continue;
                     }
-
-                    var projectFilePath = ResolveProjectPath(resolved.AppHostDirectory, resource.Path);
-                    var projectDir = Path.GetDirectoryName(projectFilePath)!;
-
-                    // Find the publish output directory
-                    var sourceDir = publishDir is not null
-                        ? Path.GetFullPath(publishDir)
-                        : FindPublishDir(projectDir);
-
-                    if (sourceDir is null || !Directory.Exists(sourceDir))
+                    else
                     {
-                        AnsiConsole.MarkupLineInterpolated(
-                            $"[red]✗[/] Publish output not found for [cyan]{name}[/]. Run [cyan]dotnet publish[/] first.");
-                        return 1;
+                        sourceDir = Path.Combine(work, "publish", name);
+                        AnsiConsole.MarkupInterpolated($"[dim]publishing for {runtime}[/] ");
+                        (await ProcessRunner.Default.RunAsync(new ProcessSpec("dotnet",
+                        [
+                            "publish", projectFile, "-c", "Release", "-r", runtime, "--self-contained", "true",
+                            "-o", sourceDir, "--nologo"
+                        ]) { Log = logger }, ct)).EnsureSuccess($"dotnet publish {Path.GetFileName(projectFile)}");
                     }
-
-                    var zipFileName = $"{name}-{config.ImageTag}.zip";
-                    var zipPath = Path.Combine(Path.GetTempPath(), zipFileName);
-                    tempZips.Add(zipPath);
-
-                    AnsiConsole.MarkupInterpolated($"[bold]Packaging[/] [cyan]{name}[/]... ");
 
                     if (dryRun)
                     {
-                        AnsiConsole.MarkupLineInterpolated($"[dim](dry-run) would zip {sourceDir} → {zipFileName}[/]");
+                        AnsiConsole.MarkupLineInterpolated($"[dim](dry-run) would zip {sourceDir} and upload it[/]");
                         continue;
                     }
 
-                    // Create zip
-                    if (File.Exists(zipPath))
-                    {
-                        File.Delete(zipPath);
-                    }
-
-                    await ZipFile.CreateFromDirectoryAsync(sourceDir, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false, ct);
+                    Directory.CreateDirectory(work);
+                    var zipPath = Path.Combine(work, $"{name}.zip");
+                    var (app, checksum) = await RawExecPackage.CreateAsync(
+                        sourceDir, zipPath, Path.GetFileNameWithoutExtension(projectFile), ct);
                     var sizeMb = new FileInfo(zipPath).Length / 1024.0 / 1024.0;
-                    AnsiConsole.MarkupInterpolated($"[dim]{sizeMb:F1} MB[/] → uploading... ");
+                    AnsiConsole.MarkupInterpolated($"[dim]{app}, {sizeMb:F1} MB[/] → uploading... ");
 
-                    // Upload
-                    var url = await store.UploadAsync(name, config.ImageTag, zipPath, ct);
-                    uploadedUrls[name] = url;
+                    // The content's hash is in the name, so a build never replaces another one's zip:
+                    // the job changes whenever the content does, and a rollback finds the old zip.
+                    var version = $"{tag}-{checksum["sha256:".Length..][..12]}";
+                    var url = await store.UploadAsync(name, version, zipPath, ct);
+                    uploaded[name] = (url, checksum);
 
                     AnsiConsole.MarkupLine("[green]✓[/]");
                     AnsiConsole.MarkupLineInterpolated($"  [dim]{url}[/]");
                 }
 
-                if (!dryRun && uploadedUrls.Count > 0)
+                if (!dryRun && uploaded.Count > 0)
                 {
                     // Write artifact URLs back into state so generate/plan picks them up
-                    await WriteArtifactUrlsToStateAsync(directory, envName, uploadedUrls, config, ct);
+                    await WriteArtifactsToStateAsync(directory, envName, uploaded, config, ct);
                     AnsiConsole.MarkupLine("\n[green]✓[/] Artifact URLs saved to deployify-state.json.");
                     AnsiConsole.MarkupLine("[dim]Run [cyan]deployify generate[/] or [cyan]deployify plan[/] to update the job files.[/]");
                 }
             }
             finally
             {
-                foreach (var zip in tempZips)
+                try
                 {
-                    try
+                    if (Directory.Exists(work))
                     {
-                        if (File.Exists(zip))
-                        {
-                            File.Delete(zip);
-                        }
+                        Directory.Delete(work, recursive: true);
                     }
-                    catch
-                    {
-                        /* ignore */
-                    }
+                }
+                catch
+                {
+                    /* ignore */
                 }
             }
 
@@ -204,27 +225,6 @@ public static class PackageCommand
         });
 
         return cmd;
-    }
-
-    private static string? FindPublishDir(string projectDir)
-    {
-        // Look for dotnet publish output: bin/Release/net*/publish
-        var binRelease = Path.Combine(projectDir, "bin", "Release");
-        if (!Directory.Exists(binRelease))
-        {
-            return null;
-        }
-
-        foreach (var tfm in Directory.GetDirectories(binRelease))
-        {
-            var publishDir = Path.Combine(tfm, "publish");
-            if (Directory.Exists(publishDir))
-            {
-                return publishDir;
-            }
-        }
-
-        return null;
     }
 
     private static string ResolveProjectPath(string appHostDirectory, string resourcePath)
@@ -235,20 +235,17 @@ public static class PackageCommand
     }
 
     /// <summary>
-    /// Writes the uploaded artifact URLs into a service-overrides-like structure in
-    /// the state file so the job generator can pick them up on the next generate/plan.
-    ///
-    /// URLs are stored as <c>serviceOverrides[name].artifactUrl</c>.
+    /// Writes the uploaded artifacts into the state file so the job generator picks them up on the
+    /// next generate/plan, as <c>serviceOverrides[name].artifactUrl</c> and <c>artifactChecksum</c>.
     /// </summary>
-    private static async Task WriteArtifactUrlsToStateAsync(
+    private static async Task WriteArtifactsToStateAsync(
         string directory,
         string envName,
-        Dictionary<string, string> uploadedUrls,
+        Dictionary<string, (string Url, string Checksum)> uploaded,
         EnvironmentConfig config,
         CancellationToken ct)
     {
-        // Ensure serviceOverrides exist for each service
-        foreach (var (name, url) in uploadedUrls)
+        foreach (var (name, (url, checksum)) in uploaded)
         {
             if (!config.ServiceOverrides.TryGetValue(name, out var ov))
             {
@@ -257,6 +254,7 @@ public static class PackageCommand
             }
 
             ov.ArtifactUrl = url;
+            ov.ArtifactChecksum = checksum;
         }
 
         // Go through the StateManager so the file keeps its format and every other

@@ -5,28 +5,34 @@ description: "Deploying published binaries instead of images on Nomad."
 
 ## `package`
 
-Zips the published build output for each project service and uploads it to the configured artifact store. Only applicable for Nomad `RawExec` deployments.
+Publishes each project service for Linux, zips the output and uploads it to the configured artifact store. Only applicable for Nomad `RawExec` deployments.
 
 ```bash
-# Zip and upload using the configured artifact store
+# Publish, zip and upload each project (self-contained, for linux-x64)
 deployify package
 
-# Preview what would be zipped without uploading
+# Publish for another runtime
+deployify package --runtime linux-arm64
+
+# Preview what would be published and uploaded
 deployify package --dry-run
 
-# Specify a custom publish output directory
-deployify package --publish-dir ./out/publish
+# Use output you published yourself (one subfolder per service when there are several projects)
+deployify package --publish-dir ./out
 
-# Tag the uploaded artifacts (defaults to the environment's imageTag)
+# Name the uploaded artifacts after a version (defaults to the environment's imageTag)
 deployify package --image-tag v1.0.0
 ```
 
-After running `package`, the artifact URLs are written back to `deployify-state.json` under `serviceOverrides[name].artifactUrl`. The next `generate`/`plan`/`apply` picks them up and adds an artifact that downloads the zip to the job.
+`package` runs `dotnet publish -c Release -r <runtime> --self-contained true` for each project, so the nodes need no .NET runtime. Each zip holds the publish output and a `deployify-start.sh` launcher, which starts the app: its executable for a publish for a runtime, otherwise `dotnet <app>.dll`, which needs the .NET runtime on the node. The job runs the launcher with `/bin/sh`, so the app's name doesn't matter, nor whether the zip kept its executable bit (a zip made on Windows doesn't). Nomad's nodes must be Linux (or another system with `/bin/sh`).
+
+A zip is named `{name}-{version}-{hash}.zip`, after the first 12 characters of its SHA-256, so a build never replaces the zip of another one: the job changes whenever the app does, and a rollback finds the zip it ran before. The URL and the checksum are written back to `deployify-state.json` under `serviceOverrides[name].artifactUrl` and `artifactChecksum`. The next `generate`/`plan`/`apply` picks them up and adds an artifact that downloads the zip to the job; Nomad refuses a download that doesn't match the checksum.
+
+Only projects run under `raw_exec`. A container resource (a database, a cache) can't: Deployify warns, and its job won't start. Run those with `deploymentMode` `Docker`, or outside Nomad.
 
 **Typical raw_exec workflow:**
 
 ```bash
-dotnet publish src/MyApp.AppHost -c Release
 deployify package --image-tag v1.0.0
 deployify plan
 deployify apply --auto-approve
@@ -44,12 +50,12 @@ The task in the generated job file (`api.nomad.json`) looks like:
   "Driver": "raw_exec",
   "Artifacts": [
     {
-      "GetterSource": "https://artifacts.example.com/api-v1.0.0.zip",
-      "GetterOptions": { "archive": "zip" },
+      "GetterSource": "https://artifacts.example.com/api-v1.0.0-3f2a9c41d0be.zip",
+      "GetterOptions": { "archive": "zip", "checksum": "sha256:3f2a9c41d0be…" },
       "RelativeDest": "local/"
     }
   ],
-  "Config": { "command": "local/api" }
+  "Config": { "command": "/bin/sh", "args": ["local/deployify-start.sh"] }
 }
 ```
 
@@ -65,7 +71,7 @@ The task in the generated job file (`api.nomad.json`) looks like:
 }
 ```
 
-Artifacts are PUT to `{httpBaseUrl}/{name}-{version}.zip`.
+Artifacts are PUT to `{httpBaseUrl}/{name}-{version}-{hash}.zip`.
 
 #### S3
 
@@ -106,7 +112,7 @@ Uses the Azure CLI. If `azureConnectionString` is omitted, uses `az login` / man
 }
 ```
 
-Uploads to `{nexusUrl}/repository/{nexusRepository}/{name}/{name}-{version}.zip` via HTTP PUT.
+Uploads to `{nexusUrl}/repository/{nexusRepository}/{name}/{name}-{version}-{hash}.zip` via HTTP PUT.
 
 #### Artifactory
 
@@ -119,7 +125,7 @@ Uploads to `{nexusUrl}/repository/{nexusRepository}/{name}/{name}-{version}.zip`
 }
 ```
 
-Uploads to `{artifactoryUrl}/{repository}/{name}/{name}-{version}.zip` via HTTP PUT.
+Uploads to `{artifactoryUrl}/{repository}/{name}/{name}-{version}-{hash}.zip` via HTTP PUT.
 
 #### GCS
 
