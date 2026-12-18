@@ -6,8 +6,8 @@ name: Aspire preview
 # passing run closes it.
 
 on:
-  schedule:
-    - cron: '41 2 * * *'
+  #schedule:
+  #  - cron: '41 2 * * *'
   workflow_dispatch:
     inputs:
       aspire-version:
