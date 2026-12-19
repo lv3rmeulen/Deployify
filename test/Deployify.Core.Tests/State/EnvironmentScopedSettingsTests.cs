@@ -1,0 +1,141 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using Deployify.Core.Services;
+using Deployify.Core.State;
+using Shouldly;
+using Xunit;
+
+namespace Deployify.Core.Tests.State;
+
+/// <summary>
+/// An environment created by extending another gets a Kubernetes namespace prefix of its own, so
+/// PR environments don't deploy over each other or over their base, and destroying one can't
+/// delete another's namespaces.
+/// </summary>
+public sealed class EnvironmentScopedSettingsTests : IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly TempDir _dir = new();
+    private readonly StateManager _sut = new();
+
+    public void Dispose() => _dir.Dispose();
+
+    private string StatePath => Path.Combine(_dir.Path, "deployify-state.json");
+
+    private const string Layered = """
+        {
+          "activeEnvironment": "staging",
+          "environments": {
+            "preview": {
+              "abstract": true,
+              "target": "Kubernetes",
+              "imageTag": "latest",
+              "targetConfig": {
+                "kubernetes": { "context": "dev", "namespacePrefix": "shop", "ingressBaseDomain": "example.com" }
+              }
+            },
+            "staging": { "extends": "preview", "imageTag": "staging" }
+          }
+        }
+        """;
+
+    [Theory]
+    [InlineData("pr-42", "preview", "pr-42-preview")]
+    [InlineData("PR_42", "shop", "pr-42-shop")]
+    [InlineData("qa", "deployify", "qa-deployify")]
+    [InlineData("prod-eu", "prod", "eu-prod")]
+    [InlineData("shop", "shop", "shopshop")]
+    [InlineData("--", "shop", "env-shop")]
+    public void NamespacePrefix_PutsTheEnvironmentFirst(string environment, string basePrefix, string expected)
+        => EnvironmentScopedSettings.NamespacePrefix(environment, basePrefix).ShouldBe(expected);
+
+    [Theory]
+    [InlineData("prod")]
+    [InlineData("a-b")]
+    [InlineData("x-x")]
+    [InlineData("env")]
+    public void NamespacePrefix_NeverFallsUnderTheBasePrefix(string basePrefix)
+    {
+        string[] names = ["a", "x", "prod", "prod-eu", "a-b", "a-b-c", "x-x", "x-x-x", "env", "env-env", "pr-1", "PR 7"];
+        foreach (var name in names)
+        {
+            var prefix = EnvironmentScopedSettings.NamespacePrefix(name, basePrefix);
+            // The targets own every labelled namespace starting with "{prefix}-": neither the base nor
+            // the new environment may own the other's.
+            $"{prefix}-api".StartsWith(basePrefix + "-", StringComparison.Ordinal).ShouldBeFalse($"{name} → {prefix}");
+            $"{basePrefix}-api".StartsWith(prefix + "-", StringComparison.Ordinal).ShouldBeFalse($"{name} → {prefix}");
+            EnvironmentScopedSettings.NamespaceLabel(prefix).ShouldBe(prefix);
+        }
+    }
+
+    [Fact]
+    public void Scope_KeepsTheKeyAsTheBaseSpellsIt()
+    {
+        var env = JsonNode.Parse("""{ "TargetConfig": { "Kubernetes": { "NamespacePrefix": "shop", "Context": "dev" } } }""")!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "pr-1");
+        var kubernetes = env["TargetConfig"]!["Kubernetes"]!.AsObject();
+        ((string)kubernetes["NamespacePrefix"]!).ShouldBe("pr-1-shop");
+        kubernetes.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public void Scope_StartsFromTheDefaultPrefixWhenTheBaseHasNone()
+    {
+        var env = JsonNode.Parse("""{ "TargetConfig": { "kubernetes": { "context": "dev" } } }""")!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "pr-1");
+        ((string)env["TargetConfig"]!["kubernetes"]!["NamespacePrefix"]!).ShouldBe("pr-1-deployify");
+    }
+
+    [Fact]
+    public void Scope_LeavesAnEnvironmentWithoutKubernetesAlone()
+    {
+        const string json = """{"TargetConfig":{"nomad":{"namespace":"default"}}}""";
+        var env = JsonNode.Parse(json)!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "pr-1");
+        env.ToJsonString().ShouldBe(json);
+    }
+
+    [Fact]
+    public async Task ANewExtendingEnvironment_HasItsOwnPrefix_AndSavesOnlyThat()
+    {
+        await File.WriteAllTextAsync(StatePath, Layered, Ct);
+        var file = await _sut.LoadFileAsync(_dir.Path, Ct);
+        file.Environments["pr-42"] = StateManager.CreateExtending(file.Environments["preview"], "preview", "pr-42");
+        await _sut.SaveFileAsync(file, _dir.Path, Ct);
+
+        var saved = JsonNode.Parse(await File.ReadAllTextAsync(StatePath, Ct))!["Environments"]!["pr-42"]!.AsObject();
+        saved.Select(p => p.Key).ShouldBe(["Extends", "TargetConfig"], ignoreOrder: true);
+        var kubernetes = saved["TargetConfig"]!["kubernetes"]!.AsObject();
+        kubernetes.Select(p => p.Key).ShouldBe(["namespacePrefix"]);
+        ((string)kubernetes["namespacePrefix"]!).ShouldBe("pr-42-shop");
+
+        // Everything else still comes from the base.
+        var reloaded = await _sut.LoadFileAsync(_dir.Path, Ct);
+        var pr = Kubernetes(reloaded, "pr-42");
+        ((string)pr["namespacePrefix"]!).ShouldBe("pr-42-shop");
+        ((string)pr["context"]!).ShouldBe("dev");
+        ((string)pr["ingressBaseDomain"]!).ShouldBe("example.com");
+    }
+
+    [Fact]
+    public async Task AnExtendingEnvironmentAlreadyInTheFile_KeepsItsPrefix()
+    {
+        // It deployed to shop-* before: moving it would leave those namespaces behind.
+        await File.WriteAllTextAsync(StatePath, Layered, Ct);
+        var file = await _sut.LoadFileAsync(_dir.Path, Ct);
+        ((string)Kubernetes(file, "staging")["namespacePrefix"]!).ShouldBe("shop");
+
+        await _sut.SaveFileAsync(file, _dir.Path, Ct);
+        var saved = JsonNode.Parse(await File.ReadAllTextAsync(StatePath, Ct))!["Environments"]!["staging"]!.AsObject();
+        saved.ContainsKey("TargetConfig").ShouldBeFalse();
+    }
+
+    private static JsonObject Kubernetes(Deployify.Core.Models.DeployifyStateFile file, string environment)
+        => JsonNode.Parse(((JsonElement)file.Environments[environment].TargetConfig["kubernetes"]!).GetRawText())!.AsObject();
+}

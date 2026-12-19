@@ -292,6 +292,52 @@ public sealed class EnvCommandTests
     }
 
     [Fact]
+    public async Task EnvAdd_WithExtends_GivesAKubernetesEnvironmentNamespacesOfItsOwn()
+    {
+        // PR environments extend one base: with its prefix they deployed over each other, and
+        // destroying one deleted every other's namespaces.
+        using var dir = new TempDir();
+        var ct = TestContext.Current.CancellationToken;
+        await Harness.WriteMultiEnvStateAsync(dir.Path, ct);
+        (await Root().InvokeAsync(
+            $"env add preview --project-path {dir.Path} --target Kubernetes --non-interactive --kubernetes-namespace-prefix shop", ct)).ShouldBe(0);
+        (await Root().InvokeAsync($"env add pr-42 --project-path {dir.Path} --extends preview", ct)).ShouldBe(0);
+        (await Root().InvokeAsync($"env add pr-43 --project-path {dir.Path} --extends preview", ct)).ShouldBe(0);
+
+        var sf = await new StateManager().LoadFileAsync(dir.Path, ct);
+        NamespacePrefix(sf, "preview").ShouldBe("shop");
+        NamespacePrefix(sf, "pr-42").ShouldBe("pr-42-shop");
+        NamespacePrefix(sf, "pr-43").ShouldBe("pr-43-shop");
+
+        // Only the prefix is its own; every other Kubernetes setting stays inherited.
+        var saved = System.Text.Json.Nodes.JsonNode.Parse(
+            await System.IO.File.ReadAllTextAsync(System.IO.Path.Combine(dir.Path, "deployify-state.json"), ct))!;
+        var kubernetes = saved["Environments"]!["pr-42"]!["TargetConfig"]!["kubernetes"]!.AsObject();
+        kubernetes.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task EnvSet_ChangesTheKubernetesNamespacePrefix()
+    {
+        using var dir = new TempDir();
+        var ct = TestContext.Current.CancellationToken;
+        await Harness.WriteMultiEnvStateAsync(dir.Path, ct);
+        await Root().InvokeAsync(
+            $"env add preview --project-path {dir.Path} --target Kubernetes --non-interactive --kubernetes-namespace-prefix shop", ct);
+        await Root().InvokeAsync($"env add pr-42 --project-path {dir.Path} --extends preview", ct);
+
+        (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --kubernetes-namespace-prefix shop-pr42", ct)).ShouldBe(0);
+        NamespacePrefix(await new StateManager().LoadFileAsync(dir.Path, ct), "pr-42").ShouldBe("shop-pr42");
+
+        (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --kubernetes-namespace-prefix Shop_PR", ct)).ShouldNotBe(0);
+        NamespacePrefix(await new StateManager().LoadFileAsync(dir.Path, ct), "pr-42").ShouldBe("shop-pr42");
+    }
+
+    private static string NamespacePrefix(Deployify.Core.Models.DeployifyStateFile sf, string environment)
+        => ((JsonElement)sf.Environments[environment].TargetConfig["kubernetes"]!)
+            .Deserialize<Deployify.Target.Kubernetes.KubernetesTargetConfig>(Deployify.Core.Models.TargetConfigJsonOptions.Default)!.NamespacePrefix;
+
+    [Fact]
     public async Task EnvAdd_WithExtends_RefusesTargetSpecificFlags()
     {
         using var dir = new TempDir();

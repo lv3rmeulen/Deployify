@@ -121,6 +121,7 @@ deployify env set <name> [options]
 | `--nomad-register-services` | Enable (true) or disable (false) service registration. |  |
 | `--nomad-service-provider` | Service provider: nomad \| consul. |  |
 | `--nomad-health-check-path` | HTTP path for service health checks. |  |
+| `--kubernetes-namespace-prefix` | Update the Kubernetes namespace prefix: services go in {prefix}-{service}. Lowercase letters, digits and '-'. |  |
 | `--deploy-dashboard` | Enable (true) or disable (false) the Aspire Dashboard. |  |
 | `--dashboard-tag` | Image tag for the Aspire Dashboard. |  |
 | `--dashboard-port` | Host port for the dashboard UI. |  |

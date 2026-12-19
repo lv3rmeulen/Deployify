@@ -195,7 +195,7 @@ public sealed class EnvironmentInheritanceTests : IDisposable
     public async Task ANewExtendingEnvironment_IsWrittenAsItsDifferences()
     {
         var file = await LoadAsync(Layered);
-        var qa = StateManager.CreateExtending(file.Environments["staging"], "staging");
+        var qa = StateManager.CreateExtending(file.Environments["staging"], "staging", "qa");
         qa.ImageTag = "qa";
         file.Environments["qa"] = qa;
         await _sut.SaveFileAsync(file, _dir.Path, Ct);

@@ -294,7 +294,7 @@ public static class EnvCommand
     {
         if (pr.GetValue(o.Extends) is { } baseName)
         {
-            return CreateExtending(pr, o, stateFile, baseName);
+            return CreateExtending(pr, o, stateFile, baseName, name);
         }
 
         if (pr.GetValue(GlobalOptions.NonInteractive))
@@ -305,7 +305,7 @@ public static class EnvCommand
         return await InitCommand.PromptEnvironmentConfigAsync(name, directory, ct);
     }
 
-    private static EnvironmentConfig? CreateExtending(ParseResult pr, AddOptions o, DeployifyStateFile stateFile, string baseName)
+    private static EnvironmentConfig? CreateExtending(ParseResult pr, AddOptions o, DeployifyStateFile stateFile, string baseName, string name)
     {
         if (!stateFile.Environments.TryGetValue(baseName, out var baseConfig))
         {
@@ -314,10 +314,10 @@ public static class EnvCommand
             return null;
         }
 
-        var config = StateManager.CreateExtending(baseConfig, baseName);
+        var config = StateManager.CreateExtending(baseConfig, baseName, name);
         if (pr.GetResult(o.Target) is not null)
         {
-            ChangeTarget(config, pr.GetValue(o.Target));
+            ChangeTarget(config, pr.GetValue(o.Target), name);
         }
 
         var changes = new Changes(pr);
@@ -330,9 +330,11 @@ public static class EnvCommand
 
     /// <summary>
     /// Switches an extending environment to another target, adding default settings for it
-    /// where the base has none. The base's sections for other targets stay inherited.
+    /// where the base has none. The base's sections for other targets stay inherited. A Kubernetes
+    /// section added here gets the environment's own namespace prefix, as <c>init</c> gives it, rather
+    /// than the shared default.
     /// </summary>
-    private static void ChangeTarget(EnvironmentConfig config, DeploymentTargetType target)
+    private static void ChangeTarget(EnvironmentConfig config, DeploymentTargetType target, string name)
     {
         if (target == config.Target)
         {
@@ -340,7 +342,8 @@ public static class EnvCommand
         }
 
         config.Target = target;
-        foreach (var (key, section) in BuildTargetConfig(target, TargetSettings.Defaults))
+        foreach (var (key, section) in BuildTargetConfig(target,
+                     TargetSettings.Defaults with { KubernetesNamespacePrefix = EnvironmentScopedSettings.NamespaceLabel(name) }))
         {
             config.TargetConfig.TryAdd(key, section);
         }
@@ -377,6 +380,14 @@ public static class EnvCommand
         }
 
         AnsiConsole.MarkupLineInterpolated($"[green]✓[/] Environment [bold cyan]{name}[/] added ({string.Join(", ", details)}).");
+        if (config.Extends is not null && config.TargetConfig.ContainsKey("kubernetes"))
+        {
+            // Not the base's: see EnvironmentScopedSettings.
+            var prefix = ((JsonElement)config.TargetConfig["kubernetes"]!).Deserialize<KubernetesTargetConfig>(TargetConfigJsonOptions.Default)!.NamespacePrefix;
+            AnsiConsole.MarkupLineInterpolated(
+                $"  Kubernetes namespaces: [cyan]{prefix}-<service>[/] (its own; change with [cyan]deployify env set {name} --kubernetes-namespace-prefix[/])");
+        }
+
         if (activated)
         {
             AnsiConsole.MarkupLineInterpolated($"  Now active: [bold cyan]{name}[/]");
@@ -406,6 +417,12 @@ public static class EnvCommand
         public readonly Option<string?> NomadServiceProvider = new("--nomad-service-provider") { Description = "Service provider: nomad | consul." };
         public readonly Option<string?> NomadHealthCheckPath = new("--nomad-health-check-path") { Description = "HTTP path for service health checks." };
 
+        // Kubernetes (and the targets that deploy its manifests)
+        public readonly Option<string?> KubernetesPrefix = new("--kubernetes-namespace-prefix")
+        {
+            Description = "Update the Kubernetes namespace prefix: services go in {prefix}-{service}. Lowercase letters, digits and '-'."
+        };
+
         // Aspire Dashboard
         public readonly Option<bool?> DeployDashboard = new("--deploy-dashboard") { Description = "Enable (true) or disable (false) the Aspire Dashboard." };
         public readonly Option<string?> DashboardTag = new("--dashboard-tag") { Description = "Image tag for the Aspire Dashboard." };
@@ -427,6 +444,7 @@ public static class EnvCommand
             NomadAddress, NomadToken, NomadNamespace, NomadDatacenter,
             NomadRegistryUser, NomadRegistryPassword,
             NomadRegisterServices, NomadServiceProvider, NomadHealthCheckPath,
+            KubernetesPrefix,
             DeployDashboard, DashboardTag, DashboardPort, DashboardOtlpPort, DashboardToken,
             DeployDapr, DaprVersion, DaprComponents, DaprConfigPath, DaprLogLevel,
             PlaintextSecretFlags.AllowOption
@@ -498,11 +516,19 @@ public static class EnvCommand
             return 1;
         }
 
+        if (pr.GetValue(o.KubernetesPrefix) is { } prefix && EnvironmentScopedSettings.NamespaceLabel(prefix) != prefix)
+        {
+            AnsiConsole.MarkupLineInterpolated(
+                $"[red]✗[/] --kubernetes-namespace-prefix '{prefix}' can't start a namespace name: use lowercase letters, digits and single '-', such as '{EnvironmentScopedSettings.NamespaceLabel(prefix)}'.");
+            return 1;
+        }
+
         var changes = new Changes(pr);
         SetImageSettings(changes, o, config);
         SetDapr(changes, o, config);
         SetDashboard(changes, o, config);
         SetNomad(changes, o, config);
+        SetKubernetes(changes, o, config);
 
         if (changes.Names.Count == 0)
         {
@@ -567,6 +593,27 @@ public static class EnvCommand
         if (changes.Names.Count > before)
         {
             config.TargetConfig["nomad"] = JsonSerializer.SerializeToElement(nomad, TargetConfigJsonOptions.Default);
+        }
+    }
+
+    /// <summary>
+    /// Applies the Kubernetes options to <c>targetConfig.kubernetes</c>, which the Kubernetes, Helm, Argo CD,
+    /// Flux, OVHcloud and OpenShift targets read; an environment without one ignores them.
+    /// </summary>
+    private static void SetKubernetes(Changes changes, SetOptions o, EnvironmentConfig config)
+    {
+        if (!config.TargetConfig.TryGetValue("kubernetes", out var raw) || raw is not JsonElement element)
+        {
+            return;
+        }
+
+        var kubernetes = element.Deserialize<KubernetesTargetConfig>(TargetConfigJsonOptions.Default)!;
+        var before = changes.Names.Count;
+        changes.Set(o.KubernetesPrefix, v => kubernetes.NamespacePrefix = v);
+
+        if (changes.Names.Count > before)
+        {
+            config.TargetConfig["kubernetes"] = JsonSerializer.SerializeToElement(kubernetes, TargetConfigJsonOptions.Default);
         }
     }
 

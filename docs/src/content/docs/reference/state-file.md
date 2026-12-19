@@ -89,6 +89,11 @@ How the layers combine:
   message naming the environments.
 - **Not inherited:** `extends`, `abstract`, and the secret references `apply` records under
   `secrets.references`, which belong to the environment that wrote them.
+- **Namespaces of its own:** on the Kubernetes targets, an environment created with
+  `env add --extends` gets `targetConfig.kubernetes.namespacePrefix` set to
+  `{environment}-{basePrefix}` rather than the base's, because every labelled namespace under a
+  prefix belongs to the environment that uses it. Change it with
+  `env set <name> --kubernetes-namespace-prefix`.
 
 An `abstract` environment only holds settings to extend. Commands refuse to deploy it,
 `env use` refuses to switch to it, and `env list` marks it.

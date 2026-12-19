@@ -225,7 +225,7 @@ internal static class EnvExpireCommand
         }
         else if (record.Extends is { } baseName && file.Environments.TryGetValue(baseName, out var baseConfig))
         {
-            config = StateManager.CreateExtending(baseConfig, baseName);
+            config = StateManager.CreateExtending(baseConfig, baseName, record.Environment);
         }
         else
         {

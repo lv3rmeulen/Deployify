@@ -55,12 +55,12 @@ public sealed class EnvExpireTests : IDisposable
         };
         if (withPr)
         {
-            state.Environments["pr-1"] = Deployify.Core.Services.StateManager.CreateExtending(preview, "preview");
+            state.Environments["pr-1"] = Deployify.Core.Services.StateManager.CreateExtending(preview, "preview", "pr-1");
         }
 
         if (withStaging)
         {
-            var staging = Deployify.Core.Services.StateManager.CreateExtending(preview, "preview");
+            var staging = Deployify.Core.Services.StateManager.CreateExtending(preview, "preview", "staging");
             if (stagingTtl is not null)
             {
                 staging.Ttl = stagingTtl;

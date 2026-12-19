@@ -153,7 +153,7 @@ public static class DeploymentSessionResolver
                 $"Available: {string.Join(", ", file.Environments.Keys)}");
         }
 
-        var config = StateManager.CreateExtending(baseConfig, baseName);
+        var config = StateManager.CreateExtending(baseConfig, baseName, name);
         config.Name = name;
         return (config, name);
     }

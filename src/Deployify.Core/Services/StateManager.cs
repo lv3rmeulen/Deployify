@@ -225,12 +225,14 @@ public sealed class StateManager(SecretRegistry? secrets = null) : IStateManager
     }
 
     /// <summary>
-    /// A new environment that extends <paramref name="baseName"/>: its settings start as the
-    /// base's, and saving writes only what is changed afterward.
+    /// A new environment <paramref name="name"/> that extends <paramref name="baseName"/>: its settings
+    /// start as the base's, except the ones <see cref="EnvironmentScopedSettings"/> gives it of its own
+    /// (a Kubernetes namespace prefix), and saving writes only what differs from the base.
     /// </summary>
-    public static EnvironmentConfig CreateExtending(EnvironmentConfig baseConfig, string baseName)
+    public static EnvironmentConfig CreateExtending(EnvironmentConfig baseConfig, string baseName, string name)
     {
         var inherited = EnvironmentInheritance.Inheritable(JsonSerializer.SerializeToNode(baseConfig, s_jsonOptions)!.AsObject());
+        EnvironmentScopedSettings.Scope(inherited, name);
         var config = inherited.Deserialize<EnvironmentConfig>(s_jsonOptions)!;
         config.Extends = baseName;
         return config;

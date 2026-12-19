@@ -13,6 +13,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- `env set --kubernetes-namespace-prefix` changes the namespace prefix of an environment on a
+  Kubernetes target, including one that extends another.
 - Nomad and Nomad + Consul take per-service CPU and memory in a `services` setting, keyed by the
   service's name in the AppHost: `cpu` and `memory` replace `defaultCpu` and `defaultMemory` for that
   service, and `memoryMax` sets Nomad's `memory_max`. A service's `dapr` block does the same for its
@@ -470,6 +472,17 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- PR environments on the Kubernetes targets (Kubernetes, Helm, Argo CD, Flux, OVHcloud and OpenShift)
+  no longer share namespaces. An environment added with `env add --extends`, the PR environments
+  the GitHub Action adds included, inherited its base's `namespacePrefix`, so every pull request
+  deployed into the same `{prefix}-{service}` namespaces, over each other and over the base, and
+  `preview-cleanup` or `env expire` on one pull request destroyed them all. A new extending
+  environment now gets `{environment}-{basePrefix}` (`pr-42` extending `preview` gets `pr-42-preview`;
+  `prod-eu` extending `prod` gets `eu-prod`, so the base never counts its namespaces as its own),
+  and one that switches to a Kubernetes target with `--target` gets its own name rather than
+  `deployify`. Environments already in the state file keep their prefix. After upgrading, a PR
+  environment deploys to new namespaces: delete the namespaces earlier PR environments left under
+  the base's prefix (`kubectl get namespaces -l app.kubernetes.io/managed-by=deployify`).
 - Nomad and Nomad + Consul create host volumes with Nomad's built-in `mkdir` plugin and a
   single-node-writer capability. The request named neither, and Nomad needs both to create a host
   volume, so a service with a volume couldn't be deployed unless its host volume existed already.
