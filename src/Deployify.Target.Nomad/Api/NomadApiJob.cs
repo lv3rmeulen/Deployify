@@ -108,8 +108,19 @@ public sealed class NomadTask
     public Dictionary<string, string>? Env { get; init; }
     public List<NomadTemplate>? Templates { get; init; }
     public List<NomadVolumeMount>? VolumeMounts { get; init; }
+
+    /// <summary>Secrets the task reads when it starts (Nomad 1.11 or later), for use as <c>${secret.name.key}</c>.</summary>
+    public List<NomadSecret>? Secrets { get; init; }
     public required NomadResources Resources { get; init; }
     public NomadTaskLifecycle? Lifecycle { get; init; }
+}
+
+/// <summary>A task <c>secret</c> block: <see cref="Path"/> in the <see cref="Provider"/> store, read when the task starts.</summary>
+public sealed class NomadSecret
+{
+    public required string Name { get; init; }
+    public required string Provider { get; init; }
+    public required string Path { get; init; }
 }
 
 public sealed class NomadTaskArtifact

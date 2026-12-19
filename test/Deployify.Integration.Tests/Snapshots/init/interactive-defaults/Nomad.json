@@ -51,6 +51,7 @@
             "dc1"
           ],
           "DeploymentMode": "Docker",
+          "RegistryAuth": "Secret",
           "ServiceProvider": "nomad",
           "RegisterServices": true,
           "FixedPorts": false,

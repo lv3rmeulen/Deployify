@@ -58,6 +58,7 @@
           "DeploymentMode": "RawExec",
           "RegistryUsername": "ci",
           "RegistryPassword": "env:REG_PW",
+          "RegistryAuth": "Secret",
           "ServiceProvider": "consul",
           "RegisterServices": false,
           "FixedPorts": false,

@@ -368,6 +368,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
     private static NomadTask MainTask(NomadJob job, EnvironmentConfig config, NomadTargetConfig nc, bool rawExec, string driver)
     {
         var taskConfig = new Dictionary<string, object>(StringComparer.Ordinal);
+        List<NomadSecret>? secrets = null;
         if (rawExec)
         {
             // The launcher deployify package puts in the artifact starts the app, whatever its
@@ -388,9 +389,11 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 taskConfig["args"] = job.Args.ToList();
             }
 
-            if (RegistryAuth(job.Image!, nc.RegistryUsername, nc.RegistryPassword, nc.RegistryServer, config.ContainerRegistry) is { } auth)
+            if (RegistryAuth(job.Image!, nc.RegistryUsername, nc.RegistryPassword, nc.RegistryServer, config.ContainerRegistry,
+                    nc.RegistryAuth) is { } auth)
             {
                 taskConfig["auth"] = auth;
+                secrets = nc.RegistryAuth == RegistryAuthMode.Secret ? [RegistryCredentials.Secret(job.Name, job.Name)] : null;
             }
 
             // With host networking the container shares the host's ports, so Docker port
@@ -421,6 +424,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 ]
                 : null,
             Config = taskConfig,
+            Secrets = secrets,
             Env = job.Env.Count > 0 ? new Dictionary<string, string>(job.Env, StringComparer.Ordinal) : null,
             Templates = job.SecretEnv.Count > 0 || job.DiscoveredEnv.Count > 0
                 ?
@@ -448,8 +452,15 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
     /// <c>docker.io/library/postgres</c>), and leaving them off a private image on that registry does too.
     /// </remarks>
     public static List<Dictionary<string, string>>? RegistryAuth(
-        string image, string? username, string? passwordSource, string? server, string? containerRegistry)
+        string image, string? username, string? passwordSource, string? server, string? containerRegistry,
+        RegistryAuthMode mode = RegistryAuthMode.Secret)
     {
+        if (mode == RegistryAuthMode.Client)
+        {
+            return null;
+        }
+
+
         var password = Secrets.Resolve(passwordSource, "DEPLOYIFY_REGISTRY_PASSWORD");
         if (username is null || password is null)
         {
@@ -468,7 +479,8 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["username"] = username,
-                ["password"] = NomadJobFile.RegistryPasswordPlaceholder,
+                // Secret: read by the task when it pulls. JobSpec: a placeholder, filled in when the job is sent.
+                ["password"] = mode == RegistryAuthMode.Secret ? RegistryCredentials.PasswordReference : NomadJobFile.RegistryPasswordPlaceholder,
                 ["server_address"] = string.IsNullOrWhiteSpace(server)
                     ? registry == DockerHub ? "https://index.docker.io/v1/" : $"https://{registry}"
                     : server

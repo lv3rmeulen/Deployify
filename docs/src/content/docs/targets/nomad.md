@@ -67,9 +67,19 @@ Notes:
   `"https://myregistry.azurecr.io"`), otherwise the registry in `containerRegistry`, otherwise
   Docker Hub. Images on any other registry, such as Aspire's `docker.io/library/postgres`, get no
   credentials, because a registry turns down credentials meant for another one even for a public
-  image. The password is never written to the generated
-  job file — the file holds a placeholder and the real value is filled in, in memory, when
-  the job is sent to Nomad. If `registryPassword` is empty, `DEPLOYIFY_REGISTRY_PASSWORD` is used.
+  image. If `registryPassword` is empty, `DEPLOYIFY_REGISTRY_PASSWORD` is used. `registryAuth`
+  says how the tasks get the password:
+  - `Secret` (the default, Nomad 1.11 or later): the job says `${secret.registry.password}`, and a
+    task `secret` block reads it from the Nomad Variable `nomad/jobs/<job>/<job>`, which `apply`
+    writes and the task's workload identity can read. The password is never in the job, so reading
+    the job doesn't reveal it. Nomad passes the value through an unquoted env file, so a password
+    with `#`, a quote, a control character, or a space at either end is refused; use a token
+    without one, or another mode. On an older Nomad, `plan` and `apply` stop and say to pick another mode.
+  - `JobSpec`: the password is filled into the job when it is sent to Nomad (the job file on disk
+    holds a placeholder). Anyone who can read the job in Nomad can read the password.
+  - `Client`: no `auth` block; the Nomad clients pull with their Docker or Podman plugin
+    configuration (`plugin "docker" { config { auth { config = "/root/.docker/config.json" } } }`,
+    or a credential helper), so the password never reaches Nomad at all.
 - **Secrets.** Secret parameters go to the job's Nomad Variable (`nomad/jobs/<job>`) and the
   task's template reads them, so they never appear in a job file. Each set of values is a revision
   (`r<n>__<KEY>`) that only the job version deployed with it reads: new secrets roll out with the

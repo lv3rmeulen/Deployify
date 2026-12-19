@@ -51,6 +51,8 @@ public sealed class NomadLifecycleTests : IDisposable
     {
         _nomad.Jobs["api"] = ("running", true);
         _nomad.Vars.Add("nomad/jobs/api");
+        _nomad.Vars.Add("nomad/jobs/api/api"); // the registry password (registryAuth Secret)
+        _nomad.Vars.Add("nomad/jobs/api-gateway/api-gateway");
         _nomad.Vars.Add($"{NomadRollout.BackupRoot}/api/v3");
         _nomad.Vars.Add($"{NomadRollout.BackupRoot}/api/v4");
         _nomad.Vars.Add($"{NomadRollout.BackupRoot}/api-gateway/v1");
@@ -60,7 +62,7 @@ public sealed class NomadLifecycleTests : IDisposable
         await NomadLifecycle.DeleteServiceAsync(client, "api", new DeleteOptions(), NullLogger.Instance, Ct);
 
         _nomad.Requests.ShouldContain(r => r.Method == "DELETE" && r.Path == "/v1/job/api" && r.Query.Contains("purge=true"));
-        _nomad.Vars.Order().ShouldBe([$"{NomadRollout.BackupRoot}/api-gateway/v1", "nomad/jobs/worker"]);
+        _nomad.Vars.Order().ShouldBe([$"{NomadRollout.BackupRoot}/api-gateway/v1", "nomad/jobs/api-gateway/api-gateway", "nomad/jobs/worker"]);
     }
 
     [Fact]

@@ -100,6 +100,7 @@ public sealed class NomadClient : IDisposable
     {
         var (jobId, job) = await ReadJobAsync(jobPath, secretsRevision, ct);
         EnsureSecretsRevision(jobId, job);
+        await EnsureRegistrySecretAsync(job, write: false, ct);
         var resp = await _http.PostAsync($"v1/job/{Uri.EscapeDataString(jobId)}/plan?{Ns}",
             JsonBody(new JsonObject { ["Job"] = InRegion(job), ["Diff"] = true }), ct);
         await EnsureSuccessAsync(resp, "plan", ct);
@@ -120,6 +121,7 @@ public sealed class NomadClient : IDisposable
     public async Task<string> SubmitJobAsync(JsonObject job, CancellationToken ct = default)
     {
         EnsureSecretsRevision(job["ID"]?.GetValue<string>() ?? "", job);
+        await EnsureRegistrySecretAsync(job, write: true, ct);
         var submitResp = await _http.PostAsync($"v1/jobs?{Ns}", JsonBody(new JsonObject { ["Job"] = InRegion(job) }), ct);
         await EnsureSuccessAsync(submitResp, "submit", ct);
         using var doc = JsonDocument.Parse(await submitResp.Content.ReadAsStringAsync(ct));
@@ -564,6 +566,69 @@ public sealed class NomadClient : IDisposable
     /// <summary>Reads a job file, with the registry password and the secrets revision filled in.</summary>
     private Task<(string JobId, JsonObject Job)> ReadJobAsync(string jobPath, string? secretsRevision, CancellationToken ct)
         => NomadJobFile.ReadAsync(jobPath, _registryPassword, secretsRevision, ct);
+
+    /// <summary>
+    /// For a job whose tasks read the registry password with a <c>secret</c> block
+    /// (<see cref="RegistryAuthMode.Secret"/>): refuses a Nomad too old for the block, which would
+    /// silently drop it, and with <paramref name="write"/> stores the password where the block reads it.
+    /// </summary>
+    private async Task EnsureRegistrySecretAsync(JsonObject job, bool write, CancellationToken ct)
+    {
+        var paths = RegistryCredentials.VariablePaths(job);
+        if (paths.Length == 0)
+        {
+            return;
+        }
+
+        if (await GetVersionAsync(ct) is { } version && version < RegistryCredentials.SecretBlockVersion)
+        {
+            throw new InvalidOperationException(
+                $"Nomad {version} can't read the registry password from a secret block, which needs Nomad " +
+                $"{RegistryCredentials.SecretBlockVersion.ToString(2)} or later. Set registryAuth to \"Client\" (credentials in the " +
+                "Nomad clients' Docker or Podman plugin configuration) or \"JobSpec\" (the password in the job, where anyone " +
+                "who can read the job sees it).");
+        }
+
+        if (!write)
+        {
+            return;
+        }
+
+        var password = _registryPassword
+                       ?? throw new InvalidOperationException("The job reads a registry password, but registryPassword isn't set.");
+        RegistryCredentials.CheckPassword(password);
+        foreach (var path in paths)
+        {
+            var current = await GetVariableItemsAsync(path, ct);
+            if (current is not { Count: 1 } || !current.TryGetValue(RegistryCredentials.PasswordKey, out var stored) || stored != password)
+            {
+                await PutVariableAsync(path, new Dictionary<string, string> { [RegistryCredentials.PasswordKey] = password }, ct);
+            }
+        }
+    }
+
+    private Version? _version;
+    private bool _versionRead;
+
+    /// <summary>The version of the Nomad agent at the address, or null when it doesn't say.</summary>
+    public async Task<Version?> GetVersionAsync(CancellationToken ct = default)
+    {
+        if (_versionRead)
+        {
+            return _version;
+        }
+
+        var resp = await _http.GetAsync("v1/agent/self", ct);
+        await EnsureSuccessAsync(resp, "read the agent", ct);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        _version = doc.RootElement.TryGetProperty("config", out var config) &&
+                   config.TryGetProperty("Version", out var info) && info.ValueKind == JsonValueKind.Object &&
+                   info.TryGetProperty("Version", out var text) && Version.TryParse(text.GetString(), out var parsed)
+            ? parsed
+            : null;
+        _versionRead = true;
+        return _version;
+    }
 
     /// <summary>
     /// <paramref name="job"/> in the configured region, unless it names one itself. Without a region

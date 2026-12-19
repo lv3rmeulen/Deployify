@@ -72,7 +72,7 @@
               "auth": [
                 {
                   "username": "ci",
-                  "password": "__DEPLOYIFY_REGISTRY_PASSWORD__",
+                  "password": "${secret.registry.password}",
                   "server_address": "https://reg.example.com"
                 }
               ]
@@ -89,6 +89,13 @@
                 "DestPath": "secrets/deployify.env",
                 "Envvars": true,
                 "ChangeMode": "restart"
+              }
+            ],
+            "Secrets": [
+              {
+                "Name": "registry",
+                "Provider": "nomad",
+                "Path": "nomad/jobs/api/api"
               }
             ],
             "Resources": {

@@ -49,6 +49,8 @@ public static class NomadLifecycle
             paths.Add(NomadVariables.JobPath(job));
         }
 
+        // The registry password (registryAuth Secret) is kept under the job's own path.
+        paths.AddRange(await client.ListVariablePathsAsync($"{NomadVariables.JobPath(job)}/", ct));
         paths.AddRange(await client.ListVariablePathsAsync($"{NomadRollout.BackupRoot}/{job}/", ct));
         foreach (var path in paths)
         {

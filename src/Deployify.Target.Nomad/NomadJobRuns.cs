@@ -93,6 +93,13 @@ public static class NomadJobRuns
                 await client.DeleteVariableAsync(path, ct);
                 request.OnProgress?.Invoke($"deleted the run's secrets ({path})");
             }
+
+            // The registry password (registryAuth Secret) is kept under the job's own path.
+            foreach (var registry in await client.ListVariablePathsAsync($"{path}/", ct))
+            {
+                await client.DeleteVariableAsync(registry, ct);
+                request.OnProgress?.Invoke($"deleted the run's registry password ({registry})");
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

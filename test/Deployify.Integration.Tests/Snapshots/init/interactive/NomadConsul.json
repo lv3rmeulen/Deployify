@@ -62,6 +62,7 @@
           "DefaultCpu": 256,
           "DefaultMemory": 256,
           "CreateVolumes": true,
+          "RegistryAuth": "Secret",
           "RegisterServices": true,
           "HealthCheckType": "tcp",
           "AutoRevert": true,

@@ -338,16 +338,19 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             taskConfig["args"] = job.Args.ToList();
         }
 
+        List<NomadSecret>? secrets = null;
         if (JobGenerator.RegistryAuth(job.Image!, cfg.RegistryUsername, cfg.RegistryPassword, cfg.RegistryServer,
-                config.ContainerRegistry) is { } auth)
+                config.ContainerRegistry, cfg.RegistryAuth) is { } auth)
         {
             taskConfig["auth"] = auth;
+            secrets = cfg.RegistryAuth == RegistryAuthMode.Secret ? [RegistryCredentials.Secret(job.Name, job.Name)] : null;
         }
 
         return new NomadTask
         {
             Name = job.Name,
             Driver = driver,
+            Secrets = secrets,
             Config = taskConfig,
             Env = job.Env.Count > 0 ? new Dictionary<string, string>(job.Env, StringComparer.Ordinal) : null,
             Templates = job.SecretEnv.Count > 0 ? [NomadVariables.Template(job.Name, job.SecretEnv.Keys)] : null,

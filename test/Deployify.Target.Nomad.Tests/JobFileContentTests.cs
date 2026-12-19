@@ -338,12 +338,12 @@ public sealed class JobFileContentTests
     }
 
     [Fact]
-    public async Task RegistryPassword_IsAPlaceholderOnDisk()
+    public async Task RegistryPassword_InTheJobSpec_IsAPlaceholderOnDisk()
     {
         var config = Fixtures.NomadConfig();
         config.ContainerRegistry = "reg.io/myapp";
         config.TargetConfig["nomad"] = JsonSerializer.SerializeToElement(
-            new NomadTargetConfig { RegistryUsername = "bob", RegistryPassword = "s3cr3t-\"pw" },
+            new NomadTargetConfig { RegistryUsername = "bob", RegistryPassword = "s3cr3t-\"pw", RegistryAuth = RegistryAuthMode.JobSpec },
             TargetConfigJsonOptions.Default);
 
         var job = await JobAsync(Fixtures.SingleService("api"), config);
@@ -356,13 +356,13 @@ public sealed class JobFileContentTests
     }
 
     [Fact]
-    public async Task RegistryPassword_IsSwappedIn_WhenTheFileIsRead()
+    public async Task RegistryPassword_InTheJobSpec_IsSwappedIn_WhenTheFileIsRead()
     {
         using var dir = new TempDir();
         var config = Fixtures.NomadConfig();
         config.ContainerRegistry = "reg.io/myapp";
         config.TargetConfig["nomad"] = JsonSerializer.SerializeToElement(
-            new NomadTargetConfig { RegistryUsername = "bob", RegistryPassword = "s3cr3t-\"pw" },
+            new NomadTargetConfig { RegistryUsername = "bob", RegistryPassword = "s3cr3t-\"pw", RegistryAuth = RegistryAuthMode.JobSpec },
             TargetConfigJsonOptions.Default);
         var jobs = await _sut.GenerateAsync(Fixtures.SingleService("api"), config, TestContext.Current.CancellationToken);
         var path = await _sut.WriteJobAsync(jobs[0], config, dir.Path, TestContext.Current.CancellationToken);
@@ -374,6 +374,42 @@ public sealed class JobFileContentTests
         job.ToJsonString().ShouldNotContain(NomadJobFile.RegistryPasswordPlaceholder);
     }
 
+
+    [Fact]
+    public async Task RegistryPassword_IsReadByTheTask_FromASecret_AndNeverInTheJob()
+    {
+        var config = Fixtures.NomadConfig();
+        config.ContainerRegistry = "reg.io/myapp";
+        config.TargetConfig["nomad"] = JsonSerializer.SerializeToElement(
+            new NomadTargetConfig { RegistryUsername = "bob", RegistryPassword = "s3cr3t" }, TargetConfigJsonOptions.Default);
+
+        var job = await JobAsync(Fixtures.SingleService("api"), config);
+
+        var auth = job.Config()["auth"]!.AsArray().Single()!;
+        ((string?)auth["username"]).ShouldBe("bob");
+        ((string?)auth["password"]).ShouldBe("${secret.registry.password}");
+        var secret = job.Task()["Secrets"]!.AsArray().Single()!;
+        ((string?)secret["Name"]).ShouldBe("registry");
+        ((string?)secret["Provider"]).ShouldBe("nomad");
+        ((string?)secret["Path"]).ShouldBe("nomad/jobs/api/api");
+        job.Text.ShouldNotContain("s3cr3t");
+        job.Text.ShouldNotContain(NomadJobFile.RegistryPasswordPlaceholder);
+    }
+
+    [Fact]
+    public async Task RegistryAuth_FromTheClients_LeavesTheAuthBlockOut()
+    {
+        var config = Fixtures.NomadConfig();
+        config.ContainerRegistry = "reg.io/myapp";
+        config.TargetConfig["nomad"] = JsonSerializer.SerializeToElement(
+            new NomadTargetConfig { RegistryUsername = "bob", RegistryPassword = "s3cr3t", RegistryAuth = RegistryAuthMode.Client },
+            TargetConfigJsonOptions.Default);
+
+        var job = await JobAsync(Fixtures.SingleService("api"), config);
+
+        job.Config().ContainsKey("auth").ShouldBeFalse();
+        job.Task().ContainsKey("Secrets").ShouldBeFalse();
+    }
     [Fact]
     public async Task Image_HasTheTag()
     {

@@ -624,6 +624,16 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- On Nomad and Nomad + Consul, the registry password (`registryPassword`) was written into the
+  job when it was sent to Nomad, so anyone who could read the job (`nomad job inspect`, the UI)
+  could read it. The task now reads it when it pulls, with a `secret` block, from the Nomad
+  Variable `nomad/jobs/<job>/<job>`, which `apply` writes; the job only says
+  `${secret.registry.password}`. This needs Nomad 1.11 or later: on an older Nomad, `plan` and
+  `apply` stop and say to set the new `registryAuth` setting to `JobSpec` (the old behavior) or
+  `Client` (credentials in the Nomad clients' plugin configuration, with no `auth` block in the
+  job). A password Nomad's secret block can't pass on as it is (with `#`, a quote, a control
+  character or a space at either end) is refused in the same way. Jobs with registry
+  credentials roll out once, and destroy deletes the new variable with the job's others.
 - On Nomad + Consul, every service's ports were also published on its node, on a dynamic host
   port, so anyone who could reach the node could connect to the service directly and get around
   Consul Connect's mTLS and intentions. The jobs no longer map any port to the host: the Connect

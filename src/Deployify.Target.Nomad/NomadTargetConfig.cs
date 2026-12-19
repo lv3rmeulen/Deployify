@@ -79,6 +79,14 @@ public sealed class NomadTargetConfig
     public string? RegistryServer { get; set; }
 
     /// <summary>
+    /// How tasks get <see cref="RegistryPassword"/>: <c>Secret</c> (the default) keeps it in a Nomad
+    /// Variable that the task reads when it pulls (Nomad 1.11 or later); <c>JobSpec</c> writes it into
+    /// the job, where anyone who can read the job sees it; <c>Client</c> leaves registry auth to the
+    /// Nomad clients' Docker or Podman plugin configuration.
+    /// </summary>
+    public RegistryAuthMode RegistryAuth { get; set; } = RegistryAuthMode.Secret;
+
+    /// <summary>
     /// Service registration provider. Defaults to "nomad" (built-in service catalog).
     /// Set to "consul" to register with Consul instead.
     /// </summary>
