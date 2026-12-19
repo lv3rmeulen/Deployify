@@ -59,8 +59,8 @@ public static class PlanCommand
             var fingerprint = Fingerprints.ForApply(resolved, manifest);
 
             // PlanAsync writes artifacts to disk first, then diffs against the live cluster.
-            // Targets treat an unreachable cluster as "everything is new" and log a
-            // warning, so an exception here means planning itself failed.
+            // Targets report what they can't compare (an unreachable cluster included) as
+            // unknown, with the reason, so an exception here means planning itself failed.
             PlanResult plan;
             try
             {

@@ -169,16 +169,19 @@ public sealed class NomadConsulDeploymentTargetTests
     }
 
     [Fact]
-    public async Task PlanAsync_ReturnsAllServicesAsToCreate_WhenClusterUnreachable()
+    public async Task PlanAsync_ReportsEveryServiceAsUnknown_WhenNomadCantBeReached()
     {
         using var dir = new Fixtures.TempDir();
-        // Use an address guaranteed to be unreachable so running = [] and all services are ToCreate
+        // Nothing can be compared: the plan must not look like a first deploy.
         var cfg = Fixtures.EnvConfig(consulCfg: Fixtures.DefaultConsulCfg(
             nomadAddr: "http://127.0.0.1:19999"));
         var result = await Target().PlanAsync(Fixtures.SimpleManifest(), cfg, dir.Path, TestContext.Current.CancellationToken);
 
-        result.ToCreate.Count.ShouldBe(3);
+        result.ToCreate.ShouldBeEmpty();
         result.ToDelete.ShouldBeEmpty();
+        result.Unknown.Count.ShouldBe(3);
+        result.Unknown.ShouldAllBe(u => u.Reason!.Contains("could not reach Nomad at http://127.0.0.1:19999"));
+        result.IsUpToDate.ShouldBeFalse();
     }
 
     [Fact]

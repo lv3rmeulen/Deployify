@@ -136,8 +136,11 @@ public sealed class JsonOutputTests
         run.Json.GetProperty("target").GetProperty("id").GetString().ShouldBe("Nomad");
         run.Json.GetProperty("target").GetProperty("name").GetString().ShouldBe("HashiCorp Nomad");
 
-        // Nomad isn't reachable, so everything counts as new.
-        Strings(run.Result.GetProperty("create")).Order().ShouldBe(["api", "redis", "worker"]);
+        // Nomad isn't reachable, so nothing could be compared: every service is unknown, with the reason.
+        Strings(run.Result.GetProperty("create")).ShouldBeEmpty();
+        var unknown = run.Result.GetProperty("unknown").EnumerateArray().ToList();
+        unknown.Select(u => u.GetProperty("service").GetString()).Order().ShouldBe(["api", "redis", "worker"]);
+        unknown.ShouldAllBe(u => u.GetProperty("reason").GetString()!.StartsWith("could not reach Nomad at http://127.0.0.1:1"));
         Strings(run.Result.GetProperty("update")).ShouldBeEmpty();
         Strings(run.Result.GetProperty("delete")).ShouldBeEmpty();
         run.Result.GetProperty("upToDate").GetBoolean().ShouldBeFalse();
@@ -147,7 +150,7 @@ public sealed class JsonOutputTests
 
         // The human-readable plan still goes out, on stderr.
         run.Stderr.ShouldContain("Deployify Plan");
-        run.Stderr.ShouldContain("3 to create");
+        run.Stderr.ShouldContain("3 could not be checked");
     }
 
     [Fact]

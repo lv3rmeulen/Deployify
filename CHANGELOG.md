@@ -557,6 +557,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   - **HTTP, Nexus, Artifactory:** the credentials only uploaded; Nomad's clients download without
     them. `package` now tries an anonymous download and warns, naming the host, when the store
     turns it down: allow anonymous reads, or give the Nomad clients a `.netrc` entry for it.
+- On Nomad and Nomad + Consul, `plan` and `diff` reported every service as new when Nomad couldn't
+  be reached (a wrong address, a network outage, a refused TLS connection), so the plan looked
+  like a first deploy and `plan --output json` listed them all under `create`. They now report
+  every service as unknown, with the reason (`could not reach Nomad at …`), and propose nothing
+  for removal, as the other targets do.
 - On Argo CD and Flux, an `apply` could leave out a change and report the service as already up
   to date. A file rewritten with an equal-length change (a new version tag) within the same second
   as the last write, on a disk location the filesystem reused, looked untouched to git, which

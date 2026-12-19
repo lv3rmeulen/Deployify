@@ -206,10 +206,11 @@ public sealed class NomadConsulDeploymentTarget(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning("Could not reach Nomad at {Address} — assuming all services are new. ({Message})",
-                cfg.EffectiveNomadAddress, ex.Message);
-            running = [];
-            managed = [];
+            // Without Nomad nothing can be compared: every service is unknown, not new, so the plan
+            // doesn't look like a first deploy, and no job is proposed for removal.
+            logger.LogDebug("Could not reach Nomad at {Address}: {Message}", cfg.EffectiveNomadAddress, ex.Message);
+            var reason = $"could not reach Nomad at {cfg.EffectiveNomadAddress}: {ex.Message}";
+            return [.. jobs.Select(j => new DiffEntry { ServiceName = j.Name, Kind = DiffKind.Unknown, Reason = reason })];
         }
 
         var entries = new List<DiffEntry>();

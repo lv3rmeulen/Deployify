@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -34,6 +35,26 @@ public sealed class NomadPlanTests
         plan.Unchanged.ShouldBeEmpty();
         plan.Unknown.ShouldHaveSingleItem().ServiceName.ShouldBe("api");
         plan.Unknown[0].Reason.ShouldContain("permission denied");
+        plan.IsUpToDate.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Plan_WhenNomadCantBeReached_ReportsEveryServiceAsUnknown_NotAsNew()
+    {
+        using var dir = new TempDir();
+        int port;
+        using (var l = new TcpListener(IPAddress.Loopback, 0))
+        {
+            l.Start();
+            port = ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+
+        var plan = await Target().PlanAsync(Fixtures.SimpleManifest(), Fixtures.NomadConfig($"http://127.0.0.1:{port}"), dir.Path, Ct);
+
+        plan.ToCreate.ShouldBeEmpty();
+        plan.ToDelete.ShouldBeEmpty();
+        plan.Unknown.Select(u => u.ServiceName).Order().ShouldBe(["api", "redis", "worker"]);
+        plan.Unknown.ShouldAllBe(u => u.Reason!.StartsWith($"could not reach Nomad at http://127.0.0.1:{port}"));
         plan.IsUpToDate.ShouldBeFalse();
     }
 
