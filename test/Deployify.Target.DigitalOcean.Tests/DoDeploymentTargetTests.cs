@@ -299,7 +299,7 @@ public sealed class DoDeploymentTargetTests : IDisposable
     public async Task DeleteService_OfTheLastComponent_DeletesTheApp()
     {
         var target = Target();
-        await target.ApplyAsync(DoFixtures.Single("web", "nginx:1.27"), DoFixtures.Config(), _dir.Path, Ct);
+        await target.ApplyAsync(DoFixtures.Single("web", "docker.io/library/nginx:1.27"), DoFixtures.Config(), _dir.Path, Ct);
 
         await target.DeleteServiceAsync(DoFixtures.Config(), "web", new DeleteOptions(), Ct);
         await target.DeleteServiceAsync(DoFixtures.Config(), "web", new DeleteOptions(), Ct);

@@ -42,7 +42,7 @@ public sealed class ComposeFileGeneratorTests
     public async Task Generate_SetsImage_Directly_ForContainers()
     {
         var svcs = await _sut.GenerateAsync(Fixtures.SingleService("redis", "container.v0"), Fixtures.ComposeConfig(), Cfg(), TestContext.Current.CancellationToken);
-        svcs[0].Image.ShouldBe("nginx:latest");
+        svcs[0].Image.ShouldBe("docker.io/library/nginx:latest");
     }
 
     [Fact]

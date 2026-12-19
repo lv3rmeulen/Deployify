@@ -20,7 +20,7 @@ public sealed class ImagePromotionTests
         {
             ["api"] = new() { Type = "project.v0", Path = "Api/Api.csproj" },
             ["web"] = new() { Type = "dockerfile.v0", Path = "/src/web/Dockerfile", Context = "/src/web" },
-            ["cache"] = new() { Type = "container.v0", Image = "redis:7" }
+            ["cache"] = new() { Type = "container.v0", Image = "docker.io/library/redis:7" }
         }
     };
 

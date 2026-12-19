@@ -29,7 +29,7 @@ public sealed class JobPlanTests
         var json = $$"""
             {
               "resources": {
-                "postgres": { "type": "container.v0", "image": "postgres:17", "env": { "POSTGRES_PASSWORD": "x" } },
+                "postgres": { "type": "container.v0", "image": "docker.io/library/postgres:17", "env": { "POSTGRES_PASSWORD": "x" } },
                 "db": { "type": "value.v0", "parent": "postgres", "connectionString": "Host={postgres.bindings.tcp.host};Database=db" },
                 "migrations": { "type": "project.v1", "path": "../Migrations/Migrations.csproj", "env": { "ConnectionStrings__db": "{db.connectionString}" } },
                 "api": { "type": "project.v1", "path": "../Api/Api.csproj", "env": { "ConnectionStrings__db": "{db.connectionString}" } },

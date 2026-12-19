@@ -105,7 +105,7 @@ public sealed class RenderDeploymentTargetTests : IDisposable
     {
         await Apply();
 
-        var plan = await Target().PlanAsync(RenderFixtures.Single("api", "nginx:1"), RenderFixtures.Config(), _dir.Path, Ct);
+        var plan = await Target().PlanAsync(RenderFixtures.Single("api", "docker.io/library/nginx:1"), RenderFixtures.Config(), _dir.Path, Ct);
 
         plan.ToDelete.ShouldBe(["catalog", "search", "orders"], ignoreOrder: true);
     }
@@ -305,7 +305,7 @@ public sealed class RenderDeploymentTargetTests : IDisposable
         static AspireResource Http(string peer) => new()
         {
             Type = "container.v1",
-            Image = "nginx:1",
+            Image = "docker.io/library/nginx:1",
             Env = new Dictionary<string, string> { ["PEER"] = "{" + peer + ".bindings.http.url}" },
             Bindings = new Dictionary<string, AspireBinding> { ["http"] = new() { Scheme = "http", Protocol = "tcp", ContainerPort = 8080 } }
         };

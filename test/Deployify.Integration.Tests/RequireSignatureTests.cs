@@ -46,7 +46,7 @@ public sealed class RequireSignatureTests : IDisposable
         { "resources": {
             "api": { "type": "project.v0", "path": "Api/Api.csproj" },
             "worker": { "type": "project.v0", "path": "Worker/Worker.csproj" },
-            "redis": { "type": "container.v0", "image": "redis:7" } } }
+            "redis": { "type": "container.v0", "image": "docker.io/library/redis:7" } } }
         """)!;
 
     private static EnvironmentConfig Config(SigningConfig? signing = null, bool pinned = true)
@@ -189,7 +189,7 @@ public sealed class RequireSignatureTests : IDisposable
     [Fact]
     public async Task Passes_WithNothingToVerify_WhenNoImageIsBuilt()
     {
-        var manifest = JsonSerializer.Deserialize<AspireManifest>("""{ "resources": { "redis": { "type": "container.v0", "image": "redis:7" } } }""")!;
+        var manifest = JsonSerializer.Deserialize<AspireManifest>("""{ "resources": { "redis": { "type": "container.v0", "image": "docker.io/library/redis:7" } } }""")!;
         var runner = new FakeProcessRunner();
 
         (await SignatureCheck.BlocksAsync(manifest, Config(new SigningConfig()), "prod", "/app",

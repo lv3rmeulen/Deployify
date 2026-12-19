@@ -47,11 +47,11 @@ public sealed class ProcessPluginTests : IDisposable
         {
           "resources": {
             "api": {
-              "type": "container.v0", "image": "nginx:1.27",
+              "type": "container.v0", "image": "docker.io/library/nginx:1.27",
               "env": { "DB_PASSWORD": "{db-password.value}" },
               "bindings": { "http": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 80 } }
             },
-            "cache": { "type": "container.v0", "image": "redis:7" },
+            "cache": { "type": "container.v0", "image": "docker.io/library/redis:7" },
             "db-password": {
               "type": "parameter.v0", "value": "{db-password.inputs.value}",
               "inputs": { "value": { "type": "string", "secret": true } }
@@ -86,8 +86,8 @@ public sealed class ProcessPluginTests : IDisposable
         files.ShouldNotBeEmpty();
         files.ShouldAllBe(f => File.Exists(f));
         var everything = string.Join("\n", files.Select(File.ReadAllText));
-        everything.ShouldContain("nginx:1.27");
-        everything.ShouldContain("redis:7");
+        everything.ShouldContain("docker.io/library/nginx:1.27");
+        everything.ShouldContain("docker.io/library/redis:7");
 
         // The secret came from Deployify's parameter sources, asked for by the plugin mid-call,
         // and the target kept it out of compose.yml and in its .env file, as the built-in one does.

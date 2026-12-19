@@ -222,8 +222,8 @@ public sealed class AppSpecGeneratorTests
     [Fact]
     public async Task SeveralPublicServices_OneGetsTheRoot_TheOthersTheirName()
     {
-        var manifest = DoFixtures.Single("web", "nginx:1.27");
-        manifest.Resources["admin"] = DoFixtures.Single("admin", "nginx:1.27").Resources["admin"];
+        var manifest = DoFixtures.Single("web", "docker.io/library/nginx:1.27");
+        manifest.Resources["admin"] = DoFixtures.Single("admin", "docker.io/library/nginx:1.27").Resources["admin"];
         manifest.Resources["admin"].Bindings!["http"].ContainerPort = 8081;
 
         var app = await Generate(manifest);

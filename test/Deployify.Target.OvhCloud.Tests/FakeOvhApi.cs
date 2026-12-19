@@ -96,7 +96,7 @@ internal static class Fixtures
             ["redis"] = new()
             {
                 Type = "container.v0",
-                Image = "redis:7",
+                Image = "docker.io/library/redis:7",
                 Bindings = new Dictionary<string, AspireBinding> { ["tcp"] = new() { ContainerPort = 6379, Protocol = "tcp" } }
             }
         }

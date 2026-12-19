@@ -281,7 +281,7 @@ internal static class Harness
                     bindings = new { http = new { containerPort = 8080, protocol = "http" } } },
                 worker = new { type = "project.v0", path = "Worker/Worker.csproj",
                     references = new[] { new { name = "api" } } },
-                redis = new { type = "container.v0", image = "redis:7",
+                redis = new { type = "container.v0", image = "docker.io/library/redis:7",
                     bindings = new { tcp = new { containerPort = 6379, protocol = "tcp" } } }
             }
         };
@@ -350,7 +350,7 @@ internal static class Harness
             .Returns([
                 new ServiceExplanation { Name = "api", Image = "reg.example.com/app/api", ImageTag = "v1.0.0", Count = 1, Ports = ["8080:http"] },
                 new ServiceExplanation { Name = "worker", Image = "reg.example.com/app/worker", ImageTag = "v1.0.0", Count = 1 },
-                new ServiceExplanation { Name = "redis", Image = "redis:7", ImageTag = "latest", Count = 1 }
+                new ServiceExplanation { Name = "redis", Image = "docker.io/library/redis:7", ImageTag = "latest", Count = 1 }
             ]);
 
         mock.GetDependenciesAsync(Arg.Any<AspireManifest>(), Arg.Any<EnvironmentConfig>(), Arg.Any<CancellationToken>())

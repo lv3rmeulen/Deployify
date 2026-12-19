@@ -121,7 +121,7 @@ public sealed class HelmChartWriterTests
         using var dir = await GenerateAsync();
 
         var values = dir.Read("helm", "redis", "values.yaml");
-        values.ShouldContain("repository: \"redis\"");
+        values.ShouldContain("repository: \"docker.io/library/redis\"");
         values.ShouldContain("tag: \"7\"");
     }
 

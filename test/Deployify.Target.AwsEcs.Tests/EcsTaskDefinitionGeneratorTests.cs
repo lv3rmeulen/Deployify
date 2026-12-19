@@ -34,7 +34,7 @@ public sealed class EcsTaskDefinitionGeneratorTests
     public async Task Generate_SetsImage_Directly_ForContainers()
     {
         var services = await _sut.GenerateAsync(EcsFixtures.SingleService("redis", "container.v0"), EcsFixtures.EcsConfig(), new EcsTargetConfig(), TestContext.Current.CancellationToken);
-        services[0].Image.ShouldBe("nginx:latest");
+        services[0].Image.ShouldBe("docker.io/library/nginx:latest");
     }
 
     [Fact]

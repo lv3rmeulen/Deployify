@@ -32,7 +32,7 @@ internal static class Fixtures
             ["redis"] = new()
             {
                 Type = "container.v0",
-                Image = "redis:7",
+                Image = "docker.io/library/redis:7",
                 Bindings = new Dictionary<string, AspireBinding> { ["tcp"] = new() { ContainerPort = 6379, Protocol = "tcp" } }
             }
         }
@@ -49,7 +49,7 @@ internal static class Fixtures
             },
             "pg": {
               "type": "container.v0",
-              "image": "postgres:17",
+              "image": "docker.io/library/postgres:17",
               "env": { "POSTGRES_PASSWORD": "{pg-password.value}", "PLAIN": "hello" },
               "bindings": { "tcp": { "scheme": "tcp", "protocol": "tcp", "transport": "tcp", "targetPort": 5432 } }
             }

@@ -174,7 +174,7 @@ public sealed class KubernetesManifestGeneratorTests
     public async Task Generate_ContainerResource_UsesDirectImage()
     {
         var svcs = await _sut.GenerateAsync(Fixtures.SingleService("redis", "container.v0"), Fixtures.KubernetesConfig(), DefaultKubernetesConfig(), TestContext.Current.CancellationToken);
-        svcs[0].Image.ShouldBe("nginx:latest");
+        svcs[0].Image.ShouldBe("docker.io/library/nginx:latest");
     }
 
     private const string Digest = "sha256:" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

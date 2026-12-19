@@ -3,7 +3,7 @@
 replicaCount: 2
 
 image:
-  repository: "redis"
+  repository: "docker.io/library/redis"
   # Empty when the reference is pinned by digest (repository then carries it).
   tag: "7"
 

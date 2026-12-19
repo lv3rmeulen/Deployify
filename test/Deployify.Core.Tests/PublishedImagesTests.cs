@@ -94,8 +94,8 @@ public sealed class PublishedImagesTests
 
     [Fact]
     public void ServiceImage_ForAContainer_IsTheManifestImage()
-        => ServiceImage.For("cache", new AspireResource { Type = "container.v0", Image = "redis:7" },
-            new EnvironmentConfig { ContainerRegistry = "reg" }).ShouldBe("redis:7");
+        => ServiceImage.For("cache", new AspireResource { Type = "container.v0", Image = "docker.io/library/redis:7" },
+            new EnvironmentConfig { ContainerRegistry = "reg" }).ShouldBe("docker.io/library/redis:7");
 
     [Fact]
     public void ServiceImage_PinsTheDigest_ForTheServicesOwnTagOverride()

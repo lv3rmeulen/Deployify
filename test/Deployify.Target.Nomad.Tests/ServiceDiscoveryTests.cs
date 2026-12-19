@@ -19,7 +19,7 @@ public sealed class ServiceDiscoveryTests
           "resources": {
             "cache": {
               "type": "container.v0",
-              "image": "redis:7",
+              "image": "docker.io/library/redis:7",
               "connectionString": "{cache.bindings.tcp.host}:{cache.bindings.tcp.port}",
               "bindings": { "tcp": { "scheme": "tcp", "protocol": "tcp", "transport": "tcp", "targetPort": 6379 } }
             },

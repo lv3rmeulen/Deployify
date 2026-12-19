@@ -69,7 +69,7 @@ internal static class EcsFixtures
             ["redis"] = new()
             {
                 Type = "container.v0",
-                Image = "redis:7",
+                Image = "docker.io/library/redis:7",
                 Bindings = new Dictionary<string, AspireBinding> { ["tcp"] = new() { ContainerPort = 6379, Protocol = "tcp" } }
             }
         }
@@ -83,7 +83,7 @@ internal static class EcsFixtures
             [name] = new()
             {
                 Type = type,
-                Image = type.StartsWith("container") ? "nginx:latest" : null,
+                Image = type.StartsWith("container") ? "docker.io/library/nginx:latest" : null,
                 Bindings = new Dictionary<string, AspireBinding> { ["http"] = new() { ContainerPort = port, Protocol = "http" } }
             }
         }

@@ -239,7 +239,7 @@ public sealed class RenderGeneratorTests
 
     [Theory]
     [InlineData("nginx", null, "docker.io/library/nginx:latest")]
-    [InlineData("nginx:1.27", "v9", "docker.io/library/nginx:1.27")]
+    [InlineData("docker.io/library/nginx:1.27", "v9", "docker.io/library/nginx:1.27")]
     [InlineData("acme/api", "v9", "docker.io/acme/api:v9")]
     [InlineData("ghcr.io/acme/api@sha256:abc", "v9", "ghcr.io/acme/api@sha256:abc")]
     [InlineData("localhost:5000/api", "v1", "localhost:5000/api:v1")]

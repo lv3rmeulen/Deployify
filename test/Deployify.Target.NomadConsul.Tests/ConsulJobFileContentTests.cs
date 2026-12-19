@@ -270,7 +270,7 @@ public sealed class ConsulJobFileContentTests
         {
             Resources = new Dictionary<string, AspireResource>
             {
-                ["cache"] = new() { Type = "container.v0", Image = "redis:7" }
+                ["cache"] = new() { Type = "container.v0", Image = "docker.io/library/redis:7" }
             }
         };
 

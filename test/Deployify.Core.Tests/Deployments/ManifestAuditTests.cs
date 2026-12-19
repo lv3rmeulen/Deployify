@@ -19,8 +19,8 @@ public sealed class ManifestAuditTests
       "resources": {
         "api":       { "type": "project.v1", "path": "Api/Api.csproj", "env": { "ConnectionStrings__db": "{appdb.connectionString}" } },
         "web":       { "type": "project.v0", "path": "Web/Web.csproj" },
-        "cache":     { "type": "container.v0", "image": "redis:7" },
-        "pg":        { "type": "container.v1", "image": "postgres:17", "connectionString": "Host={pg.bindings.tcp.host}" },
+        "cache":     { "type": "container.v0", "image": "docker.io/library/redis:7" },
+        "pg":        { "type": "container.v1", "image": "docker.io/library/postgres:17", "connectionString": "Host={pg.bindings.tcp.host}" },
         "appdb":     { "type": "value.v0", "connectionString": "{pg.connectionString};Database=app" },
         "legacydb":  { "type": "postgres.database.v0", "parent": "pg", "connectionString": "{pg.connectionString};Database=legacy" },
         "queue":     { "type": "rabbitmq.vhost.v0", "parent": "cache", "connectionString": "{cache.connectionString}" },
@@ -183,7 +183,7 @@ public sealed class ManifestAuditTests
         {
           "resources": {
             "api":   { "type": "project.v0", "path": "Api/Api.csproj", "env": { "PW": "{pw.value}" } },
-            "cache": { "type": "container.v0", "image": "redis:7" },
+            "cache": { "type": "container.v0", "image": "docker.io/library/redis:7" },
             "pw":    { "type": "parameter.v0", "value": "{pw.inputs.value}" }
           }
         }
@@ -198,7 +198,7 @@ public sealed class ManifestAuditTests
       "resources": {
         "api":      { "type": "project.v0", "path": "Api/Api.csproj",
                       "env": { "ADMIN_KEY": "{admin-key.value}", "ConnectionStrings__db": "{db.connectionString}", "REGION": "{region.value}" } },
-        "pg":       { "type": "container.v0", "image": "postgres:17", "env": { "POSTGRES_PASSWORD": "{pg-password.value}" },
+        "pg":       { "type": "container.v0", "image": "docker.io/library/postgres:17", "env": { "POSTGRES_PASSWORD": "{pg-password.value}" },
                       "connectionString": "Host=pg;Password={pg-password.value}" },
         "db":       { "type": "value.v0", "connectionString": "{pg.connectionString};Username={db-user.value}" },
         "admin-key":   { "type": "parameter.v0", "value": "{admin-key.inputs.value}",

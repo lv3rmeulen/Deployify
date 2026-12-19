@@ -21,7 +21,7 @@ internal static class ConsulJobScenarios
             },
             "pg": {
               "type": "container.v0",
-              "image": "postgres:17",
+              "image": "docker.io/library/postgres:17",
               "connectionString": "Host={pg.bindings.tcp.host};Port={pg.bindings.tcp.port};Password={pg-password.value}",
               "env": { "POSTGRES_PASSWORD": "{pg-password.value}" },
               "bindings": { "tcp": { "scheme": "tcp", "protocol": "tcp", "transport": "tcp", "targetPort": 5432 } }

@@ -49,7 +49,7 @@ public sealed class WireMappingTests
                 "api": { "type": "project.v0", "path": "api.csproj", "env": { "A": "1" },
                          "bindings": { "http": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 8080 } },
                          "deployment": { "custom": true } },
-                "cache": { "type": "container.v0", "image": "redis:7" }
+                "cache": { "type": "container.v0", "image": "docker.io/library/redis:7" }
               },
               "$schema": "https://json.schemastore.org/aspire-8.0.json"
             }
@@ -62,7 +62,7 @@ public sealed class WireMappingTests
         back.Resources["api"].Env!["A"].ShouldBe("1");
         back.Resources["api"].Bindings!["http"].TargetPort.ShouldBe(8080);
         back.Resources["api"].ExtensionData!["deployment"].GetProperty("custom").GetBoolean().ShouldBeTrue();
-        back.Resources["cache"].Image.ShouldBe("redis:7");
+        back.Resources["cache"].Image.ShouldBe("docker.io/library/redis:7");
         back.ExtensionData!.ShouldContainKey("$schema");
     }
 

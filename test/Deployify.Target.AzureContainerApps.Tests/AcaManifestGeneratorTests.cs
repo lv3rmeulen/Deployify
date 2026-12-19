@@ -34,7 +34,7 @@ public sealed class AcaManifestGeneratorTests
     public async Task Generate_SetsImage_Directly_ForContainers()
     {
         var apps = await _sut.GenerateAsync(AcaFixtures.SingleService("redis", "container.v0"), AcaFixtures.AcaConfig(), new AcaTargetConfig(), TestContext.Current.CancellationToken);
-        apps[0].Image.ShouldBe("nginx:latest");
+        apps[0].Image.ShouldBe("docker.io/library/nginx:latest");
     }
 
     [Fact]

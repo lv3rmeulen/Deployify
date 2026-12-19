@@ -25,7 +25,7 @@ public sealed class RadiusAppGeneratorTests
         app.ApplicationName.ShouldBe("deployify-prod");
         app.Containers.Select(c => c.Name).ShouldBe(["api", "cache"]);
         app.Containers.Single(c => c.Name == "api").Image.ShouldBe("registry.example.com/shop/api:1.0");
-        app.Containers.Single(c => c.Name == "cache").Image.ShouldBe("redis:7");
+        app.Containers.Single(c => c.Name == "cache").Image.ShouldBe("docker.io/library/redis:7");
     }
 
     [Fact]
@@ -122,8 +122,8 @@ public sealed class RadiusAppGeneratorTests
     public async Task Names_that_collide_after_cleaning_are_a_problem()
     {
         var manifest = RadiusFixtures.Manifest();
-        manifest.Resources["My_Cache"] = new AspireResource { Type = "container.v0", Image = "redis:7" };
-        manifest.Resources["my-cache"] = new AspireResource { Type = "container.v0", Image = "redis:7" };
+        manifest.Resources["My_Cache"] = new AspireResource { Type = "container.v0", Image = "docker.io/library/redis:7" };
+        manifest.Resources["my-cache"] = new AspireResource { Type = "container.v0", Image = "docker.io/library/redis:7" };
 
         var app = await GenerateAsync(manifest);
 

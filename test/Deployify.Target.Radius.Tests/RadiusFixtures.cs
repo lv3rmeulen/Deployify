@@ -32,7 +32,7 @@ internal static class RadiusFixtures
             ["cache"] = new()
             {
                 Type = "container.v0",
-                Image = "redis:7",
+                Image = "docker.io/library/redis:7",
                 Bindings = new Dictionary<string, AspireBinding>
                 {
                     ["tcp"] = new() { Scheme = "tcp", Protocol = "tcp", ContainerPort = 6379 }

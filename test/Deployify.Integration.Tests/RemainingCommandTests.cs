@@ -185,7 +185,7 @@ public sealed class GraphCommandTests
             resources = new
             {
                 api = new { type = "project.v0" },
-                redis = new { type = "container.v0", image = "redis:7" }
+                redis = new { type = "container.v0", image = "docker.io/library/redis:7" }
             }
         });
         await File.WriteAllTextAsync(Path.Combine(outputDir, "manifest.json"), noDepManifest, TestContext.Current.CancellationToken);

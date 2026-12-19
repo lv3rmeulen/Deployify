@@ -68,7 +68,7 @@ internal static class Fixtures
             ["redis"] = new()
             {
                 Type = "container.v0",
-                Image = "redis:7",
+                Image = "docker.io/library/redis:7",
                 Bindings = new Dictionary<string, AspireBinding> { ["tcp"] = new() { ContainerPort = 6379, Protocol = "tcp" } }
             }
         }
@@ -83,7 +83,7 @@ internal static class Fixtures
             [name] = new()
             {
                 Type = type,
-                Image = type.StartsWith("container") ? "nginx:latest" : null,
+                Image = type.StartsWith("container") ? "docker.io/library/nginx:latest" : null,
                 Bindings = new Dictionary<string, AspireBinding> { ["http"] = new() { ContainerPort = port, Protocol = protocol, IsExternal = external } }
             }
         }
@@ -110,13 +110,13 @@ internal static class Fixtures
             ["redis"] = new()
             {
                 Type = "container.v0",
-                Image = "redis:7",
+                Image = "docker.io/library/redis:7",
                 Bindings = new Dictionary<string, AspireBinding> { ["tcp"] = new() { ContainerPort = 6379, Protocol = "tcp" } }
             },
             ["db"] = new()
             {
                 Type = "container.v0",
-                Image = "postgres:16",
+                Image = "docker.io/library/postgres:16",
                 Bindings = new() { ["tcp"] = new() { ContainerPort = 5432, Protocol = "tcp" } }
             }
         }

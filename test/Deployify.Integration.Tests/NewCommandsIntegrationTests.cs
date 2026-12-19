@@ -377,7 +377,7 @@ public sealed class PublisherPodmanDetectionTests
         {
             Resources = new Dictionary<string, AspireResource>
             {
-                ["redis"] = new() { Type = "container.v0", Image = "redis:7" }
+                ["redis"] = new() { Type = "container.v0", Image = "docker.io/library/redis:7" }
             }
         };
         var config = new EnvironmentConfig { ContainerRuntime = ContainerRuntime.Docker };

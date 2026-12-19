@@ -78,7 +78,7 @@ public sealed class DockerfileBuildTests
     [Fact]
     public void ContainerWithAnImageOnly_IsNotABuild()
     {
-        var r = Parse("""{ "resources": { "cache": { "type": "container.v0", "image": "redis:7" } } }""").Resources["cache"];
+        var r = Parse("""{ "resources": { "cache": { "type": "container.v0", "image": "docker.io/library/redis:7" } } }""").Resources["cache"];
 
         r.DockerfileBuild.ShouldBeNull();
         r.IsBuiltImage.ShouldBeFalse();

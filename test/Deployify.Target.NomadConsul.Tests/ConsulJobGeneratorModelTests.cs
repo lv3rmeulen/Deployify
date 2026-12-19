@@ -44,7 +44,7 @@ public sealed class ConsulJobGeneratorModelTests
             Fixtures.SingleService("redis", "container.v0"),
             Fixtures.EnvConfig(),
             Fixtures.DefaultConsulCfg(), TestContext.Current.CancellationToken);
-        jobs[0].Image.ShouldBe("nginx:latest");
+        jobs[0].Image.ShouldBe("docker.io/library/nginx:latest");
     }
 
     [Fact]

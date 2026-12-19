@@ -144,7 +144,7 @@ public sealed class DriftCommandTests : IDisposable
         // A new service in the working tree: plan would create it, but nothing was changed on the target.
         var manifestPath = Path.Combine(_dir.Path, "deployify-output", "manifest.json");
         var manifest = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, JsonElement>>>(await File.ReadAllTextAsync(manifestPath, Ct))!;
-        manifest["resources"]["cache"] = JsonSerializer.SerializeToElement(new { type = "container.v0", image = "memcached:1" });
+        manifest["resources"]["cache"] = JsonSerializer.SerializeToElement(new { type = "container.v0", image = "docker.io/library/memcached:1" });
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest), Ct);
 
         var (code, json) = await DriftJsonAsync();

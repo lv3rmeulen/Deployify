@@ -364,7 +364,7 @@ public sealed class DaprTests
                 Bindings = new Dictionary<string, AspireBinding> { ["http"] = new() { Scheme = "http", ContainerPort = 8080 } }
             },
             ["worker"] = new() { Type = "project.v0", Path = "Worker/Worker.csproj" },
-            ["redis"] = new() { Type = "container.v0", Image = "redis:7" }
+            ["redis"] = new() { Type = "container.v0", Image = "docker.io/library/redis:7" }
         }
     };
 }

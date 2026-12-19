@@ -21,7 +21,7 @@ public sealed class EcsSecretTests
             },
             "pg": {
               "type": "container.v0",
-              "image": "postgres:17",
+              "image": "docker.io/library/postgres:17",
               "connectionString": "Host={pg.bindings.tcp.host};Password={pg-password.value};Opt=a$b",
               "env": { "POSTGRES_PASSWORD": "{pg-password.value}" },
               "bindings": { "tcp": { "scheme": "tcp", "protocol": "tcp", "transport": "tcp", "targetPort": 5432 } }

@@ -91,7 +91,7 @@ public sealed class RadiusRolloutTests : IDisposable
         var applied = await Target().ApplyServiceAsync(RadiusFixtures.Manifest(), RadiusFixtures.Config(), _output, "cache", Ct);
 
         applied.Success.ShouldBeTrue(applied.Error);
-        applied.Revision.ShouldBe("redis:7");
+        applied.Revision.ShouldBe("docker.io/library/redis:7");
         var bicep = _deployed.ShouldHaveSingleItem();
         bicep.ShouldContain("name: 'cache'");
         bicep.ShouldNotContain("name: 'api'");
@@ -107,31 +107,31 @@ public sealed class RadiusRolloutTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Succeeded", "redis:7", HealthState.Healthy)]
-    [InlineData("Updating", "redis:7", HealthState.Progressing)]
-    [InlineData("Failed", "redis:7", HealthState.Failed)]
-    [InlineData("Succeeded", "redis:6", HealthState.Failed)]
+    [InlineData("Succeeded", "docker.io/library/redis:7", HealthState.Healthy)]
+    [InlineData("Updating", "docker.io/library/redis:7", HealthState.Progressing)]
+    [InlineData("Failed", "docker.io/library/redis:7", HealthState.Failed)]
+    [InlineData("Succeeded", "docker.io/library/redis:6", HealthState.Failed)]
     public async Task Observe_ReadsTheProvisioningStateAndImage(string state, string image, HealthState expected)
     {
         _containers["cache"] = Container(image, state);
 
-        (await Target().ObserveAsync(RadiusFixtures.Config(), "cache", "redis:7", Ct)).State.ShouldBe(expected);
+        (await Target().ObserveAsync(RadiusFixtures.Config(), "cache", "docker.io/library/redis:7", Ct)).State.ShouldBe(expected);
     }
 
     [Fact]
     public async Task Restore_DeploysTheContainerAsItWas()
     {
-        _containers["cache"] = Container("redis:6");
+        _containers["cache"] = Container("docker.io/library/redis:6");
         var target = Target();
         var snapshot = await target.CaptureAsync(RadiusFixtures.Manifest(), RadiusFixtures.Config(), "cache", Ct);
-        _containers["cache"] = Container("redis:7");
+        _containers["cache"] = Container("docker.io/library/redis:7");
 
         var restoring = await target.RestoreAsync(RadiusFixtures.Config(), snapshot, Ct);
 
         snapshot.Existed.ShouldBeTrue();
-        restoring.ShouldBe("redis:6");
+        restoring.ShouldBe("docker.io/library/redis:6");
         var bicep = _deployed.ShouldHaveSingleItem();
-        bicep.ShouldContain("image: 'redis:6'");
+        bicep.ShouldContain("image: 'docker.io/library/redis:6'");
         bicep.ShouldContain("value: 'it\\'s 1.5'");
         bicep.ShouldContain("containerPort: 8080");
         bicep.ShouldContain("application: app.id");

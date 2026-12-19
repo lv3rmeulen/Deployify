@@ -28,7 +28,7 @@ public sealed class ConformanceTests : IDisposable
         """
         {
           "resources": {
-            "api": { "type": "container.v0", "image": "nginx:1.27", "env": { "DB_PASSWORD": "{db-password.value}" } },
+            "api": { "type": "container.v0", "image": "docker.io/library/nginx:1.27", "env": { "DB_PASSWORD": "{db-password.value}" } },
             "db-password": { "type": "parameter.v0", "value": "{db-password.inputs.value}",
                              "inputs": { "value": { "type": "string", "secret": true } } }
           }

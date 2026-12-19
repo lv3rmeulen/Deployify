@@ -40,10 +40,10 @@ public sealed class ManifestReaderTests
         using var dir = new TempDir();
         var path = await WriteManifestAsync(dir.Path, new
         {
-            resources = new { redis = new { type = "container.v0", image = "redis:7" } }
+            resources = new { redis = new { type = "container.v0", image = "docker.io/library/redis:7" } }
         }, TestContext.Current.CancellationToken);
         var manifest = await _sut.ReadAsync(path, TestContext.Current.CancellationToken);
-        manifest.Resources["redis"].Image.ShouldBe("redis:7");
+        manifest.Resources["redis"].Image.ShouldBe("docker.io/library/redis:7");
     }
 
     [Fact]
@@ -106,7 +106,7 @@ public sealed class ManifestReaderTests
             {
                 api = new { type = "project.v0" },
                 worker = new { type = "project.v0" },
-                redis = new { type = "container.v0", image = "redis:7" }
+                redis = new { type = "container.v0", image = "docker.io/library/redis:7" }
             }
         }, TestContext.Current.CancellationToken);
         var manifest = await _sut.ReadAsync(path, TestContext.Current.CancellationToken);

@@ -8,7 +8,7 @@ namespace Deployify.Core.Tests.Deployments;
 
 public sealed class DeploymentFingerprintTests
 {
-    private static AspireManifest Manifest(string image = "redis:7.4") => new()
+    private static AspireManifest Manifest(string image = "docker.io/library/redis:7.4") => new()
     {
         Resources =
         {
@@ -46,7 +46,7 @@ public sealed class DeploymentFingerprintTests
     {
         var before = Apply();
 
-        Apply(manifest: Manifest("redis:8.0")).ShouldNotBe(before);
+        Apply(manifest: Manifest("docker.io/library/redis:8.0")).ShouldNotBe(before);
         Apply(config: Config("v2")).ShouldNotBe(before);
         Apply(version: "1.5.0").ShouldNotBe(before);
         Apply(pluginLock: "{ }").ShouldNotBe(before);

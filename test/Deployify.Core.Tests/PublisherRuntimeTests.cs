@@ -137,7 +137,7 @@ public sealed class PublisherRuntimeTests
         {
             Resources = new Dictionary<string, AspireResource>
             {
-                ["redis"] = new() { Type = "container.v0", Image = "redis:7" },
+                ["redis"] = new() { Type = "container.v0", Image = "docker.io/library/redis:7" },
                 ["api"] = new() { Type = "project.v0", Path = "Api/Api.csproj" }
             }
         };

@@ -26,7 +26,7 @@ job "pg" {
       driver = "podman"
 
       config {
-        image = "postgres:17"
+        image = "docker.io/library/postgres:17"
         network_mode = "host"
       }
 

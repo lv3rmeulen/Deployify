@@ -39,7 +39,7 @@
             "Name": "pg",
             "Driver": "podman",
             "Config": {
-              "image": "postgres:17"
+              "image": "docker.io/library/postgres:17"
             },
             "Templates": [
               {
