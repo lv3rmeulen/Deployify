@@ -27,8 +27,8 @@ Generates `Deployment`, `Service`, and optionally `Ingress` manifests. Applies v
 Init flags: `--kubernetes-context`, `--kubernetes-namespace-prefix`, `--kubernetes-ingress-domain`
 
 Probes default to `tcpSocket`; set `"healthCheckType": "http"` (with `"healthCheckPath"`) for
-`httpGet` probes, or `"none"` to omit them. An `Ingress` is only generated for HTTP endpoints
-marked external in the AppHost (`WithExternalHttpEndpoints()`). All resources carry the
+`httpGet` probes, or `"none"` to omit them; any other value is an error. An `Ingress` is only
+generated for HTTP endpoints marked external in the AppHost (`WithExternalHttpEndpoints()`). All resources carry the
 `app.kubernetes.io/managed-by=deployify` label, and only labeled namespaces are ever deleted.
 
 Two settings exist for OpenShift and are off by default: `"routes": {}` generates an OpenShift

@@ -503,6 +503,22 @@ public sealed class JobFileContentTests
             .ContainsKey("MemoryMaxMB").ShouldBeFalse();
 
     [Fact]
+    public async Task AMistypedHealthCheckType_IsAnError_EvenWithoutAnHttpService()
+    {
+        var manifest = Fixtures.SingleService();
+        foreach (var binding in manifest.Resources.Values.Where(r => r.Bindings is not null).SelectMany(r => r.Bindings!.Values))
+        {
+            binding.Protocol = "tcp";
+            binding.Scheme = "tcp";
+        }
+
+        var config = Fixtures.NomadConfig();
+        config.TargetConfig["nomad"] = JsonDocument.Parse("""{ "datacenters": ["dc1"], "healthCheckType": "htpp" }""").RootElement.Clone();
+
+        (await Should.ThrowAsync<FormatException>(() => JobAsync(manifest, config))).Message.ShouldContain("'htpp'");
+    }
+
+    [Fact]
     public async Task UpdateTimings_ThatNomadWouldTurnDown_AreAnErrorThatNamesTheSetting()
     {
         var config = Fixtures.NomadConfig();

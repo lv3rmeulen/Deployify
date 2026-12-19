@@ -412,6 +412,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- Nomad, Nomad + Consul and Kubernetes (with Argo CD and Flux, which use its manifests) turn down a
+  `healthCheckType` other than `tcp`, `http` or `none` (in any case) with an error, where they used to
+  give such a service a TCP probe or check without a word, so a typo such as `htpp` quietly lost the
+  HTTP one.
 - Nomad + Consul's `upstreamBasePort` defaults to 15000 instead of 20000, and upstreams skip the
   ports the service and its Dapr sidecar listen on. 20000 is the start of Nomad's dynamic port
   range, from which each Connect sidecar takes the port it listens on inside the same network

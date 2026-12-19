@@ -61,7 +61,8 @@ Notes:
   `NomadConsul` target.
 - **Health checks.** `healthCheckType` is `tcp` (default), `http` (uses `healthCheckPath`,
   default `/health`) or `none`. Aspire's `MapDefaultEndpoints()` only maps `/health` in the
-  Development environment, so `http` checks fail in production unless you map it yourself.
+  Development environment, so `http` checks fail in production unless you map it yourself. Any
+  other value is an error, so a typo can't deploy without the check you meant.
 - **Update timings.** Every job's update block waits `minHealthyTime` (default `30s`) before a new
   allocation counts as healthy, gives it `healthyDeadline` (`10m`) to get there, and fails the
   deployment when no allocation has become healthy for `progressDeadline` (`15m`, `0` for no

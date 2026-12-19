@@ -41,6 +41,8 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
     public async Task<IReadOnlyList<NomadJob>> GenerateAsync(AspireManifest manifest, EnvironmentConfig config, CancellationToken ct = default)
     {
         var nc = ReadConfig(config);
+        // Read up front, so a typo fails even when no service has an HTTP endpoint to check.
+        HealthCheckTypes.Parse(nc.HealthCheckType);
         var ports = ServicePorts.Assign(manifest, nc.BasePort);
         // Only services that get a service {} block can be looked up; anything else stays on localhost.
         var discoverable = nc.RegisterServices
@@ -344,7 +346,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
     private static NomadService Service(NomadJob job, NomadTargetConfig nc, bool canaryTags = false)
     {
         var servicePort = job.Ports.FirstOrDefault(p => p.IsHttp) ?? job.Ports[0];
-        var checkType = !servicePort.IsHttp ? "tcp" : nc.HealthCheckType.ToLowerInvariant();
+        var checkType = !servicePort.IsHttp ? "tcp" : HealthCheckTypes.Parse(nc.HealthCheckType);
         return new NomadService
         {
             Name = job.Name,

@@ -50,6 +50,7 @@ public sealed class KubernetesTargetConfig
     /// <see cref="HealthCheckPath"/>, "none" adds no probes. TCP is the default because
     /// Aspire's ServiceDefaults only map /health in the Development environment, so an
     /// HTTP probe would restart a Production pod in a loop.
+    /// Any other value is an error.
     /// </summary>
     public string HealthCheckType { get; set; } = "tcp";
 

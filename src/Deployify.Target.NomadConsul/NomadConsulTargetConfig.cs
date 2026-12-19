@@ -262,6 +262,7 @@ public sealed class NomadConsulTargetConfig : IJsonOnDeserialized, INomadTargetS
     /// Health check type: "tcp" (default), "http" (calls <see cref="HealthCheckPath"/>) or
     /// "none". Non-HTTP services always get a TCP check. TCP is the default because
     /// Aspire's ServiceDefaults only map /health in the Development environment.
+    /// Any other value is an error.
     /// </summary>
     public string HealthCheckType { get; set; } = "tcp";
 

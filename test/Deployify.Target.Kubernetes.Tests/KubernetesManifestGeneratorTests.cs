@@ -18,6 +18,30 @@ public sealed class KubernetesManifestGeneratorTests
         GenerateIngress = false, IngressClassName = "nginx"
     };
 
+    [Theory]
+    [InlineData("HTTP", "http")]
+    [InlineData(null, "tcp")]
+    public async Task Generate_ReadsTheHealthCheckType_InAnyCase(string? configured, string expected)
+    {
+        var k8s = DefaultKubernetesConfig();
+        k8s.HealthCheckType = configured!;
+
+        var services = await _sut.GenerateAsync(Fixtures.SingleService("api"), Fixtures.KubernetesConfig(), k8s, TestContext.Current.CancellationToken);
+
+        services.ShouldHaveSingleItem().HealthCheckType.ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task Generate_TurnsDownAMistypedHealthCheckType()
+    {
+        var k8s = DefaultKubernetesConfig();
+        k8s.HealthCheckType = "htpp";
+
+        (await Should.ThrowAsync<System.FormatException>(() =>
+                _sut.GenerateAsync(Fixtures.SingleService("api"), Fixtures.KubernetesConfig(), k8s, TestContext.Current.CancellationToken)))
+            .Message.ShouldBe("healthCheckType must be tcp, http or none, not 'htpp'.");
+    }
+
     [Fact]
     public async Task Generate_SkipsParametersAndValues()
     {

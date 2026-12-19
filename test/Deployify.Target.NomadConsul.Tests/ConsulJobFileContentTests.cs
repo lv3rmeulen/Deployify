@@ -424,4 +424,13 @@ public sealed class ConsulJobFileContentTests
         ((int?)resources["CPU"]).ShouldBe(80);
         ((int?)resources["MemoryMB"]).ShouldBe(128);
     }
+
+    [Fact]
+    public async Task AMistypedHealthCheckType_IsAnError()
+    {
+        var cfg = Fixtures.DefaultConsulCfg();
+        cfg.HealthCheckType = "htpp";
+
+        (await Should.ThrowAsync<System.FormatException>(() => JobAsync(Fixtures.SimpleManifest(), "api", cfg))).Message.ShouldContain("'htpp'");
+    }
 }

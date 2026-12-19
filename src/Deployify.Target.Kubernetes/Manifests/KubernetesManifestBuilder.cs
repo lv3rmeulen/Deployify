@@ -86,7 +86,7 @@ internal static class KubernetesManifestBuilder
     /// </summary>
     public static IReadOnlyList<(string FileName, object Model)> BuildJob(KubernetesServiceManifest svc, string runName, TimeSpan timeout)
     {
-        svc.HealthCheckType = "none";
+        svc.HealthCheckType = HealthCheckTypes.None;
         var files = Build(svc)
             .Where(f => f.FileName is not ("deployment.yaml" or "service.yaml" or "route.yaml" or "ingress.yaml" or "pvc.yaml"))
             .ToList();
@@ -364,12 +364,12 @@ internal static class KubernetesManifestBuilder
         var probePort = svc.Ports.FirstOrDefault(p => p.IsHttp) ?? svc.Ports.FirstOrDefault();
         Probe? Probe(int delay, int period)
         {
-            if (probePort is null || svc.HealthCheckType == "none")
+            if (probePort is null || svc.HealthCheckType == HealthCheckTypes.None)
             {
                 return null;
             }
 
-            var useHttp = svc.HealthCheckType == "http" && probePort.IsHttp;
+            var useHttp = svc.HealthCheckType == HealthCheckTypes.Http && probePort.IsHttp;
             return new Probe
             {
                 HttpGet = useHttp ? new HttpGetAction { Path = svc.HealthCheckPath, Port = probePort.Name } : null,

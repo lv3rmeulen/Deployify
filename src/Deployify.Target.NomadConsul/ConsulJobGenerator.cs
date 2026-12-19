@@ -49,6 +49,8 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         EnvironmentConfig config,
         NomadConsulTargetConfig consulCfg, CancellationToken ct = default)
     {
+        // Read up front, so a typo fails even when no service has an HTTP endpoint to check.
+        HealthCheckTypes.Parse(consulCfg.HealthCheckType);
         var ports = ServicePorts.Assign(manifest, consulCfg.BasePort);
         // Each group has its own network namespace here; distinct ports still keep a sidecar off its app's port.
         var daprPorts = DaprSidecar.AssignPorts(manifest, config.Dapr, ports.Values);
@@ -307,7 +309,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         if (cfg.RegisterServices && job.Ports.Count > 0)
         {
             var servicePort = job.Ports[0];
-            var checkType = !servicePort.IsHttp ? "tcp" : cfg.HealthCheckType.ToLowerInvariant();
+            var checkType = !servicePort.IsHttp ? "tcp" : HealthCheckTypes.Parse(cfg.HealthCheckType);
             if (checkType != "none")
             {
                 var http = checkType == "http";

@@ -28,6 +28,8 @@ public sealed class KubernetesManifestGenerator
         EnvironmentConfig config,
         KubernetesTargetConfig kubernetesConfig, CancellationToken ct = default)
     {
+        // Read up front, so a typo fails even for an app with no service to probe.
+        var healthCheckType = HealthCheckTypes.Parse(kubernetesConfig.HealthCheckType);
         var results = new List<KubernetesServiceManifest>();
         var ports = ServicePorts.Assign(manifest, kubernetesConfig.BasePort);
 
@@ -59,7 +61,7 @@ public sealed class KubernetesManifestGenerator
                 MemoryLimit = kubernetesConfig.MemoryLimit,
                 IngressClassName = kubernetesConfig.IngressClassName,
                 Dependencies = resource.References?.Select(r => r.Name).ToList() ?? [],
-                HealthCheckType = kubernetesConfig.HealthCheckType.ToLowerInvariant(),
+                HealthCheckType = healthCheckType,
                 HealthCheckPath = kubernetesConfig.HealthCheckPath,
                 Image = ServiceImage.For(name, resource, config)
             };
