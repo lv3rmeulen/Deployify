@@ -189,10 +189,10 @@ public sealed class NomadConsulTargetConfig : IJsonOnDeserialized, INomadTargetS
     public bool EnableIngressGateway { get; set; } = false;
 
     /// <summary>
-    /// Name of the Consul Ingress Gateway to register against.
-    /// Only used when <see cref="EnableIngressGateway"/> is true.
+    /// Name of the Consul ingress gateway, and of the job that runs it. Only used when
+    /// <see cref="EnableIngressGateway"/> is true; empty means <see cref="ConsulJobGenerator.IngressJobName"/>.
     /// </summary>
-    public string IngressGatewayName { get; set; } = "ingress-gateway";
+    public string IngressGatewayName { get; set; } = ConsulJobGenerator.IngressJobName;
 
     // ── Resource defaults ─────────────────────────────────────────────────────
 

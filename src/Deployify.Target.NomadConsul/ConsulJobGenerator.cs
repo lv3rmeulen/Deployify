@@ -33,7 +33,6 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
     /// <summary>The services.<name> entries already warned about, so each warning shows once.</summary>
     private readonly HashSet<string> _warnedServices = new(StringComparer.Ordinal);
 
-    /// <summary>Name of the synthetic ingress gateway job.</summary>
     /// <summary>Default name of the synthetic ingress gateway job (see <see cref="NomadConsulTargetConfig.IngressGatewayName"/>).</summary>
     public const string IngressJobName = "ingress-gateway";
 
