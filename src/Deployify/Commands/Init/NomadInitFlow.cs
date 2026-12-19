@@ -12,10 +12,9 @@ namespace Deployify.Commands.Init;
 /// <summary>HashiCorp Nomad.</summary>
 internal sealed class NomadInitFlow : ITargetInitFlow
 {
-    private readonly Option<string> _address = new("--nomad-address")
+    private readonly Option<string?> _address = new("--nomad-address")
     {
-        Description = "Nomad cluster address.",
-        DefaultValueFactory = _ => "http://localhost:4646"
+        Description = "Nomad cluster address. Default: NOMAD_ADDR at run time, else http://localhost:4646."
     };
 
     private readonly Option<string?> _token = new("--nomad-token")
@@ -86,7 +85,7 @@ internal sealed class NomadInitFlow : ITargetInitFlow
     public Dictionary<string, object?> FromOptions(DeploymentTargetType target, ParseResult parseResult, InitContext context)
         => Config(new NomadTargetConfig
         {
-            Address = parseResult.GetValue(_address)!,
+            Address = OrNull(parseResult.GetValue(_address)),
             Token = OrNull(parseResult.GetValue(_token)),
             Namespace = parseResult.GetValue(_namespace)!,
             Datacenters = [parseResult.GetValue(_datacenter)!],

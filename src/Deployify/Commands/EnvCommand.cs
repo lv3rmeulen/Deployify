@@ -691,7 +691,7 @@ public static class EnvCommand
 
     private static NomadTargetConfig NomadSettings(TargetSettings s) => new()
     {
-        Address = s.NomadAddress ?? "http://localhost:4646",
+        Address = NullIfBlank(s.NomadAddress),
         Token = NullIfBlank(s.NomadToken),
         Namespace = s.NomadNamespace ?? "default",
         Datacenters = [s.NomadDatacenter ?? "dc1"]
@@ -723,13 +723,13 @@ public static class EnvCommand
     /// <summary>Per target: the <c>targetConfig</c> section and key <c>env list</c> shows, and what to show when it's unset.</summary>
     private static readonly Dictionary<string, (string Section, string Key, string Unset)> s_displayAddress = new(StringComparer.Ordinal)
     {
-        [DeploymentTargetType.Names.Nomad] = ("nomad", "address", "-"),
+        [DeploymentTargetType.Names.Nomad] = ("nomad", "address", "(NOMAD_ADDR)"),
         [DeploymentTargetType.Names.Kubernetes] = ("kubernetes", "context", "(current)"),
         [DeploymentTargetType.Names.Helm] = ("kubernetes", "context", "(current)"),
         [DeploymentTargetType.Names.Compose] = ("compose", "projectName", "-"),
         [DeploymentTargetType.Names.AwsEcs] = ("ecs", "region", "-"),
         [DeploymentTargetType.Names.AzureContainerApps] = ("aca", "location", "-"),
-        [DeploymentTargetType.Names.NomadConsul] = ("nomadconsul", "nomadAddress", "-"),
+        [DeploymentTargetType.Names.NomadConsul] = ("nomadconsul", "nomadAddress", "(NOMAD_ADDR)"),
         [DeploymentTargetType.Names.ArgoCd] = ("gitops", "repoUrl", "-"),
         [DeploymentTargetType.Names.Flux] = ("gitops", "repoUrl", "-"),
         [DeploymentTargetType.Names.OvhCloud] = ("ovhcloud", "clusterId", "-"),

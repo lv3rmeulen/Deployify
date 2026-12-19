@@ -20,10 +20,11 @@ public sealed class ConsulClient : IDisposable
     private readonly HttpClient _http;
     private readonly ILogger _logger;
 
-    public ConsulClient(string address, string? token, ILogger logger)
+    /// <param name="handler">TLS settings (see <see cref="Deployify.Target.Nomad.ApiConnection.Handler"/>); none for plain HTTP.</param>
+    public ConsulClient(string address, string? token, ILogger logger, HttpMessageHandler? handler = null)
     {
         _logger = logger;
-        _http = new HttpClient { BaseAddress = new Uri(address.TrimEnd('/') + "/") };
+        _http = new HttpClient(handler ?? new HttpClientHandler(), disposeHandler: true) { BaseAddress = new Uri(address.TrimEnd('/') + "/") };
         if (!string.IsNullOrWhiteSpace(token))
         {
             _http.DefaultRequestHeaders.Add("X-Consul-Token", token);

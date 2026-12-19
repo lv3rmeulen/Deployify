@@ -55,3 +55,18 @@ work as on the `Nomad` target as well: host volumes, created by `apply` unless `
 `false`.
 
 Canary and blue-green use Nomad's own canaries, as on the Nomad target; see [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
+
+## Connecting to Nomad and Consul
+
+The Nomad settings work as on the [Nomad target](/Deployify/targets/nomad/#connecting-to-nomad),
+with a `nomad` prefix: `nomadAddress`, `nomadToken`, `nomadRegion`, `nomadCaCert`, `nomadCaPath`,
+`nomadClientCert`, `nomadClientKey`, `nomadTlsServerName` and `nomadTlsSkipVerify`, each falling
+back to the same `NOMAD_*` variable.
+
+Consul is found the way the `consul` CLI finds it: `consulAddress` (else `CONSUL_HTTP_ADDR`, which
+may leave out the scheme: then `CONSUL_HTTP_SSL=true` means https; else
+`http://localhost:8500`), `consulToken` (`CONSUL_HTTP_TOKEN`), and for TLS `consulCaCert`
+(`CONSUL_CACERT`), `consulCaPath` (`CONSUL_CAPATH`), `consulClientCert` (`CONSUL_CLIENT_CERT`),
+`consulClientKey` (`CONSUL_CLIENT_KEY`), `consulTlsServerName` (`CONSUL_TLS_SERVER_NAME`) and
+`consulTlsSkipVerify` (`CONSUL_HTTP_SSL_VERIFY=false`). Paths in the file are relative to the
+folder of `deployify-state.json`.

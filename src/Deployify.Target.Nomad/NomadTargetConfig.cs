@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace Deployify.Target.Nomad;
 
@@ -7,7 +8,45 @@ namespace Deployify.Target.Nomad;
 /// </summary>
 public sealed class NomadTargetConfig
 {
-    public string Address { get; set; } = "http://localhost:4646";
+    /// <summary>Nomad API address. When unset, NOMAD_ADDR is used, else http://localhost:4646.</summary>
+    public string? Address { get; set; }
+
+    /// <summary>
+    /// Nomad region to send requests and register jobs in (a multi-region federation). When unset,
+    /// NOMAD_REGION is used, else the region of the server at <see cref="Address"/>.
+    /// </summary>
+    public string? Region { get; set; }
+
+    // TLS, as the nomad CLI's -ca-cert, -ca-path, -client-cert, -client-key, -tls-server-name and
+    // -tls-skip-verify; each, when unset, from NOMAD_CACERT, NOMAD_CAPATH, NOMAD_CLIENT_CERT,
+    // NOMAD_CLIENT_KEY, NOMAD_TLS_SERVER_NAME and NOMAD_SKIP_VERIFY. Paths are relative to the folder
+    // of deployify-state.json.
+
+    /// <summary>PEM file of the CA that signed the Nomad servers' certificates.</summary>
+    public string? CaCert { get; set; }
+
+    /// <summary>Folder of PEM CA files, as an alternative to <see cref="CaCert"/>.</summary>
+    public string? CaPath { get; set; }
+
+    /// <summary>PEM client certificate, for a cluster with <c>verify_https_client</c> (mTLS).</summary>
+    public string? ClientCert { get; set; }
+
+    /// <summary>PEM key of <see cref="ClientCert"/>; may be left out when the certificate file holds it.</summary>
+    public string? ClientKey { get; set; }
+
+    /// <summary>Name to expect on the server's certificate, such as <c>server.global.nomad</c>.</summary>
+    public string? TlsServerName { get; set; }
+
+    /// <summary>Don't verify the server's certificate. For testing only.</summary>
+    public bool? TlsSkipVerify { get; set; }
+
+    /// <summary>The folder of deployify-state.json, which relative paths above are in. Not stored.</summary>
+    [JsonIgnore]
+    public string? StateDirectory { get; set; }
+
+    /// <summary>The address requests go to: <see cref="Address"/>, NOMAD_ADDR or localhost.</summary>
+    [JsonIgnore]
+    public string EffectiveAddress => ApiConnection.NomadAddress(Address);
 
     /// <summary>
     /// Nomad ACL token. Prefer <c>"env:VAR_NAME"</c>; when unset, NOMAD_TOKEN is used.

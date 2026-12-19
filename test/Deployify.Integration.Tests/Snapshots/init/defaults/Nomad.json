@@ -45,7 +45,6 @@
       },
       "TargetConfig": {
         "nomad": {
-          "Address": "http://localhost:4646",
           "Namespace": "default",
           "Datacenters": [
             "dc1"

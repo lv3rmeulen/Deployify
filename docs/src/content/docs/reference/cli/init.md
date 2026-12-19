@@ -42,7 +42,7 @@ deployify init [options]
 | `--dashboard-port` | Host port for the dashboard UI. | `18888` |
 | `--dashboard-otlp-port` | Host port for the OTLP gRPC endpoint. | `18889` |
 | `--dashboard-token` | Browser auth token as env:NAME (omit for unauthenticated). |  |
-| `--nomad-address` | Nomad cluster address. | `http://localhost:4646` |
+| `--nomad-address` | Nomad cluster address. Default: NOMAD_ADDR at run time, else http://localhost:4646. |  |
 | `--nomad-token` | Nomad ACL token as env:NAME. Default: NOMAD_TOKEN at run time. |  |
 | `--nomad-namespace` | Nomad namespace. | `default` |
 | `--nomad-datacenter` | Nomad datacenter. | `dc1` |
@@ -89,11 +89,11 @@ deployify init [options]
 | `--cloudrun-project` | Google Cloud project ID. |  |
 | `--cloudrun-region` | Cloud Run region. | `us-central1` |
 | `--cloudrun-service-account` | Service account the services run as (blank: the default compute service account). |  |
-| `--nc-nomad-address` | Nomad address (Consul mesh target). | `http://localhost:4646` |
+| `--nc-nomad-address` | Nomad address (Consul mesh target). Default: NOMAD_ADDR at run time, else http://localhost:4646. |  |
 | `--nc-nomad-token` | Nomad ACL token as env:NAME (Consul mesh target). Default: NOMAD_TOKEN at run time. |  |
 | `--nc-nomad-namespace` | Nomad namespace (Consul mesh target). | `default` |
 | `--nc-datacenter` | Nomad/Consul datacenter. | `dc1` |
-| `--nc-consul-address` | Consul address. | `http://localhost:8500` |
+| `--nc-consul-address` | Consul address. Default: CONSUL_HTTP_ADDR at run time, else http://localhost:8500. |  |
 | `--nc-consul-token` | Consul ACL token as env:NAME. Default: CONSUL_HTTP_TOKEN at run time. |  |
 | `--nc-ingress-gateway` | Enable Consul Ingress Gateway for HTTP services. | `false` |
 | `--allow-plaintext-secrets` | Allow secret flags (tokens, passwords) to take literal values, which are saved as plain text in deployify-state.json. By default they must be env:NAME references. | `false` |

@@ -67,7 +67,7 @@ public sealed class NomadDeploymentTarget(
         var cfg = GetConfig(config);
         using var client = BuildClient(cfg);
         var ok = await client.PingAsync(ct);
-        return ok ? (true, null) : (false, $"Cannot reach Nomad at {cfg.Address}. Is it running?");
+        return ok ? (true, null) : (false, $"Cannot reach Nomad at {cfg.EffectiveAddress}. Is it running?");
     }
 
     public async Task<IReadOnlyList<string>> GenerateAsync(
@@ -137,7 +137,7 @@ public sealed class NomadDeploymentTarget(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning("Could not reach Nomad at {Address} — assuming all services are new. ({Message})",
-                cfg.Address, ex.Message);
+                cfg.EffectiveAddress, ex.Message);
             running = [];
             managed = [];
         }
@@ -447,14 +447,21 @@ public sealed class NomadDeploymentTarget(
     {
         if (config.TargetConfig.TryGetValue("nomad", out var raw) && raw is JsonElement el)
         {
-            return el.Deserialize<NomadTargetConfig>(TargetConfigJsonOptions.Default) ?? new NomadTargetConfig();
+            var cfg = el.Deserialize<NomadTargetConfig>(TargetConfigJsonOptions.Default) ?? new NomadTargetConfig();
+            cfg.StateDirectory = config.StateDirectory;
+            return cfg;
         }
 
-        return new NomadTargetConfig();
+        return new NomadTargetConfig { StateDirectory = config.StateDirectory };
     }
 
     private NomadClient BuildClient(NomadTargetConfig cfg)
-        => new(cfg.Address, Secrets.Resolve(cfg.Token, "NOMAD_TOKEN"),
+    {
+        var region = ApiConnection.NomadRegion(cfg.Region);
+        var tls = ApiConnection.NomadTls(
+            cfg.CaCert, cfg.CaPath, cfg.ClientCert, cfg.ClientKey, cfg.TlsServerName, cfg.TlsSkipVerify, cfg.StateDirectory);
+        return new(cfg.EffectiveAddress, Secrets.Resolve(cfg.Token, "NOMAD_TOKEN"),
             loggerFactory.CreateLogger<NomadClient>(), cfg.Namespace,
-            Secrets.Resolve(cfg.RegistryPassword, "DEPLOYIFY_REGISTRY_PASSWORD"));
+            Secrets.Resolve(cfg.RegistryPassword, "DEPLOYIFY_REGISTRY_PASSWORD"), ApiConnection.Handler(tls, region), region);
+    }
 }

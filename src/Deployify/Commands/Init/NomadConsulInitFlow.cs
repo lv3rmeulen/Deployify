@@ -12,10 +12,9 @@ namespace Deployify.Commands.Init;
 /// <summary>Nomad with a Consul Connect service mesh.</summary>
 internal sealed class NomadConsulInitFlow : ITargetInitFlow
 {
-    private readonly Option<string> _nomadAddress = new("--nc-nomad-address")
+    private readonly Option<string?> _nomadAddress = new("--nc-nomad-address")
     {
-        Description = "Nomad address (Consul mesh target).",
-        DefaultValueFactory = _ => "http://localhost:4646"
+        Description = "Nomad address (Consul mesh target). Default: NOMAD_ADDR at run time, else http://localhost:4646."
     };
 
     private readonly Option<string?> _nomadToken = new("--nc-nomad-token")
@@ -35,10 +34,9 @@ internal sealed class NomadConsulInitFlow : ITargetInitFlow
         DefaultValueFactory = _ => "dc1"
     };
 
-    private readonly Option<string> _consulAddress = new("--nc-consul-address")
+    private readonly Option<string?> _consulAddress = new("--nc-consul-address")
     {
-        Description = "Consul address.",
-        DefaultValueFactory = _ => "http://localhost:8500"
+        Description = "Consul address. Default: CONSUL_HTTP_ADDR at run time, else http://localhost:8500."
     };
 
     private readonly Option<string?> _consulToken = new("--nc-consul-token")
@@ -89,11 +87,11 @@ internal sealed class NomadConsulInitFlow : ITargetInitFlow
         {
             ["nomadconsul"] = new NomadConsulTargetConfig
             {
-                NomadAddress = OrDefault(nomadAddress, "http://localhost:4646"),
+                NomadAddress = OrNull(nomadAddress),
                 NomadToken = OrNull(nomadToken),
                 NomadNamespace = OrDefault(nomadNamespace, "default"),
                 Datacenters = [OrDefault(datacenter, "dc1")],
-                ConsulAddress = OrDefault(consulAddress, "http://localhost:8500"),
+                ConsulAddress = OrNull(consulAddress),
                 ConsulToken = OrNull(consulToken),
                 EnableIngressGateway = ingressGateway
             }

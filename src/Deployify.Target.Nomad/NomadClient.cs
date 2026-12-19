@@ -23,15 +23,19 @@ public sealed class NomadClient : IDisposable
     private readonly HttpClient _http;
     private readonly ILogger<NomadClient> _logger;
     private readonly string? _registryPassword;
+    private readonly string? _region;
 
+    /// <param name="handler">TLS settings and the region (see <see cref="ApiConnection.Handler"/>); none for plain HTTP.</param>
+    /// <param name="region">The region jobs are registered in, when they don't name one.</param>
     public NomadClient(string address, string? token, ILogger<NomadClient> logger,
-        string @namespace = "default", string? registryPassword = null)
+        string @namespace = "default", string? registryPassword = null, HttpMessageHandler? handler = null, string? region = null)
     {
         _logger = logger;
         _registryPassword = registryPassword;
+        _region = region;
         NamespaceName = string.IsNullOrWhiteSpace(@namespace) ? "default" : @namespace;
         Ns = NamespaceName;
-        _http = new HttpClient { BaseAddress = new Uri(address.TrimEnd('/') + "/") };
+        _http = new HttpClient(handler ?? new HttpClientHandler(), disposeHandler: true) { BaseAddress = new Uri(address.TrimEnd('/') + "/") };
         if (!string.IsNullOrWhiteSpace(token))
         {
             _http.DefaultRequestHeaders.Add("X-Nomad-Token", token);
@@ -97,7 +101,7 @@ public sealed class NomadClient : IDisposable
         var (jobId, job) = await ReadJobAsync(jobPath, secretsRevision, ct);
         EnsureSecretsRevision(jobId, job);
         var resp = await _http.PostAsync($"v1/job/{Uri.EscapeDataString(jobId)}/plan?{Ns}",
-            JsonBody(new JsonObject { ["Job"] = job, ["Diff"] = true }), ct);
+            JsonBody(new JsonObject { ["Job"] = InRegion(job), ["Diff"] = true }), ct);
         await EnsureSuccessAsync(resp, "plan", ct);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
         return doc.RootElement.TryGetProperty("Diff", out var diff) &&
@@ -116,7 +120,7 @@ public sealed class NomadClient : IDisposable
     public async Task<string> SubmitJobAsync(JsonObject job, CancellationToken ct = default)
     {
         EnsureSecretsRevision(job["ID"]?.GetValue<string>() ?? "", job);
-        var submitResp = await _http.PostAsync($"v1/jobs?{Ns}", JsonBody(new JsonObject { ["Job"] = job }), ct);
+        var submitResp = await _http.PostAsync($"v1/jobs?{Ns}", JsonBody(new JsonObject { ["Job"] = InRegion(job) }), ct);
         await EnsureSuccessAsync(submitResp, "submit", ct);
         using var doc = JsonDocument.Parse(await submitResp.Content.ReadAsStringAsync(ct));
         return doc.RootElement.TryGetProperty("EvalID", out var id) ? id.GetString() ?? string.Empty : string.Empty;
@@ -165,7 +169,7 @@ public sealed class NomadClient : IDisposable
     public async Task<IReadOnlyList<string>> ValidateJobAsync(string jobPath, CancellationToken ct = default)
     {
         var (_, job) = await ReadJobAsync(jobPath, ct);
-        var valResp = await _http.PostAsync("v1/validate/job", JsonBody(new JsonObject { ["Job"] = job }), ct);
+        var valResp = await _http.PostAsync("v1/validate/job", JsonBody(new JsonObject { ["Job"] = InRegion(job) }), ct);
         await EnsureSuccessAsync(valResp, "validate", ct);
         using var doc = JsonDocument.Parse(await valResp.Content.ReadAsStringAsync(ct));
         var errors = new List<string>();
@@ -560,6 +564,20 @@ public sealed class NomadClient : IDisposable
     /// <summary>Reads a job file, with the registry password and the secrets revision filled in.</summary>
     private Task<(string JobId, JsonObject Job)> ReadJobAsync(string jobPath, string? secretsRevision, CancellationToken ct)
         => NomadJobFile.ReadAsync(jobPath, _registryPassword, secretsRevision, ct);
+
+    /// <summary>
+    /// <paramref name="job"/> in the configured region, unless it names one itself. Without a region
+    /// a job runs in the region of the server it was sent to.
+    /// </summary>
+    private JsonObject InRegion(JsonObject job)
+    {
+        if (_region is not null && job["Region"] is null)
+        {
+            job["Region"] = _region;
+        }
+
+        return job;
+    }
 
     private static StringContent JsonBody(JsonObject body)
         => new(body.ToJsonString(), Encoding.UTF8, "application/json");

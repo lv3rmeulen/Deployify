@@ -104,14 +104,14 @@ public sealed class NomadConsulDeploymentTarget(
         using var nomadClient = BuildNomadClient(cfg);
         if (!await nomadClient.PingAsync(ct))
         {
-            return (false, $"Cannot reach Nomad at {cfg.NomadAddress}.");
+            return (false, $"Cannot reach Nomad at {cfg.EffectiveNomadAddress}.");
         }
 
         // Check Consul
         using var consulClient = BuildConsulClient(cfg);
         if (!await consulClient.PingAsync(ct))
         {
-            return (false, $"Cannot reach Consul at {cfg.ConsulAddress}.");
+            return (false, $"Cannot reach Consul at {cfg.EffectiveConsulAddress}.");
         }
 
         return (true, null);
@@ -207,7 +207,7 @@ public sealed class NomadConsulDeploymentTarget(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning("Could not reach Nomad at {Address} — assuming all services are new. ({Message})",
-                cfg.NomadAddress, ex.Message);
+                cfg.EffectiveNomadAddress, ex.Message);
             running = [];
             managed = [];
         }
@@ -526,7 +526,7 @@ public sealed class NomadConsulDeploymentTarget(
                 {
                     ["nomadNamespace"] = cfg.NomadNamespace,
                     ["datacenters"] = string.Join(", ", cfg.Datacenters),
-                    ["consulAddress"] = cfg.ConsulAddress,
+                    ["consulAddress"] = cfg.EffectiveConsulAddress,
                     ["networkMode"] = "bridge (Consul Connect)",
                     ["upstreams"] = job.Upstreams.Count == 0
                         ? "none"
@@ -580,17 +580,28 @@ public sealed class NomadConsulDeploymentTarget(
     {
         if (config.TargetConfig.TryGetValue("nomadconsul", out var raw) && raw is JsonElement el)
         {
-            return el.Deserialize<NomadConsulTargetConfig>(TargetConfigJsonOptions.Default) ?? new NomadConsulTargetConfig();
+            var cfg = el.Deserialize<NomadConsulTargetConfig>(TargetConfigJsonOptions.Default) ?? new NomadConsulTargetConfig();
+            cfg.StateDirectory = config.StateDirectory;
+            return cfg;
         }
 
-        return new NomadConsulTargetConfig();
+        return new NomadConsulTargetConfig { StateDirectory = config.StateDirectory };
     }
 
     private NomadClient BuildNomadClient(NomadConsulTargetConfig cfg)
-        => new(cfg.NomadAddress, Secrets.Resolve(cfg.NomadToken, "NOMAD_TOKEN"),
+    {
+        var region = ApiConnection.NomadRegion(cfg.NomadRegion);
+        var tls = ApiConnection.NomadTls(cfg.NomadCaCert, cfg.NomadCaPath, cfg.NomadClientCert, cfg.NomadClientKey,
+            cfg.NomadTlsServerName, cfg.NomadTlsSkipVerify, cfg.StateDirectory);
+        return new(cfg.EffectiveNomadAddress, Secrets.Resolve(cfg.NomadToken, "NOMAD_TOKEN"),
             loggerFactory.CreateLogger<NomadClient>(), cfg.NomadNamespace,
-            Secrets.Resolve(cfg.RegistryPassword, "DEPLOYIFY_REGISTRY_PASSWORD"));
+            Secrets.Resolve(cfg.RegistryPassword, "DEPLOYIFY_REGISTRY_PASSWORD"), ApiConnection.Handler(tls, region), region);
+    }
 
     private ConsulClient BuildConsulClient(NomadConsulTargetConfig cfg)
-        => new(cfg.ConsulAddress, Secrets.Resolve(cfg.ConsulToken, "CONSUL_HTTP_TOKEN"), logger);
+    {
+        var tls = ApiConnection.ConsulTls(cfg.ConsulCaCert, cfg.ConsulCaPath, cfg.ConsulClientCert, cfg.ConsulClientKey,
+            cfg.ConsulTlsServerName, cfg.ConsulTlsSkipVerify, cfg.StateDirectory);
+        return new(cfg.EffectiveConsulAddress, Secrets.Resolve(cfg.ConsulToken, "CONSUL_HTTP_TOKEN"), logger, ApiConnection.Handler(tls));
+    }
 }

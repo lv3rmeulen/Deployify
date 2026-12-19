@@ -299,7 +299,7 @@ public sealed record DeploymentSession(
             return Config.Target.Value switch
             {
                 DeploymentTargetType.Names.Nomad =>
-                    el.TryGetProperty("address", out var a) ? a.GetString() ?? "-" : "-",
+                    el.TryGetProperty("address", out var a) ? a.GetString() ?? "(NOMAD_ADDR)" : "(NOMAD_ADDR)",
                 DeploymentTargetType.Names.Kubernetes or DeploymentTargetType.Names.Helm =>
                     el.TryGetProperty("context", out var c) ? c.GetString() ?? "(current)" : "(current)",
                 DeploymentTargetType.Names.Compose =>
@@ -309,7 +309,7 @@ public sealed record DeploymentSession(
                 DeploymentTargetType.Names.AzureContainerApps =>
                     el.TryGetProperty("location", out var l) ? l.GetString() ?? "-" : "-",
                 DeploymentTargetType.Names.NomadConsul =>
-                    el.TryGetProperty("nomadAddress", out var na) ? na.GetString() ?? "-" : "-",
+                    el.TryGetProperty("nomadAddress", out var na) ? na.GetString() ?? "(NOMAD_ADDR)" : "(NOMAD_ADDR)",
                 DeploymentTargetType.Names.ArgoCd or DeploymentTargetType.Names.Flux =>
                     el.TryGetProperty("repoUrl", out var g) ? g.GetString() ?? "-" : "-",
                 DeploymentTargetType.Names.OvhCloud =>

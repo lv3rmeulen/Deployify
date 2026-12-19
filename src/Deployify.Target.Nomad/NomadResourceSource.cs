@@ -35,7 +35,7 @@ public sealed class NomadResourceSource : PollingResourceSource
         _config = config;
     }
 
-    public override string DisplayName => $"Nomad ({_config.Address}, namespace {_config.Namespace})";
+    public override string DisplayName => $"Nomad ({_config.EffectiveAddress}, namespace {_config.Namespace})";
 
     protected override async Task<IReadOnlyList<ResourceSnapshot>> GetResourcesAsync(CancellationToken ct)
     {

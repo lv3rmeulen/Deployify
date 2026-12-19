@@ -13,6 +13,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Nomad and Nomad + Consul reach clusters that use TLS, mTLS and several regions. The Nomad target
+  takes `region`, `caCert`, `caPath`, `clientCert`, `clientKey`, `tlsServerName` and
+  `tlsSkipVerify` (on Nomad + Consul, the same with a `nomad` prefix, and with a `consul` prefix
+  for Consul). Each setting that isn't in the state file comes from the variable the `nomad` or
+  `consul` CLI reads (`NOMAD_ADDR`, `NOMAD_REGION`, `NOMAD_CACERT`, `NOMAD_CLIENT_CERT`,
+  `CONSUL_HTTP_ADDR`, `CONSUL_CACERT` and so on), so a shell set up for the CLIs works as it is.
+  With a region, every request goes to that region and jobs that name none are registered in it.
+  Paths are relative to the folder of `deployify-state.json`.
 - The control plane's `ControlPlane:Viewers` lists who may open it (`user:<id>`, `role:<name>` or
   `*`), besides the deployers and approvers of its environments. Anyone else who signs in gets a
   page that says they have no access, with a button to sign out. Without `Viewers`, everyone who
@@ -393,6 +401,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- `deployify init` and `env add` only write a Nomad or Consul address you give them. Without
+  one, Deployify uses `NOMAD_ADDR` (or `CONSUL_HTTP_ADDR`) at run time, else localhost, as it
+  always did when the address was missing. Files written by earlier versions set
+  `http://localhost:4646` explicitly, which wins over `NOMAD_ADDR`; remove it to use the variable.
 - `rollback` refuses, before restoring anything, where a health-gated rollout can't run: the
   target's CLI or API token is missing, the remote can't be reached, or on Argo CD and Flux the
   commits aren't pushed or Argo CD's `autoSync` is off. It used to restore the first service and

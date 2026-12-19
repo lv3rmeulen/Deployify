@@ -42,8 +42,8 @@
     Host port for the OTLP gRPC endpoint.
 --dashboard-token : String
     Browser auth token as env:NAME (omit for unauthenticated).
---nomad-address : String = http://localhost:4646
-    Nomad cluster address.
+--nomad-address : String
+    Nomad cluster address. Default: NOMAD_ADDR at run time, else http://localhost:4646.
 --nomad-token : String
     Nomad ACL token as env:NAME. Default: NOMAD_TOKEN at run time.
 --nomad-namespace : String = default
@@ -136,16 +136,16 @@
     Cloud Run region.
 --cloudrun-service-account : String
     Service account the services run as (blank: the default compute service account).
---nc-nomad-address : String = http://localhost:4646
-    Nomad address (Consul mesh target).
+--nc-nomad-address : String
+    Nomad address (Consul mesh target). Default: NOMAD_ADDR at run time, else http://localhost:4646.
 --nc-nomad-token : String
     Nomad ACL token as env:NAME (Consul mesh target). Default: NOMAD_TOKEN at run time.
 --nc-nomad-namespace : String = default
     Nomad namespace (Consul mesh target).
 --nc-datacenter : String = dc1
     Nomad/Consul datacenter.
---nc-consul-address : String = http://localhost:8500
-    Consul address.
+--nc-consul-address : String
+    Consul address. Default: CONSUL_HTTP_ADDR at run time, else http://localhost:8500.
 --nc-consul-token : String
     Consul ACL token as env:NAME. Default: CONSUL_HTTP_TOKEN at run time.
 --nc-ingress-gateway : Boolean = False

@@ -45,12 +45,10 @@
       },
       "TargetConfig": {
         "nomadconsul": {
-          "NomadAddress": "http://localhost:4646",
           "NomadNamespace": "default",
           "Datacenters": [
             "dc1"
           ],
-          "ConsulAddress": "http://localhost:8500",
           "UpstreamBasePort": 20000,
           "EnableIngressGateway": false,
           "IngressGatewayName": "ingress-gateway",

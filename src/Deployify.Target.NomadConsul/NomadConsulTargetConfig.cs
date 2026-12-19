@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
+using Deployify.Target.Nomad;
 
 namespace Deployify.Target.NomadConsul;
 
@@ -13,8 +15,20 @@ public sealed class NomadConsulTargetConfig
 {
     // ── Nomad ─────────────────────────────────────────────────────────────────
 
-    /// <summary>Nomad API address, e.g. http://localhost:4646</summary>
-    public string NomadAddress { get; set; } = "http://localhost:4646";
+    /// <summary>Nomad API address. When unset, NOMAD_ADDR is used, else http://localhost:4646.</summary>
+    public string? NomadAddress { get; set; }
+
+    /// <summary>Nomad region (a multi-region federation). When unset, NOMAD_REGION is used, else the server's.</summary>
+    public string? NomadRegion { get; set; }
+
+    // Nomad TLS, as the Nomad target's caCert, caPath, clientCert, clientKey, tlsServerName and
+    // tlsSkipVerify, with the same NOMAD_* fallbacks. Paths are relative to deployify-state.json's folder.
+    public string? NomadCaCert { get; set; }
+    public string? NomadCaPath { get; set; }
+    public string? NomadClientCert { get; set; }
+    public string? NomadClientKey { get; set; }
+    public string? NomadTlsServerName { get; set; }
+    public bool? NomadTlsSkipVerify { get; set; }
 
     /// <summary>Nomad ACL token. Prefer "env:VAR_NAME"; when unset, NOMAD_TOKEN is used.</summary>
     public string? NomadToken { get; set; }
@@ -27,8 +41,33 @@ public sealed class NomadConsulTargetConfig
 
     // ── Consul ────────────────────────────────────────────────────────────────
 
-    /// <summary>Consul HTTP API address, e.g. http://localhost:8500</summary>
-    public string ConsulAddress { get; set; } = "http://localhost:8500";
+    /// <summary>
+    /// Consul HTTP API address. When unset, CONSUL_HTTP_ADDR is used (with CONSUL_HTTP_SSL for its
+    /// scheme when it has none), else http://localhost:8500.
+    /// </summary>
+    public string? ConsulAddress { get; set; }
+
+    // Consul TLS, each when unset from CONSUL_CACERT, CONSUL_CAPATH, CONSUL_CLIENT_CERT,
+    // CONSUL_CLIENT_KEY and CONSUL_TLS_SERVER_NAME; CONSUL_HTTP_SSL_VERIFY=false skips verification.
+    // Paths are relative to deployify-state.json's folder.
+    public string? ConsulCaCert { get; set; }
+    public string? ConsulCaPath { get; set; }
+    public string? ConsulClientCert { get; set; }
+    public string? ConsulClientKey { get; set; }
+    public string? ConsulTlsServerName { get; set; }
+    public bool? ConsulTlsSkipVerify { get; set; }
+
+    /// <summary>The folder of deployify-state.json, which relative paths above are in. Not stored.</summary>
+    [JsonIgnore]
+    public string? StateDirectory { get; set; }
+
+    /// <summary>The Nomad address requests go to: <see cref="NomadAddress"/>, NOMAD_ADDR or localhost.</summary>
+    [JsonIgnore]
+    public string EffectiveNomadAddress => ApiConnection.NomadAddress(NomadAddress);
+
+    /// <summary>The Consul address requests go to: <see cref="ConsulAddress"/>, CONSUL_HTTP_ADDR or localhost.</summary>
+    [JsonIgnore]
+    public string EffectiveConsulAddress => ApiConnection.ConsulAddress(ConsulAddress);
 
     /// <summary>Consul ACL token. Prefer "env:VAR_NAME"; when unset, CONSUL_HTTP_TOKEN is used.</summary>
     public string? ConsulToken { get; set; }

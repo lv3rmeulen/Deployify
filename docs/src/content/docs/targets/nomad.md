@@ -93,3 +93,37 @@ Notes:
   proposes deleting jobs with that marker.
 
 Canary and blue-green use Nomad's own canaries, which Deployify promotes once they are healthy. Unpromoted canaries register with the `deployify-canary` tag. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
+
+## Connecting to Nomad
+
+Deployify finds Nomad the way the `nomad` CLI does. Each setting below that isn't in
+`deployify-state.json` comes from the CLI's environment variable, so a shell that already works
+with `nomad` works with Deployify too:
+
+| Setting | Variable | Meaning |
+|---|---|---|
+| `address` | `NOMAD_ADDR` | API address; `http://localhost:4646` when neither is set |
+| `token` | `NOMAD_TOKEN` | ACL token (prefer `env:NAME` in the file) |
+| `region` | `NOMAD_REGION` | Region to send requests to and register jobs in, in a multi-region federation; a job that names no region gets it |
+| `caCert` | `NOMAD_CACERT` | PEM file of the CA that signed the servers' certificates |
+| `caPath` | `NOMAD_CAPATH` | Folder of PEM CA files (`.pem`, `.crt`) |
+| `clientCert` | `NOMAD_CLIENT_CERT` | Client certificate, for a cluster with `verify_https_client` |
+| `clientKey` | `NOMAD_CLIENT_KEY` | Its key; leave out when the certificate file holds it |
+| `tlsServerName` | `NOMAD_TLS_SERVER_NAME` | Name to expect on the server's certificate, such as `server.global.nomad` |
+| `tlsSkipVerify` | `NOMAD_SKIP_VERIFY` | Don't verify the server's certificate (testing only) |
+
+Paths in the file are relative to the folder that holds it:
+
+```json
+"nomad": {
+  "address": "https://nomad.internal:4646",
+  "region": "eu",
+  "caCert": "certs/nomad-ca.pem",
+  "clientCert": "certs/cli.pem",
+  "clientKey": "certs/cli-key.pem",
+  "tlsServerName": "server.eu.nomad"
+}
+```
+
+`deployify init` only writes an address you give it. Files written by earlier versions of `init`
+set `"address": "http://localhost:4646"`; remove it to use `NOMAD_ADDR`.
