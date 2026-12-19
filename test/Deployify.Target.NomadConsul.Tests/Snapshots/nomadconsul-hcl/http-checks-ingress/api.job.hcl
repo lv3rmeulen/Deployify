@@ -45,7 +45,7 @@ job "api" {
           proxy {
             upstreams {
               destination_name = "pg"
-              local_bind_port = 20000
+              local_bind_port = 15000
             }
           }
         }
@@ -66,7 +66,7 @@ job "api" {
       }
 
       env = {
-        "NOMAD_UPSTREAM_ADDR_PG" = "localhost:20000"
+        "NOMAD_UPSTREAM_ADDR_PG" = "localhost:15000"
         "PLAIN" = "hello \"quoted\" $${y}"
       }
 

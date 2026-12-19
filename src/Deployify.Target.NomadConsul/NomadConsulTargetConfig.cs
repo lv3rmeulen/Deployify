@@ -175,10 +175,11 @@ public sealed class NomadConsulTargetConfig : IJsonOnDeserialized, INomadTargetS
 
     /// <summary>
     /// Base port for Consul Connect upstream listeners inside the task group.
-    /// Each dependency gets an incrementing port starting here.
-    /// Default: 20000 (Nomad Connect convention).
+    /// Each dependency gets an incrementing port starting here, skipping the group's own ports.
+    /// Default: 15000, below Nomad's dynamic port range (20000–32000): the Connect sidecar listens
+    /// on a port from that range in the same network namespace, so an upstream there can clash with it.
     /// </summary>
-    public int UpstreamBasePort { get; set; } = 20000;
+    public int UpstreamBasePort { get; set; } = 15000;
 
     /// <summary>
     /// Whether to expose services externally via an Ingress Gateway.

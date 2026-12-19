@@ -55,7 +55,7 @@
           "Datacenters": [
             "dc1"
           ],
-          "UpstreamBasePort": 20000,
+          "UpstreamBasePort": 15000,
           "EnableIngressGateway": false,
           "IngressGatewayName": "ingress-gateway",
           "DefaultCpu": 256,

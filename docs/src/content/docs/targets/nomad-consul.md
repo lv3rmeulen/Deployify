@@ -22,7 +22,7 @@ Generates Nomad job files (`<service>.nomad.json`, the JSON that Nomad's job API
       "datacenter": null
     },
     "datacenters": ["dc1"],
-    "upstreamBasePort": 20000,
+    "upstreamBasePort": 15000,
     "enableIngressGateway": false,
     "ingressGatewayName": "ingress-gateway",
     "defaultCpu": 256,
@@ -37,6 +37,12 @@ A service registers one Connect service per binding: its HTTP binding (or its fi
 service's own name, and each other binding as `<service>-<binding>` (such as `api-grpc`), with a
 sidecar of its own. A dependent gets an upstream for each of them, on consecutive loopback ports,
 so a reference to any binding, such as `{api.bindings.grpc.url}`, reaches that binding.
+
+The upstream ports start at `upstreamBasePort` (15000 by default) and skip the ports the service
+and its Dapr sidecar use. Keep them out of Nomad's dynamic port range (20000–32000 unless the
+clients set `min_dynamic_port` and `max_dynamic_port`): a Connect sidecar listens on a port from
+that range in the same network namespace, so an upstream on the same port fails to start.
+Deployify warns when an upstream port is in the default range.
 
 No service port is mapped to the host: the Connect sidecar is the only way into a service, so
 Consul's mTLS and intentions apply to every connection. From outside the mesh, services are

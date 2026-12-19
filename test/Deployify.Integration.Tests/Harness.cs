@@ -248,7 +248,7 @@ internal static class Harness
             NomadNamespace = ns,
             Datacenters = [dc],
             ConsulAddress = consulAddr,
-            UpstreamBasePort = 20000,
+            UpstreamBasePort = 15000,
             EnableIngressGateway = false
         };
         var cfg = new EnvironmentConfig

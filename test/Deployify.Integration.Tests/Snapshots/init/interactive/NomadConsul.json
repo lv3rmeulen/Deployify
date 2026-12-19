@@ -60,7 +60,7 @@
           "Datacenters": [
             "eu2"
           ],
-          "UpstreamBasePort": 20000,
+          "UpstreamBasePort": 15000,
           "EnableIngressGateway": true,
           "IngressGatewayName": "ingress-gateway",
           "DefaultCpu": 256,

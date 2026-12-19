@@ -34,6 +34,11 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
     /// <summary>Default name of the synthetic ingress gateway job (see <see cref="NomadConsulTargetConfig.IngressGatewayName"/>).</summary>
     public const string IngressJobName = "ingress-gateway";
 
+    /// <summary>Nomad's default dynamic port range (client <c>min_dynamic_port</c> and <c>max_dynamic_port</c>).</summary>
+    public const int MinDynamicPort = 20000, MaxDynamicPort = 32000;
+
+    private static bool InDynamicPortRange(int port) => port is >= MinDynamicPort and <= MaxDynamicPort;
+
     // ── Model generation ──────────────────────────────────────────────────────
 
     public async Task<IReadOnlyList<ConsulJob>> GenerateAsync(
@@ -47,6 +52,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         var daprFiles = daprPorts.Count > 0 ? DaprSidecar.Files(config.Dapr, config.StateDirectory) : DaprFiles.None;
         var jobs = new List<ConsulJob>();
         var unresolved = new HashSet<string>();
+        var inDynamicRange = new SortedSet<string>(StringComparer.Ordinal);
 
         foreach (var (name, resource) in manifest.Resources)
         {
@@ -88,12 +94,30 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
 
             // Upstreams: one loopback listener per binding of each dependency, so a reference to
             // any of its bindings reaches that binding.
+            // They share the group's network namespace with the app and its Dapr sidecar, so they
+            // skip the ports those listen on.
+            var taken = new HashSet<int>(job.Ports.Select(p => p.ContainerPort));
+            if (resource.HasDaprSidecar && daprPorts.TryGetValue(name, out var dapr))
+            {
+                taken.UnionWith([dapr.Http, dapr.Grpc, dapr.Metrics]);
+            }
+
             var localPort = consulCfg.UpstreamBasePort;
             var upstreamPorts = new Dictionary<(string Resource, string Binding), int>();
             foreach (var dep in job.Dependencies)
             {
                 foreach (var (label, _, mesh) in MeshServices(dep, manifest.Resources[dep]))
                 {
+                    while (taken.Contains(localPort))
+                    {
+                        localPort++;
+                    }
+
+                    if (InDynamicPortRange(localPort))
+                    {
+                        inDynamicRange.Add(name);
+                    }
+
                     job.Upstreams.Add(new ConsulUpstream { DestinationName = mesh, LocalBindPort = localPort });
                     job.Env[$"NOMAD_UPSTREAM_ADDR_{mesh.ToUpperInvariant().Replace('-', '_')}"] = $"localhost:{localPort}";
                     upstreamPorts[(dep, label)] = localPort;
@@ -184,6 +208,16 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                         .Select(j => new IngressListener { ServiceName = j.Name, Port = j.Ports[0].ContainerPort })
                 ]
             });
+        }
+
+        if (inDynamicRange.Count > 0)
+        {
+            logger.LogWarning(
+                "The upstream ports of {Services} are in Nomad's default dynamic port range ({Min}–{Max}). " +
+                "A Connect sidecar listens on a port from that range inside the same network namespace, so an " +
+                "upstream on that port fails to start. Set upstreamBasePort lower, unless your Nomad clients' " +
+                "min_dynamic_port and max_dynamic_port leave these ports out.",
+                string.Join(", ", inDynamicRange), MinDynamicPort, MaxDynamicPort);
         }
 
         foreach (var placeholder in unresolved)

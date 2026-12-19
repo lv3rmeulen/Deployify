@@ -48,7 +48,7 @@
                   "Upstreams": [
                     {
                       "DestinationName": "pg",
-                      "LocalBindPort": 20000
+                      "LocalBindPort": 15000
                     }
                   ]
                 }
@@ -78,7 +78,7 @@
               ]
             },
             "Env": {
-              "NOMAD_UPSTREAM_ADDR_PG": "localhost:20000",
+              "NOMAD_UPSTREAM_ADDR_PG": "localhost:15000",
               "PLAIN": "hello \"quoted\" ${y}",
               "DAPR_HTTP_PORT": "3500",
               "DAPR_GRPC_PORT": "50001"

@@ -15,7 +15,7 @@ internal static class Fixtures
         string consulAddr = "http://localhost:8500",
         string ns = "default",
         string dc = "dc1",
-        int upstreamBase = 20000,
+        int upstreamBase = 15000,
         bool ingress = false) => new()
     {
         NomadAddress = nomadAddr,

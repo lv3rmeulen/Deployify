@@ -94,7 +94,7 @@ public sealed class NomadConsulPlanCommandTests
         var workerJob = await File.ReadAllTextAsync(
             Path.Combine(dir.Path, "deployify-output", "worker.nomad.json"), TestContext.Current.CancellationToken);
         workerJob.ShouldContain("NOMAD_UPSTREAM_ADDR_API");
-        workerJob.ShouldContain("localhost:20000");
+        workerJob.ShouldContain("localhost:15000");
     }
 
     [Fact]

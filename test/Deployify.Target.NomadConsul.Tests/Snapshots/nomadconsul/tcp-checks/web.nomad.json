@@ -48,15 +48,15 @@
                   "Upstreams": [
                     {
                       "DestinationName": "api",
-                      "LocalBindPort": 20000
+                      "LocalBindPort": 15000
                     },
                     {
                       "DestinationName": "api-metrics",
-                      "LocalBindPort": 20001
+                      "LocalBindPort": 15001
                     },
                     {
                       "DestinationName": "pg",
-                      "LocalBindPort": 20002
+                      "LocalBindPort": 15002
                     }
                   ]
                 }
@@ -72,14 +72,14 @@
               "image": "registry.example.com/myapp/web:1",
               "args": [
                 "--api",
-                "http://localhost:20000"
+                "http://localhost:15000"
               ]
             },
             "Env": {
-              "NOMAD_UPSTREAM_ADDR_API": "localhost:20000",
-              "NOMAD_UPSTREAM_ADDR_API_METRICS": "localhost:20001",
-              "NOMAD_UPSTREAM_ADDR_PG": "localhost:20002",
-              "API_URL": "http://localhost:20000"
+              "NOMAD_UPSTREAM_ADDR_API": "localhost:15000",
+              "NOMAD_UPSTREAM_ADDR_API_METRICS": "localhost:15001",
+              "NOMAD_UPSTREAM_ADDR_PG": "localhost:15002",
+              "API_URL": "http://localhost:15000"
             },
             "Resources": {
               "CPU": 256,

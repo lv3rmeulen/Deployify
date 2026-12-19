@@ -213,11 +213,11 @@ public sealed class ConsulJobFileContentTests
         var web = await JobAsync(TwoBindings(), "web");
 
         var upstreams = web.Service!["Connect"]!["SidecarService"]!["Proxy"]!["Upstreams"]!.AsArray();
-        upstreams.Select(u => ((string)u!["DestinationName"]!, (int)u["LocalBindPort"]!)).ShouldBe([("api", 20000), ("api-grpc", 20001)]);
-        ((string?)web.Env()!["API_HTTP"]).ShouldBe("http://localhost:20000");
-        ((string?)web.Env()!["API_GRPC"]).ShouldBe("http://localhost:20001");
-        ((string?)web.Env()!["API_GRPC_PORT"]).ShouldBe("20001");
-        ((string?)web.Env()!["NOMAD_UPSTREAM_ADDR_API_GRPC"]).ShouldBe("localhost:20001");
+        upstreams.Select(u => ((string)u!["DestinationName"]!, (int)u["LocalBindPort"]!)).ShouldBe([("api", 15000), ("api-grpc", 15001)]);
+        ((string?)web.Env()!["API_HTTP"]).ShouldBe("http://localhost:15000");
+        ((string?)web.Env()!["API_GRPC"]).ShouldBe("http://localhost:15001");
+        ((string?)web.Env()!["API_GRPC_PORT"]).ShouldBe("15001");
+        ((string?)web.Env()!["NOMAD_UPSTREAM_ADDR_API_GRPC"]).ShouldBe("localhost:15001");
     }
 
     // ── Upstreams ─────────────────────────────────────────────────────────────
@@ -229,21 +229,21 @@ public sealed class ConsulJobFileContentTests
     [Fact]
     public async Task Upstream_PerDependency_OnTheNextLoopbackPort()
     {
-        var worker = await JobAsync(Fixtures.SimpleManifest(), "worker", Fixtures.DefaultConsulCfg(upstreamBase: 20000));
+        var worker = await JobAsync(Fixtures.SimpleManifest(), "worker", Fixtures.DefaultConsulCfg(upstreamBase: 15000));
 
         var upstream = worker.Service!["Connect"]!["SidecarService"]!["Proxy"]!["Upstreams"]!.AsArray().Single()!;
         ((string?)upstream["DestinationName"]).ShouldBe("api");
-        ((int?)upstream["LocalBindPort"]).ShouldBe(20000);
+        ((int?)upstream["LocalBindPort"]).ShouldBe(15000);
     }
 
     [Fact]
     public async Task Upstreams_ForEveryDependency()
     {
-        var api = await JobAsync(Fixtures.ManifestWithDependencyChain(), "api", Fixtures.DefaultConsulCfg(upstreamBase: 20000));
+        var api = await JobAsync(Fixtures.ManifestWithDependencyChain(), "api", Fixtures.DefaultConsulCfg(upstreamBase: 15000));
 
         var upstreams = api.Service!["Connect"]!["SidecarService"]!["Proxy"]!["Upstreams"]!.AsArray();
         upstreams.Select(u => ((string)u!["DestinationName"]!, (int)u["LocalBindPort"]!))
-            .ShouldBe([("redis", 20000), ("db", 20001)], ignoreOrder: true);
+            .ShouldBe([("redis", 15000), ("db", 15001)], ignoreOrder: true);
     }
 
     [Fact]
@@ -283,8 +283,8 @@ public sealed class ConsulJobFileContentTests
 
     [Fact]
     public async Task Env_HasTheUpstreamAddress()
-        => ((string?)(await JobAsync(Fixtures.SimpleManifest(), "worker", Fixtures.DefaultConsulCfg(upstreamBase: 20000)))
-            .Env()!["NOMAD_UPSTREAM_ADDR_API"]).ShouldBe("localhost:20000");
+        => ((string?)(await JobAsync(Fixtures.SimpleManifest(), "worker", Fixtures.DefaultConsulCfg(upstreamBase: 15000)))
+            .Env()!["NOMAD_UPSTREAM_ADDR_API"]).ShouldBe("localhost:15000");
 
     // ── Resources ─────────────────────────────────────────────────────────────
 

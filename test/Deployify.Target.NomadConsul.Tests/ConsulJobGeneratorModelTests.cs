@@ -1,7 +1,9 @@
+using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Linq;
 using Deployify.Core.Models;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
@@ -146,21 +148,82 @@ public sealed class ConsulJobGeneratorModelTests
     [Fact]
     public async Task Generate_AssignsUpstreamBasePort_ToFirstDependency()
     {
-        var cfg = Fixtures.DefaultConsulCfg(upstreamBase: 20000);
+        var cfg = Fixtures.DefaultConsulCfg(upstreamBase: 15000);
         var jobs = await _sut.GenerateAsync(Fixtures.SimpleManifest(), Fixtures.EnvConfig(), cfg, TestContext.Current.CancellationToken);
         var worker = jobs.Single(j => j.Name == "worker");
-        worker.Upstreams[0].LocalBindPort.ShouldBe(20000);
+        worker.Upstreams[0].LocalBindPort.ShouldBe(15000);
     }
 
     [Fact]
     public async Task Generate_AssignsIncrementingPorts_ForMultipleDependencies()
     {
-        var cfg = Fixtures.DefaultConsulCfg(upstreamBase: 20000);
+        var cfg = Fixtures.DefaultConsulCfg(upstreamBase: 15000);
         var jobs = await _sut.GenerateAsync(Fixtures.ManifestWithDependencyChain(), Fixtures.EnvConfig(), cfg, TestContext.Current.CancellationToken);
         var api = jobs.Single(j => j.Name == "api");
         var ports = api.Upstreams.Select(u => u.LocalBindPort).ToList();
-        ports.ShouldBe([20000, 20001], ignoreOrder: true);
+        ports.ShouldBe([15000, 15001], ignoreOrder: true);
         ports.ShouldBeUnique();
+    }
+
+    [Fact]
+    public async Task Generate_UpstreamPorts_SkipThePortsOfTheGroupItself()
+    {
+        // The upstreams share the group's network namespace with the app: one on the app's own
+        // port would fail to bind.
+        var plain = await _sut.GenerateAsync(Fixtures.ManifestWithDependencyChain(), Fixtures.EnvConfig(), Fixtures.DefaultConsulCfg(), TestContext.Current.CancellationToken);
+        var own = plain.Single(j => j.Name == "api").Ports[0].ContainerPort;
+
+        var jobs = await _sut.GenerateAsync(Fixtures.ManifestWithDependencyChain(), Fixtures.EnvConfig(),
+            Fixtures.DefaultConsulCfg(upstreamBase: own), TestContext.Current.CancellationToken);
+
+        var api = jobs.Single(j => j.Name == "api");
+        api.Upstreams.Select(u => u.LocalBindPort).ShouldBe([own + 1, own + 2], ignoreOrder: true);
+        api.Env.Where(kv => kv.Key.StartsWith("NOMAD_UPSTREAM_ADDR_", StringComparison.Ordinal))
+            .Select(kv => kv.Value.ToString()).ShouldNotContain($"localhost:{own}");
+    }
+
+    [Fact]
+    public void UpstreamBasePort_DefaultsBelowNomadsDynamicPortRange()
+    {
+        new NomadConsulTargetConfig().UpstreamBasePort.ShouldBeLessThan(ConsulJobGenerator.MinDynamicPort);
+    }
+
+    [Theory]
+    [InlineData(15000, false)]
+    [InlineData(19999, true)] // the second upstream is at 20000
+    [InlineData(20000, true)]
+    public async Task Generate_WarnsWhenAnUpstreamIsInNomadsDynamicPortRange(int upstreamBase, bool warns)
+    {
+        var logger = new ListLogger();
+        await new ConsulJobGenerator(logger).GenerateAsync(Fixtures.ManifestWithDependencyChain(), Fixtures.EnvConfig(),
+            Fixtures.DefaultConsulCfg(upstreamBase: upstreamBase), TestContext.Current.CancellationToken);
+
+        var warning = logger.Warnings.FirstOrDefault(w => w.Contains("dynamic port range", StringComparison.Ordinal));
+        if (warns)
+        {
+            warning.ShouldNotBeNull().ShouldContain("api");
+        }
+        else
+        {
+            warning.ShouldBeNull();
+        }
+    }
+
+    private sealed class ListLogger : ILogger<ConsulJobGenerator>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+            {
+                Warnings.Add(formatter(state, exception));
+            }
+        }
     }
 
     [Fact]

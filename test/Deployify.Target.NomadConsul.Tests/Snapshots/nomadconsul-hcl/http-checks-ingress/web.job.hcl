@@ -44,11 +44,11 @@ job "web" {
           proxy {
             upstreams {
               destination_name = "api"
-              local_bind_port = 20000
+              local_bind_port = 15000
             }
             upstreams {
               destination_name = "pg"
-              local_bind_port = 20001
+              local_bind_port = 15001
             }
           }
         }
@@ -60,7 +60,7 @@ job "web" {
 
       config {
         image = "registry.example.com/myapp/web:1"
-        args = ["--api", "http://localhost:20000"]
+        args = ["--api", "http://localhost:15000"]
         auth {
           username = "ci"
           password = "__DEPLOYIFY_REGISTRY_PASSWORD__"
@@ -70,9 +70,9 @@ job "web" {
       }
 
       env = {
-        "NOMAD_UPSTREAM_ADDR_API" = "localhost:20000"
-        "NOMAD_UPSTREAM_ADDR_PG" = "localhost:20001"
-        "API_URL" = "http://localhost:20000"
+        "NOMAD_UPSTREAM_ADDR_API" = "localhost:15000"
+        "NOMAD_UPSTREAM_ADDR_PG" = "localhost:15001"
+        "API_URL" = "http://localhost:15000"
       }
 
       resources {

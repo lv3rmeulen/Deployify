@@ -402,6 +402,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- Nomad + Consul's `upstreamBasePort` defaults to 15000 instead of 20000, and upstreams skip the
+  ports the service and its Dapr sidecar listen on. 20000 is the start of Nomad's dynamic port
+  range, from which each Connect sidecar takes the port it listens on inside the same network
+  namespace, so an upstream could clash with it and fail to start at random. Deployify warns when
+  an upstream port is in that range. `init` wrote `upstreamBasePort: 20000` into the state file, so
+  existing environments keep it, with the warning, until you change it; every service with an
+  upstream then rolls out once, because the addresses in its environment change.
 - Nomad + Consul's connection settings are now two blocks, `nomad` and `consul`, that use the
   Nomad target's names: `"nomad": { "address", "token", "namespace", "region", "caCert", … }` and
   `"consul": { "address", "token", "datacenter", "namespace", "caCert", … }`, where they used to
