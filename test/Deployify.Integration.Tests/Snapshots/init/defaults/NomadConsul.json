@@ -45,7 +45,10 @@
       },
       "TargetConfig": {
         "nomadconsul": {
-          "NomadNamespace": "default",
+          "Nomad": {
+            "Namespace": "default"
+          },
+          "Consul": {},
           "Datacenters": [
             "dc1"
           ],

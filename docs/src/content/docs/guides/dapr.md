@@ -1,5 +1,4 @@
-| `dapr.componentsPath` | `null` | Path to Dapr components directory. On Nomad and Nomad + Consul, see [components on Nomad](#components-and-configuration-on-nomad) |
-| `dapr.configPath` | `null` | Path to Dapr config file. On Nomad and Nomad + Consul, see [components on Nomad](#components-and-configuration-on-nomad) |---
+---
 title: "Dapr"
 description: "Injecting Dapr sidecars into every service."
 ---
@@ -70,8 +69,8 @@ If you use the Aspire Dapr integration (`builder.AddDapr()`), your manifest will
 | `dapr.daprVersion` | `latest` | Tag for `daprio/daprd` |
 | `dapr.daprHttpPort` | `3500` | Base Dapr HTTP port (incremented per service) |
 | `dapr.daprGrpcPort` | `50001` | Base Dapr gRPC port (incremented per service) |
-| `dapr.componentsPath` | `null` | Path to Dapr components directory |
-| `dapr.configPath` | `null` | Path to Dapr config file |
+| `dapr.componentsPath` | `null` | Path to Dapr components directory. On Nomad and Nomad + Consul, see [components on Nomad](#components-and-configuration-on-nomad) |
+| `dapr.configPath` | `null` | Path to Dapr config file. On Nomad and Nomad + Consul, see [components on Nomad](#components-and-configuration-on-nomad) |
 | `dapr.logLevel` | `info` | Sidecar log level |
 
 ## Ports on Nomad

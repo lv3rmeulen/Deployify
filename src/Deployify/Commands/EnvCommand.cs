@@ -720,7 +720,11 @@ public static class EnvCommand
         => sections.ToDictionary(
             s => s.Key, object? (s) => JsonSerializer.SerializeToElement(s.Config, TargetConfigJsonOptions.Default));
 
-    /// <summary>Per target: the <c>targetConfig</c> section and key <c>env list</c> shows, and what to show when it's unset.</summary>
+    /// <summary>
+    /// Per target: the <c>targetConfig</c> section and key <c>env list</c> shows, and what to show when
+    /// it's unset. A key may be a path into a block (<c>nomad.address</c>), and name a fallback after a
+    /// <c>|</c> (the flat key of earlier versions).
+    /// </summary>
     private static readonly Dictionary<string, (string Section, string Key, string Unset)> s_displayAddress = new(StringComparer.Ordinal)
     {
         [DeploymentTargetType.Names.Nomad] = ("nomad", "address", "(NOMAD_ADDR)"),
@@ -729,7 +733,7 @@ public static class EnvCommand
         [DeploymentTargetType.Names.Compose] = ("compose", "projectName", "-"),
         [DeploymentTargetType.Names.AwsEcs] = ("ecs", "region", "-"),
         [DeploymentTargetType.Names.AzureContainerApps] = ("aca", "location", "-"),
-        [DeploymentTargetType.Names.NomadConsul] = ("nomadconsul", "nomadAddress", "(NOMAD_ADDR)"),
+        [DeploymentTargetType.Names.NomadConsul] = ("nomadconsul", "nomad.address|nomadAddress", "(NOMAD_ADDR)"),
         [DeploymentTargetType.Names.ArgoCd] = ("gitops", "repoUrl", "-"),
         [DeploymentTargetType.Names.Flux] = ("gitops", "repoUrl", "-"),
         [DeploymentTargetType.Names.OvhCloud] = ("ovhcloud", "clusterId", "-"),
@@ -747,7 +751,25 @@ public static class EnvCommand
             return "-";
         }
 
-        return GetString(section, shown.Key) ?? shown.Unset;
+        foreach (var key in shown.Key.Split('|'))
+        {
+            var parts = key.Split('.');
+            JsonElement? element = section;
+            foreach (var block in parts[..^1])
+            {
+                element = element is { ValueKind: JsonValueKind.Object } e
+                    ? e.EnumerateObject().Where(p => string.Equals(p.Name, block, StringComparison.OrdinalIgnoreCase))
+                        .Select(p => (JsonElement?)p.Value).FirstOrDefault()
+                    : null;
+            }
+
+            if (element is { } found && GetString(found, parts[^1]) is { } value)
+            {
+                return value;
+            }
+        }
+
+        return shown.Unset;
     }
 
     /// <summary>

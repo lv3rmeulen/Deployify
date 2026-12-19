@@ -371,6 +371,21 @@ public sealed class EnvCommandTests
         EnvCommand.GetDisplayAddress(config).ShouldBe("http://nomad:4646");
     }
 
+    [Theory]
+    [InlineData("""{"Nomad":{"Address":"http://nomad:4646"}}""")]
+    [InlineData("""{"nomad":{"address":"http://nomad:4646"}}""")]
+    [InlineData("""{"nomadAddress":"http://nomad:4646"}""")]
+    public void DisplayAddress_OfNomadConsul_ReadsTheNomadBlock_OrTheFlatKeyOfEarlierVersions(string settings)
+    {
+        var config = new Deployify.Core.Models.EnvironmentConfig
+        {
+            Target = Deployify.Core.Models.DeploymentTargetType.NomadConsul,
+            TargetConfig = { ["nomadconsul"] = System.Text.Json.JsonDocument.Parse(settings).RootElement.Clone() }
+        };
+
+        EnvCommand.GetDisplayAddress(config).ShouldBe("http://nomad:4646");
+    }
+
     // ── env set ───────────────────────────────────────────────────────────────
 
     [Fact]

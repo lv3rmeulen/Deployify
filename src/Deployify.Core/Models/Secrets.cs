@@ -221,6 +221,8 @@ public static class StateFileSecrets
         ["secrets.vault.token"] = "VAULT_TOKEN",
         ["nomad.token"] = "NOMAD_TOKEN",
         ["nomad.registryPassword"] = "DEPLOYIFY_REGISTRY_PASSWORD",
+        ["nomadconsul.nomad.token"] = "NOMAD_TOKEN",
+        ["nomadconsul.consul.token"] = "CONSUL_HTTP_TOKEN",
         ["nomadconsul.nomadToken"] = "NOMAD_TOKEN",
         ["nomadconsul.consulToken"] = "CONSUL_HTTP_TOKEN",
         ["nomadconsul.registryPassword"] = "DEPLOYIFY_REGISTRY_PASSWORD",

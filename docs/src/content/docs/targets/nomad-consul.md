@@ -10,14 +10,18 @@ Generates Nomad job files (`<service>.nomad.json`, the JSON that Nomad's job API
 ```json
 "targetConfig": {
   "nomadconsul": {
-    "nomadAddress": "http://localhost:4646",
-    "nomadToken": "optional-acl-token",
-    "nomadNamespace": "default",
+    "nomad": {
+      "address": "http://localhost:4646",
+      "token": "env:NOMAD_TOKEN",
+      "namespace": "default"
+    },
+    "consul": {
+      "address": "http://localhost:8500",
+      "token": "env:CONSUL_HTTP_TOKEN",
+      "namespace": null,
+      "datacenter": null
+    },
     "datacenters": ["dc1"],
-    "consulAddress": "http://localhost:8500",
-    "consulToken": "optional-acl-token",
-    "consulNamespace": null,
-    "consulDatacenter": null,
     "upstreamBasePort": 20000,
     "enableIngressGateway": false,
     "ingressGatewayName": "ingress-gateway",
@@ -43,7 +47,7 @@ upstreams (each `<service>-<binding>` name included), and the ingress gateway to
 
 In a health-gated rollout, a version Nomad calls healthy must also pass the service's Consul check
 on every one of its own running allocations; the instances of the version it replaces don't
-count. `consulNamespace` and `consulDatacenter` say where Deployify reads that health, and the
+count. `consul.namespace` and `consul.datacenter` say where Deployify reads that health, and the
 Consul token needs `service:read` and `node:read` there. When Consul turns the token down, the
 rollout fails with the reason instead of waiting out its timeout.
 
@@ -58,15 +62,26 @@ Canary and blue-green use Nomad's own canaries, as on the Nomad target; see [can
 
 ## Connecting to Nomad and Consul
 
-The Nomad settings work as on the [Nomad target](/Deployify/targets/nomad/#connecting-to-nomad),
-with a `nomad` prefix: `nomadAddress`, `nomadToken`, `nomadRegion`, `nomadCaCert`, `nomadCaPath`,
-`nomadClientCert`, `nomadClientKey`, `nomadTlsServerName` and `nomadTlsSkipVerify`, each falling
-back to the same `NOMAD_*` variable.
+The `nomad` block takes the same settings as the [Nomad target](/Deployify/targets/nomad/#connecting-to-nomad):
+`address`, `token`, `namespace`, `region`, `caCert`, `caPath`, `clientCert`, `clientKey`,
+`tlsServerName` and `tlsSkipVerify`, each falling back to the same `NOMAD_*` variable.
 
-Consul is found the way the `consul` CLI finds it: `consulAddress` (else `CONSUL_HTTP_ADDR`, which
-may leave out the scheme: then `CONSUL_HTTP_SSL=true` means https; else
-`http://localhost:8500`), `consulToken` (`CONSUL_HTTP_TOKEN`), and for TLS `consulCaCert`
-(`CONSUL_CACERT`), `consulCaPath` (`CONSUL_CAPATH`), `consulClientCert` (`CONSUL_CLIENT_CERT`),
-`consulClientKey` (`CONSUL_CLIENT_KEY`), `consulTlsServerName` (`CONSUL_TLS_SERVER_NAME`) and
-`consulTlsSkipVerify` (`CONSUL_HTTP_SSL_VERIFY=false`). Paths in the file are relative to the
-folder of `deployify-state.json`.
+The `consul` block finds Consul the way the `consul` CLI does: `address` (else `CONSUL_HTTP_ADDR`,
+which may leave out the scheme: then `CONSUL_HTTP_SSL=true` means https; else
+`http://localhost:8500`), `token` (`CONSUL_HTTP_TOKEN`), `namespace`, `datacenter`, and for TLS
+`caCert` (`CONSUL_CACERT`), `caPath` (`CONSUL_CAPATH`), `clientCert` (`CONSUL_CLIENT_CERT`),
+`clientKey` (`CONSUL_CLIENT_KEY`), `tlsServerName` (`CONSUL_TLS_SERVER_NAME`) and `tlsSkipVerify`
+(`CONSUL_HTTP_SSL_VERIFY=false`). Paths in the file are relative to the folder of
+`deployify-state.json`.
+
+```json
+"nomadconsul": {
+  "nomad": { "address": "https://nomad.internal:4646", "region": "eu", "caCert": "certs/nomad-ca.pem",
+             "tlsServerName": "server.eu.nomad" },
+  "consul": { "address": "https://consul.internal:8501", "caCert": "certs/consul-ca.pem" }
+}
+```
+
+State files written by earlier versions set these as flat keys (`nomadAddress`, `consulToken`,
+`nomadCaCert` and so on). Those are still read, with a warning naming the block setting that
+replaces each; a setting in the block wins over its flat key.

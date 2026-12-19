@@ -49,14 +49,18 @@
       },
       "TargetConfig": {
         "nomadconsul": {
-          "NomadAddress": "http://nc-nomad:4646",
-          "NomadToken": "env:NC_NOMAD",
-          "NomadNamespace": "mesh",
+          "Nomad": {
+            "Address": "http://nc-nomad:4646",
+            "Token": "env:NC_NOMAD",
+            "Namespace": "mesh"
+          },
+          "Consul": {
+            "Address": "http://consul:8500",
+            "Token": "env:NC_CONSUL"
+          },
           "Datacenters": [
             "eu2"
           ],
-          "ConsulAddress": "http://consul:8500",
-          "ConsulToken": "env:NC_CONSUL",
           "UpstreamBasePort": 20000,
           "EnableIngressGateway": true,
           "IngressGatewayName": "ingress-gateway",

@@ -575,12 +575,23 @@ public sealed class NomadConsulDeploymentTarget(
     private static Dictionary<string, string> SecretValues(ConsulJob job)
         => job.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.Ordinal);
 
-    private static NomadConsulTargetConfig GetConfig(EnvironmentConfig config)
+    private bool _warnedLegacyKeys;
+
+    private NomadConsulTargetConfig GetConfig(EnvironmentConfig config)
     {
         if (config.TargetConfig.TryGetValue("nomadconsul", out var raw) && raw is JsonElement el)
         {
             var cfg = el.Deserialize<NomadConsulTargetConfig>(TargetConfigJsonOptions.Default) ?? new NomadConsulTargetConfig();
             cfg.StateDirectory = config.StateDirectory;
+            if (cfg.LegacyKeys.Count > 0 && !_warnedLegacyKeys)
+            {
+                _warnedLegacyKeys = true;
+                logger.LogWarning(
+                    "The nomadconsul settings {Keys} are deprecated: move them into the nomad and consul blocks ({Replacements}).",
+                    string.Join(", ", cfg.LegacyKeys.Select(k => k.Key)),
+                    string.Join(", ", cfg.LegacyKeys.Select(k => k.Replacement)));
+            }
+
             return cfg;
         }
 

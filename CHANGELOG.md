@@ -15,9 +15,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 - Nomad and Nomad + Consul reach clusters that use TLS, mTLS and several regions. The Nomad target
   takes `region`, `caCert`, `caPath`, `clientCert`, `clientKey`, `tlsServerName` and
-  `tlsSkipVerify` (on Nomad + Consul, the same with a `nomad` prefix, and with a `consul` prefix
-  for Consul). Each setting that isn't in the state file comes from the variable the `nomad` or
-  `consul` CLI reads (`NOMAD_ADDR`, `NOMAD_REGION`, `NOMAD_CACERT`, `NOMAD_CLIENT_CERT`,
+  `tlsSkipVerify` (on Nomad + Consul, the same names in its `nomad` and `consul` blocks). Each
+  setting that isn't in the state file comes from the variable the `nomad` or `consul` CLI reads (`NOMAD_ADDR`, `NOMAD_REGION`, `NOMAD_CACERT`, `NOMAD_CLIENT_CERT`,
   `CONSUL_HTTP_ADDR`, `CONSUL_CACERT` and so on), so a shell set up for the CLIs works as it is.
   With a region, every request goes to that region and jobs that name none are registered in it.
   Paths are relative to the folder of `deployify-state.json`.
@@ -401,6 +400,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- Nomad + Consul's connection settings are now two blocks, `nomad` and `consul`, that use the
+  Nomad target's names: `"nomad": { "address", "token", "namespace", "region", "caCert", … }` and
+  `"consul": { "address", "token", "datacenter", "namespace", "caCert", … }`, where they used to
+  be flat keys with a prefix (`nomadAddress`, `consulToken`, …). `init` and `env add` write the
+  blocks. The flat keys are still read, with a warning that names the block setting replacing
+  each; a block's own setting wins.
 - `deployify init` and `env add` only write a Nomad or Consul address you give them. Without
   one, Deployify uses `NOMAD_ADDR` (or `CONSUL_HTTP_ADDR`) at run time, else localhost, as it
   always did when the address was missing. Files written by earlier versions set

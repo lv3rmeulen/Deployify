@@ -309,7 +309,7 @@ public sealed record DeploymentSession(
                 DeploymentTargetType.Names.AzureContainerApps =>
                     el.TryGetProperty("location", out var l) ? l.GetString() ?? "-" : "-",
                 DeploymentTargetType.Names.NomadConsul =>
-                    el.TryGetProperty("nomadAddress", out var na) ? na.GetString() ?? "(NOMAD_ADDR)" : "(NOMAD_ADDR)",
+                    Setting(el, "nomad", "address") ?? Setting(el, "nomadAddress") ?? "(NOMAD_ADDR)",
                 DeploymentTargetType.Names.ArgoCd or DeploymentTargetType.Names.Flux =>
                     el.TryGetProperty("repoUrl", out var g) ? g.GetString() ?? "-" : "-",
                 DeploymentTargetType.Names.OvhCloud =>
@@ -327,6 +327,28 @@ public sealed record DeploymentSession(
     }
 
     /// <summary>The host target's hosts, comma-separated, or "localhost" when it deploys to this machine.</summary>
+    /// <summary>The string at <paramref name="path"/> in <paramref name="el"/>, its names matched in any case.</summary>
+    private static string? Setting(System.Text.Json.JsonElement el, params string[] path)
+    {
+        foreach (var name in path)
+        {
+            if (el.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var match = el.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (match.Value.ValueKind == System.Text.Json.JsonValueKind.Undefined)
+            {
+                return null;
+            }
+
+            el = match.Value;
+        }
+
+        return el.ValueKind == System.Text.Json.JsonValueKind.String ? el.GetString() : null;
+    }
+
     private static string HostList(System.Text.Json.JsonElement el)
         => (el.TryGetProperty("hosts", out var h) || el.TryGetProperty("Hosts", out h)) && h.ValueKind == System.Text.Json.JsonValueKind.Array &&
            h.EnumerateArray().Where(e => e.ValueKind == System.Text.Json.JsonValueKind.String).Select(e => e.GetString()).ToList() is { Count: > 0 } hosts
