@@ -75,13 +75,18 @@ with go-getter and never see those. Each client needs read access of its own:
 
 ### Supported stores
 
+Tokens and passwords (`httpToken`, `nexusPassword`, `artifactoryToken`, `azureConnectionString`)
+take `env:NAME`, as below: `deployify package` then reads them from that environment variable, so
+they stay out of `deployify-state.json`. A plain value works too, but `init` and `env` warn about
+it, and `deployify state migrate-secrets` replaces it with such a reference.
+
 #### HTTP
 
 ```json
 "artifactStore": {
   "type": "Http",
   "httpBaseUrl": "https://artifacts.example.com",
-  "httpToken": "optional-bearer-token"
+  "httpToken": "env:ARTIFACTS_TOKEN"
 }
 ```
 
@@ -132,7 +137,7 @@ container that allows anonymous reads.
   "nexusUrl": "https://nexus.example.com",
   "nexusRepository": "raw-hosted",
   "nexusUsername": "deployer",
-  "nexusPassword": "secret"
+  "nexusPassword": "env:NEXUS_PASSWORD"
 }
 ```
 
@@ -145,7 +150,7 @@ Uploads to `{nexusUrl}/repository/{nexusRepository}/{name}/{name}-{version}-{has
   "type": "Artifactory",
   "artifactoryUrl": "https://mycompany.jfrog.io/artifactory",
   "artifactoryRepository": "releases",
-  "artifactoryToken": "my-api-key"
+  "artifactoryToken": "env:ARTIFACTORY_TOKEN"
 }
 ```
 

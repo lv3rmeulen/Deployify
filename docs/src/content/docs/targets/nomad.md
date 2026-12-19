@@ -16,7 +16,7 @@ a placeholder too, which only `plan` and `apply` fill in.
 "targetConfig": {
   "nomad": {
     "address": "http://localhost:4646",
-    "token": "optional-acl-token",
+    "token": "env:NOMAD_TOKEN",
     "namespace": "default",
     "datacenters": ["dc1"],
     "deploymentMode": "Docker",
