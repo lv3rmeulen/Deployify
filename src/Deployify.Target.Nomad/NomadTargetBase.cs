@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Expressions;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
+using Deployify.Core.ResourceSources;
 using Deployify.Core.ServiceLogs;
 using Deployify.Target.Nomad.Api;
 using Microsoft.Extensions.Logging;
@@ -53,7 +54,7 @@ public interface INomadTargetSettings
 /// supplies its settings, its Nomad client and its job generator, and overrides what differs.
 /// </summary>
 public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher publisher)
-    : IDeploymentTarget, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource, IJobTarget
+    : IDeploymentTarget, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IResourceSourceProvider, IServiceLogSource, IJobTarget
     where TJob : INomadJobModel
     where TConfig : INomadTargetSettings
 {
@@ -457,6 +458,13 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
             .. (await GenerateJobsAsync(manifest, config, GetConfig(config), ct))
                 .SelectMany(j => j.Dependencies.Select(dep => new ServiceDependency { From = dep, To = j.Name }))
         ];
+
+    /// <summary>The environment's jobs and allocations, for <c>deployify dashboard</c>.</summary>
+    public IResourceSource CreateResourceSource(EnvironmentConfig config, ResourceSourceOptions options, ILoggerFactory loggers)
+    {
+        var cfg = GetConfig(config);
+        return new NomadResourceSource(BuildClient(cfg), cfg, options, loggers.CreateLogger<NomadResourceSource>());
+    }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 

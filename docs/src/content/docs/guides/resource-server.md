@@ -10,7 +10,8 @@ dashboard only shows telemetry.
 
 `deployify dashboard` fills that gap. It runs a standalone resource service for a deployed
 environment, reads what is actually running on the target, and serves it to the dashboard in the
-format the dashboard expects. It currently supports **Kubernetes** and **Nomad**.
+format the dashboard expects. It currently supports **Kubernetes**, **Nomad** and **Nomad + Consul**
+(whose Nomad jobs it shows as for the Nomad target).
 
 ## Quick start
 

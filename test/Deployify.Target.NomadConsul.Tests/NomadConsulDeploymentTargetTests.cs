@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
+using Deployify.Core.ResourceSources;
 using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -31,6 +32,19 @@ public sealed class NomadConsulDeploymentTargetTests
         var name = Target().DisplayName;
         name.ToLower().ShouldContain("nomad");
         name.ToLower().ShouldContain("consul");
+    }
+
+    // ── Dashboard ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task CreateResourceSource_WatchesTheNomadOfTheNomadBlock()
+    {
+        var config = Fixtures.EnvConfig(consulCfg: Fixtures.DefaultConsulCfg(nomadAddr: "http://nomad.internal:4646", ns: "apps"));
+
+        var target = Target().ShouldBeAssignableTo<IResourceSourceProvider>()!;
+        await using var source = target.CreateResourceSource(config, new ResourceSourceOptions(), NullLoggerFactory.Instance);
+
+        source.DisplayName.ShouldBe("Nomad (http://nomad.internal:4646, namespace apps)");
     }
 
     // ── GenerateAsync ─────────────────────────────────────────────────────────

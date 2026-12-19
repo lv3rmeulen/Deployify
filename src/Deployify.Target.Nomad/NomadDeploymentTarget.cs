@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using Deployify.Core.Expressions;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
-using Deployify.Core.ResourceSources;
 using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.Nomad;
@@ -21,7 +20,7 @@ public sealed class NomadDeploymentTarget(
     IPublisher publisher,
     ILogger<NomadDeploymentTarget> logger,
     ILoggerFactory loggerFactory)
-    : NomadTargetBase<NomadJob, NomadTargetConfig>(logger, publisher), IResourceSourceProvider
+    : NomadTargetBase<NomadJob, NomadTargetConfig>(logger, publisher)
 {
     public override DeploymentTargetType TargetType => DeploymentTargetType.Nomad;
     public override string DisplayName => "HashiCorp Nomad";
@@ -65,13 +64,6 @@ public sealed class NomadDeploymentTarget(
                 AdditionalInfo = new Dictionary<string, string> { ["namespace"] = cfg.Namespace, ["datacenters"] = string.Join(", ", cfg.Datacenters), ["mode"] = cfg.DeploymentMode.ToString(), ["volumes"] = DescribeVolumes(j.Volumes) }
             })
         ];
-    }
-
-    /// <summary>The environment's jobs and allocations, for <c>deployify dashboard</c>.</summary>
-    public IResourceSource CreateResourceSource(EnvironmentConfig config, ResourceSourceOptions options, ILoggerFactory loggers)
-    {
-        var cfg = GetConfig(config);
-        return new NomadResourceSource(BuildClient(cfg), cfg, options, loggers.CreateLogger<NomadResourceSource>());
     }
 
     protected override NomadTargetConfig GetConfig(EnvironmentConfig config)

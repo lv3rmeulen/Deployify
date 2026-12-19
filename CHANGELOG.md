@@ -13,6 +13,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- `deployify dashboard` works on Nomad + Consul: it shows the jobs and their allocations, read from
+  the Nomad in the `nomad` block, as on the Nomad target.
 - Nomad and Nomad + Consul reach clusters that use TLS, mTLS and several regions. The Nomad target
   takes `region`, `caCert`, `caPath`, `clientCert`, `clientKey`, `tlsServerName` and
   `tlsSkipVerify` (on Nomad + Consul, the same names in its `nomad` and `consul` blocks). Each

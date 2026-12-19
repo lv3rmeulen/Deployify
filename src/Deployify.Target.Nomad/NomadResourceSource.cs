@@ -23,19 +23,19 @@ public sealed class NomadResourceSource : PollingResourceSource
     private const long BytesPerLogLine = 160;
 
     private readonly NomadClient _client;
-    private readonly NomadTargetConfig _config;
+    private readonly INomadTargetSettings _config;
     private readonly Dictionary<string, (long ModifyIndex, string Json)> _jobSpecs = new(StringComparer.Ordinal);
     private IReadOnlyDictionary<string, NomadResourceLocation> _locations =
         new Dictionary<string, NomadResourceLocation>(StringComparer.Ordinal);
 
-    internal NomadResourceSource(NomadClient client, NomadTargetConfig config, ResourceSourceOptions options, ILogger logger)
+    internal NomadResourceSource(NomadClient client, INomadTargetSettings config, ResourceSourceOptions options, ILogger logger)
         : base(options, logger)
     {
         _client = client;
         _config = config;
     }
 
-    public override string DisplayName => $"Nomad ({_config.EffectiveAddress}, namespace {_config.Namespace})";
+    public override string DisplayName => $"Nomad ({_config.NomadApiAddress}, namespace {_config.JobNamespace})";
 
     protected override async Task<IReadOnlyList<ResourceSnapshot>> GetResourcesAsync(CancellationToken ct)
     {
@@ -57,7 +57,7 @@ public sealed class NomadResourceSource : PollingResourceSource
         }
 
         var (resources, locations) = NomadResourceMapper.Map(
-            jobs, _jobSpecs.ToDictionary(p => p.Key, p => p.Value.Json), allocations, _config.Namespace, Options);
+            jobs, _jobSpecs.ToDictionary(p => p.Key, p => p.Value.Json), allocations, _config.JobNamespace, Options);
         _locations = locations;
         return resources;
     }

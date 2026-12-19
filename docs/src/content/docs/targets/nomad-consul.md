@@ -60,6 +60,9 @@ work as on the `Nomad` target as well: host volumes, created by `apply` unless `
 
 Canary and blue-green use Nomad's own canaries, as on the Nomad target; see [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
 
+`deployify dashboard` shows the jobs and their allocations as on the Nomad target, read from the Nomad
+in the `nomad` block; see [the resource server](/Deployify/guides/resource-server/).
+
 ## Connecting to Nomad and Consul
 
 The `nomad` block takes the same settings as the [Nomad target](/Deployify/targets/nomad/#connecting-to-nomad):

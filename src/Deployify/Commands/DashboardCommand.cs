@@ -133,7 +133,7 @@ public static class DashboardCommand
             if (target is not IResourceSourceProvider provider)
             {
                 AnsiConsole.MarkupLineInterpolated(
-                    $"[red]✗[/] The {target.DisplayName} target can't be watched yet. Supported: Kubernetes, Nomad.");
+                    $"[red]✗[/] The {target.DisplayName} target can't be watched yet. Supported: Kubernetes, OpenShift, Nomad, Nomad + Consul.");
                 return 1;
             }
 
