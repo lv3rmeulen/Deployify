@@ -58,6 +58,10 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             },
             ParameterResolution.For(config));
 
+        // Every sidecar gets its own ports, since they share the host network with each other and the apps.
+        var daprPorts = DaprSidecar.AssignPorts(manifest, config.Dapr, ports.Values);
+        var daprFiles = daprPorts.Count > 0 ? DaprSidecar.Files(config.Dapr, config.StateDirectory) : DaprFiles.None;
+
         var jobs = new List<NomadJob>();
 
         foreach (var (name, resource) in manifest.Resources)
@@ -155,19 +159,18 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 job.DaprAppPort = resource.HttpBinding is { } http
                     ? ports[(name, http.Key)]
                     : resource.DaprAppPort;
-                if (resource.Annotations!.TryGetValue(DaprConstants.HttpPortAnnotation, out var hp)
-                    && int.TryParse(hp, out var httpP))
-                {
-                    job.DaprHttpPort = httpP;
-                }
-
-                if (resource.Annotations!.TryGetValue(DaprConstants.GrpcPortAnnotation, out var gp)
-                    && int.TryParse(gp, out var grpcP))
-                {
-                    job.DaprGrpcPort = grpcP;
-                }
-
+                job.DaprPorts = daprPorts[name];
+                job.DaprFiles = daprFiles;
                 job.DaprVersion = config.Dapr.DaprVersion;
+                // Tell the Dapr SDK in the app where its sidecar listens, unless the app says so itself.
+                // (raw_exec runs no sidecar.)
+                foreach (var (key, value) in nc.DeploymentMode == NomadDeploymentMode.Docker ? DaprSidecar.AppEnv(job.DaprPorts) : [])
+                {
+                    if (!job.Env.ContainsKey(key) && !job.DiscoveredEnv.ContainsKey(key) && !job.SecretEnv.ContainsKey(key))
+                    {
+                        job.Env[key] = value;
+                    }
+                }
             }
 
             if (overrides?.ArtifactUrl is not null)
@@ -233,11 +236,12 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
 
         var tasks = new List<NomadTask> { MainTask(job, config, nc, rawExec, driver) };
 
+        var daprSidecar = job.DaprEnabled && !rawExec;
         // Dapr sidecar (container runtimes only).
-        if (job.DaprEnabled && !rawExec)
+        if (daprSidecar)
         {
-            tasks.Add(DaprSidecar.Task(job.Name, job.DaprAppId, job.DaprAppPort, job.DaprHttpPort, job.DaprGrpcPort,
-                job.DaprVersion, config.Dapr, driver, hostNetwork: job.UseHostNetwork));
+            tasks.Add(DaprSidecar.Task(job.Name, job.DaprAppId, job.DaprAppPort, job.DaprPorts,
+                job.DaprVersion, config.Dapr, job.DaprFiles, driver, hostNetwork: job.UseHostNetwork));
         }
 
         return new NomadApiJob
@@ -255,7 +259,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                     Count = job.Count,
                     Update = UpdateStrategy(nc.AutoRevert, RolloutStrategies.For(config, job.Name), job.Count),
                     Volumes = rawExec ? null : NomadVolumes.Group(job.Volumes),
-                    Networks = job.Ports.Count > 0
+                    Networks = job.Ports.Count > 0 || daprSidecar
                         ?
                         [
                             new NomadNetwork
@@ -264,9 +268,12 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                                 // Fixed host ports, or dynamic ones mapped to the container port, which
                                 // let two services that listen on the same port, and a canary next to
                                 // the running allocation, share a node.
+                                // The Dapr sidecar shares the host network too: its ports are reserved so
+                                // Nomad places no other allocation that wants them on the node.
                                 ReservedPorts = job.DynamicPorts
                                     ? null
-                                    : [.. job.Ports.Select(p => new NomadNetworkPort { Label = p.Label, Value = p.Static ?? 0 })],
+                                    : [.. job.Ports.Select(p => new NomadNetworkPort { Label = p.Label, Value = p.Static ?? 0 }),
+                                        .. daprSidecar ? DaprReservedPorts(job.DaprPorts) : []],
                                 DynamicPorts = job.DynamicPorts
                                     ? [.. job.Ports.Select(p => new NomadNetworkPort { Label = p.Label, To = p.To ?? 0, HostNetwork = p.HostNetwork })]
                                     : null
@@ -282,6 +289,13 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             ]
         };
     }
+
+    private static IEnumerable<NomadNetworkPort> DaprReservedPorts(DaprSidecarPorts ports) =>
+    [
+        new() { Label = "dapr_http", Value = ports.Http },
+        new() { Label = "dapr_grpc", Value = ports.Grpc },
+        new() { Label = "dapr_metrics", Value = ports.Metrics }
+    ];
 
     /// <summary>
     /// The update block every Deployify job uses: a rolling update, or for canary and blue-green

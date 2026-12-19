@@ -22,6 +22,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\Snapshot.cs" Link="Shared\Snapshot.cs" />
+    <None Include="..\Shared\dapr\**" LinkBase="dapr" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\Shared\NomadJobJson.cs" Link="Shared\NomadJobJson.cs" />
     <Compile Include="..\Shared\NomadEquivalence.cs" Link="Shared\NomadEquivalence.cs" />
   </ItemGroup>

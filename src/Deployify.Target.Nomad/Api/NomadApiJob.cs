@@ -125,6 +125,10 @@ public sealed class NomadTemplate
     public required string DestPath { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Envvars { get; init; }
     public string? ChangeMode { get; init; }
+
+    /// <summary>Template delimiters other than <c>{{</c> and <c>}}</c>, for a file to copy as it is.</summary>
+    public string? LeftDelim { get; init; }
+    public string? RightDelim { get; init; }
 }
 
 public sealed class NomadResources

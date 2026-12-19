@@ -46,6 +46,18 @@ public sealed class StateManagerTests
     }
 
     [Fact]
+    public async Task LoadActiveAsync_RemembersTheStateFilesFolder_WithoutSavingIt()
+    {
+        using var dir = new TempDir();
+        await _sut.SaveFileAsync(new DeployifyStateFile { ActiveEnvironment = "dev", Environments = { ["dev"] = Fixtures.NomadConfig() } }, dir.Path, TestContext.Current.CancellationToken);
+        var (config, _) = await _sut.LoadActiveAsync(dir.Path, ct: TestContext.Current.CancellationToken);
+        config.StateDirectory.ShouldBe(System.IO.Path.GetFullPath(dir.Path));
+        await _sut.SaveFileAsync(new DeployifyStateFile { ActiveEnvironment = "dev", Environments = { ["dev"] = config } }, dir.Path, TestContext.Current.CancellationToken);
+        (await System.IO.File.ReadAllTextAsync(System.IO.Path.Combine(dir.Path, StateManager.StateFileName), TestContext.Current.CancellationToken))
+            .ShouldNotContain("StateDirectory", Case.Insensitive);
+    }
+
+    [Fact]
     public async Task LoadActiveAsync_ThrowsKeyNotFound_WhenEnvMissing()
     {
         using var dir = new TempDir();

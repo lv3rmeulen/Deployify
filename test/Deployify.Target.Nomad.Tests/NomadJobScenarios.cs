@@ -94,6 +94,8 @@ internal static class NomadJobScenarios
         };
 
         config.Parameters["pg-password"] = "S3cret-pw";
+        // Ships test/Shared/dapr/components and dapr.yaml, as if deployify-state.json sat next to them.
+        config.StateDirectory = System.IO.Path.Combine(System.AppContext.BaseDirectory, "dapr");
         config.Dapr.ComponentsPath = "./components";
         config.Dapr.ConfigPath = "./dapr.yaml";
         if (scenario == "podman-no-registration")

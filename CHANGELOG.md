@@ -499,6 +499,21 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   version still reads. The first `apply` after upgrading rolls out every job that has secrets
   once. A job file's template names its revision with a placeholder that `plan` and `apply` fill
   in, so a job file with secrets can no longer be run by hand with `nomad job run -json`.
+- On Nomad, Dapr sidecars run on the host network, but their ports weren't reserved: every
+  sidecar without ports from the AppHost listened on 3500, 50001 and metrics port 9090, so a
+  second Dapr service on the same node, or a second allocation of one, failed to start, and Nomad
+  could place anything else on those ports. Each sidecar now gets its own HTTP, gRPC and metrics
+  ports (from `dapr.daprHttpPort`, `dapr.daprGrpcPort` and 9090 upward, keeping any the AppHost
+  sets), the job reserves them, and the app gets `DAPR_HTTP_PORT` and `DAPR_GRPC_PORT` (unless it
+  sets them itself) so the Dapr SDK finds its sidecar. Nomad + Consul sidecars get the same ports
+  and variables, and both pass `--metrics-port`.
+- On Nomad and Nomad + Consul, `dapr.componentsPath` and `dapr.configPath` were passed to daprd as
+  paths inside its container, where nothing was mounted. A path that starts with `/` is now a path
+  on the Nomad clients, bind-mounted read-only into the sidecar (with Docker, the clients' Docker
+  plugin needs `volumes { enabled = true }`). Any other path is a folder (or, for the
+  configuration, a file) next to `deployify-state.json`: its `.yaml` and `.yml` files are shipped
+  in the job and written into the sidecar as they are. A folder or file that doesn't exist stops
+  `generate`, `plan` and `apply`.
 - On Argo CD and Flux, an `apply` could leave out a change and report the service as already up
   to date. A file rewritten with an equal-length change (a new version tag) within the same second
   as the last write, on a disk location the filesystem reused, looked untouched to git, which

@@ -42,6 +42,9 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         NomadConsulTargetConfig consulCfg, CancellationToken ct = default)
     {
         var ports = ServicePorts.Assign(manifest, consulCfg.BasePort);
+        // Each group has its own network namespace here; distinct ports still keep a sidecar off its app's port.
+        var daprPorts = DaprSidecar.AssignPorts(manifest, config.Dapr, ports.Values);
+        var daprFiles = daprPorts.Count > 0 ? DaprSidecar.Files(config.Dapr, config.StateDirectory) : DaprFiles.None;
         var jobs = new List<ConsulJob>();
         var unresolved = new HashSet<string>();
 
@@ -150,19 +153,17 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 job.DaprEnabled = true;
                 job.DaprAppId = resource.DaprAppId ?? name;
                 job.DaprAppPort = job.Ports.FirstOrDefault(p => p.IsHttp)?.ContainerPort ?? resource.DaprAppPort;
-                if (resource.Annotations!.TryGetValue(DaprConstants.HttpPortAnnotation, out var hp)
-                    && int.TryParse(hp, out var httpP))
-                {
-                    job.DaprHttpPort = httpP;
-                }
-
-                if (resource.Annotations!.TryGetValue(DaprConstants.GrpcPortAnnotation, out var gp)
-                    && int.TryParse(gp, out var grpcP))
-                {
-                    job.DaprGrpcPort = grpcP;
-                }
-
+                job.DaprPorts = daprPorts[name];
+                job.DaprFiles = daprFiles;
                 job.DaprVersion = config.Dapr.DaprVersion;
+                // Tell the Dapr SDK in the app where its sidecar listens, unless the app says so itself.
+                foreach (var (key, value) in DaprSidecar.AppEnv(job.DaprPorts))
+                {
+                    if (!job.Env.ContainsKey(key) && !job.SecretEnv.ContainsKey(key))
+                    {
+                        job.Env[key] = value;
+                    }
+                }
             }
 
             jobs.Add(job);
@@ -233,8 +234,8 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         // Dapr sidecar task (bridge network: reaches the app on localhost).
         if (job.DaprEnabled)
         {
-            tasks.Add(DaprSidecar.Task(job.Name, job.DaprAppId, job.DaprAppPort, job.DaprHttpPort, job.DaprGrpcPort,
-                job.DaprVersion, config.Dapr, driver, hostNetwork: false));
+            tasks.Add(DaprSidecar.Task(job.Name, job.DaprAppId, job.DaprAppPort, job.DaprPorts,
+                job.DaprVersion, config.Dapr, job.DaprFiles, driver, hostNetwork: false));
         }
 
         return new NomadTaskGroup

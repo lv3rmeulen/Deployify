@@ -31,6 +31,18 @@
               {
                 "Label": "https",
                 "Value": 8443
+              },
+              {
+                "Label": "dapr_http",
+                "Value": 3500
+              },
+              {
+                "Label": "dapr_grpc",
+                "Value": 50001
+              },
+              {
+                "Label": "dapr_metrics",
+                "Value": 9090
               }
             ]
           }
@@ -45,7 +57,9 @@
             },
             "Env": {
               "PLAIN": "hello \"quoted\" %{x} ${y}",
-              "Odd.Key-Name": "x"
+              "Odd.Key-Name": "x",
+              "DAPR_HTTP_PORT": "3500",
+              "DAPR_GRPC_PORT": "50001"
             },
             "Templates": [
               {
@@ -74,16 +88,34 @@
                 "3500",
                 "--dapr-grpc-port",
                 "50001",
+                "--metrics-port",
+                "9090",
                 "--log-level",
                 "info",
                 "--app-port",
                 "8080",
                 "--resources-path",
-                "./components",
+                "/local/dapr/components",
                 "--config",
-                "./dapr.yaml"
+                "/local/dapr/config.yaml"
               ]
             },
+            "Templates": [
+              {
+                "EmbeddedTmpl": "apiVersion: dapr.io/v1alpha1\nkind: Component\nmetadata:\n  name: statestore\nspec:\n  type: state.redis\n  version: v1\n  metadata:\n    # Shipped as it is: \"{{ .NotATemplate }}\" stays in the file.\n    - name: redisHost\n      value: redis:6379\n",
+                "DestPath": "local/dapr/components/statestore.yaml",
+                "ChangeMode": "restart",
+                "LeftDelim": "[[deployify-template-off",
+                "RightDelim": "deployify-template-off]]"
+              },
+              {
+                "EmbeddedTmpl": "apiVersion: dapr.io/v1alpha1\nkind: Configuration\nmetadata:\n  name: daprconfig\nspec:\n  tracing:\n    samplingRate: \"1\"\n",
+                "DestPath": "local/dapr/config.yaml",
+                "ChangeMode": "restart",
+                "LeftDelim": "[[deployify-template-off",
+                "RightDelim": "deployify-template-off]]"
+              }
+            ],
             "Resources": {
               "CPU": 50,
               "MemoryMB": 64

@@ -49,6 +49,11 @@ Notes:
   `"registerServices": false` (services then reach each other on `localhost:<port>`, which only
   works on a single node), and in `raw_exec` mode. Two services on the same fixed port never share
   a node (Deployify warns), and such a service has no canary or blue-green.
+- **Dapr.** A Dapr sidecar shares the host network with its app, so each one gets its own HTTP,
+  gRPC and metrics ports, which the job reserves, and the app gets `DAPR_HTTP_PORT` and
+  `DAPR_GRPC_PORT`. `dapr.componentsPath` and `dapr.configPath` are either paths on the clients
+  (starting with `/`, mounted into the sidecar) or files next to `deployify-state.json` that are
+  shipped in the job. See [Dapr on Nomad](/Deployify/guides/dapr/#ports-on-nomad).
 - **Exposure.** Without a service mesh, every host port is reachable at the node's address. Set
   `internalHostNetwork` to the name of a Nomad client `host_network` (such as a private network)
   to put the ports of bindings that the AppHost doesn't mark external there, so only external

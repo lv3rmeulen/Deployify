@@ -45,7 +45,13 @@ public sealed class StateManager(SecretRegistry? secrets = null) : IStateManager
             throw new FileNotFoundException($"State file not found at '{path}'. Run 'deployify init' first.");
         }
 
-        return Read(await File.ReadAllBytesAsync(path, ct), path);
+        var file = Read(await File.ReadAllBytesAsync(path, ct), path);
+        foreach (var config in file.Environments.Values)
+        {
+            config.StateDirectory = Path.GetFullPath(directory);
+        }
+
+        return file;
     }
 
     /// <summary>

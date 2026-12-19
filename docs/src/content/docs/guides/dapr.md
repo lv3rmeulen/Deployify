@@ -1,4 +1,5 @@
----
+| `dapr.componentsPath` | `null` | Path to Dapr components directory. On Nomad and Nomad + Consul, see [components on Nomad](#components-and-configuration-on-nomad) |
+| `dapr.configPath` | `null` | Path to Dapr config file. On Nomad and Nomad + Consul, see [components on Nomad](#components-and-configuration-on-nomad) |---
 title: "Dapr"
 description: "Injecting Dapr sidecars into every service."
 ---
@@ -72,3 +73,39 @@ If you use the Aspire Dapr integration (`builder.AddDapr()`), your manifest will
 | `dapr.componentsPath` | `null` | Path to Dapr components directory |
 | `dapr.configPath` | `null` | Path to Dapr config file |
 | `dapr.logLevel` | `info` | Sidecar log level |
+
+## Ports on Nomad
+
+On Nomad, the `daprd` task shares the host network with its app, so each sidecar gets its own
+ports: the HTTP and gRPC ports the AppHost gives it, or the next free ones from
+`dapr.daprHttpPort` and `dapr.daprGrpcPort`, and a metrics port from 9090. The job reserves
+them (`dapr_http`, `dapr_grpc`, `dapr_metrics`), so Nomad places no two allocations that want
+the same port on one node. On Nomad + Consul each allocation has its own network namespace;
+the sidecar gets the same ports there.
+
+The app gets `DAPR_HTTP_PORT` and `DAPR_GRPC_PORT`, which the Dapr SDKs read to find their
+sidecar, unless the AppHost or a service override sets them already.
+
+## Components and configuration on Nomad
+
+On Nomad and Nomad + Consul, `dapr.componentsPath` and `dapr.configPath` take two kinds of
+path:
+
+- **A path that starts with `/`** is a path on the Nomad clients. It is bind-mounted, read-only,
+  at the same path in the sidecar, so the folder or file must exist on every client that may run
+  the job. With the Docker driver, the clients' Docker plugin needs `volumes { enabled = true }`.
+- **Any other path** is relative to the folder that holds `deployify-state.json`:
+  `componentsPath` names a folder and `configPath` a file. The folder's `.yaml` and `.yml` files,
+  and the configuration file, are shipped in each Dapr job and written into the sidecar
+  (`/local/dapr/components`, `/local/dapr/config.yaml`) as they are. A change to them rolls the
+  jobs out again. If the folder or file doesn't exist, `generate`, `plan` and `apply` stop.
+
+```json
+"dapr": {
+  "componentsPath": "./dapr/components",
+  "configPath": "./dapr/config.yaml"
+}
+```
+
+Shipped files are part of the job, so anyone who can read the job in Nomad can read them. Keep
+passwords and keys out of them: point a component at a Dapr secret store with `secretKeyRef`.

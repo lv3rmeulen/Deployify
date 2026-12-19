@@ -43,6 +43,13 @@ public sealed class EnvironmentConfig
     public string? Name { get; set; }
 
     /// <summary>
+    /// The folder of the deployify-state.json this environment was read from, for paths in it that
+    /// are relative to that file (a Dapr components folder). Null when it wasn't read from a file.
+    /// </summary>
+    [JsonIgnore]
+    public string? StateDirectory { get; set; }
+
+    /// <summary>
     /// Name of the environment this one builds on. It starts from that environment's settings
     /// and the state file holds only what differs: objects merge key by key, anything else
     /// (lists included) replaces the base's value, and <c>null</c> removes it. Chains are allowed

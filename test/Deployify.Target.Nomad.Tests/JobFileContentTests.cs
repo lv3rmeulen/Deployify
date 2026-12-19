@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -166,9 +168,126 @@ public sealed class JobFileContentTests
 
         var job = await JobAsync(manifest, Fixtures.NomadConfig());
 
-        job.Network!["ReservedPorts"]!.AsArray().Single()!["Value"]!.GetValue<int>().ShouldBe(8080);
+        job.Network!["ReservedPorts"]!.AsArray().Select(p => ((string)p!["Label"]!, (int)p["Value"]!))
+            .ShouldBe([("http", 8080), ("dapr_http", 3500), ("dapr_grpc", 50001), ("dapr_metrics", 9090)]);
         ((string?)job.Config()["network_mode"]).ShouldBe("host");
         job.Service!.ContainsKey("Tags").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task DaprSidecars_OnTheHostNetwork_EachGetTheirOwnPorts_AndTellTheAppWhichOnes()
+    {
+        var manifest = Fixtures.SimpleManifest();
+        foreach (var name in new[] { "api", "worker" })
+        {
+            manifest.Resources[name].Annotations = new() { ["dapr/enabled"] = "true" };
+        }
+
+        var api = await JobAsync(manifest, Fixtures.NomadConfig(), "api");
+        var worker = await JobAsync(manifest, Fixtures.NomadConfig(), "worker");
+
+        NomadJobJson.Strings(api.Config("api-dapr")["args"]).ShouldBe(
+        [
+            "./daprd", "--app-id", "api", "--dapr-http-port", "3500", "--dapr-grpc-port", "50001",
+            "--metrics-port", "9090", "--log-level", "info", "--app-port", "8080"
+        ]);
+        NomadJobJson.Strings(worker.Config("worker-dapr")["args"]).ShouldContain("3501");
+        NomadJobJson.Strings(worker.Config("worker-dapr")["args"]).ShouldContain("50002");
+        NomadJobJson.Strings(worker.Config("worker-dapr")["args"]).ShouldContain("9091");
+        worker.Network!["ReservedPorts"]!.AsArray().Select(p => (int)p!["Value"]!).ShouldContain(3501);
+        ((string?)api.Env()!["DAPR_HTTP_PORT"]).ShouldBe("3500");
+        ((string?)worker.Env()!["DAPR_HTTP_PORT"]).ShouldBe("3501");
+        ((string?)worker.Env()!["DAPR_GRPC_PORT"]).ShouldBe("50002");
+    }
+
+    [Fact]
+    public async Task DaprPorts_TheAppHostGives_AreKept_AndTheAppsOwnSettingWins()
+    {
+        var manifest = Fixtures.SimpleManifest();
+        manifest.Resources["api"].Annotations = new()
+        {
+            ["dapr/enabled"] = "true", [DaprConstants.HttpPortAnnotation] = "3500", [DaprConstants.GrpcPortAnnotation] = "50001"
+        };
+        manifest.Resources["worker"].Annotations = new() { ["dapr/enabled"] = "true" };
+        var config = Fixtures.NomadConfig();
+        config.ServiceOverrides["api"] = new ServiceOverride { Env = new() { ["DAPR_HTTP_PORT"] = "4000" } };
+
+        var api = await JobAsync(manifest, config, "api");
+        var worker = await JobAsync(manifest, config, "worker");
+
+        NomadJobJson.Strings(api.Config("api-dapr")["args"]).ShouldContain("3500");
+        NomadJobJson.Strings(worker.Config("worker-dapr")["args"]).ShouldContain("3501");
+        ((string?)api.Env()!["DAPR_HTTP_PORT"]).ShouldBe("4000");
+    }
+
+    [Fact]
+    public async Task DaprComponents_NextToTheStateFile_AreShippedWithTheJob_AsTheyAre()
+    {
+        using var dir = new TempDir();
+        Directory.CreateDirectory(Path.Combine(dir.Path, "components"));
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "components", "pubsub.yaml"), "kind: Component # {{ .Not }}\r\nspec: {}\r\n", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "components", "notes.txt"), "skipped", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(dir.Path, "dapr.yaml"), "kind: Configuration\n", TestContext.Current.CancellationToken);
+        var manifest = Fixtures.SingleService("api");
+        manifest.Resources["api"].Annotations = new() { ["dapr/enabled"] = "true" };
+        var config = Fixtures.NomadConfig();
+        config.StateDirectory = dir.Path;
+        config.Dapr.ComponentsPath = "components";
+        config.Dapr.ConfigPath = "./dapr.yaml";
+
+        var job = await JobAsync(manifest, config);
+
+        var templates = job.Task("api-dapr")["Templates"]!.AsArray();
+        templates.Select(t => (string)t!["DestPath"]!).ShouldBe(["local/dapr/components/pubsub.yaml", "local/dapr/config.yaml"]);
+        ((string)templates[0]!["EmbeddedTmpl"]!).ShouldBe("kind: Component # {{ .Not }}\nspec: {}\n");
+        ((string?)templates[0]!["LeftDelim"]).ShouldNotBeNull().ShouldNotContain("{{");
+        var args = NomadJobJson.Strings(job.Config("api-dapr")["args"]);
+        args.ShouldContain(DaprSidecar.ComponentsFolder);
+        args.ShouldContain(DaprSidecar.ConfigFile);
+        job.Config("api-dapr").ContainsKey("mount").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AMissingDaprComponentsFolder_IsAnError()
+    {
+        using var dir = new TempDir();
+        var manifest = Fixtures.SingleService("api");
+        manifest.Resources["api"].Annotations = new() { ["dapr/enabled"] = "true" };
+        var config = Fixtures.NomadConfig();
+        config.StateDirectory = dir.Path;
+        config.Dapr.ComponentsPath = "./components";
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => _sut.GenerateAsync(manifest, config, TestContext.Current.CancellationToken)))
+            .Message.ShouldContain("./components");
+    }
+
+    [Theory]
+    [InlineData(ContainerRuntime.Docker)]
+    [InlineData(ContainerRuntime.Podman)]
+    public async Task DaprComponents_AtANodePath_AreMountedReadOnly(ContainerRuntime runtime)
+    {
+        var manifest = Fixtures.SingleService("api");
+        manifest.Resources["api"].Annotations = new() { ["dapr/enabled"] = "true" };
+        var config = Fixtures.NomadConfig();
+        config.ContainerRuntime = runtime;
+        config.Dapr.ComponentsPath = "/etc/dapr/components";
+
+        var job = await JobAsync(manifest, config);
+
+        var sidecar = job.Config("api-dapr");
+        NomadJobJson.Strings(sidecar["args"]).ShouldContain("/etc/dapr/components");
+        job.Task("api-dapr").ContainsKey("Templates").ShouldBeFalse();
+        if (runtime == ContainerRuntime.Podman)
+        {
+            NomadJobJson.Strings(sidecar["volumes"]).ShouldBe(["/etc/dapr/components:/etc/dapr/components:ro"]);
+        }
+        else
+        {
+            var mount = sidecar["mount"]!.AsArray().Single()!;
+            ((string?)mount["type"]).ShouldBe("bind");
+            ((string?)mount["source"]).ShouldBe("/etc/dapr/components");
+            ((bool?)mount["readonly"]).ShouldBe(true);
+        }
     }
 
     [Fact]

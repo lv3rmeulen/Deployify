@@ -53,8 +53,8 @@ public sealed class NomadJob
     public bool DaprEnabled { get; set; }
     public string? DaprAppId { get; set; }
     public int? DaprAppPort { get; set; }
-    public int DaprHttpPort { get; set; } = 3500;
-    public int DaprGrpcPort { get; set; } = 50001;
+    public DaprSidecarPorts DaprPorts { get; set; } = new(3500, 50001, DaprSidecar.BaseMetricsPort);
+    public DaprFiles DaprFiles { get; set; } = DaprFiles.None;
     public string DaprVersion { get; set; } = "latest";
 
     // ── Raw exec artifact ─────────────────────────────────────────────────────
