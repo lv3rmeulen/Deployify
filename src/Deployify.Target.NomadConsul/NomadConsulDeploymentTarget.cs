@@ -71,9 +71,6 @@ public sealed class NomadConsulDeploymentTarget(
             job.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString()), request, Clock(), JobPollDelay, ct);
     }
 
-    /// <summary>Per service: whether the job registers a Consul health check.</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _consulChecked = new();
-
     private readonly Lazy<ConsulJobGenerator> _generator = new(
         () => new ConsulJobGenerator(loggerFactory.CreateLogger<ConsulJobGenerator>()));
 
@@ -348,10 +345,6 @@ public sealed class NomadConsulDeploymentTarget(
             return new AppliedRevision { ServiceName = service, Success = false, Error = "not a Nomad job in this manifest" };
         }
 
-        // Remembered for the health gate: only services that register a Consul check are gated on it.
-        _consulChecked[service] = cfg.RegisterServices && job.Ports.Count > 0 &&
-                                  (!job.Ports[0].IsHttp || !cfg.HealthCheckType.Equals("none", StringComparison.OrdinalIgnoreCase));
-
         using var client = BuildNomadClient(cfg);
         var result = await ApplyOneAsync(client, cfg, job, outputDirectory, ct);
         if (!result.Success)
@@ -369,7 +362,7 @@ public sealed class NomadConsulDeploymentTarget(
 
     /// <summary>
     /// Nomad's deployment status first; once Nomad calls the version healthy, a service that
-    /// registers a Consul check must also have a passing instance in Consul.
+    /// registers a Consul check must also pass it in Consul on every allocation of that version.
     /// </summary>
     public async Task<HealthObservation> ObserveAsync(
         EnvironmentConfig config, string service, string revision, CancellationToken ct = default)
@@ -377,15 +370,52 @@ public sealed class NomadConsulDeploymentTarget(
         var cfg = GetConfig(config);
         using var client = BuildNomadClient(cfg);
         var nomad = await _rollout.ObserveAsync(client, cfg.NomadNamespace, service, revision, cfg.AutoRevert, ct);
-        if (nomad.State != HealthState.Healthy || !_consulChecked.TryGetValue(service, out var check) || !check)
+        return await GateOnConsulAsync(cfg, client, service, revision, nomad, ct);
+    }
+
+    /// <summary>
+    /// Holds a version Nomad calls healthy until every one of its running allocations passes the
+    /// service's Consul check. Whether the service registers a check is read from the job itself,
+    /// so the gate holds in any process, a later rollback included. When Consul turns the token
+    /// down the version fails, with the reason; when Consul can't be reached the gate keeps waiting
+    /// and says why.
+    /// </summary>
+    private async Task<HealthObservation> GateOnConsulAsync(
+        NomadConsulTargetConfig cfg, NomadClient client, string service, string revision, HealthObservation nomad,
+        CancellationToken ct)
+    {
+        if (nomad.State != HealthState.Healthy ||
+            await client.GetJobJsonAsync(service, ct) is not { } jobJson ||
+            !ConsulHealthGate.RegistersCheck(jobJson, service))
         {
             return nomad;
         }
 
-        using var consul = BuildConsulClient(cfg);
-        return await consul.IsServiceHealthyAsync(service, ct)
-            ? nomad
-            : HealthObservation.Progressing($"{nomad.Detail}; waiting for a passing Consul check");
+        var allocations = ConsulHealthGate.RunningAllocations(
+            await client.GetJobAllocationsJsonAsync(service, ct), NomadRollout.ParseVersion(revision));
+        if (allocations.Count == 0)
+        {
+            return nomad;
+        }
+
+        IReadOnlyList<ConsulInstance> instances;
+        try
+        {
+            using var consul = BuildConsulClient(cfg);
+            instances = await consul.GetServiceInstancesAsync(service, cfg.ConsulNamespace, cfg.ConsulDatacenter, ct);
+        }
+        catch (System.Net.Http.HttpRequestException ex)
+            when (ex.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
+        {
+            return HealthObservation.Failed(
+                $"Consul won't show the health of {service} ({ex.Message}); the Consul token needs service:read and node:read");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return HealthObservation.Progressing($"{nomad.Detail}; can't read {service}'s health from Consul: {ex.Message}");
+        }
+
+        return ConsulHealthGate.Evaluate(nomad, allocations, instances, service);
     }
 
     public async Task<string?> RestoreAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct = default)
@@ -422,8 +452,10 @@ public sealed class NomadConsulDeploymentTarget(
         EnvironmentConfig config, string service, string candidate, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        using var client = BuildNomadClient(GetConfig(config));
-        return await NomadRollout.ObserveCanariesAsync(client, service, candidate, cfg.AutoRevert, ct);
+        using var client = BuildNomadClient(cfg);
+        var nomad = await NomadRollout.ObserveCanariesAsync(client, service, candidate, cfg.AutoRevert, ct);
+        // The canaries are the running allocations of the candidate version.
+        return await GateOnConsulAsync(cfg, client, service, candidate, nomad, ct);
     }
 
     /// <summary>Changes nothing: Nomad's canary count is fixed. Returns the canaries' share of the allocations.</summary>

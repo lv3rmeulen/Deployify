@@ -12,8 +12,8 @@ namespace Deployify.Target.NomadConsul;
 
 /// <summary>
 /// Lightweight HTTP client for the Consul agent API.
-/// Used only to verify connectivity (ping) and to query registered services
-/// for the plan diff. Job submission still goes through Nomad.
+/// Used to verify connectivity (ping) and to read services' health for the rollout's gate
+/// (see <see cref="ConsulHealthGate"/>). Job submission goes through Nomad.
 /// </summary>
 public sealed class ConsulClient : IDisposable
 {
@@ -74,22 +74,41 @@ public sealed class ConsulClient : IDisposable
     }
 
     /// <summary>
-    /// Checks whether a specific service has at least one healthy instance.
+    /// Every registered instance of <paramref name="service"/>, passing or not, in
+    /// <paramref name="consulNamespace"/> and <paramref name="datacenter"/> when given
+    /// (GET /v1/health/service/:name). Throws, with Consul's status code, when Consul can't answer.
     /// </summary>
-    public async Task<bool> IsServiceHealthyAsync(
-        string serviceName, CancellationToken ct = default)
+    public async Task<IReadOnlyList<ConsulInstance>> GetServiceInstancesAsync(
+        string service, string? consulNamespace, string? datacenter, CancellationToken ct = default)
     {
-        try
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(consulNamespace))
         {
-            var url = $"v1/health/service/{Uri.EscapeDataString(serviceName)}?passing=true";
-            var instances = await _http.GetFromJsonAsync<List<ConsulHealthEntry>>(url, ct);
-            return instances is { Count: > 0 };
+            query.Add($"ns={Uri.EscapeDataString(consulNamespace)}");
         }
-        catch (Exception ex)
+
+        if (!string.IsNullOrWhiteSpace(datacenter))
         {
-            _logger.LogDebug(ex, "Consul health check for '{Service}' failed.", serviceName);
-            return false;
+            query.Add($"dc={Uri.EscapeDataString(datacenter)}");
         }
+
+        var url = $"v1/health/service/{Uri.EscapeDataString(service)}" + (query.Count > 0 ? "?" + string.Join('&', query) : "");
+        var resp = await _http.GetAsync(url, ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var body = (await resp.Content.ReadAsStringAsync(ct)).Trim();
+            throw new HttpRequestException(
+                $"Consul answered {(int)resp.StatusCode} {resp.ReasonPhrase}{(body.Length > 0 ? ": " + body : "")}",
+                null, resp.StatusCode);
+        }
+
+        var entries = await resp.Content.ReadFromJsonAsync<List<ConsulHealthEntry>>(ct) ?? [];
+        return
+        [
+            .. entries.Select(e => new ConsulInstance(
+                e.Service?.Id ?? "",
+                e.Checks is { } checks && checks.All(c => string.Equals(c.Status, "passing", StringComparison.Ordinal))))
+        ];
     }
 
     public void Dispose() => _http.Dispose();
@@ -98,6 +117,15 @@ public sealed class ConsulClient : IDisposable
     {
         [JsonPropertyName("Service")]
         public ConsulServiceEntry? Service { get; set; }
+
+        [JsonPropertyName("Checks")]
+        public List<ConsulCheckEntry>? Checks { get; set; }
+    }
+
+    private sealed class ConsulCheckEntry
+    {
+        [JsonPropertyName("Status")]
+        public string? Status { get; set; }
     }
 
     private sealed class ConsulServiceEntry

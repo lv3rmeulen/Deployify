@@ -25,14 +25,19 @@ public sealed class NomadConsulRolloutTests
 
         var paths = await Target().GenerateAsync(
             Fixtures.SimpleManifest(), Fixtures.EnvConfig(), dir.Path, TestContext.Current.CancellationToken);
-
+        var serviceJobs = 0;
         foreach (var p in paths)
         {
-            if (p.EndsWith(".job.hcl"))
+            // The ingress gateway job has no update block; every service job reverts by itself.
+            var text = await File.ReadAllTextAsync(p, TestContext.Current.CancellationToken);
+            if (text.Contains("\"Update\""))
             {
-                (await File.ReadAllTextAsync(p, TestContext.Current.CancellationToken)).ShouldContain("auto_revert = true");
+                text.ShouldContain("\"AutoRevert\": true");
+                serviceJobs++;
             }
         }
+
+        serviceJobs.ShouldBeGreaterThan(0);
     }
 
     [Fact]
@@ -46,12 +51,10 @@ public sealed class NomadConsulRolloutTests
         var paths = await Target().GenerateAsync(
             Fixtures.SingleService("api"), env, dir.Path, TestContext.Current.CancellationToken);
 
+        paths.ShouldNotBeEmpty();
         foreach (var p in paths)
         {
-            if (p.EndsWith(".job.hcl"))
-            {
-                (await File.ReadAllTextAsync(p, TestContext.Current.CancellationToken)).ShouldNotContain("auto_revert = true");
-            }
+            (await File.ReadAllTextAsync(p, TestContext.Current.CancellationToken)).ShouldContain("\"AutoRevert\": false");
         }
 
         (await Target().HasNativeRollbackAsync(env, TestContext.Current.CancellationToken)).ShouldBeFalse();

@@ -430,6 +430,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Nomad + Consul, the health gate passed as soon as any instance of a service passed in
+  Consul, and the instances of the version being replaced always did, so the gate didn't hold a
+  new version back. It also ignored `consulNamespace` and `consulDatacenter`, turned every Consul
+  error, a refused token included, into "waiting" until the rollout timed out, and only applied
+  in the process that deployed, so a later `deployify rollback` skipped it. The gate now waits
+  until every running allocation of the new version passes the service's Consul check (canaries
+  included), reads it from the configured namespace and datacenter, fails at once with the
+  reason when Consul refuses the token, and reads from the job itself whether there is a check.
 - On Nomad + Consul, only a service's first binding was reachable through the mesh: each service
   registered one Connect service, for its HTTP (or first) port, and a dependent had one upstream
   per dependency. A reference to another binding, such as `{api.bindings.grpc.url}` or a

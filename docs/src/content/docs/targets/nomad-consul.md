@@ -16,6 +16,8 @@ Generates Nomad job files (`<service>.nomad.json`, the JSON that Nomad's job API
     "datacenters": ["dc1"],
     "consulAddress": "http://localhost:8500",
     "consulToken": "optional-acl-token",
+    "consulNamespace": null,
+    "consulDatacenter": null,
     "upstreamBasePort": 20000,
     "enableIngressGateway": false,
     "ingressGatewayName": "ingress-gateway",
@@ -38,6 +40,12 @@ reached only through the ingress gateway. A `tcp` health check connects to the a
 address (`address_mode = "alloc"`), which only its node can reach, and an `http` check goes through
 the sidecar (`expose`). With Consul's default-deny intentions, allow each service to reach its
 upstreams (each `<service>-<binding>` name included), and the ingress gateway to reach the services it exposes.
+
+In a health-gated rollout, a version Nomad calls healthy must also pass the service's Consul check
+on every one of its own running allocations; the instances of the version it replaces don't
+count. `consulNamespace` and `consulDatacenter` say where Deployify reads that health, and the
+Consul token needs `service:read` and `node:read` there. When Consul turns the token down, the
+rollout fails with the reason instead of waiting out its timeout.
 
 With `enableIngressGateway`, one extra job (named `ingressGatewayName`) runs a Consul ingress
 gateway with a TCP listener for every HTTP endpoint marked external in the AppHost.
