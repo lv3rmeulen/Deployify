@@ -59,6 +59,20 @@ The task in the generated job file (`api.nomad.json`) looks like:
 }
 ```
 
+### How Nomad downloads the artifact
+
+Deployify uploads with the store's credentials in `artifactStore`, but Nomad's clients download
+with go-getter and never see those. Each client needs read access of its own:
+
+- **S3, GCS:** the client's own cloud credentials: an instance role or service account, or
+  `AWS_*`/`GOOGLE_APPLICATION_CREDENTIALS` in the Nomad client's environment.
+- **Azure Blob:** the URL carries a read-only SAS for that one blob (see below), so no credentials
+  are needed.
+- **HTTP, Nexus, Artifactory:** anonymous read access to the repository, or an entry for the
+  repository's host in the `.netrc` of the user the Nomad client runs as (usually
+  `/root/.netrc`), which go-getter reads. After uploading, `package` tries an anonymous download
+  and warns when the store turns it down.
+
 ### Supported stores
 
 #### HTTP
@@ -94,11 +108,21 @@ Uses the AWS CLI. Credentials from the default chain (`~/.aws/credentials`, env 
   "type": "AzureBlob",
   "azureStorageAccount": "myaccount",
   "azureContainer": "artifacts",
-  "azureConnectionString": "optional-connection-string-or-sas"
+  "azureConnectionString": "env:AZURE_STORAGE_CONNECTION_STRING",
+  "azureSasExpiryDays": 365
 }
 ```
 
 Uses the Azure CLI. If `azureConnectionString` is omitted, uses `az login` / managed identity.
+
+The URL Nomad downloads carries a read-only SAS for that blob, valid for `azureSasExpiryDays` (365
+by default). Nomad downloads the artifact again whenever it places an allocation, so once the SAS
+expires, a rescheduled allocation or a rollback to that build can't start until it is packaged
+again. Signed with an `az login` (no connection string), the SAS is a user delegation SAS, which
+Azure limits to 7 days; set `azureConnectionString` to sign with the account key for longer. The
+SAS is written into `deployify-state.json` and the job, like the rest of the URL: anyone who can
+read either can download that zip. Set `azureSasExpiryDays` to `0` for the plain URL, for a
+container that allows anonymous reads.
 
 #### Nexus
 
@@ -138,4 +162,4 @@ Uploads to `{artifactoryUrl}/{repository}/{name}/{name}-{version}-{hash}.zip` vi
 }
 ```
 
-Uses the `gcloud storage cp` CLI. If `gcsCredentialsFile` is omitted, uses Application Default Credentials. Nomad downloads via `gcs::https://storage.googleapis.com/{bucket}/{key}`.
+Uses the `gcloud storage cp` CLI. With `gcsCredentialsFile` (relative to the folder of `deployify-state.json`), the upload runs as that service account, in a gcloud configuration of its own, so your own `gcloud` login is left as it is. Without it, the upload runs as the account `gcloud` is logged in as. Nomad downloads via `gcs::https://storage.googleapis.com/{bucket}/{key}`, with the client's own Google credentials.

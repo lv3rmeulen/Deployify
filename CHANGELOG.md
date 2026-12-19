@@ -545,6 +545,18 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   secrets didn't run the second time, and apply reported the earlier run's result. The run ID was
   the time to the second, so the job was registered unchanged and Nomad made no new version. Run
   IDs now end in a random part.
+- Nomad's raw_exec artifact stores:
+  - **GCS:** `gcsCredentialsFile` had no effect. It was passed as `GOOGLE_APPLICATION_CREDENTIALS`,
+    which `gcloud` doesn't read, so `package` uploaded as whichever account `gcloud` was logged in
+    as. The key's service account is now activated in a gcloud configuration of its own, which
+    leaves your own login alone, and a relative path is relative to `deployify-state.json`'s folder.
+  - **Azure Blob:** the job got the blob's plain URL, which Nomad can't download from a private
+    container. It now gets a read-only SAS URL for that blob, valid for `azureSasExpiryDays` (365
+    days by default; at most 7 when signed with an `az login`). `0` keeps the plain URL, for a
+    container that allows anonymous reads.
+  - **HTTP, Nexus, Artifactory:** the credentials only uploaded; Nomad's clients download without
+    them. `package` now tries an anonymous download and warns, naming the host, when the store
+    turns it down: allow anonymous reads, or give the Nomad clients a `.netrc` entry for it.
 - On Argo CD and Flux, an `apply` could leave out a change and report the service as already up
   to date. A file rewritten with an equal-length change (a new version tag) within the same second
   as the last write, on a disk location the filesystem reused, looked untouched to git, which

@@ -121,7 +121,7 @@ public static class PackageCommand
                 $"[dim]Environment: [cyan]{envName}[/] Target: [cyan]Nomad (RawExec)[/] Store: [cyan]{nomadCfg.ArtifactStore.Type}[/][/]\n");
 
             var logger = resolved.Services.GetRequiredService<ILogger<PackageLog>>();
-            var store = ArtifactStoreFactory.Create(nomadCfg.ArtifactStore, logger);
+            var store = ArtifactStoreFactory.Create(nomadCfg.ArtifactStore, logger, config.StateDirectory);
 
             var projects = new List<(string Name, string ProjectFile)>();
             foreach (var (name, resource) in manifest.Resources)
@@ -195,7 +195,8 @@ public static class PackageCommand
                     uploaded[name] = (url, checksum);
 
                     AnsiConsole.MarkupLine("[green]✓[/]");
-                    AnsiConsole.MarkupLineInterpolated($"  [dim]{url}[/]");
+                    // An Azure download link carries a SAS, which isn't for the console.
+                    AnsiConsole.MarkupLineInterpolated($"  [dim]{url.Split('?')[0]}[/]");
                 }
 
                 if (!dryRun && uploaded.Count > 0)

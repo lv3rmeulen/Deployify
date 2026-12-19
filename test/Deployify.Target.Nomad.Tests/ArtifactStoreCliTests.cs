@@ -34,10 +34,10 @@ public sealed class ArtifactStoreCliTests
     }
 
     [Fact]
-    public async Task AzureBlob_FailedUrlLookup_Throws_InsteadOfReturningTheError()
+    public async Task AzureBlob_FailedSasLookup_Throws_InsteadOfReturningTheError()
     {
         var fake = new FakeProcessRunner()
-            .When(["blob", "url"], new ProcessResult(1, "", "ERROR: AuthorizationFailure"));
+            .When(["blob", "generate-sas"], new ProcessResult(1, "", "ERROR: AuthorizationFailure"));
         var store = new AzureBlobArtifactStore(new ArtifactStoreConfig { AzureStorageAccount = "acc", AzureContainer = "c" },
             NullLogger.Instance, fake);
 
@@ -60,19 +60,5 @@ public sealed class ArtifactStoreCliTests
 
         fake.Calls.Single().Args.ShouldBe(
             ["s3", "cp", "/tmp/my dir/api.zip", "s3://b/api-1.zip", "--profile", "my profile", "--region", "eu-west-1"]);
-    }
-
-    [Fact]
-    public async Task Gcs_CredentialsFile_IsPassedAsEnvironment()
-    {
-        var fake = new FakeProcessRunner();
-        var store = new GcsArtifactStore(new ArtifactStoreConfig { GcsBucket = "b", GcsCredentialsFile = "/keys/sa.json" },
-            NullLogger.Instance, fake);
-
-        await store.UploadAsync("api", "1", "api.zip", Ct);
-
-        var call = fake.Calls.Single();
-        call.Args.ShouldBe(["storage", "cp", "api.zip", "gs://b/api-1.zip"]);
-        call.Env!["GOOGLE_APPLICATION_CREDENTIALS"].ShouldBe("/keys/sa.json");
     }
 }

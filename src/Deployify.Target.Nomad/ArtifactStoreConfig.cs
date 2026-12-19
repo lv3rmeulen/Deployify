@@ -37,6 +37,14 @@ public sealed class ArtifactStoreConfig
     /// </summary>
     public string? AzureConnectionString { get; set; }
 
+    /// <summary>
+    /// How many days the download link of an uploaded blob lasts: Nomad downloads it with a read-only
+    /// SAS for that blob, since its clients have no Azure credentials. Default 365; signed with an
+    /// az login (no connection string) it lasts at most 7. 0 gives the plain URL, for a container
+    /// that allows anonymous reads.
+    /// </summary>
+    public int? AzureSasExpiryDays { get; set; }
+
     // ── Plain HTTP ────────────────────────────────────────────────────────────
 
     /// <summary>
