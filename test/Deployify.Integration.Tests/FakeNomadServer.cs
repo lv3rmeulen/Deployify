@@ -100,6 +100,8 @@ internal sealed class FakeNomadServer : IDisposable
             }
             case ("GET", "/v1/vars"):
                 return (200, "[]");
+            case ("POST", "/v1/validate/job"):
+                return (200, "{\"ValidationErrors\":null}");
         }
 
         if (path.StartsWith("/v1/var/", StringComparison.Ordinal))

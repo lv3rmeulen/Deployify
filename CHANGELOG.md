@@ -568,6 +568,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `deployify-managed` (or run-once) meta alone: `plan` reports the service as unknown with the
   reason, `apply` refuses it, and the run-once job doesn't run. To hand such a job to Deployify,
   add `deployify-managed = "true"` to its meta.
+- `validate` on Nomad + Consul reported every job as valid when Nomad couldn't be reached, so
+  `ci` went on as if validation had passed; on Nomad, `validate` stopped with an unhandled error
+  instead of its table. On both, each job now gets an error saying it couldn't be validated, and
+  why, so `validate` and `ci` fail with a clear reason. A job Nomad turns down (a malformed job,
+  say) fails on its own, and the other jobs are still checked.
 - On Argo CD and Flux, an `apply` could leave out a change and report the service as already up
   to date. A file rewritten with an equal-length change (a new version tag) within the same second
   as the last write, on a disk location the filesystem reused, looked untouched to git, which

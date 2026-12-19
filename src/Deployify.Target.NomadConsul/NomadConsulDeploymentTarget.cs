@@ -146,26 +146,15 @@ public sealed class NomadConsulDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var jobs = await Generator.GenerateAsync(manifest, config, cfg, ct);
-        var results = new List<ValidationResult>();
-        using var nomadClient = BuildNomadClient(cfg);
-
+        var paths = new List<string>();
         foreach (var job in jobs)
         {
-            var jobPath = await Generator.WriteJobAsync(job, config, cfg, outputDirectory, ct);
-            IReadOnlyList<string> errors;
-            try
-            {
-                errors = await nomadClient.ValidateJobAsync(jobPath, ct);
-            }
-            catch
-            {
-                errors = [];
-            } // Nomad unreachable — skip live validation
-
-            results.Add(new ValidationResult { ArtifactName = jobPath, Errors = errors });
+            paths.Add(await Generator.WriteJobAsync(job, config, cfg, outputDirectory, ct));
         }
 
-        return results;
+        // An unreachable Nomad used to count as valid; now every job says it couldn't be checked.
+        using var nomadClient = BuildNomadClient(cfg);
+        return await NomadValidation.ValidateAsync(nomadClient, cfg.EffectiveNomadAddress, paths, ct);
     }
 
     // ── Plan ─────────────────────────────────────────────────────────────────

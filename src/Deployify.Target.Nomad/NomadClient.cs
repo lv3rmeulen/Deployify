@@ -698,7 +698,7 @@ public sealed class NomadClient : IDisposable
 
         var body = await resp.Content.ReadAsStringAsync(ct);
         throw new HttpRequestException(
-            $"Nomad {action} failed ({(int)resp.StatusCode} {resp.ReasonPhrase}): {body.Trim()}");
+            $"Nomad {action} failed ({(int)resp.StatusCode} {resp.ReasonPhrase}): {body.Trim()}", null, resp.StatusCode);
     }
 
     private sealed class NomadJobStub

@@ -229,10 +229,11 @@ public sealed class NomadConsulOtherCommandTests
     private static RootCommand Root() => CommandRunner.BuildFull();
 
     [Fact]
-    public async Task Validate_NomadConsul_ReturnsZero_WithValidState()
+    public async Task Validate_NomadConsul_ReturnsZero_WhenNomadAcceptsTheJobs()
     {
+        using var nomad = new FakeNomadServer();
         using var dir = new TempDir();
-        await Harness.WriteNomadConsulStateAsync(dir.Path, ct: TestContext.Current.CancellationToken);
+        await Harness.WriteNomadConsulStateAsync(dir.Path, nomadAddr: nomad.Address, ct: TestContext.Current.CancellationToken);
         await Harness.WriteManifestAsync(dir.Path, ct: TestContext.Current.CancellationToken);
 
         var code = await Root().InvokeAsync(["validate", "--project-path", dir.Path], TestContext.Current.CancellationToken);
@@ -243,8 +244,9 @@ public sealed class NomadConsulOtherCommandTests
     [Fact]
     public async Task Validate_NomadConsul_ReturnsZero_WhenArtifactsExist()
     {
+        using var nomad = new FakeNomadServer();
         using var dir = new TempDir();
-        await Harness.WriteNomadConsulStateAsync(dir.Path, ct: TestContext.Current.CancellationToken);
+        await Harness.WriteNomadConsulStateAsync(dir.Path, nomadAddr: nomad.Address, ct: TestContext.Current.CancellationToken);
         await Harness.WriteManifestAsync(dir.Path, ct: TestContext.Current.CancellationToken);
         var root = Root();
 
@@ -255,6 +257,19 @@ public sealed class NomadConsulOtherCommandTests
         code.ShouldBe(0);
         var outputDir = Path.Combine(dir.Path, "deployify-output");
         Directory.GetFiles(outputDir, "*.nomad.json").Length.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task Validate_NomadConsul_ReturnsNonZero_WhenNomadCantBeReached()
+    {
+        // Nothing could be checked, so the jobs don't pass as valid.
+        using var dir = new TempDir();
+        await Harness.WriteNomadConsulStateAsync(dir.Path, nomadAddr: "http://127.0.0.1:19999", ct: TestContext.Current.CancellationToken);
+        await Harness.WriteManifestAsync(dir.Path, ct: TestContext.Current.CancellationToken);
+
+        var code = await Root().InvokeAsync(["validate", "--project-path", dir.Path], TestContext.Current.CancellationToken);
+
+        code.ShouldNotBe(0);
     }
 
     [Fact]

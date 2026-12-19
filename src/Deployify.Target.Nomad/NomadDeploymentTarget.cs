@@ -88,16 +88,14 @@ public sealed class NomadDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var jobs = await jobGenerator.GenerateAsync(manifest, config, ct);
-        var results = new List<ValidationResult>();
-        using var client = BuildClient(cfg);
+        var paths = new List<string>();
         foreach (var job in jobs)
         {
-            var jobPath = await jobGenerator.WriteJobAsync(job, config, outputDirectory, ct);
-            var errors = await client.ValidateJobAsync(jobPath, ct);
-            results.Add(new ValidationResult { ArtifactName = jobPath, Errors = errors });
+            paths.Add(await jobGenerator.WriteJobAsync(job, config, outputDirectory, ct));
         }
 
-        return results;
+        using var client = BuildClient(cfg);
+        return await NomadValidation.ValidateAsync(client, cfg.EffectiveAddress, paths, ct);
     }
 
     public async Task<PlanResult> PlanAsync(
