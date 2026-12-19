@@ -255,6 +255,53 @@ public sealed class NomadRolloutTests
     }
 
     [Fact]
+    public async Task AfterNomadsAutoRevert_TheRevertedVersionReadsItsOldSecrets_AndLaterAppliesKeepThem()
+    {
+        using var dir = new TempDir();
+        using var nomad = new FakeNomadApi { JobExists = false };
+        using var client = Client(nomad);
+        var path = await SecretJobFileAsync(dir.Path);
+        var oldSecrets = new Dictionary<string, string> { ["DB"] = "old" };
+        var newSecrets = new Dictionary<string, string> { ["DB"] = "new" };
+
+        // Version 0 is healthy with the old password; version 1 brings a new one and fails.
+        await client.SubmitJobAsync(path, await NomadSecretRevisions.StageAsync(client, "api", oldSecrets, Ct), Ct);
+        await client.SubmitJobAsync(path, await NomadSecretRevisions.StageAsync(client, "api", newSecrets, Ct), Ct);
+
+        // Nomad's auto_revert registers version 0's spec again, as version 2, and says so on version 1's deployment.
+        await client.RevertJobAsync("api", 0, Ct);
+        nomad.Deployments = """
+            [
+              { "ID": "d2", "JobVersion": 2, "Status": "successful", "CreateIndex": 30,
+                "TaskGroups": { "api": { "DesiredTotal": 1, "HealthyAllocs": 1 } } },
+              { "ID": "d1", "JobVersion": 1, "Status": "failed", "CreateIndex": 20,
+                "StatusDescription": "Failed due to unhealthy allocations - rolling back to job version 0",
+                "TaskGroups": { "api": { "DesiredTotal": 1, "UnhealthyAllocs": 1 } } }
+            ]
+            """;
+
+        // The rollout sees the revert, so it reverts nothing itself and leaves the secrets as they are.
+        var seen = await new NomadRollout(NullLogger.Instance).ObserveAsync(client, "default", "api", "1", autoRevert: true, Ct);
+        seen.State.ShouldBe(HealthState.RevertedByPlatform);
+        seen.Revision.ShouldBe("2");
+        NomadSecretRevisions.ReferencedBy(nomad.SubmittedJob).ShouldBe([1]);
+        nomad.Variable!["r1__DB"].ShouldBe("old");
+
+        // The next apply with the same new password reuses its revision, and writes nothing.
+        var puts = nomad.Requests.Count(r => r.Method == "PUT");
+        (await NomadSecretRevisions.StageAsync(client, "api", newSecrets, Ct)).ShouldBe("r2");
+        nomad.Requests.Count(r => r.Method == "PUT").ShouldBe(puts);
+
+        // However many applies follow, the reverted version's secrets stay while it is the one registered.
+        for (var n = 3; n <= 9; n++)
+        {
+            await NomadSecretRevisions.StageAsync(client, "api", new Dictionary<string, string> { ["DB"] = $"v{n}" }, Ct);
+        }
+
+        nomad.Variable!["r1__DB"].ShouldBe("old");
+    }
+
+    [Fact]
     public async Task Apply_WithUnchangedSecrets_DoesNotRewriteTheVariable()
     {
         using var dir = new TempDir();
@@ -391,6 +438,9 @@ public sealed class NomadRolloutTests
         /// <summary>The spec of every version registered with POST /v1/jobs; a revert registers an old one again.</summary>
         public Dictionary<long, string> Specs { get; } = [];
 
+        /// <summary>What GET /v1/job/api/deployments returns (a JSON array); null answers 404, like a job without deployments.</summary>
+        public string? Deployments { get; set; }
+
         public FakeNomadApi()
         {
             var port = FreePort();
@@ -494,6 +544,8 @@ public sealed class NomadRolloutTests
                     }
 
                     return (200, "{\"EvalID\":\"e1\"}");
+                case ("GET", "/v1/job/api/deployments") when Deployments is not null:
+                    return (200, Deployments);
                 case ("DELETE", "/v1/job/api"):
                     return (200, "{\"EvalID\":\"e2\"}");
                 default:

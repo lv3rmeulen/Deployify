@@ -3,6 +3,8 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Deployify.Core.Models;
+using Deployify.Target.Nomad;
+using Deployify.Target.Nomad.Api;
 using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
@@ -432,5 +434,61 @@ public sealed class ConsulJobFileContentTests
         cfg.HealthCheckType = "htpp";
 
         (await Should.ThrowAsync<System.FormatException>(() => JobAsync(Fixtures.SimpleManifest(), "api", cfg))).Message.ShouldContain("'htpp'");
+    }
+
+    // ── Registry login ────────────────────────────────────────────────────────
+
+    private static NomadConsulTargetConfig RegistryCfg(RegistryAuthMode mode)
+    {
+        var cfg = Fixtures.DefaultConsulCfg();
+        cfg.RegistryUsername = "bob";
+        cfg.RegistryPassword = "s3cr3t";
+        cfg.RegistryAuth = mode;
+        return cfg;
+    }
+
+    [Fact]
+    public async Task RegistryPassword_IsReadByTheTask_FromASecret_AndNeverInTheJob()
+    {
+        var job = await JobAsync(Fixtures.SimpleManifest(), "api", RegistryCfg(RegistryAuthMode.Secret), Fixtures.EnvConfig(registry: "reg.io/myapp"));
+
+        var auth = job.Config()["auth"]!.AsArray().Single()!;
+        ((string?)auth["username"]).ShouldBe("bob");
+        ((string?)auth["password"]).ShouldBe("${secret.registry.password}");
+        ((string?)auth["server_address"]).ShouldBe("https://reg.io");
+        var secret = job.Task()["Secrets"]!.AsArray().Single()!;
+        ((string?)secret["Name"]).ShouldBe("registry");
+        ((string?)secret["Provider"]).ShouldBe("nomad");
+        ((string?)secret["Path"]).ShouldBe("nomad/jobs/api/api");
+        job.Text.ShouldNotContain("s3cr3t");
+    }
+
+    [Fact]
+    public async Task RegistryPassword_InTheJobSpec_IsAPlaceholderOnDisk_WithNoSecretBlock()
+    {
+        var job = await JobAsync(Fixtures.SimpleManifest(), "api", RegistryCfg(RegistryAuthMode.JobSpec), Fixtures.EnvConfig(registry: "reg.io/myapp"));
+
+        ((string?)job.Config()["auth"]!.AsArray().Single()!["password"]).ShouldBe(NomadJobFile.RegistryPasswordPlaceholder);
+        job.Task().ContainsKey("Secrets").ShouldBeFalse();
+        job.Text.ShouldNotContain("s3cr3t");
+    }
+
+    [Fact]
+    public async Task RegistryAuth_FromTheClients_LeavesTheAuthBlockOut()
+    {
+        var job = await JobAsync(Fixtures.SimpleManifest(), "api", RegistryCfg(RegistryAuthMode.Client), Fixtures.EnvConfig(registry: "reg.io/myapp"));
+
+        job.Config().ContainsKey("auth").ShouldBeFalse();
+        job.Task().ContainsKey("Secrets").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AnImageOnAnotherRegistry_GetsNoCredentials()
+    {
+        // redis:7 comes from Docker Hub, not the registry Deployify pushes to.
+        var job = await JobAsync(Fixtures.SimpleManifest(), "redis", RegistryCfg(RegistryAuthMode.Secret), Fixtures.EnvConfig(registry: "reg.io/myapp"));
+
+        job.Config().ContainsKey("auth").ShouldBeFalse();
+        job.Task().ContainsKey("Secrets").ShouldBeFalse();
     }
 }

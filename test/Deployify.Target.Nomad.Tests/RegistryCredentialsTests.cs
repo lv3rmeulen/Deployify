@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using Deployify.Core.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
@@ -37,6 +38,43 @@ public sealed class RegistryCredentialsTests
         nomad.Requests.Count(r => r == "PUT /v1/var/nomad/jobs/api/api").ShouldBe(1);
         nomad.Requests.ShouldContain("POST /v1/jobs");
         nomad.Bodies.Where(b => b.Contains("\"Job\"")).ShouldAllBe(b => !b.Contains("s3cr3t"));
+    }
+
+    [Theory]
+    [InlineData(RegistryAuthMode.Secret)]
+    [InlineData(RegistryAuthMode.JobSpec)]
+    public async Task AGeneratedJob_LogsInToTheRegistry_WithThePassword_AndOnlyWhereTheModeSays(RegistryAuthMode mode)
+    {
+        using var dir = new TempDir();
+        using var nomad = new FakeNomad("1.11.2");
+        var config = Fixtures.NomadConfig();
+        config.ContainerRegistry = "reg.io/myapp";
+        config.TargetConfig["nomad"] = JsonSerializer.SerializeToElement(
+            new NomadTargetConfig { RegistryUsername = "bob", RegistryPassword = "s3cr3t-pw", RegistryAuth = mode },
+            TargetConfigJsonOptions.Default);
+        var generator = new JobGenerator(NullLogger<JobGenerator>.Instance);
+        var job = (await generator.GenerateAsync(Fixtures.SingleService("api"), config, TestContext.Current.CancellationToken)).Single();
+        var path = await generator.WriteJobAsync(job, config, dir.Path, TestContext.Current.CancellationToken);
+
+        using var client = Client(nomad, "s3cr3t-pw");
+        await client.SubmitJobAsync(path, null, TestContext.Current.CancellationToken);
+
+        var sent = JsonNode.Parse(nomad.Bodies.Single(b => b.Contains("\"Job\"")))!["Job"]!["TaskGroups"]![0]!["Tasks"]![0]!;
+        ((string?)sent["Config"]!["auth"]![0]!["username"]).ShouldBe("bob");
+        if (mode == RegistryAuthMode.Secret)
+        {
+            // The task reads the password from the variable its secret block names; the job never carries it.
+            var secretPath = (string)sent["Secrets"]![0]!["Path"]!;
+            nomad.Vars[secretPath]["password"].ShouldBe("s3cr3t-pw");
+            ((string?)sent["Config"]!["auth"]![0]!["password"]).ShouldBe("${secret.registry.password}");
+        }
+        else
+        {
+            // Swapped in on the way to Nomad, never written to disk or to a variable.
+            ((string?)sent["Config"]!["auth"]![0]!["password"]).ShouldBe("s3cr3t-pw");
+            (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldNotContain("s3cr3t");
+            nomad.Vars.ShouldBeEmpty();
+        }
     }
 
     [Fact]
