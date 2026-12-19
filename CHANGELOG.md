@@ -523,6 +523,16 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   Each value is now written as a quoted string (`toJSON`), so it arrives exactly as set. A name
   that Nomad can't read from an env file (`my-var`, say) now stops `generate`, `plan` and `apply`
   with a message naming it, where it used to fail the task.
+- On Nomad and Nomad + Consul, a run-once job's secrets stayed in Nomad after the run, in
+  `nomad/jobs/<job>`, also once the job was removed from the AppHost: the batch job doesn't carry
+  Deployify's managed marker, so neither prune nor destroy cleaned it up. Each run now deletes the
+  variable once it has ended, whether it succeeded, failed or timed out. A run that's cancelled
+  leaves it, since the job may still start; the next run deletes it. Variables left by earlier
+  runs of a job that is no longer in the AppHost have to be deleted by hand.
+- On Nomad and Nomad + Consul, a run-once job that ran twice within the same second with the same
+  secrets didn't run the second time, and apply reported the earlier run's result. The run ID was
+  the time to the second, so the job was registered unchanged and Nomad made no new version. Run
+  IDs now end in a random part.
 - On Argo CD and Flux, an `apply` could leave out a change and report the service as already up
   to date. A file rewritten with an equal-length change (a new version tag) within the same second
   as the last write, on a disk location the filesystem reused, looked untouched to git, which

@@ -1,3 +1,14 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Deployify.Core.Interfaces;
+using Deployify.Core.Models;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Linq;
 using System.Text.Json.Nodes;
 using Shouldly;
@@ -67,5 +78,186 @@ public sealed class NomadJobRunTests
         latest.ClientStatus.ShouldBe("failed");
         latest.Reason.ShouldBe("migrations: Terminated: Exit Code: 1");
         NomadJobRuns.Latest(allocations, 3)!.Value.ClientStatus.ShouldBe("complete");
+    }
+
+    [Fact]
+    public void EveryRun_GetsItsOwnId_EvenInTheSameSecond()
+    {
+        var now = new DateTimeOffset(2026, 12, 12, 15, 4, 5, TimeSpan.Zero);
+
+        var a = NomadJobRuns.NewRunId(now);
+        var b = NomadJobRuns.NewRunId(now);
+
+        a.ShouldStartWith("20261212-150405-");
+        b.ShouldStartWith("20261212-150405-");
+        a.ShouldNotBe(b);
+    }
+
+    [Theory]
+    [InlineData("complete", true)]
+    [InlineData("failed", false)]
+    public async Task ARun_DeletesItsSecrets_OnceItHasEnded(string outcome, bool success)
+    {
+        using var nomad = new FakeNomad(outcome);
+        using var dir = new TempDir();
+        var path = Path.Combine(dir.Path, "migrations.nomad.json");
+        await File.WriteAllTextAsync(path, JobFile, TestContext.Current.CancellationToken);
+        using var client = new NomadClient(nomad.Address, null, NullLogger<NomadClient>.Instance);
+        var progress = new List<string>();
+        var request = new JobRunRequest
+        {
+            Manifest = new AspireManifest(), Config = new EnvironmentConfig(), OutputDirectory = dir.Path,
+            Job = "migrations", OnProgress = progress.Add, Timeout = TimeSpan.FromSeconds(20)
+        };
+        var now = new DateTimeOffset(2026, 12, 12, 15, 4, 5, TimeSpan.Zero);
+
+        var first = await NomadJobRuns.RunAsync(client, path, "migrations", new Dictionary<string, string> { ["DB"] = "s3cret" },
+            request, now, (_, _) => Task.CompletedTask, TestContext.Current.CancellationToken);
+        var second = await NomadJobRuns.RunAsync(client, path, "migrations", new Dictionary<string, string> { ["DB"] = "s3cret" },
+            request, now, (_, _) => Task.CompletedTask, TestContext.Current.CancellationToken);
+
+        first.Success.ShouldBe(success);
+        second.Success.ShouldBe(success);
+        // The run read its secrets, which are gone once it has ended.
+        nomad.Requests.ShouldContain(r => r.Method == "PUT" && r.Path == "/v1/var/nomad/jobs/migrations");
+        nomad.Requests.Count(r => r.Method == "DELETE" && r.Path == "/v1/var/nomad/jobs/migrations").ShouldBe(2);
+        nomad.Vars.ShouldBeEmpty();
+        progress.ShouldContain("deleted the run's secrets (nomad/jobs/migrations)");
+        // Two runs in the same second are two versions, each waited on for its own allocation.
+        nomad.RunIds.Count.ShouldBe(2);
+        nomad.RunIds.Distinct().Count().ShouldBe(2);
+        first.RunId.ShouldBe("migrations v0");
+        second.RunId.ShouldBe("migrations v1");
+    }
+
+    private const string JobFile = """
+        {"Job":{"ID":"migrations","Name":"migrations","Type":"service","Meta":{"deployify-managed":"true"},
+          "TaskGroups":[{"Name":"migrations","Count":1,"Tasks":[{"Name":"migrations","Driver":"docker",
+            "Templates":[{"EmbeddedTmpl":"{{ with nomadVar \"nomad/jobs/migrations\" -}}\nDB={{ (index . \"@@deployify-secrets-rev@@__DB\").Value | toJSON }}\n{{- end }}\n","DestPath":"secrets/deployify.env","Envvars":true}]}]}]}}
+        """;
+
+    /// <summary>Nomad's job, variable and allocation API for one batch job, <c>migrations</c>.</summary>
+    private sealed class FakeNomad : IDisposable
+    {
+        private readonly HttpListener _listener = new();
+        private readonly string _outcome;
+        private readonly object _gate = new();
+        private long _version = -1;
+        private string? _job;
+
+        public FakeNomad(string outcome)
+        {
+            _outcome = outcome;
+            using (var l = new TcpListener(IPAddress.Loopback, 0))
+            {
+                l.Start();
+                Address = $"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}";
+            }
+
+            _listener.Prefixes.Add(Address + "/");
+            _listener.Start();
+            _ = Task.Run(LoopAsync);
+        }
+
+        public string Address { get; }
+        public List<(string Method, string Path)> Requests { get; } = [];
+        public Dictionary<string, string> Vars { get; } = [];
+        public List<string> RunIds { get; } = [];
+
+        private async Task LoopAsync()
+        {
+            while (_listener.IsListening)
+            {
+                HttpListenerContext ctx;
+                try
+                {
+                    ctx = await _listener.GetContextAsync();
+                }
+                catch
+                {
+                    return;
+                }
+
+                using var reader = new StreamReader(ctx.Request.InputStream);
+                var body = await reader.ReadToEndAsync();
+                var method = ctx.Request.HttpMethod;
+                var path = Uri.UnescapeDataString(ctx.Request.Url!.AbsolutePath);
+                int status;
+                string response;
+                lock (_gate)
+                {
+                    Requests.Add((method, path));
+                    try
+                    {
+                        (status, response) = Handle(method, path, body);
+                    }
+                    catch (Exception ex)
+                    {
+                        (status, response) = (500, ex.ToString());
+                    }
+                }
+
+                var bytes = Encoding.UTF8.GetBytes(response);
+                ctx.Response.StatusCode = status;
+                ctx.Response.ContentType = "application/json";
+                await ctx.Response.OutputStream.WriteAsync(bytes);
+                ctx.Response.Close();
+            }
+        }
+
+        private (int, string) Handle(string method, string path, string body)
+        {
+            const string variable = "/v1/var/nomad/jobs/migrations";
+            switch (method, path)
+            {
+                case ("GET", variable):
+                    return Vars.Count == 0
+                        ? (404, "variable not found")
+                        : (200, JsonSerializer.Serialize(new { Path = "nomad/jobs/migrations", Items = Vars }));
+                case ("PUT", variable):
+                    Vars.Clear();
+                    foreach (var item in JsonDocument.Parse(body).RootElement.EnumerateObject()
+                                 .First(p => p.Name.Equals("Items", StringComparison.OrdinalIgnoreCase)).Value.EnumerateObject())
+                    {
+                        Vars[item.Name] = item.Value.GetString() ?? "";
+                    }
+
+                    return (200, body);
+                case ("DELETE", variable):
+                    Vars.Clear();
+                    return (200, "");
+                case ("GET", "/v1/job/migrations"):
+                    if (_job is null)
+                    {
+                        return (404, "job not found");
+                    }
+
+                    var job = JsonNode.Parse(_job)!.AsObject();
+                    job["Version"] = _version;
+                    job["Status"] = "dead";
+                    return (200, job.ToJsonString());
+                case ("POST", "/v1/jobs"):
+                    var submitted = JsonNode.Parse(body)!["Job"]!.AsObject();
+                    // Like Nomad: the same job again is no new version.
+                    var spec = submitted.ToJsonString();
+                    if (spec != _job)
+                    {
+                        _version++;
+                        _job = spec;
+                        RunIds.Add(submitted["Meta"]![NomadJobRuns.RunMetaKey]!.GetValue<string>());
+                    }
+
+                    return (200, "{\"EvalID\":\"e1\"}");
+                case ("GET", "/v1/job/migrations/allocations"):
+                    return (200, JsonSerializer.Serialize(Enumerable.Range(0, (int)_version + 1).Select(v => new
+                    {
+                        ID = $"alloc-{v}", JobVersion = v, CreateIndex = v, ClientStatus = _outcome
+                    })));
+                default:
+                    return (404, "not found");
+            }
+        }
+
+        public void Dispose() => _listener.Close();
     }
 }

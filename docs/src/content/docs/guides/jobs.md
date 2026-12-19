@@ -87,7 +87,7 @@ service overrides:
 | AWS ECS | a standalone task (`ecs run-task`) of the job's task definition, on the services' subnets | A standalone task can't use Service Connect: give the job the database's own address (an RDS endpoint), not a service's name. |
 | Azure Container Apps | a Container Apps job (`triggerType: Manual`) in the environment, started once | Its output is in the environment's Log Analytics workspace. |
 | Google Cloud Run | a Cloud Run job, executed once, on the services' network | Secrets come from Secret Manager, pinned like a service's. |
-| Nomad, Nomad + Consul | a `batch` job under the job's name, no restarts or rescheduling | It reads its secrets from `nomad/jobs/{job}` as a service would; with Consul Connect it keeps its sidecar and upstreams. |
+| Nomad, Nomad + Consul | a `batch` job under the job's name, no restarts or rescheduling | It reads its secrets from `nomad/jobs/{job}` as a service would, and the variable is deleted when the run ends; with Consul Connect it keeps its sidecar and upstreams. Nomad's garbage collector removes the finished batch job. |
 | Host | the job's package, run once on the first host in `host.hosts` | No systemd unit or Windows service is installed. On Linux it runs as the deploy user; on Windows as the PowerShell session's account. |
 | IIS | the job's package, run once on the server | No site or app pool is created. It runs as the PowerShell session's account, not an app pool identity. |
 

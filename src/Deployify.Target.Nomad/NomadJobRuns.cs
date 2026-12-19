@@ -62,13 +62,49 @@ public static class NomadJobRuns
 
     /// <summary>
     /// Registers the job file at <paramref name="jobPath"/> as a batch run and waits for its
-    /// allocation to complete or fail.
+    /// allocation to complete or fail. Once it has, the run's secrets are deleted from Nomad:
+    /// nothing reads them after the task has started, and the batch job, which Nomad's garbage
+    /// collector removes in time, isn't one plan, prune or destroy would ever clean up.
     /// </summary>
     public static async Task<JobRunResult> RunAsync(
         NomadClient client, string jobPath, string name, IReadOnlyDictionary<string, string> secrets,
         JobRunRequest request, DateTimeOffset now, Func<TimeSpan, CancellationToken, Task> delay, CancellationToken ct)
     {
-        var runId = now.UtcDateTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var result = await RunToEndAsync(client, jobPath, name, secrets, request, now, delay, ct);
+        await DeleteSecretsAsync(client, name, request, ct);
+        return result;
+    }
+
+    /// <summary>
+    /// A new ID for each run: the time, to read, and a random part, so two runs in the same second
+    /// still differ. A run that registered the same job again would make no new version, and the
+    /// last run's allocation would be taken for this one's.
+    /// </summary>
+    public static string NewRunId(DateTimeOffset now)
+        => $"{now.UtcDateTime.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}-{Guid.NewGuid().ToString("N")[..8]}";
+
+    private static async Task DeleteSecretsAsync(NomadClient client, string name, JobRunRequest request, CancellationToken ct)
+    {
+        var path = NomadVariables.JobPath(name);
+        try
+        {
+            if (await client.GetVariableItemsAsync(path, ct) is not null)
+            {
+                await client.DeleteVariableAsync(path, ct);
+                request.OnProgress?.Invoke($"deleted the run's secrets ({path})");
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            request.OnProgress?.Invoke($"could not delete the run's secrets ({path}): {ex.Message}; delete the variable by hand");
+        }
+    }
+
+    private static async Task<JobRunResult> RunToEndAsync(
+        NomadClient client, string jobPath, string name, IReadOnlyDictionary<string, string> secrets,
+        JobRunRequest request, DateTimeOffset now, Func<TimeSpan, CancellationToken, Task> delay, CancellationToken ct)
+    {
+        var runId = NewRunId(now);
         string? mainTask;
         long version;
         try
