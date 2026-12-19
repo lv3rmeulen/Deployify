@@ -25,8 +25,11 @@ public static class NomadVariables
         sb.Append("{{ with nomadVar \"").Append(JobPath(jobName)).Append("\" -}}\n");
         foreach (var key in keys.Order(System.StringComparer.Ordinal))
         {
-            // index works for any key, including ones that aren't Go identifiers.
-            sb.Append(key).Append("={{ index . \"").Append(NomadSecretRevisions.TemplateKey(key)).Append("\" }}\n");
+            ServiceDiscovery.CheckKey(jobName, key);
+            // index works for any key, including ones that aren't Go identifiers; it gives an item,
+            // whose .Value is the text. toJSON writes that as a quoted string, which Nomad's env file
+            // reader takes as it is, newlines, quotes and # included.
+            sb.Append(key).Append("={{ (index . \"").Append(NomadSecretRevisions.TemplateKey(key)).Append("\").Value | toJSON }}\n");
         }
 
         sb.Append("{{- end }}\n");

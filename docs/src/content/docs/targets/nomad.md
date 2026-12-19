@@ -76,6 +76,10 @@ Notes:
   job, as a rolling update or canaries, instead of restarting the running allocations, `plan`
   shows the job as changed, and a version that `auto_revert` goes back to keeps its old secrets.
   The newest 5 revisions are kept, plus any the running version still reads.
+  Secrets, and variables that hold another service's address, reach the task through an env
+  file that Nomad reads with go-envparse. Deployify writes each value there as a quoted string,
+  so `#`, quotes, backslashes and newlines arrive as they are. Their names must start with a letter
+  or `_` and contain only letters, digits, `_`, `.` and `/`; `generate` refuses any other name.
 - **Volumes.** Each volume a resource has in the AppHost (`WithVolume`, `WithDataVolume`) becomes a
   Nomad host volume of the same name that the job mounts, so the service always runs on the node
   that holds its data. `apply` creates a missing host volume in the job's namespace, on a node in

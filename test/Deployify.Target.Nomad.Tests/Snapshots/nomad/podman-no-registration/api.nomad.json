@@ -63,7 +63,7 @@
             },
             "Templates": [
               {
-                "EmbeddedTmpl": "{{ with nomadVar \"nomad/jobs/api\" -}}\nConnectionStrings__db={{ index . \"@@deployify-secrets-rev@@__ConnectionStrings__db\" }}\n{{- end }}\n",
+                "EmbeddedTmpl": "{{ with nomadVar \"nomad/jobs/api\" -}}\nConnectionStrings__db={{ (index . \"@@deployify-secrets-rev@@__ConnectionStrings__db\").Value | toJSON }}\n{{- end }}\n",
                 "DestPath": "secrets/deployify.env",
                 "Envvars": true,
                 "ChangeMode": "restart"

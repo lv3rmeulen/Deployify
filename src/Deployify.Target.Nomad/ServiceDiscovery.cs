@@ -107,7 +107,8 @@ public static partial class ServiceDiscovery
 
         foreach (var (key, value) in discoveredEnv.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
-            sb.Append(key).Append('=').Append(ToTemplateText(value, vars)).Append('\n');
+            CheckKey(jobName, key);
+            sb.Append(key).Append("={{ print").Append(ToPrintOperands(value, vars)).Append(" | toJSON }}\n");
         }
 
         if (secretEnv.Count > 0)
@@ -115,15 +116,19 @@ public static partial class ServiceDiscovery
             sb.Append("{{ with nomadVar \"").Append(NomadVariables.JobPath(jobName)).Append("\" -}}\n");
             foreach (var (key, value) in secretEnv.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             {
+                CheckKey(jobName, key);
                 // The variable holds the value with its tokens; swap them for the looked-up values.
-                // index works for any key, including ones that aren't Go identifiers.
-                sb.Append(key).Append("={{ index . \"").Append(NomadSecretRevisions.TemplateKey(key)).Append('"');
+                // index works for any key, including ones that aren't Go identifiers; it gives an item,
+                // whose .Value is the text (replaceAll takes only a string).
+                // toJSON writes the result as a quoted string that Nomad's env file reader takes as it
+                // is: unquoted, a # would start a comment and a newline or quote would break the file.
+                sb.Append(key).Append("={{ (index . \"").Append(NomadSecretRevisions.TemplateKey(key)).Append("\").Value");
                 foreach (var token in AnyTokenRegex().Matches(value).Select(m => m.Value).Distinct(StringComparer.Ordinal))
                 {
                     sb.Append(" | replaceAll \"").Append(token).Append("\" ").Append(Variable(AnyTokenRegex().Match(token), vars));
                 }
 
-                sb.Append(" }}\n");
+                sb.Append(" | toJSON }}\n");
             }
 
             sb.Append("{{- end }}\n");
@@ -187,19 +192,31 @@ public static partial class ServiceDiscovery
         sb.Append("{{ end -}}\n");
     }
 
-    /// <summary>Literal text with tokens swapped for template variables; any literal <c>{{</c> is escaped.</summary>
-    private static string ToTemplateText(string value, IReadOnlyDictionary<string, string> vars)
+    /// <summary>
+    /// The operands of a template <c>print</c> that builds <paramref name="value"/>: its literal text
+    /// as Go strings, and a template variable for each token. <c>print</c> puts no spaces between
+    /// strings, so they join up as they are.
+    /// </summary>
+    private static string ToPrintOperands(string value, IReadOnlyDictionary<string, string> vars)
     {
         var sb = new StringBuilder();
         var last = 0;
         foreach (Match m in AnyTokenRegex().Matches(value))
         {
-            sb.Append(EscapeLiteral(value[last..m.Index]));
-            sb.Append("{{ ").Append(Variable(m, vars)).Append(" }}");
+            if (m.Index > last)
+            {
+                sb.Append(' ').Append(GoString(value[last..m.Index]));
+            }
+
+            sb.Append(' ').Append(Variable(m, vars));
             last = m.Index + m.Length;
         }
 
-        sb.Append(EscapeLiteral(value[last..]));
+        if (last < value.Length || last == 0)
+        {
+            sb.Append(' ').Append(GoString(value[last..]));
+        }
+
         return sb.ToString();
     }
 
@@ -209,7 +226,46 @@ public static partial class ServiceDiscovery
             ? $"{vars[token.Groups["svc"].Value]}_{token.Groups["label"].Value}"
             : vars[token.Groups["svc"].Value];
 
-    private static string EscapeLiteral(string text) => text.Replace("{{", "{{ \"{{\" }}", StringComparison.Ordinal);
+    /// <summary><paramref name="text"/> as a Go string literal, for use inside a template action.</summary>
+    internal static string GoString(string text)
+    {
+        var sb = new StringBuilder("\"");
+        foreach (var c in text)
+        {
+            switch (c)
+            {
+                case '"': sb.Append("\\\""); break;
+                case '\\': sb.Append("\\\\"); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                case < ' ' or '\x7f': sb.Append("\\x").Append(((int)c).ToString("x2", CultureInfo.InvariantCulture)); break;
+                default: sb.Append(c); break;
+            }
+        }
+
+        return sb.Append('"').ToString();
+    }
+
+    /// <summary>
+    /// Nomad reads the env file with go-envparse, which refuses the whole file, and so fails the
+    /// task, when a name doesn't start with a letter or <c>_</c> and go on with letters, digits,
+    /// <c>_</c>, <c>.</c> and <c>/</c>. Such a variable can only be set in the job's <c>env</c>, which
+    /// can't carry secrets or looked-up addresses.
+    /// </summary>
+    public static void CheckKey(string jobName, string key)
+    {
+        if (!EnvFileKeyRegex().IsMatch(key))
+        {
+            throw new InvalidOperationException(
+                $"Service '{jobName}': the environment variable '{key}' holds a secret or another service's address, " +
+                "which Nomad sets from an env file, and Nomad can't read that name from one. Such a name must start with " +
+                "a letter or '_' and contain only letters, digits, '_', '.' and '/'. Rename the variable.");
+        }
+    }
+
+    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_./]*$")]
+    private static partial Regex EnvFileKeyRegex();
 
     /// <summary>A host token (<c>svc</c>) or a port token (<c>svc</c>, <c>label</c>, <c>port</c>).</summary>
     [GeneratedRegex("@@deployify-svc:(?<svc>.+?)@@|@@deployify-port:(?<svc>[^:@]+):(?<label>[A-Za-z0-9_]+):(?<port>[0-9]+)@@")]

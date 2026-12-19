@@ -43,7 +43,7 @@
             },
             "Templates": [
               {
-                "EmbeddedTmpl": "{{ $svc0 := \"\" }}{{ range service \"api\" }}{{ $svc0 = .Address }}{{ end -}}\nAPI_URL=http://{{ $svc0 }}:8080\n",
+                "EmbeddedTmpl": "{{ $svc0 := \"\" }}{{ range service \"api\" }}{{ $svc0 = .Address }}{{ end -}}\nAPI_URL={{ print \"http://\" $svc0 \":8080\" | toJSON }}\n",
                 "DestPath": "secrets/deployify.env",
                 "Envvars": true,
                 "ChangeMode": "restart"

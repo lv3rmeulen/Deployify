@@ -514,6 +514,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   configuration, a file) next to `deployify-state.json`: its `.yaml` and `.yml` files are shipped
   in the job and written into the sidecar as they are. A folder or file that doesn't exist stops
   `generate`, `plan` and `apply`.
+- On Nomad and Nomad + Consul, secrets and variables holding another service's address could
+  reach the app changed, or stop the task from starting. Nomad reads them from an env file, where
+  Deployify wrote the values as they were: a `#` cut the value short, quotes were removed, spaces
+  at either end were dropped, and a newline failed the task. A secret that also held another
+  service's address (a connection string with `{pg.bindings.tcp.host}`, say) failed the task
+  every time, because the template passed the variable's item, not its text, to `replaceAll`.
+  Each value is now written as a quoted string (`toJSON`), so it arrives exactly as set. A name
+  that Nomad can't read from an env file (`my-var`, say) now stops `generate`, `plan` and `apply`
+  with a message naming it, where it used to fail the task.
 - On Argo CD and Flux, an `apply` could leave out a change and report the service as already up
   to date. A file rewritten with an equal-length change (a new version tag) within the same second
   as the last write, on a disk location the filesystem reused, looked untouched to git, which

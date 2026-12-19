@@ -65,7 +65,7 @@ public sealed class NomadSecretTests
         var data = (string)template["EmbeddedTmpl"]!;
         data.ShouldContain("nomadVar \"nomad/jobs/api\"");
         // The revision of the secrets is filled in when the job is planned or submitted.
-        data.ShouldContain("ConnectionStrings__db={{ index . \"@@deployify-secrets-rev@@__ConnectionStrings__db\" | replaceAll \"@@deployify-svc:pg@@\" $svc0 }}");
+        data.ShouldContain("ConnectionStrings__db={{ (index . \"@@deployify-secrets-rev@@__ConnectionStrings__db\").Value | replaceAll \"@@deployify-svc:pg@@\" $svc0 | toJSON }}");
         ((bool?)template["Envvars"]).ShouldBe(true);
         ((string?)template["DestPath"]).ShouldBe("secrets/deployify.env");
         ((string?)file.Env()!["PLAIN"]).ShouldBe("hello");
@@ -95,14 +95,25 @@ public sealed class NomadSecretTests
     }
 
     [Fact]
-    public void TemplateData_ListsKeysInOrder()
+    public void TemplateData_ListsKeysInOrder_AsQuotedValues()
     {
-        NomadVariables.TemplateData("api", new[] { "B", "A-1" }).ShouldBe(
+        // toJSON writes each value as a quoted string, so Nomad's env file reader takes a #, a quote
+        // or a newline in it as it is.
+        NomadVariables.TemplateData("api", new[] { "B", "A.1" }).ShouldBe(
             "{{ with nomadVar \"nomad/jobs/api\" -}}\n" +
-            "A-1={{ index . \"@@deployify-secrets-rev@@__A-1\" }}\n" +
-            "B={{ index . \"@@deployify-secrets-rev@@__B\" }}\n" +
+            "A.1={{ (index . \"@@deployify-secrets-rev@@__A.1\").Value | toJSON }}\n" +
+            "B={{ (index . \"@@deployify-secrets-rev@@__B\").Value | toJSON }}\n" +
             "{{- end }}\n");
     }
+
+    [Theory]
+    [InlineData("A-1")]
+    [InlineData("1A")]
+    [InlineData("A B")]
+    [InlineData("ConnectionStrings:db")]
+    public void TemplateData_RefusesANameNomadCantReadFromAnEnvFile(string key)
+        => Should.Throw<System.InvalidOperationException>(() => NomadVariables.TemplateData("api", new[] { key }))
+            .Message.ShouldContain($"'{key}'");
 
     [Fact]
     public void JobPath_IsUnderNomadJobs()

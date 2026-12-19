@@ -40,6 +40,10 @@ Smaller limitations are described on the page they apply to:
   volume, so it can't move to another node when that one is down, and it has no canary or
   blue-green. Creating the host volume needs Nomad 1.10 or later; on older Nomad, configure the
   host volumes on the clients and set `createVolumes` to `false`. ([Nomad](/Deployify/targets/nomad/))
+- On Nomad and Nomad + Consul, a secret, or a variable that holds another service's address, is
+  set from an env file: its name must start with a letter or `_` and contain only letters, digits,
+  `_`, `.` and `/`, and if its value is empty, the variable is left unset rather than set to an
+  empty string. ([Nomad](/Deployify/targets/nomad/))
 - On Nomad, a service with a Dapr sidecar, `fixedPorts`, `registerServices: false` or `raw_exec`
   uses fixed host ports: two such services on the same port never share a node, and it has no
   canary or blue-green. Without `internalHostNetwork`, every service's host ports are reachable

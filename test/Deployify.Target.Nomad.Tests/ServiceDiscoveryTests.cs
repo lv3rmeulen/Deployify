@@ -72,7 +72,7 @@ public sealed class ServiceDiscoveryTests
         data.ShouldContain("range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"api\"");
         // The host and the host port come from the same registration: its address, and its port tag.
         data.ShouldContain("{{ range .Tags }}{{ if . | regexMatch \"^deployify-port-http=\" }}{{ $svc0_http = . | replaceAll \"deployify-port-http=\" \"\" }}{{ end }}{{ end }}");
-        data.ShouldContain("services__api__http__0=http://{{ $svc0 }}:{{ $svc0_http }}");
+        data.ShouldContain("services__api__http__0={{ print \"http://\" $svc0 \":\" $svc0_http | toJSON }}");
         data.ShouldNotContain("nomadVar");
         ((string?)template["ChangeMode"]).ShouldBe("restart");
     }
@@ -84,7 +84,7 @@ public sealed class ServiceDiscoveryTests
 
         job.Env.Keys.ShouldBe(new[] { "PLAIN" });
         var data = (string)file.Template()!["EmbeddedTmpl"]!;
-        data.ShouldContain("ConnectionStrings__cache={{ $svc0 }}:{{ $svc0_tcp }}");
+        data.ShouldContain("ConnectionStrings__cache={{ print $svc0 \":\" $svc0_tcp | toJSON }}");
         data.ShouldContain("\"cache\"");
     }
 
@@ -123,12 +123,12 @@ public sealed class ServiceDiscoveryTests
     }
 
     [Fact]
-    public void TemplateData_EscapesLiteralBracesAndOrdersOutput()
+    public void TemplateData_QuotesLiteralTextAndOrdersOutput()
     {
         var data = ServiceDiscovery.TemplateData("web",
             new Dictionary<string, string>
             {
-                ["B"] = $"x{{{{y {ServiceDiscovery.Token("b")}",
+                ["B"] = $"x{{{{y \"q\" #c\n{ServiceDiscovery.Token("b")}",
                 ["A"] = $"{ServiceDiscovery.Token("a")}:1"
             },
             new Dictionary<string, string>(), "nomad");
@@ -136,9 +136,16 @@ public sealed class ServiceDiscoveryTests
         data.ShouldBe(
             "{{ $svc0 := \"\" }}{{ range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"a\" }}{{ $svc0 = .Address }}{{ end -}}\n" +
             "{{ $svc1 := \"\" }}{{ range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"b\" }}{{ $svc1 = .Address }}{{ end -}}\n" +
-            "A={{ $svc0 }}:1\n" +
-            "B=x{{ \"{{\" }}y {{ $svc1 }}\n");
+            "A={{ print $svc0 \":1\" | toJSON }}\n" +
+            "B={{ print \"x{{y \\\"q\\\" #c\\n\" $svc1 | toJSON }}\n");
     }
+
+    [Fact]
+    public void TemplateData_RefusesANameNomadCantReadFromAnEnvFile()
+        => Should.Throw<System.InvalidOperationException>(() => ServiceDiscovery.TemplateData("web",
+                new Dictionary<string, string> { ["api-url"] = ServiceDiscovery.Token("api") },
+                new Dictionary<string, string>(), "nomad"))
+            .Message.ShouldContain("'api-url'");
 
     [Fact]
     public void ForDisplay_ShowsServiceName()
