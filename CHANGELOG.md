@@ -470,6 +470,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Nomad and Nomad + Consul create host volumes with Nomad's built-in `mkdir` plugin and a
+  single-node-writer capability. The request named neither, and Nomad needs both to create a host
+  volume, so a service with a volume couldn't be deployed unless its host volume existed already.
 - On Nomad + Consul, the health gate passed as soon as any instance of a service passed in
   Consul, and the instances of the version being replaced always did, so the gate didn't hold a
   new version back. It also ignored `consulNamespace` and `consulDatacenter`, turned every Consul

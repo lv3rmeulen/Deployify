@@ -87,7 +87,46 @@ sidecar, unless the AppHost or a service override sets them already.
 
 Each sidecar reserves 50 MHz of CPU and 64 MB of memory. Change that for every sidecar with the
 target's `defaultDaprCpu` and `defaultDaprMemory`, or for one service's with its `dapr` block in
-`services` (see [CPU and memory on Nomad](/Deployify/targets/nomad/)).
+`services` (see [CPU and memory on Nomad](/Deployify/targets/nomad/)), and see below for how to size it.
+
+### Sizing the sidecar on Nomad
+
+Nomad uses the two numbers differently:
+
+- **CPU** (`cpu`, in MHz) is what Nomad reserves when it places the allocation. With the Docker
+  driver, unless the clients set `cpu_hard_limit`, the sidecar can use more when the node has CPU
+  to spare, so a CPU setting that is too low slows `daprd` down under load rather than stopping it.
+- **Memory** (`memory`, in MB) is a hard limit. A sidecar that goes over it is killed and restarted,
+  and the app loses its sidecar meanwhile. `memoryMax` raises that limit when the node has memory to
+  spare, if the cluster allows memory oversubscription; Nomad still places the allocation by
+  `memory`.
+
+The default of 50 MHz and 64 MB suits a sidecar with a few components and little traffic. A sidecar
+needs more with more components, pub/sub subscriptions, actors or requests. There is no number that
+fits every app, so measure:
+
+1. Deploy, then put the service under its usual peak load.
+2. Run `nomad alloc status -stats <allocation>` and read the `<service>-dapr` task's memory and CPU.
+   An `OOM Killed` event for that task in `nomad alloc status` means its memory is too low.
+3. Set `memory` to the peak you saw plus some headroom, such as a quarter, and `cpu` to roughly what
+   it used. To allow short spikes without reserving for them, add `memoryMax`.
+
+On a node of 2,500 MHz per core, 250 MHz is a tenth of a core, about what Kubernetes calls `100m`.
+Set the size for every sidecar in the target, or for one service:
+
+```json
+"nomad": {
+  "defaultDaprCpu": 100,
+  "defaultDaprMemory": 128,
+  "services": {
+    "orders": { "dapr": { "cpu": 250, "memory": 256, "memoryMax": 512 } }
+  }
+}
+```
+
+On Nomad + Consul the same settings go under `targetConfig.nomadconsul`. Each sidecar's resources
+count towards the room a canary or blue-green rollout needs (see
+[canary and blue-green capacity](/Deployify/targets/nomad/#canary-and-blue-green-capacity)).
 
 ## Components and configuration on Nomad
 

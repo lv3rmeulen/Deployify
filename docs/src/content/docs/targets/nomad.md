@@ -106,15 +106,9 @@ Notes:
   file that Nomad reads with go-envparse. Deployify writes each value there as a quoted string,
   so `#`, quotes, backslashes and newlines arrive as they are. Their names must start with a letter
   or `_` and contain only letters, digits, `_`, `.` and `/`; `generate` refuses any other name.
-- **Volumes.** Each volume a resource has in the AppHost (`WithVolume`, `WithDataVolume`) becomes a
-  Nomad host volume of the same name that the job mounts, so the service always runs on the node
-  that holds its data. `apply` creates a missing host volume in the job's namespace, on a node in
-  `datacenters` (Nomad 1.10 or later). With `"createVolumes": false`, Deployify creates nothing and
-  the host volumes must be in the Nomad clients' configuration. Bind mounts are left out with a
-  warning, as they name files on your machine, and `raw_exec` tasks can't mount volumes. A
-  service with a writable volume has no canary or blue-green: the new version would run next to
-  the old one and write to the same data. `destroy` keeps the host volumes unless you pass
-  `--volumes`.
+- **Volumes.** Each volume in the AppHost becomes a Nomad host volume of the same name, which
+  `apply` creates on Nomad 1.10 or later unless `createVolumes` is `false`; the service then always
+  runs on that volume's node. See [Volumes](#volumes).
 - **Ownership.** Generated jobs carry `meta { deployify-managed = "true" }`; `plan` only ever
   proposes deleting jobs with that marker. Nor does Deployify replace a job without it: when a job
   with a service's name already exists in the namespace (running or stopped) and Deployify didn't
@@ -122,7 +116,98 @@ Notes:
   that name doesn't run. Rename the service, stop and purge that job, or hand it to Deployify by
   adding `deployify-managed = "true"` to its meta.
 
-Canary and blue-green use Nomad's own canaries, which Deployify promotes once they are healthy. Unpromoted canaries register with the `deployify-canary` tag. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
+## Volumes
+
+Each volume a resource has in the AppHost (`WithVolume`, `WithDataVolume`) becomes a Nomad host
+volume of the same name, which the job's group asks for and its task mounts. `deployify explain`
+lists each service's volumes and where they are mounted. Bind mounts are left out with a warning,
+as they name files on your machine, and `raw_exec` tasks can't mount volumes.
+
+**Creating them.** `apply` (and a run-once job) creates each host volume Nomad doesn't have yet in
+the job's namespace, on a node in `datacenters`, and waits until it is ready. It uses Nomad's
+built-in `mkdir` plugin, which makes a directory in that node's `host_volumes_dir`. This needs
+Nomad 1.10 or later and a token with `host-volume-create` (or `host-volume-write`) in the namespace.
+A host volume that already exists with that name is used as it is, so you can create one yourself
+first.
+
+**File ownership.** `mkdir` creates the directory with mode `0700`, owned by the user the Nomad
+client runs as, usually root. An image that starts as root and hands its data folder to its own
+user works with that. A container that runs as another user from the start, such as a .NET app
+image running as its `app` user, can't write to it. Create the volume yourself, before `apply`,
+with the owner the container runs as:
+
+```hcl
+# nomad volume create pg-data.volume.hcl
+type      = "host"
+name      = "app.apphost-0a1b2c3d4e-pg-data"   # the name `deployify explain` shows
+namespace = "default"
+plugin_id = "mkdir"
+parameters = {
+  mode = "0750"
+  uid  = 1654
+  gid  = 1654
+}
+capability {
+  access_mode     = "single-node-writer"
+  attachment_mode = "file-system"
+}
+```
+
+**Configuring them on the clients instead.** With `"createVolumes": false`, Deployify creates
+nothing, and each host volume must be in a Nomad client's configuration, under the same name:
+
+```hcl
+client {
+  host_volume "app.apphost-0a1b2c3d4e-pg-data" {
+    path      = "/srv/volumes/pg-data"
+    read_only = false
+  }
+}
+```
+
+Use this on Nomad before 1.10, or to put the data on a disk you choose.
+
+**One node.** A host volume lives on one node, so the service only ever runs there: if that node
+goes down, the service stays down until it comes back, and Nomad won't move the data. Every
+allocation of a service with a `count` above 1 runs on that node and shares the volume (Deployify
+warns). A service with a writable volume has no canary or blue-green, because the new version would
+run next to the old one and write to the same data; `plan` says so. Deployify doesn't back up
+volumes: back up the directory on the node.
+
+**Removing them.** `prune` always leaves host volumes in place; `destroy` and `env expire` delete
+them only with `--volumes`.
+
+## Canary and blue-green capacity
+
+Nomad starts canaries next to the allocations that are running, and the old allocations keep
+their resources until promotion. So a rollout needs free room on top of what the service uses now:
+
+- **Canary**: enough canaries for the first step's weight `w` next to the `N` allocations running:
+  `ceil(N × w / (100 − w))`, at least one.
+- **Blue-green**: a full second set, `N` canaries.
+
+| Running (`N`) | Strategy | Canaries |
+|---|---|---|
+| 1 | canary, 10% | 1 |
+| 4 | canary, 10% | 1 |
+| 10 | canary, 25% | 4 |
+| 4 | canary, 50% | 4 |
+| 4 | blue-green | 4 |
+
+Each canary reserves what an allocation of the service reserves: the task's `cpu` and `memory`
+(`defaultCpu` and `defaultMemory`, or the service's own in `services`), plus its Dapr sidecar if it
+has one. On Nomad + Consul add one Envoy sidecar per Connect service, which Nomad gives 250 MHz and
+128 MB by default. A service with four allocations of 256 MHz and 256 MB therefore needs 1,024 MHz
+and 1,024 MB free for a blue-green rollout.
+
+Without that room, Nomad can't place the canaries and they stay pending. The deployment fails when
+it reaches `update.progressDeadline` (Nomad reverts it with `autoRevert`), and Deployify rolls back
+the rollout. A service on fixed host ports (a Dapr sidecar, `fixedPorts`, `registerServices: false`
+or `raw_exec`) or with a writable volume can't have canaries at all, and `plan` says so before
+anything starts.
+
+Unpromoted canaries register with the `deployify-canary` tag, and Deployify promotes them once they
+are healthy. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
 
 ## Connecting to Nomad
 

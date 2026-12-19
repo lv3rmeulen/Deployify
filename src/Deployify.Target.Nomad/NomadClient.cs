@@ -375,7 +375,16 @@ public sealed class NomadClient : IDisposable
     public async Task<string> CreateHostVolumeAsync(
         string name, IReadOnlyList<Api.NomadConstraint>? constraints, CancellationToken ct = default)
     {
-        var volume = new JsonObject { ["Name"] = name, ["Namespace"] = NamespaceName };
+        var volume = new JsonObject
+        {
+            ["Name"] = name,
+            ["Namespace"] = NamespaceName,
+            // Nomad's built-in plugin: a directory in the client's host_volumes_dir. Nomad requires a
+            // plugin and a capability to create a volume.
+            ["PluginID"] = "mkdir",
+            ["RequestedCapabilities"] = new JsonArray(
+                new JsonObject { ["AccessMode"] = "single-node-writer", ["AttachmentMode"] = "file-system" })
+        };
         if (constraints is { Count: > 0 })
         {
             volume["Constraints"] = JsonSerializer.SerializeToNode(constraints);

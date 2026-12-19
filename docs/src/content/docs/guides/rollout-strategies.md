@@ -129,9 +129,11 @@ share of the traffic is set by their number: enough canaries for the first step'
 full second set for blue-green. Nomad can't change that number during the deployment, so later
 canary steps only wait, and with blue-green both sets serve until promotion. To keep traffic off
 the canaries (a real blue-green), have your router leave out instances tagged `deployify-canary`:
-unpromoted canaries register with that tag only. Canaries need room: with static ports, each one
-needs a node where the port is free. Rolling back fails the canary deployment, then reverts the
-job. If that version also uses canaries, Deployify promotes them as soon as they are healthy.
+unpromoted canaries register with that tag only. Canaries need free room next to the running
+allocations, and a service on fixed host ports or with a writable volume can't have them; see
+[canary and blue-green capacity](/Deployify/targets/nomad/#canary-and-blue-green-capacity).
+Rolling back fails the canary deployment, then reverts the job. If that version also uses
+canaries, Deployify promotes them as soon as they are healthy.
 
 **Azure Container Apps.** Apps with a canary or blue-green strategy run in multiple-revision mode.
 The candidate is deployed with all traffic pinned to the running revision and labeled

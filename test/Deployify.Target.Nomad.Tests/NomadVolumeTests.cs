@@ -136,6 +136,11 @@ public sealed class NomadVolumeTests : IDisposable
         _nomad.Created.Select(c => (string)c["Name"]!).ShouldBe(["app.apphost-0a1b2c3d4e-pg-data", "pg-volume-2"]);
         var created = _nomad.Created[0];
         ((string?)created["Namespace"]).ShouldBe("apps");
+        // Nomad's built-in plugin, which makes a directory in the client's host_volumes_dir.
+        ((string?)created["PluginID"]).ShouldBe("mkdir");
+        var capability = created["RequestedCapabilities"]!.AsArray().Single()!;
+        ((string?)capability["AccessMode"]).ShouldBe("single-node-writer");
+        ((string?)capability["AttachmentMode"]).ShouldBe("file-system");
         var constraint = created["Constraints"]!.AsArray().Single()!;
         ((string?)constraint["LTarget"]).ShouldBe("${node.datacenter}");
         ((string?)constraint["RTarget"]).ShouldBe("dc1,dc2");
@@ -317,6 +322,12 @@ public sealed class NomadVolumeTests : IDisposable
                     }
 
                     var volume = JsonNode.Parse(body)!["Volume"]!.AsObject();
+                    // Nomad requires both to create a volume.
+                    if (volume["PluginID"] is null || volume["RequestedCapabilities"] is not JsonArray { Count: > 0 })
+                    {
+                        return (400, "volume must have a plugin ID and at least one capability");
+                    }
+
                     Created.Add(volume);
                     var name = (string)volume["Name"]!;
                     Existing[name] = "pending";

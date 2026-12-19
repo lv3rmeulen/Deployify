@@ -49,8 +49,8 @@ No service port is mapped to the host: the Connect sidecar is the only way into 
 Consul's mTLS and intentions apply to every connection. From outside the mesh, services are
 reached only through the ingress gateway. A `tcp` health check connects to the allocation's own
 address (`address_mode = "alloc"`), which only its node can reach, and an `http` check goes through
-the sidecar (`expose`). With Consul's default-deny intentions, allow each service to reach its
-upstreams (each `<service>-<binding>` name included), and the ingress gateway to reach the services it exposes.
+the sidecar (`expose`). When Consul denies by default, add the intentions in
+[Intentions with deny-by-default](#intentions-with-deny-by-default).
 
 In a health-gated rollout, a version Nomad calls healthy must also pass the service's Consul check
 on every one of its own running allocations; the instances of the version it replaces don't
@@ -65,12 +65,68 @@ gateway with a TCP listener for every HTTP endpoint marked external in the AppHo
 [`Nomad` target](/Deployify/targets/nomad/). Secrets work as on the
 `Nomad` target too: one revision of them per job version, in the job's Nomad Variable. Volumes
 work as on the `Nomad` target as well: host volumes, created by `apply` unless `createVolumes` is
-`false`.
+`false` (see [Volumes](/Deployify/targets/nomad/#volumes)).
 
 Canary and blue-green use Nomad's own canaries, as on the Nomad target; see [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
+Canaries need room next to the running allocations, including an Envoy sidecar for each Connect
+service; see [canary and blue-green capacity](/Deployify/targets/nomad/#canary-and-blue-green-capacity).
 
 `deployify dashboard` shows the jobs and their allocations as on the Nomad target, read from the Nomad
 in the `nomad` block; see [the resource server](/Deployify/guides/resource-server/).
+
+## Intentions with deny-by-default
+
+When Consul denies by default (ACLs with `default_policy = "deny"`, or a `*` → `*` deny intention),
+services reach each other only where an intention allows it. Deployify writes no intentions, so add
+one for each connection the app makes:
+
+- **From each service to what it references.** A service connects as its own Connect service,
+  named after it, to one Connect service per binding of each resource it references: the HTTP (or
+  first) binding under the resource's name, and every other binding as `<resource>-<binding>`.
+  `web` referencing `api`, which has an `http` and a `grpc` binding, needs `web` → `api` and
+  `web` → `api-grpc`.
+- **From the ingress gateway to what it exposes.** With `enableIngressGateway`, the gateway connects
+  as `ingressGatewayName` (`ingress-gateway` by default) to each service with an external HTTP
+  endpoint.
+
+`deployify explain` lists each service's upstreams (the Connect services it connects to) and
+whether it is behind the ingress gateway. For the example above, as config entries:
+
+```hcl
+# consul config write api-intentions.hcl
+Kind = "service-intentions"
+Name = "api"
+Sources = [
+  { Name = "web", Action = "allow" }
+]
+```
+
+```hcl
+# consul config write api-grpc-intentions.hcl
+Kind = "service-intentions"
+Name = "api-grpc"
+Sources = [
+  { Name = "web", Action = "allow" }
+]
+```
+
+```hcl
+# consul config write web-intentions.hcl, with enableIngressGateway
+Kind = "service-intentions"
+Name = "web"
+Sources = [
+  { Name = "ingress-gateway", Action = "allow" }
+]
+```
+
+The ingress gateway's listeners are TCP, so these intentions can't match on HTTP paths or headers.
+With Consul namespaces, write each config entry in the namespace its service registers in.
+
+A missing intention doesn't fail the health checks: a `tcp` check connects to the allocation's own
+address and an `http` check goes through the sidecar's `expose` path, neither of which passes an
+intention. So a rollout can be healthy while a caller is denied; the caller sees the connection to
+its `localhost` upstream port closed as soon as it opens. Add the intentions before the first deploy,
+and again when a reference or a binding is added to the AppHost.
 
 ## Connecting to Nomad and Consul
 
