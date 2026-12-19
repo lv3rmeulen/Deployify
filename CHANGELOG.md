@@ -483,6 +483,20 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `deployify`. Environments already in the state file keep their prefix. After upgrading, a PR
   environment deploys to new namespaces: delete the namespaces earlier PR environments left under
   the base's prefix (`kubectl get namespaces -l app.kubernetes.io/managed-by=deployify`).
+- The Kubernetes targets no longer take another environment's namespaces for their own. Every
+  labelled namespace whose name started with `{namespacePrefix}-` counted as the environment's, so
+  with prefixes `shop` and `shop-staging` on one cluster, `shop`'s plan listed `shop-staging-api` as a
+  service `staging-api` to remove, and `prune` or `destroy` deleted it. A namespace now belongs to an
+  environment only when its name is exactly the prefix, `-`, and its `deployify/service` label, which
+  every namespace Deployify made already carries, so existing deployments need nothing. The dashboard
+  uses the same rule. Also on the Kubernetes targets:
+  - `apply`, rollouts and run-once jobs stop, naming the other environment, instead of taking over a
+    namespace that is another environment's service (`shop` + `staging-api` and `shop-staging` + `api`
+    both make `shop-staging-api`).
+  - `destroy` and `prune` refuse to delete a namespace that also holds Deployify's state (the
+    Kubernetes state backend) or the generated parameter values (the `KubernetesSecret` backend).
+  - With the `KubernetesSecret` backend, a service named `system` is refused: its namespace would be
+    `{namespacePrefix}-system`, where the generated parameter values are kept.
 - Nomad and Nomad + Consul create host volumes with Nomad's built-in `mkdir` plugin and a
   single-node-writer capability. The request named neither, and Nomad needs both to create a host
   volume, so a service with a volume couldn't be deployed unless its host volume existed already.

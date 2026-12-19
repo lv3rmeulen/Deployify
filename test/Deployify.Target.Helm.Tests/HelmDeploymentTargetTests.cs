@@ -36,7 +36,7 @@ public sealed class HelmDeploymentTargetTests
             .When(["list", "--all-namespaces"], Ok("[" + string.Join(",", releases.Select(r =>
                 $$"""{"name":"{{r.Name}}","namespace":"{{r.Namespace}}","revision":"3","status":"deployed"}""")) + "]"))
             .When(["get", "namespaces", "-l", "app.kubernetes.io/managed-by=deployify"],
-                Ok(string.Join(' ', releases.Select(r => r.Namespace))));
+                Ok(KubernetesNamespaceList.Of("test", [.. releases.Select(r => r.Namespace)])));
 
     private static ProcessSpec HelmCall(FakeProcessRunner fake, string command)
         => fake.Calls.Single(c => c.FileName == "helm" && c.Args.Contains(command));

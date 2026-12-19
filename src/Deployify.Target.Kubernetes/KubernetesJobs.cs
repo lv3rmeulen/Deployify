@@ -60,6 +60,7 @@ public sealed partial class KubernetesDeploymentTarget : IJobTarget
 
         try
         {
+            await EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
             await SyncSecretsAsync(svc, request.Config, kubectl, ct);
             var (ok, output) = await kubectl.ApplyFilesAsync(files.Where(f => f.EndsWith(".yaml", StringComparison.Ordinal)).ToList(), ct);
             if (!ok)

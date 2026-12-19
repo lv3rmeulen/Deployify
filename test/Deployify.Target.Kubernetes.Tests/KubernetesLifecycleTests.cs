@@ -23,7 +23,7 @@ public sealed class KubernetesLifecycleTests
     /// <summary>kubectl answering the managed-namespace query with <paramref name="namespaces"/>.</summary>
     private static FakeProcessRunner Cluster(params string[] namespaces)
         => new FakeProcessRunner().When(["get", "namespaces", "-l", "app.kubernetes.io/managed-by=deployify"],
-            new ProcessResult(0, string.Join(' ', namespaces), ""));
+            new ProcessResult(0, KubernetesNamespaceList.Of("test", namespaces), ""));
 
     [Fact]
     public async Task ListManaged_IsTheLabelledNamespacesUnderThePrefix()

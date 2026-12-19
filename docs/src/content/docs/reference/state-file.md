@@ -91,8 +91,7 @@ How the layers combine:
   `secrets.references`, which belong to the environment that wrote them.
 - **Namespaces of its own:** on the Kubernetes targets, an environment created with
   `env add --extends` gets `targetConfig.kubernetes.namespacePrefix` set to
-  `{environment}-{basePrefix}` rather than the base's, because every labelled namespace under a
-  prefix belongs to the environment that uses it. Change it with
+  `{environment}-{basePrefix}` rather than the base's, so the two never deploy over each other. Change it with
   `env set <name> --kubernetes-namespace-prefix`.
 
 An `abstract` environment only holds settings to extend. Commands refuse to deploy it,

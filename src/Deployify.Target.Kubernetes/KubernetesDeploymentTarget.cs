@@ -86,6 +86,13 @@ public sealed partial class KubernetesDeploymentTarget(
     internal async Task<bool> SyncSecretsAsync(
         KubernetesServiceManifest svc, EnvironmentConfig config, IKubernetesSecretClient cluster, CancellationToken ct)
     {
+        // Writing to the namespace labels it as this service's. The GitOps targets get here without
+        // anything to write, and then must not need the cluster.
+        if (svc.RegistrySecret is not null || svc.UsesSecretRefs)
+        {
+            await EnsureNamespaceIsFreeAsync(svc, cluster, ct);
+        }
+
         // A new pull secret needs no restart: the kubelet reads it when it next pulls an image.
         if (svc.RegistrySecret is { } registry)
         {
@@ -131,11 +138,7 @@ public sealed partial class KubernetesDeploymentTarget(
         {
             var name = KubernetesManifestGenerator.SecretName(svc);
             var before = await cluster.GetResourceVersionAsync("secret", svc.Namespace, name, ct);
-            await cluster.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, new Dictionary<string, string>
-            {
-                ["app.kubernetes.io/managed-by"] = "deployify",
-                ["deployify/service"] = svc.ServiceName
-            }), ct);
+            await cluster.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
             var after = await cluster.ServerSideApplyAsync(
                 KubernetesSecretManifest.Build(svc.Namespace, name, svc.SecretData,
                     new Dictionary<string, string> { ["app"] = svc.ServiceName }), ct);
@@ -182,6 +185,22 @@ public sealed partial class KubernetesDeploymentTarget(
     }
 
     /// <summary>
+    /// Throws when the service's namespace exists and is Deployify's for another service, which
+    /// happens when two environments' prefixes and service names run together; see
+    /// <see cref="KubernetesNamespaces.Conflict"/>. Deploying would relabel it as this environment's,
+    /// and the other environment would then plan to create its service again.
+    /// </summary>
+    internal static async Task EnsureNamespaceIsFreeAsync(
+        KubernetesServiceManifest svc, IKubernetesSecretClient cluster, CancellationToken ct)
+    {
+        if (KubernetesNamespaces.Conflict(svc.ServiceName, svc.Namespace, await cluster.GetNamespaceLabelsAsync(svc.Namespace, ct))
+            is { } conflict)
+        {
+            throw new InvalidOperationException(conflict);
+        }
+    }
+
+    /// <summary>
     /// Puts the registry login in the service's namespace as a docker-registry Secret, creating
     /// the namespace first if this is the service's first deploy.
     /// </summary>
@@ -196,11 +215,7 @@ public sealed partial class KubernetesDeploymentTarget(
                            "kubernetes.registryCredentials.password is not set" + EnvHint(registry.Password) +
                            ". Use an \"env:NAME\" reference.");
 
-        await cluster.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, new Dictionary<string, string>
-        {
-            ["app.kubernetes.io/managed-by"] = "deployify",
-            ["deployify/service"] = svc.ServiceName
-        }), ct);
+        await cluster.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
         await cluster.ServerSideApplyAsync(KubernetesSecretManifest.DockerRegistry(
             svc.Namespace, registry.Name, registry.Server, username, new SensitiveValue(password),
             new Dictionary<string, string> { ["deployify/role"] = "registry" }), ct);
@@ -252,7 +267,7 @@ public sealed partial class KubernetesDeploymentTarget(
         if (await KubectlAvailableAsync(ct))
         {
             var kubectl = Kubectl(kubernetesConfig);
-            var existing = await kubectl.GetNamespacesWithPrefixAsync(kubernetesConfig.NamespacePrefix, ct);
+            var existing = await kubectl.GetOwnedNamespacesAsync(kubernetesConfig.NamespacePrefix, ct);
             foreach (var svc in services)
             {
                 var namespaceExists = existing.Contains(svc.Namespace, StringComparer.OrdinalIgnoreCase);
@@ -326,6 +341,7 @@ public sealed partial class KubernetesDeploymentTarget(
             {
                 if (kubectl is not null)
                 {
+                    await EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
                     // Secrets go to their backend first, so the pods find them when they start.
                     var secretsChanged = await SyncSecretsAsync(svc, config, kubectl, ct);
                     var (ok, output) = await kubectl.ApplyDirectoryAsync(svcDir, ct);
@@ -451,12 +467,12 @@ public sealed partial class KubernetesDeploymentTarget(
         {
             if (kubectl is not null)
             {
-                existingNs = await kubectl.GetNamespacesWithPrefixAsync(kubernetesConfig.NamespacePrefix, ct);
+                existingNs = await kubectl.GetOwnedNamespacesAsync(kubernetesConfig.NamespacePrefix, ct);
             }
             else
             {
                 using var api = await KubernetesApiClient.CreateAsync(kubernetesConfig, logger, ct);
-                existingNs = await api.GetNamespacesWithPrefixAsync(kubernetesConfig.NamespacePrefix, ct);
+                existingNs = await api.GetOwnedNamespacesAsync(kubernetesConfig.NamespacePrefix, ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -527,29 +543,58 @@ public sealed partial class KubernetesDeploymentTarget(
         var prefix = cfg.NamespacePrefix + "-";
         return
         [
-            .. (await kubectl.GetNamespacesWithPrefixAsync(cfg.NamespacePrefix, ct))
+            .. (await kubectl.GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct))
                 .Select(ns => new ManagedService(ns[prefix.Length..], TargetId: ns))
         ];
     }
 
     /// <summary>
     /// Deletes the service's namespace, which takes its Deployment, Service, ConfigMap and Secret
-    /// with it. Only a namespace carrying Deployify's label is ever deleted.
+    /// with it. Only a namespace that is this environment's service namespace (see
+    /// <see cref="KubernetesNamespaces.Owns"/>) is ever deleted, and never one that also holds
+    /// Deployify's state or generated parameter values.
     /// </summary>
     public async Task DeleteServiceAsync(EnvironmentConfig config, string service, DeleteOptions options, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
         var kubectl = await RequireKubectlForLifecycleAsync(cfg, ct);
         var ns = KubernetesManifestGenerator.NamespaceFor(cfg, service);
-        var managed = await kubectl.GetNamespacesWithPrefixAsync(cfg.NamespacePrefix, ct);
-        if (!managed.Contains(ns, StringComparer.OrdinalIgnoreCase))
+        var managed = await kubectl.GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct);
+        if (!managed.Contains(ns, StringComparer.Ordinal))
         {
-            logger.LogInformation("Namespace {Namespace} is not there (or not Deployify's); nothing to delete.", ns);
+            logger.LogInformation("Namespace {Namespace} is not there (or not this environment's); nothing to delete.", ns);
             return;
         }
 
+        await EnsureHoldsNoDeployifyDataAsync(kubectl, ns, service, ct);
         await kubectl.DeleteNamespaceOrThrowAsync(ns, s_namespaceDeleteTimeout, ct);
         logger.LogInformation("Deleted namespace {Namespace}.", ns);
+    }
+
+    /// <summary>
+    /// Throws when <paramref name="ns"/> holds Deployify's state (the Kubernetes state backend) or the
+    /// generated parameter values (the KubernetesSecret secret backend). A service whose namespace
+    /// has the same name as one of those, such as <c>system</c> next to <c>{prefix}-system</c>, would
+    /// otherwise take them with it.
+    /// </summary>
+    internal static async Task EnsureHoldsNoDeployifyDataAsync(KubectlRunner kubectl, string ns, string service, CancellationToken ct)
+    {
+        string? what = null;
+        if ((await kubectl.ListNamesAsync("secret", ns, $"{Deployify.Core.State.KubernetesStateBackend.StateLabel}=true", ct)).Count > 0)
+        {
+            what = "Deployify's state (the Kubernetes state backend)";
+        }
+        else if ((await kubectl.ListNamesAsync("secret", ns, KubectlRunner.ManagedBySelector, ct)).Contains(KubernetesSecretStore.DefaultName))
+        {
+            what = $"the generated parameter values (Secret {KubernetesSecretStore.DefaultName})";
+        }
+
+        if (what is not null)
+        {
+            throw new InvalidOperationException(
+                $"Not deleting namespace {ns} of '{service}': it also holds {what}, which deleting it would destroy. " +
+                "Move that elsewhere first, or delete the service's objects by hand.");
+        }
     }
 
     public Task<IReadOnlyList<string>> DescribeKeptAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
@@ -701,6 +746,7 @@ public sealed partial class KubernetesDeploymentTarget(
 
         try
         {
+            await EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
             var secretsChanged = await SyncSecretsAsync(svc, config, kubectl, ct);
             var (ok, output) = await kubectl.ApplyDirectoryAsync(svcDir, ct);
             if (!ok)
@@ -942,6 +988,7 @@ public sealed partial class KubernetesDeploymentTarget(
         var kubectl = await RequireKubectlAsync(cfg, ct);
         try
         {
+            await EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
             return await _shifter.StartAsync(kubectl, svc, strategy, c => SyncSecretsAsync(svc, config, kubectl, c), ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1035,6 +1082,12 @@ public sealed partial class KubernetesDeploymentTarget(
         EnvironmentConfig config, bool syncSecrets, CancellationToken ct)
     {
         using var api = await KubernetesApiClient.CreateAsync(kubernetesConfig, logger, ct);
+        if (syncSecrets)
+        {
+            // kubectl isn't there, so nothing has checked the namespace yet.
+            await EnsureNamespaceIsFreeAsync(svc, api, ct);
+        }
+
         if (syncSecrets && await SyncSecretsAsync(svc, config, api, ct))
         {
             logger.LogWarning("Secrets of {Name} changed. Restart its pods to pick them up: kubectl rollout restart " +

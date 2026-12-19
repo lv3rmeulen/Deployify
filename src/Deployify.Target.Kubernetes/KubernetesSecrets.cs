@@ -23,6 +23,13 @@ public interface IKubernetesSecretClient
 
     /// <summary>Server-side applies one JSON object from memory and returns its new resourceVersion.</summary>
     Task<string> ServerSideApplyAsync(string json, CancellationToken ct = default);
+
+    /// <summary>
+    /// A namespace's labels, or null when it doesn't exist. Throws when the cluster can't be asked.
+    /// A client that can't read namespaces returns null, which skips the ownership check.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, string>?> GetNamespaceLabelsAsync(string name, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyDictionary<string, string>?>(null);
 }
 
 /// <summary>Builds and reads Secret objects. The JSON is only ever held in memory and sent on stdin.</summary>

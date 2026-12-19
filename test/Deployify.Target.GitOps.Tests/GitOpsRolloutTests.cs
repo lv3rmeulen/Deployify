@@ -40,8 +40,9 @@ public sealed class GitOpsRolloutTests : IDisposable
             .When(s => s.Args.Contains("get") && s.Args.Contains("-o") && !s.Args.Contains("crd"), s =>
             {
                 var name = _synced.Keys.FirstOrDefault(s.Args.Contains);
+                // As kubectl: with --ignore-not-found a missing object is empty output, not an error.
                 return name is null
-                    ? new ProcessResult(1, "", "NotFound")
+                    ? s.Args.Contains("--ignore-not-found") ? new ProcessResult(0, "", "") : new ProcessResult(1, "", "NotFound")
                     : new ProcessResult(0, Application(_synced[name], _degraded.Contains(name) ? "Degraded" : "Healthy"), "");
             });
     }

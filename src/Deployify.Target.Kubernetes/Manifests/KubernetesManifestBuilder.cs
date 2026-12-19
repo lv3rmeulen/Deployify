@@ -144,11 +144,8 @@ internal static class KubernetesManifestBuilder
         Metadata = new ObjectMeta
         {
             Name = svc.Namespace,
-            Labels = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["app.kubernetes.io/managed-by"] = "deployify",
-                ["deployify/service"] = svc.ServiceName
-            }
+            // Who owns it follows from these: see KubernetesNamespaces.Owns.
+            Labels = KubernetesNamespaces.Labels(svc.ServiceName)
         }
     };
 

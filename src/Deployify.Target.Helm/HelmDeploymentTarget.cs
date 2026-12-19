@@ -309,11 +309,9 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         try
         {
             var kubectl = Kubectl(config);
-            await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, new Dictionary<string, string>
-            {
-                ["app.kubernetes.io/managed-by"] = "deployify",
-                ["deployify/service"] = svc.ServiceName
-            }), ct);
+            // Before the namespace is labelled as this service's: see KubernetesNamespaces.Conflict.
+            await KubernetesDeploymentTarget.EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
+            await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
 
             var secretsChanged = await Kubernetes.SyncSecretsAsync(svc, config, kubectl, ct);
             var result = await Helm(config).UpgradeInstallAsync(svc.ServiceName, chart, svc.Namespace, ct);
@@ -571,7 +569,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         await RequireToolsAsync(ct);
         var cfg = KubernetesDeploymentTarget.GetConfig(config);
         var ns = KubernetesManifestGenerator.NamespaceFor(cfg, service);
-        var managed = await Kubectl(config).GetNamespacesWithPrefixAsync(cfg.NamespacePrefix, ct);
+        var managed = await Kubectl(config).GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct);
         if (!managed.Contains(ns, StringComparer.OrdinalIgnoreCase))
         {
             _logger.LogInformation("Namespace {Namespace} is not there (or not Deployify's); nothing to delete.", ns);

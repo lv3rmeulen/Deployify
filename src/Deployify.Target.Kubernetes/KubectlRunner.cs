@@ -109,25 +109,37 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     }
 
     /// <summary>
-    /// Returns the Deployify-managed namespaces whose name starts with the prefix. Throws when
-    /// kubectl can't reach the cluster.
+    /// The service namespaces of the environment with <paramref name="prefix"/>: see
+    /// <see cref="KubernetesNamespaces.Owns"/>. Throws when kubectl can't reach the cluster.
     /// </summary>
-    public async Task<IReadOnlyList<string>> GetNamespacesWithPrefixAsync(string prefix, CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> GetOwnedNamespacesAsync(string prefix, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, "get", "namespaces", "-l", ManagedBySelector,
-            "-o", "jsonpath={.items[*].metadata.name}");
+        var result = await RunAsync(ct, "get", "namespaces", "-l", ManagedBySelector, "-o", "json");
         if (!result.Ok)
         {
             // Returning an empty list here would make every service look new.
             throw new InvalidOperationException($"kubectl could not list namespaces: {result.Stderr.Trim()}");
         }
 
-        return
-        [
-            .. result.Stdout
-                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(n => n.StartsWith(prefix + "-", StringComparison.OrdinalIgnoreCase))
-        ];
+        return KubernetesNamespaces.Owned(result.Stdout, prefix);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<string, string>?> GetNamespaceLabelsAsync(string name, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, "get", "namespace", name, "-o", "json", "--ignore-not-found");
+        if (!result.Ok)
+        {
+            throw new InvalidOperationException($"kubectl could not read namespace {name}: {result.Stderr.Trim()}");
+        }
+
+        if (string.IsNullOrWhiteSpace(result.Stdout))
+        {
+            return null;
+        }
+
+        using var doc = System.Text.Json.JsonDocument.Parse(result.Stdout);
+        return KubernetesNamespaces.LabelsOf(doc.RootElement);
     }
 
     /// <summary>Deletes a namespace (and everything in it).</summary>

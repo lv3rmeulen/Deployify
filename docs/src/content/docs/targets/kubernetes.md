@@ -29,11 +29,20 @@ Init flags: `--kubernetes-context`, `--kubernetes-namespace-prefix`, `--kubernet
 Probes default to `tcpSocket`; set `"healthCheckType": "http"` (with `"healthCheckPath"`) for
 `httpGet` probes, or `"none"` to omit them; any other value is an error. An `Ingress` is only
 generated for HTTP endpoints marked external in the AppHost (`WithExternalHttpEndpoints()`). All resources carry the
-`app.kubernetes.io/managed-by=deployify` label, and only labeled namespaces are ever deleted.
-Each service gets the namespace `{namespacePrefix}-{service}`, and every labeled namespace under the
-prefix belongs to the environment, so two environments on one cluster need different prefixes. An
-environment added with `env add --extends` gets one of its own, `{environment}-{basePrefix}`; change
-it with `deployify env set <name> --kubernetes-namespace-prefix`.
+`app.kubernetes.io/managed-by=deployify` label.
+
+Each service gets the namespace `{namespacePrefix}-{service}`, labeled with its service
+(`deployify/service`). A namespace belongs to an environment only when it carries both labels and its
+name is exactly the environment's prefix, `-`, and that service, so `plan`, `prune` and `destroy`
+never take another environment's namespaces for their own, even when the prefixes overlap
+(`shop` and `shop-staging`). Two environments on one cluster still need different prefixes: when a
+prefix and a service name run together into a namespace another environment's service already
+has (`shop` + `staging-api` and `shop-staging` + `api`), `apply` stops and says so rather than take it
+over. `destroy` never deletes a namespace that also holds Deployify's state or generated parameter
+values, and with the `KubernetesSecret` secret backend a service can't be named `system`, since
+`{namespacePrefix}-system` holds those values. An environment added with `env add --extends` gets a
+prefix of its own, `{environment}-{basePrefix}`; change it with
+`deployify env set <name> --kubernetes-namespace-prefix`.
 
 Two settings exist for OpenShift and are off by default: `"routes": {}` generates an OpenShift
 `Route` instead of an `Ingress`, and `"restrictedPodSecurity": true` gives every pod the restricted

@@ -39,15 +39,14 @@ internal static class KubernetesResourceMapper
         using var managedDoc = JsonDocument.Parse(managedObjectsJson);
         using var podsDoc = JsonDocument.Parse(podsJson);
         var objects = Items(managedDoc.RootElement).ToList();
-        var prefix = config.NamespacePrefix + "-";
 
-        // Only namespaces Deployify manages under this environment's prefix; the -system
+        // Only this environment's service namespaces (see KubernetesNamespaces.Owns); the -system
         // namespace holds the generated-parameters Secret, not a service.
         var namespaces = objects
-            .Where(o => Kind(o) == "Namespace")
-            .Select(o => Str(o, "metadata", "name") ?? "")
-            .Where(n => n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                        !n.Equals(KubernetesDeploymentTarget.SecretsNamespace(config), StringComparison.OrdinalIgnoreCase))
+            .Where(o => Kind(o) == "Namespace" && Str(o, "metadata", "name") is { } n &&
+                        KubernetesNamespaces.Owns(config.NamespacePrefix, n, KubernetesNamespaces.LabelsOf(o)) &&
+                        n != KubernetesDeploymentTarget.SecretsNamespace(config))
+            .Select(o => Str(o, "metadata", "name")!)
             .ToHashSet(StringComparer.Ordinal);
 
         var inScope = objects.Where(o => namespaces.Contains(Str(o, "metadata", "namespace") ?? "")).ToList();

@@ -28,10 +28,10 @@ public sealed class KubernetesResourceSourceTests
     {
       "kind": "List",
       "items": [
-        { "kind": "Namespace", "metadata": { "name": "shop-api" } },
-        { "kind": "Namespace", "metadata": { "name": "shop-worker" } },
+        { "kind": "Namespace", "metadata": { "name": "shop-api", "labels": { "app.kubernetes.io/managed-by": "deployify", "deployify/service": "api" } } },
+        { "kind": "Namespace", "metadata": { "name": "shop-worker", "labels": { "app.kubernetes.io/managed-by": "deployify", "deployify/service": "worker" } } },
         { "kind": "Namespace", "metadata": { "name": "shop-system" } },
-        { "kind": "Namespace", "metadata": { "name": "other-api" } },
+        { "kind": "Namespace", "metadata": { "name": "other-api", "labels": { "app.kubernetes.io/managed-by": "deployify", "deployify/service": "api" } } },
         {
           "kind": "Deployment",
           "metadata": {

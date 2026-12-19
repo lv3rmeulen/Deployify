@@ -23,7 +23,7 @@ public sealed class OpenShiftDashboardTests
     {
       "kind": "List",
       "items": [
-        { "kind": "Namespace", "metadata": { "name": "shop-api" } },
+        { "kind": "Namespace", "metadata": { "name": "shop-api", "labels": { "app.kubernetes.io/managed-by": "deployify", "deployify/service": "api" } } },
         {
           "kind": "Deployment",
           "metadata": { "name": "api", "namespace": "shop-api" },

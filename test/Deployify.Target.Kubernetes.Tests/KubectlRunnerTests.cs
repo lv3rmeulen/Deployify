@@ -38,12 +38,29 @@ public sealed class KubectlRunnerTests
     [Fact]
     public async Task Jsonpath_IsPassedWithoutQuotes()
     {
-        var fake = new FakeProcessRunner { Default = new ProcessResult(0, "shop-api shop-web", "") };
+        var fake = new FakeProcessRunner { Default = new ProcessResult(0, "api-config-rollback-g3 api-config-rollback-g4", "") };
 
-        var names = await Kubectl(fake).GetNamespacesWithPrefixAsync("shop", Ct);
+        var names = await Kubectl(fake).ListNamesAsync("configmap", "shop-api", "deployify/rollback-of=api", Ct);
+
+        names.ShouldBe(["api-config-rollback-g3", "api-config-rollback-g4"]);
+        fake.Calls.Single().Args.ShouldContain("jsonpath={.items[*].metadata.name}");
+    }
+
+    [Fact]
+    public async Task OwnedNamespaces_AreExactlyThePrefixPlusEachNamespacesService()
+    {
+        // shop-staging-api is service "api" of the environment with prefix shop-staging, not a
+        // service "staging-api" of shop's; shop-web-old was made by hand and only labelled.
+        var fake = new FakeProcessRunner
+        {
+            Default = new ProcessResult(0, KubernetesNamespaceList.Json(
+                ("shop-api", "api"), ("shop-web", "web"), ("shop-staging-api", "api"), ("shop-web-old", null), ("shopping-api", "api")), "")
+        };
+
+        var names = await Kubectl(fake).GetOwnedNamespacesAsync("shop", Ct);
 
         names.ShouldBe(["shop-api", "shop-web"]);
-        fake.Calls.Single().Args.ShouldContain("jsonpath={.items[*].metadata.name}");
+        fake.Calls.Single().Args.ShouldBe(["get", "namespaces", "-l", "app.kubernetes.io/managed-by=deployify", "-o", "json"]);
     }
 
     [Fact]
@@ -52,7 +69,7 @@ public sealed class KubectlRunnerTests
         // An empty list would make every service look new.
         var fake = new FakeProcessRunner { Default = new ProcessResult(1, "", "Unable to connect to the server") };
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Kubectl(fake).GetNamespacesWithPrefixAsync("shop", Ct));
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Kubectl(fake).GetOwnedNamespacesAsync("shop", Ct));
 
         ex.Message.ShouldContain("Unable to connect to the server");
     }
@@ -141,7 +158,7 @@ public sealed class KubernetesPlanTests : IDisposable
     /// <summary>kubectl that knows the given namespaces and answers every diff with <paramref name="diffExit"/>.</summary>
     private static FakeProcessRunner Cluster(int diffExit, string diffStderr = "", params string[] namespaces)
         => new FakeProcessRunner()
-            .When(["get", "namespaces"], new ProcessResult(0, string.Join(' ', namespaces), ""))
+            .When(["get", "namespaces"], new ProcessResult(0, KubernetesNamespaceList.Of("test", namespaces), ""))
             .When(["diff"], new ProcessResult(diffExit, diffExit == 1 ? "+ replicas: 2" : "", diffStderr));
 
     [Fact]
@@ -181,9 +198,9 @@ public sealed class KubernetesPlanTests : IDisposable
     }
 
     [Fact]
-    public async Task MissingNamespace_IsCreate_ExtraNamespace_IsDelete_CaseInsensitive()
+    public async Task MissingNamespace_IsCreate_ExtraNamespace_IsDelete()
     {
-        var plan = await Target(Cluster(0, "", "TEST-API", "test-old"))
+        var plan = await Target(Cluster(0, "", "test-api", "test-old"))
             .PlanAsync(Fixtures.SimpleManifest(), Fixtures.KubernetesConfig(), _dir.Path, Ct);
 
         plan.Unchanged.ShouldContain("api");

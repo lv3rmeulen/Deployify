@@ -47,6 +47,16 @@ public sealed class KubernetesManifestGenerator
                 continue;
             }
 
+            // The KubernetesSecret backend keeps every generated password in {prefix}-system: a service
+            // there would label it as its own, and destroying the service would delete them.
+            if (config.Secrets.Backend == SecretBackendType.KubernetesSecret &&
+                NamespaceFor(kubernetesConfig, name) == KubernetesDeploymentTarget.SecretsNamespace(kubernetesConfig))
+            {
+                throw new InvalidOperationException(
+                    $"'{name}' would deploy to namespace {NamespaceFor(kubernetesConfig, name)}, which holds the generated parameter " +
+                    "values of the KubernetesSecret backend. Rename the resource in the AppHost, or leave it out with ignoreResources.");
+            }
+
             config.ServiceOverrides.TryGetValue(name, out var overrides);
 
             var svc = new KubernetesServiceManifest

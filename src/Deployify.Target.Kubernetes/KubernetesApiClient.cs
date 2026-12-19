@@ -118,26 +118,40 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
         return (false, $"HTTP {(int)resp.StatusCode}: {body}");
     }
 
-    public async Task<IReadOnlyList<string>> GetNamespacesWithPrefixAsync(
+    /// <summary>
+    /// The service namespaces of the environment with <paramref name="prefix"/>: see
+    /// <see cref="KubernetesNamespaces.Owns"/>. Throws when the API can't be asked, as kubectl does:
+    /// an empty list would make every service look new.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetOwnedNamespacesAsync(
         string prefix, CancellationToken ct = default)
     {
-        try
+        using var resp = await _http.GetAsync(
+            "api/v1/namespaces?labelSelector=" + Uri.EscapeDataString(KubectlRunner.ManagedBySelector), ct);
+        if (!resp.IsSuccessStatusCode)
         {
-            var resp = await _http.GetFromJsonAsync<JsonElement>(
-                "api/v1/namespaces?labelSelector=" + Uri.EscapeDataString(KubectlRunner.ManagedBySelector), ct);
-            var items = resp.GetProperty("items");
-            return
-            [
-                .. items.EnumerateArray()
-                    .Select(i => i.GetProperty("metadata").GetProperty("name").GetString() ?? "")
-                    .Where(n => n.StartsWith(prefix + "-", StringComparison.OrdinalIgnoreCase))
-            ];
+            throw new InvalidOperationException($"Could not list namespaces: HTTP {(int)resp.StatusCode}");
         }
-        catch (Exception ex)
+
+        return KubernetesNamespaces.Owned(await resp.Content.ReadAsStringAsync(ct), prefix);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<string, string>?> GetNamespaceLabelsAsync(string name, CancellationToken ct = default)
+    {
+        using var resp = await _http.GetAsync($"api/v1/namespaces/{Uri.EscapeDataString(name)}", ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            _logger.LogError(ex, "Failed to list namespaces.");
-            return [];
+            return null;
         }
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"Could not read namespace {name}: HTTP {(int)resp.StatusCode}");
+        }
+
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        return KubernetesNamespaces.LabelsOf(doc.RootElement);
     }
 
     public async Task<IReadOnlyList<string>> GetDeploymentNamesInNamespaceAsync(
