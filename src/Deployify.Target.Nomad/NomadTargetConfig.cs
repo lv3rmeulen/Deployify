@@ -6,7 +6,7 @@ namespace Deployify.Target.Nomad;
 /// <summary>
 /// Nomad-specific settings stored under targetConfig["nomad"] in deployify-state.json.
 /// </summary>
-public sealed class NomadTargetConfig
+public sealed class NomadTargetConfig : INomadTargetSettings
 {
     /// <summary>Nomad API address. When unset, NOMAD_ADDR is used, else http://localhost:4646.</summary>
     public string? Address { get; set; }
@@ -47,6 +47,9 @@ public sealed class NomadTargetConfig
     /// <summary>The address requests go to: <see cref="Address"/>, NOMAD_ADDR or localhost.</summary>
     [JsonIgnore]
     public string EffectiveAddress => ApiConnection.NomadAddress(Address);
+
+    string INomadTargetSettings.NomadApiAddress => EffectiveAddress;
+    string INomadTargetSettings.JobNamespace => Namespace;
 
     /// <summary>
     /// Nomad ACL token. Prefer <c>"env:VAR_NAME"</c>; when unset, NOMAD_TOKEN is used.

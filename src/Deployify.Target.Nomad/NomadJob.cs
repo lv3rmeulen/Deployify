@@ -4,7 +4,7 @@ using Deployify.Core.Models;
 
 namespace Deployify.Target.Nomad;
 
-public sealed class NomadJob
+public sealed class NomadJob : INomadJobModel
 {
     public string Name { get; set; } = string.Empty;
     public string? Image { get; set; }

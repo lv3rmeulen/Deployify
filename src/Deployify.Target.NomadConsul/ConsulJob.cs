@@ -15,7 +15,7 @@ namespace Deployify.Target.NomadConsul;
 ///   loopback port inside the task group so the service can reach peers
 ///   via localhost:&lt;upstream-port&gt;.
 /// </summary>
-public sealed class ConsulJob
+public sealed class ConsulJob : INomadJobModel
 {
     /// <summary>Job and service name (matches the Aspire resource name).</summary>
     public string Name { get; set; } = string.Empty;

@@ -12,7 +12,7 @@ namespace Deployify.Target.NomadConsul;
 /// Nomad settings are used to submit jobs; Consul settings are used to
 /// verify the Consul agent is reachable and to configure service registration.
 /// </summary>
-public sealed class NomadConsulTargetConfig : IJsonOnDeserialized
+public sealed class NomadConsulTargetConfig : IJsonOnDeserialized, INomadTargetSettings
 {
     // ── Connections ───────────────────────────────────────────────────────────
 
@@ -54,6 +54,9 @@ public sealed class NomadConsulTargetConfig : IJsonOnDeserialized
     /// <summary>The Nomad address requests go to: <see cref="NomadAddress"/>, NOMAD_ADDR or localhost.</summary>
     [JsonIgnore]
     public string EffectiveNomadAddress => ApiConnection.NomadAddress(NomadAddress);
+
+    string INomadTargetSettings.NomadApiAddress => EffectiveNomadAddress;
+    string INomadTargetSettings.JobNamespace => NomadNamespace;
 
     /// <summary>The Consul address requests go to: <see cref="ConsulAddress"/>, CONSUL_HTTP_ADDR or localhost.</summary>
     [JsonIgnore]
