@@ -99,6 +99,31 @@ public sealed class RegistryCredentialsTests
         nomad.Requests.ShouldNotContain("GET /v1/agent/self");
     }
 
+    [Theory]
+    [InlineData("{\"team\":\"billing\"}", false)]
+    [InlineData(null, false)]
+    [InlineData("{\"deployify-managed\":\"true\"}", true)]
+    [InlineData("{\"deployify-job\":\"api\",\"deployify-run\":\"r\"}", true)]
+    public async Task Submitting_OverAJobDeployifyDidntCreate_IsRefused(string? meta, bool allowed)
+    {
+        using var nomad = new FakeNomad("1.11.0") { ExistingJob = meta is null ? "{\"ID\":\"api\"}" : $"{{\"ID\":\"api\",\"Meta\":{meta}}}" };
+        using var client = Client(nomad, null);
+        var job = Job();
+        job["TaskGroups"]![0]!["Tasks"]![0]!.AsObject().Remove("Secrets");
+
+        if (allowed)
+        {
+            await client.SubmitJobAsync(job, TestContext.Current.CancellationToken);
+            nomad.Requests.ShouldContain("POST /v1/jobs");
+        }
+        else
+        {
+            (await Should.ThrowAsync<InvalidOperationException>(() => client.SubmitJobAsync(job, TestContext.Current.CancellationToken)))
+                .Message.ShouldContain("Deployify didn't create");
+            nomad.Requests.ShouldNotContain("POST /v1/jobs");
+        }
+    }
+
     private static NomadClient Client(FakeNomad nomad, string? password)
         => new(nomad.Address, null, NullLogger<NomadClient>.Instance, registryPassword: password);
 
@@ -125,6 +150,7 @@ public sealed class RegistryCredentialsTests
         public List<string> Requests { get; } = [];
         public List<string> Bodies { get; } = [];
         public Dictionary<string, Dictionary<string, string>> Vars { get; } = [];
+        public string? ExistingJob { get; set; }
 
         private async Task LoopAsync()
         {
@@ -187,6 +213,7 @@ public sealed class RegistryCredentialsTests
             return (method, path) switch
             {
                 ("GET", "/v1/agent/self") => (200, $"{{\"config\":{{\"Version\":{{\"Version\":\"{_version}\",\"VersionPrerelease\":\"\"}}}}}}"),
+                ("GET", "/v1/job/api") => ExistingJob is null ? (404, "job not found") : (200, ExistingJob),
                 ("POST", "/v1/jobs") => (200, "{\"EvalID\":\"e1\"}"),
                 ("POST", "/v1/job/api/plan") => (200, "{\"Diff\":{\"Type\":\"Added\"}}"),
                 _ => (404, "not found")

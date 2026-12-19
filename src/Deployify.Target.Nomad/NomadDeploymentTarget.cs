@@ -129,10 +129,12 @@ public sealed class NomadDeploymentTarget(
 
         using var client = BuildClient(cfg);
         HashSet<string> running, managed;
+        IReadOnlySet<string> foreign;
         try
         {
             running = [.. await client.GetRunningJobNamesAsync(ct: ct)];
             managed = [.. await client.GetRunningJobNamesAsync(managedOnly: true, ct)];
+            foreign = await client.GetForeignJobNamesAsync(ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -146,6 +148,13 @@ public sealed class NomadDeploymentTarget(
         var entries = new List<DiffEntry>();
         foreach (var job in jobs)
         {
+            // Another team's job of the same name: apply refuses to replace it.
+            if (foreign.Contains(job.Name))
+            {
+                entries.Add(new DiffEntry { ServiceName = job.Name, Kind = DiffKind.Unknown, Reason = NomadClient.ForeignJobMessage(job.Name) });
+                continue;
+            }
+
             if (!running.Contains(job.Name))
             {
                 entries.Add(new DiffEntry { ServiceName = job.Name, Kind = DiffKind.Added });

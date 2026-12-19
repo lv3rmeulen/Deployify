@@ -133,7 +133,8 @@ internal sealed class FakeNomadServer : IDisposable
                 return (200, "{\"EvalID\":\"eval-2\"}");
             }
 
-            return (200, $"{{\"ID\":\"{rest}\",\"Version\":1,\"Status\":\"running\",\"Stop\":false}}");
+            var meta = Jobs[rest] ? $",\"Meta\":{{\"{NomadClient.ManagedMetaKey}\":\"true\"}}" : "";
+            return (200, $"{{\"ID\":\"{rest}\",\"Version\":1,\"Status\":\"running\",\"Stop\":false{meta}}}");
         }
 
         return (404, "not found");

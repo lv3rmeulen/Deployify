@@ -562,6 +562,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   like a first deploy and `plan --output json` listed them all under `create`. They now report
   every service as unknown, with the reason (`could not reach Nomad at …`), and propose nothing
   for removal, as the other targets do.
+- On Nomad and Nomad + Consul, `apply` replaced a job of the same name that Deployify didn't create
+  (another team's job in the namespace), and marked it as Deployify's, so a later prune or destroy
+  deleted it; a run-once job purged such a job first. Deployify now leaves a job without its
+  `deployify-managed` (or run-once) meta alone: `plan` reports the service as unknown with the
+  reason, `apply` refuses it, and the run-once job doesn't run. To hand such a job to Deployify,
+  add `deployify-managed = "true"` to its meta.
 - On Argo CD and Flux, an `apply` could leave out a change and report the service as already up
   to date. A file rewritten with an equal-length change (a new version tag) within the same second
   as the last write, on a disk location the filesystem reused, looked untouched to git, which

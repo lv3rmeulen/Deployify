@@ -121,6 +121,7 @@ public sealed class NomadClient : IDisposable
     public async Task<string> SubmitJobAsync(JsonObject job, CancellationToken ct = default)
     {
         EnsureSecretsRevision(job["ID"]?.GetValue<string>() ?? "", job);
+        await EnsureNotForeignAsync(job["ID"]?.GetValue<string>() ?? "", ct);
         await EnsureRegistrySecretAsync(job, write: true, ct);
         var submitResp = await _http.PostAsync($"v1/jobs?{Ns}", JsonBody(new JsonObject { ["Job"] = InRegion(job) }), ct);
         await EnsureSuccessAsync(submitResp, "submit", ct);
@@ -628,6 +629,46 @@ public sealed class NomadClient : IDisposable
             : null;
         _versionRead = true;
         return _version;
+    }
+
+    /// <summary>
+    /// Refuses to replace a job Deployify didn't create: one with the same ID that carries neither
+    /// <see cref="ManagedMetaKey"/> nor a run-once job's <see cref="NomadJobRuns.JobMetaKey"/>. Submitting
+    /// would overwrite another team's job and mark it as Deployify's, for prune and destroy to delete.
+    /// </summary>
+    public async Task EnsureNotForeignAsync(string jobId, CancellationToken ct = default)
+    {
+        if (await GetJobJsonAsync(jobId, ct) is { } existing && !IsDeployifys(existing))
+        {
+            throw new InvalidOperationException(ForeignJobMessage(jobId));
+        }
+    }
+
+    /// <summary>True for a job (GET /v1/job/:id) that Deployify created: a service job or a run-once job.</summary>
+    public static bool IsDeployifys(string jobJson)
+    {
+        using var doc = JsonDocument.Parse(jobJson);
+        return doc.RootElement.TryGetProperty("Meta", out var meta) && meta.ValueKind == JsonValueKind.Object &&
+               (meta.TryGetProperty(ManagedMetaKey, out _) || meta.TryGetProperty(NomadJobRuns.JobMetaKey, out _));
+    }
+
+    /// <summary>Why Deployify won't replace the job <paramref name="jobId"/>, and what to do about it.</summary>
+    public static string ForeignJobMessage(string jobId)
+        => $"Nomad already has a job named '{jobId}' that Deployify didn't create (its meta has no {ManagedMetaKey}), " +
+           "so Deployify won't replace it. Rename the service, stop and purge that job, or let Deployify take it over by " +
+           $"adding meta {{ {ManagedMetaKey} = \"true\" }} to it.";
+
+    /// <summary>
+    /// The jobs in the namespace, whatever their status, that Deployify didn't create (see
+    /// <see cref="IsDeployifys"/>). Throws when Nomad can't be reached.
+    /// </summary>
+    public async Task<IReadOnlySet<string>> GetForeignJobNamesAsync(CancellationToken ct = default)
+    {
+        var resp = await _http.GetAsync($"v1/jobs?{Ns}&meta=true", ct);
+        await EnsureSuccessAsync(resp, "list jobs", ct);
+        var jobs = await resp.Content.ReadFromJsonAsync<List<NomadJobStub>>(ct) ?? [];
+        return jobs.Where(j => j.Meta is null || (!j.Meta.ContainsKey(ManagedMetaKey) && !j.Meta.ContainsKey(NomadJobRuns.JobMetaKey)))
+            .Select(j => j.Id).ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>

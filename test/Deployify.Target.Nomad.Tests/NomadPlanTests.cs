@@ -23,6 +23,23 @@ public sealed class NomadPlanTests
         => new(new JobGenerator(NullLogger<JobGenerator>.Instance), Substitute.For<IPublisher>(),
             NullLogger<NomadDeploymentTarget>.Instance, NullLoggerFactory.Instance);
 
+    [Theory]
+    [InlineData("running")]
+    [InlineData("dead")]
+    public async Task Plan_AJobOfTheSameNameThatDeployifyDidntCreate_IsUnknown_AndNotPlannedOver(string status)
+    {
+        using var nomad = new FakeNomad(meta: "{\"team\":\"billing\"}", jobStatus: status);
+        using var dir = new TempDir();
+
+        var plan = await Target().PlanAsync(Fixtures.SingleService("api"), Fixtures.NomadConfig(nomad.Address), dir.Path, Ct);
+
+        plan.ToCreate.ShouldBeEmpty();
+        plan.ToUpdate.ShouldBeEmpty();
+        plan.ToDelete.ShouldBeEmpty();
+        plan.Unknown.ShouldHaveSingleItem().Reason.ShouldContain("Deployify didn't create");
+        nomad.LastPlanBody.ShouldBeNull();
+    }
+
     [Fact]
     public async Task Plan_JobWhosePlanCallFails_IsUnknownWithReason_NotUpdate()
     {
@@ -107,7 +124,8 @@ public sealed class NomadPlanTests
         private readonly HttpListener _listener = new();
         private readonly CancellationTokenSource _stop = new();
 
-        public FakeNomad(string runningJob = "api", int planStatus = 200, string planBody = "{\"Diff\":{\"Type\":\"None\"}}")
+        public FakeNomad(string runningJob = "api", int planStatus = 200, string planBody = "{\"Diff\":{\"Type\":\"None\"}}",
+            string meta = "{\"deployify-managed\":\"true\"}", string jobStatus = "running")
         {
             var port = FreePort();
             Address = $"http://127.0.0.1:{port}";
@@ -137,7 +155,7 @@ public sealed class NomadPlanTests
                     var (status, body) = path switch
                     {
                         "/v1/jobs" when ctx.Request.HttpMethod == "GET" =>
-                            (200, $"[{{\"ID\":\"{runningJob}\",\"Status\":\"running\",\"Meta\":{{\"deployify-managed\":\"true\"}}}}]"),
+                            (200, $"[{{\"ID\":\"{runningJob}\",\"Status\":\"{jobStatus}\",\"Meta\":{meta}}}]"),
                         "/v1/job/api/plan" => (planStatus, planBody),
                         _ => (404, "not found")
                     };

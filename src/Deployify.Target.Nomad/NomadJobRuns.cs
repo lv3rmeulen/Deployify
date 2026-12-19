@@ -116,11 +116,20 @@ public static class NomadJobRuns
         long version;
         try
         {
-            // Nomad won't change a job's type: a job that ran as a service is purged first.
-            if (await client.GetJobJsonAsync(name, ct) is { } existing && TypeOf(existing) is { } type && type != "batch")
+            if (await client.GetJobJsonAsync(name, ct) is { } existing)
             {
-                await client.StopJobAsync(name, purge: true, ct);
-                request.OnProgress?.Invoke($"removed the {type} job {name} from when it ran as a service");
+                // Another team's job of the same name is neither purged nor replaced.
+                if (!NomadClient.IsDeployifys(existing))
+                {
+                    throw new InvalidOperationException(NomadClient.ForeignJobMessage(name));
+                }
+
+                // Nomad won't change a job's type: a job that ran as a service is purged first.
+                if (TypeOf(existing) is { } type && type != "batch")
+                {
+                    await client.StopJobAsync(name, purge: true, ct);
+                    request.OnProgress?.Invoke($"removed the {type} job {name} from when it ran as a service");
+                }
             }
 
             // The run reads its own revision of the secrets (see NomadSecretRevisions).

@@ -130,6 +130,32 @@ public sealed class NomadJobRunTests
         second.RunId.ShouldBe("migrations v1");
     }
 
+    [Fact]
+    public async Task ARun_LeavesAJobOfTheSameNameThatDeployifyDidntCreate_Alone()
+    {
+        using var nomad = new FakeNomad("complete")
+        {
+            ExistingJob = """{"ID":"migrations","Type":"service","Meta":{"team":"billing"}}"""
+        };
+        using var dir = new TempDir();
+        var path = Path.Combine(dir.Path, "migrations.nomad.json");
+        await File.WriteAllTextAsync(path, JobFile, TestContext.Current.CancellationToken);
+        using var client = new NomadClient(nomad.Address, null, NullLogger<NomadClient>.Instance);
+        var request = new JobRunRequest
+        {
+            Manifest = new AspireManifest(), Config = new EnvironmentConfig(), OutputDirectory = dir.Path,
+            Job = "migrations", Timeout = TimeSpan.FromSeconds(20)
+        };
+
+        var result = await NomadJobRuns.RunAsync(client, path, "migrations", new Dictionary<string, string>(),
+            request, DateTimeOffset.UtcNow, (_, _) => Task.CompletedTask, TestContext.Current.CancellationToken);
+
+        result.Success.ShouldBeFalse();
+        result.Detail.ShouldNotBeNull().ShouldContain("Deployify didn't create");
+        nomad.Requests.ShouldNotContain(r => r.Method == "DELETE" && r.Path == "/v1/job/migrations");
+        nomad.Requests.ShouldNotContain(r => r.Method == "POST" && r.Path == "/v1/jobs");
+    }
+
     private const string JobFile = """
         {"Job":{"ID":"migrations","Name":"migrations","Type":"service","Meta":{"deployify-managed":"true"},
           "TaskGroups":[{"Name":"migrations","Count":1,"Tasks":[{"Name":"migrations","Driver":"docker",
@@ -163,6 +189,16 @@ public sealed class NomadJobRunTests
         public List<(string Method, string Path)> Requests { get; } = [];
         public Dictionary<string, string> Vars { get; } = [];
         public List<string> RunIds { get; } = [];
+
+        /// <summary>A job already registered under the name (its JSON), as if from before the run.</summary>
+        public string? ExistingJob
+        {
+            set
+            {
+                _job = value;
+                _version = 0;
+            }
+        }
 
         private async Task LoopAsync()
         {

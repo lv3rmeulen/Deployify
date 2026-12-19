@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Security;
@@ -90,8 +91,9 @@ public sealed class ApiConnectionTests
 
         server.Queries.ShouldAllBe(q => q.Contains("region=eu-west"));
         server.Queries.ShouldAllBe(q => q.Contains("namespace=apps"));
-        server.Bodies[0].ShouldContain("\"Region\":\"eu-west\"");
-        server.Bodies[1].ShouldContain("\"Region\":\"us\"");
+        var jobs = server.Bodies.Where(b => b.Contains("\"Job\"")).ToList();
+        jobs[0].ShouldContain("\"Region\":\"eu-west\"");
+        jobs[1].ShouldContain("\"Region\":\"us\"");
     }
 
     [Fact]
@@ -325,8 +327,10 @@ public sealed class ApiConnectionTests
                     Bodies.Add(body);
                 }
 
-                var bytes = Encoding.UTF8.GetBytes("{\"EvalID\":\"e1\"}");
-                ctx.Response.StatusCode = 200;
+                // No job exists yet; a submit gets an evaluation.
+                var get = ctx.Request.HttpMethod == "GET";
+                var bytes = Encoding.UTF8.GetBytes(get ? "job not found" : "{\"EvalID\":\"e1\"}");
+                ctx.Response.StatusCode = get ? 404 : 200;
                 await ctx.Response.OutputStream.WriteAsync(bytes);
                 ctx.Response.Close();
             }

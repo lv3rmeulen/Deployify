@@ -319,7 +319,7 @@ public sealed class NomadRolloutTests
             Name = "api",
             Namespace = "default",
             Datacenters = ["dc1"],
-            Meta = [],
+            Meta = new Dictionary<string, string> { [NomadClient.ManagedMetaKey] = "true" },
             TaskGroups =
             [
                 new Api.NomadTaskGroup

@@ -100,7 +100,11 @@ Notes:
   the old one and write to the same data. `destroy` keeps the host volumes unless you pass
   `--volumes`.
 - **Ownership.** Generated jobs carry `meta { deployify-managed = "true" }`; `plan` only ever
-  proposes deleting jobs with that marker.
+  proposes deleting jobs with that marker. Nor does Deployify replace a job without it: when a job
+  with a service's name already exists in the namespace (running or stopped) and Deployify didn't
+  create it, `plan` reports the service as unknown and `apply` refuses it, and a run-once job of
+  that name doesn't run. Rename the service, stop and purge that job, or hand it to Deployify by
+  adding `deployify-managed = "true"` to its meta.
 
 Canary and blue-green use Nomad's own canaries, which Deployify promotes once they are healthy. Unpromoted canaries register with the `deployify-canary` tag. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
 
