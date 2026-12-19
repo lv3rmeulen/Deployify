@@ -69,7 +69,7 @@ public sealed class NomadResourceSourceTests : IDisposable
 
     public void Dispose() => _nomad.Dispose();
 
-    private IResourceSource Source()
+    private IResourceSource Source(int logTailLines = 1000)
     {
         var target = new NomadDeploymentTarget(new JobGenerator(NullLogger<JobGenerator>.Instance), Substitute.For<IPublisher>(),
             NullLogger<NomadDeploymentTarget>.Instance, NullLoggerFactory.Instance);
@@ -80,7 +80,7 @@ public sealed class NomadResourceSourceTests : IDisposable
                 ["nomad"] = JsonSerializer.SerializeToElement(new { address = _nomad.Address, @namespace = "shop" })
             }
         };
-        return target.CreateResourceSource(config, new ResourceSourceOptions { PollInterval = TimeSpan.FromMilliseconds(20) },
+        return target.CreateResourceSource(config, new ResourceSourceOptions { PollInterval = TimeSpan.FromMilliseconds(20), LogTailLines = logTailLines },
             NullLoggerFactory.Instance);
     }
 
@@ -245,6 +245,23 @@ public sealed class NomadResourceSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task Logs_WithoutATail_StartAtTheOldestLogFile_AndKeepTheFirstLine()
+    {
+        _nomad.Routes["GET /v1/client/fs/logs/aaaaaaaa-1111-2222-3333-444444444444?type=stdout"] = "starting\nlistening on 8080\n";
+        await using var source = Source(logTailLines: 0);
+        await FirstSetAsync(source);
+
+        var lines = new List<string>();
+        await foreach (var line in source.WatchLogsAsync("api-aaaaaaaa", follow: false, Ct))
+        {
+            lines.Add(line.Text);
+        }
+
+        lines.ShouldBe(["starting", "listening on 8080"]);
+        _nomad.Requests.First(r => r.Contains("type=stdout")).ShouldContain("origin=start&offset=0");
+    }
+
+    [Fact]
     public async Task Logs_OfAJob_ArePrefixedWithTheirAllocation()
     {
         _nomad.Routes["GET /v1/client/fs/logs/aaaaaaaa-1111-2222-3333-444444444444?type=stdout"] = "x\none\n";
@@ -258,7 +275,7 @@ public sealed class NomadResourceSourceTests : IDisposable
             lines.Add(line.Text);
         }
 
-        // Each allocation's stderr has no route (404): that stream is dropped, the others still arrive.
+        // Each allocation's stderr has no route (404): the task never wrote to it, so it has no lines.
         lines.Order().ShouldBe(["[aaaaaaaa] one", "[bbbbbbbb] two"]);
     }
 

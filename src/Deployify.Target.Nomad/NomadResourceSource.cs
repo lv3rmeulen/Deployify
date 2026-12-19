@@ -83,8 +83,9 @@ public sealed class NomadResourceSource : PollingResourceSource
         string allocId, string task, bool stderr, bool follow, bool prefix, [EnumeratorCancellation] CancellationToken ct)
     {
         var tag = prefix ? $"[{allocId[..Math.Min(8, allocId.Length)]}] " : "";
-        await foreach (var line in _client.StreamTaskLogsAsync(allocId, task, stderr, follow,
-                           Options.LogTailLines * BytesPerLogLine, ct))
+        // No tail asked for means the whole log, from the oldest file Nomad keeps.
+        var tail = Options.LogTailLines * BytesPerLogLine;
+        await foreach (var line in _client.StreamTaskLogLinesAsync(allocId, task, stderr, follow, tail > 0 ? tail : null, ct))
         {
             yield return new ResourceLogLine(tag + line, stderr);
         }

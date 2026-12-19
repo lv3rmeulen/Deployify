@@ -444,41 +444,6 @@ public sealed class NomadClient : IDisposable
         return await resp.Content.ReadAsStringAsync(ct);
     }
 
-    /// <summary>
-    /// Lines of a task's stdout or stderr (GET /v1/client/fs/logs/:alloc_id, plain text). Starts
-    /// about <paramref name="tailBytes"/> before the end (the first, partial line is dropped), or
-    /// at the start of the oldest log file when it is 0;
-    /// with <paramref name="follow"/> keeps streaming until cancelled.
-    /// </summary>
-    public async IAsyncEnumerable<string> StreamTaskLogsAsync(
-        string allocId, string task, bool stderr, bool follow, long tailBytes,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-    {
-        var url = $"v1/client/fs/logs/{Uri.EscapeDataString(allocId)}?{Ns}&task={Uri.EscapeDataString(task)}" +
-                  $"&type={(stderr ? "stderr" : "stdout")}&follow={(follow ? "true" : "false")}" +
-                  (tailBytes > 0
-                      ? $"&origin=end&offset={tailBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
-                      : "&origin=start&offset=0") + "&plain=true";
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        // Headers only: the body is a stream that stays open while following.
-        using var resp = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        await EnsureSuccessAsync(resp, $"read logs of allocation {allocId}", ct);
-        await using var body = await resp.Content.ReadAsStreamAsync(ct);
-        using var reader = new StreamReader(body, Encoding.UTF8);
-        var first = tailBytes > 0;
-        while (await reader.ReadLineAsync(ct) is { } line)
-        {
-            if (first)
-            {
-                // Starting mid-file almost always means starting mid-line.
-                first = false;
-                continue;
-            }
-
-            yield return line;
-        }
-    }
-
     /// <summary>The job's allocations, any status (GET /v1/job/:id/allocations), as JSON.</summary>
     public async Task<string> GetJobAllocationsJsonAsync(string jobId, CancellationToken ct = default)
     {
@@ -503,6 +468,7 @@ public sealed class NomadClient : IDisposable
         var url = $"v1/client/fs/logs/{Uri.EscapeDataString(allocId)}?{Ns}&task={Uri.EscapeDataString(task)}" +
                   $"&type={(stderr ? "stderr" : "stdout")}&follow={(follow ? "true" : "false")}{origin}&plain=true";
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        // Headers only: the body is a stream that stays open while following.
         using var resp = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
