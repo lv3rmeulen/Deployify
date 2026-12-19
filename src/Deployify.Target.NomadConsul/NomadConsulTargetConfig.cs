@@ -256,6 +256,14 @@ public sealed class NomadConsulTargetConfig : IJsonOnDeserialized, INomadTargetS
     public bool AutoRevert { get; set; } = true;
 
     /// <summary>
+    /// The timings of every job's update block: <c>minHealthyTime</c> (default 30s),
+    /// <c>healthyDeadline</c> (10m) and <c>progressDeadline</c> (15m, 0 for none), as Go durations.
+    /// Unset means the defaults, so the state file only holds the timings you change.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NomadUpdateSettings? Update { get; set; }
+
+    /// <summary>
     /// Base port for services whose Aspire bindings carry no port. Defaults to 8080.
     /// </summary>
     public int BasePort { get; set; } = 8080;

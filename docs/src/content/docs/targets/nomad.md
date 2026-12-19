@@ -62,6 +62,13 @@ Notes:
 - **Health checks.** `healthCheckType` is `tcp` (default), `http` (uses `healthCheckPath`,
   default `/health`) or `none`. Aspire's `MapDefaultEndpoints()` only maps `/health` in the
   Development environment, so `http` checks fail in production unless you map it yourself.
+- **Update timings.** Every job's update block waits `minHealthyTime` (default `30s`) before a new
+  allocation counts as healthy, gives it `healthyDeadline` (`10m`) to get there, and fails the
+  deployment when no allocation has become healthy for `progressDeadline` (`15m`, `0` for no
+  deadline). Set them, as Go durations, in an `update` block, such as
+  `"update": { "healthyDeadline": "20m", "progressDeadline": "30m" }`; the ones you leave out keep
+  their defaults. Each must be shorter than the next. Deployify waits `--health-timeout` (600
+  seconds by default) for each service, so raise it with a longer `healthyDeadline`.
 - **Private registries.** `registryUsername` / `registryPassword` add an `auth` block for
   images on the registry they are for: `registryServer` when set (such as
   `"https://myregistry.azurecr.io"`), otherwise the registry in `containerRegistry`, otherwise

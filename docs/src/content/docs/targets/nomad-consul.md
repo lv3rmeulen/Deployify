@@ -59,7 +59,8 @@ rollout fails with the reason instead of waiting out its timeout.
 
 With `enableIngressGateway`, one extra job (named `ingressGatewayName`) runs a Consul ingress
 gateway with a TCP listener for every HTTP endpoint marked external in the AppHost.
-`healthCheckType` works as for the `Nomad` target (`tcp` by default). Secrets work as on the
+`healthCheckType` (`tcp` by default) and the `update` timings work as for the
+[`Nomad` target](/Deployify/targets/nomad/). Secrets work as on the
 `Nomad` target too: one revision of them per job version, in the job's Nomad Variable. Volumes
 work as on the `Nomad` target as well: host volumes, created by `apply` unless `createVolumes` is
 `false`.

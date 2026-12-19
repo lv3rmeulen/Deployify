@@ -1,3 +1,4 @@
+using System.Linq;
 using System.IO;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
@@ -38,6 +39,22 @@ public sealed class NomadConsulRolloutTests
         }
 
         serviceJobs.ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task UpdateTimings_ComeFromConfig()
+    {
+        using var dir = new Fixtures.TempDir();
+        var cfg = Fixtures.DefaultConsulCfg();
+        cfg.Update = new Deployify.Target.Nomad.NomadUpdateSettings { HealthyDeadline = "20m", ProgressDeadline = "1h" };
+
+        var paths = await Target().GenerateAsync(
+            Fixtures.SimpleManifest(), Fixtures.EnvConfig(consulCfg: cfg), dir.Path, TestContext.Current.CancellationToken);
+
+        var job = await Deployify.Tests.Shared.NomadJobJson.ReadAsync(paths.First(p => p.EndsWith("api.nomad.json")));
+        ((long?)job.Group["Update"]!["MinHealthyTime"]).ShouldBe(Deployify.Tests.Shared.NomadJobJson.Seconds(30));
+        ((long?)job.Group["Update"]!["HealthyDeadline"]).ShouldBe(Deployify.Tests.Shared.NomadJobJson.Seconds(1200));
+        ((long?)job.Group["Update"]!["ProgressDeadline"]).ShouldBe(Deployify.Tests.Shared.NomadJobJson.Seconds(3600));
     }
 
     [Fact]

@@ -276,7 +276,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         {
             Name = job.Name,
             Count = job.Count,
-            Update = JobGenerator.UpdateStrategy(cfg.AutoRevert, RolloutStrategies.For(config, job.Name), job.Count),
+            Update = JobGenerator.UpdateStrategy(cfg.AutoRevert, RolloutStrategies.For(config, job.Name), job.Count, cfg.Update),
             // Bridge mode is required for Connect. The app's ports are not mapped to the host: the
             // only way in is the Connect sidecar, so mTLS and intentions always apply. Envoy reaches
             // the app on localhost inside the allocation's network namespace.

@@ -257,7 +257,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 {
                     Name = job.Name,
                     Count = job.Count,
-                    Update = UpdateStrategy(nc.AutoRevert, RolloutStrategies.For(config, job.Name), job.Count),
+                    Update = UpdateStrategy(nc.AutoRevert, RolloutStrategies.For(config, job.Name), job.Count, nc.Update),
                     Volumes = rawExec ? null : NomadVolumes.Group(job.Volumes),
                     Networks = job.Ports.Count > 0 || daprSidecar
                         ?
@@ -301,15 +301,20 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
     /// The update block every Deployify job uses: a rolling update, or for canary and blue-green
     /// the canaries Deployify promotes itself (see <see cref="CanaryCount"/>).
     /// </summary>
-    public static NomadUpdateStrategy UpdateStrategy(bool autoRevert, RolloutStrategy? strategy = null, int count = 1) => new()
+    public static NomadUpdateStrategy UpdateStrategy(
+        bool autoRevert, RolloutStrategy? strategy = null, int count = 1, NomadUpdateSettings? timings = null)
     {
-        MinHealthyTime = NomadDuration.Parse("30s"),
-        HealthyDeadline = NomadDuration.Parse("10m"),
-        ProgressDeadline = NomadDuration.Parse("15m"),
-        AutoRevert = autoRevert,
-        Canary = strategy is { IsProgressive: true } ? CanaryCount(strategy, count) : null,
-        AutoPromote = strategy is { IsProgressive: true } ? false : null
-    };
+        var (minHealthy, healthyDeadline, progressDeadline) = (timings ?? new NomadUpdateSettings()).ToNanoseconds();
+        return new()
+        {
+            MinHealthyTime = minHealthy,
+            HealthyDeadline = healthyDeadline,
+            ProgressDeadline = progressDeadline,
+            AutoRevert = autoRevert,
+            Canary = strategy is { IsProgressive: true } ? CanaryCount(strategy, count) : null,
+            AutoPromote = strategy is { IsProgressive: true } ? false : null
+        };
+    }
 
     /// <summary>Tag a canary allocation registers its service with, until it is promoted.</summary>
     public const string CanaryTag = "deployify-canary";

@@ -40,7 +40,9 @@ newest version before the tasks restart. SSM keeps a parameter's last 100 versio
 the secret version it was deployed with, so the previous revision reads the previous values.
 
 On Nomad, jobs get `auto_revert = true` in their update block by default (`"autoRevert": false`
-under `targetConfig.nomad` or `targetConfig.nomadconsul` turns it off). A revision is a job
+under `targetConfig.nomad` or `targetConfig.nomadconsul` turns it off), and Nomad's own deadlines
+(`update.healthyDeadline` and `update.progressDeadline`; see [Nomad](/Deployify/targets/nomad/)) decide when
+it gives up on a version. A revision is a job
 version; rolling back reverts the job, which Nomad registers as a new version, and Deployify waits
 for that one. Each job version reads its own revision of the job's secrets in Nomad Variables, so
 new secrets never reach the version that is running, and a version Nomad's `auto_revert` goes back

@@ -445,4 +445,30 @@ public sealed class JobFileContentTests
         ((long?)job.Check["Timeout"]).ShouldBe(NomadJobJson.Seconds(2));
         ((long?)job.Check["CheckRestart"]!["Grace"]).ShouldBe(NomadJobJson.Seconds(30));
     }
+
+    [Fact]
+    public async Task UpdateTimings_ComeFromConfig_AndUnsetOnesKeepTheirDefaults()
+    {
+        var config = Fixtures.NomadConfig();
+        config.TargetConfig["nomad"] = JsonDocument.Parse(
+            """{ "datacenters": ["dc1"], "update": { "healthyDeadline": "20m", "progressDeadline": "1h" } }""").RootElement.Clone();
+
+        var update = (await JobAsync(Fixtures.SingleService(), config)).Group["Update"]!;
+
+        ((long?)update["MinHealthyTime"]).ShouldBe(NomadJobJson.Seconds(30));
+        ((long?)update["HealthyDeadline"]).ShouldBe(NomadJobJson.Seconds(1200));
+        ((long?)update["ProgressDeadline"]).ShouldBe(NomadJobJson.Seconds(3600));
+    }
+
+    [Fact]
+    public async Task UpdateTimings_ThatNomadWouldTurnDown_AreAnErrorThatNamesTheSetting()
+    {
+        var config = Fixtures.NomadConfig();
+        config.TargetConfig["nomad"] = JsonDocument.Parse(
+            """{ "datacenters": ["dc1"], "update": { "healthyDeadline": "20m" } }""").RootElement.Clone();
+
+        // The progress deadline (15m by default) must outlast the healthy deadline.
+        var ex = await Should.ThrowAsync<FormatException>(() => JobAsync(Fixtures.SingleService(), config));
+        ex.Message.ShouldContain("update.progressDeadline");
+    }
 }

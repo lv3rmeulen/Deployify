@@ -13,6 +13,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Nomad and Nomad + Consul take the timings of the jobs' update block in an `update` setting:
+  `minHealthyTime` (default `30s`), `healthyDeadline` (`10m`) and `progressDeadline` (`15m`, `0` for
+  none), as Go durations, such as `"update": { "healthyDeadline": "20m", "progressDeadline": "30m" }`.
+  They used to be fixed, so a service that starts slowly could never deploy. Deployify turns down
+  timings Nomad would, naming the setting.
 - `deployify dashboard` works on Nomad + Consul: it shows the jobs and their allocations, read from
   the Nomad in the `nomad` block, as on the Nomad target.
 - Nomad and Nomad + Consul reach clusters that use TLS, mTLS and several regions. The Nomad target
