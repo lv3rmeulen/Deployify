@@ -69,6 +69,14 @@ Notes:
   `"update": { "healthyDeadline": "20m", "progressDeadline": "30m" }`; the ones you leave out keep
   their defaults. Each must be shorter than the next. Deployify waits `--health-timeout` (600
   seconds by default) for each service, so raise it with a longer `healthyDeadline`.
+- **CPU and memory.** Each task reserves `defaultCpu` MHz and `defaultMemory` MB (256 each). A
+  service that needs more or less gets its own in `services`, keyed by its name in the AppHost,
+  such as `"services": { "api": { "cpu": 500, "memory": 1024, "memoryMax": 2048 } }`. `memoryMax`
+  (Nomad's `memory_max`) lets the task use more memory when its node has it to spare; the cluster
+  must allow memory oversubscription. Settings for a name the AppHost doesn't have are ignored, with
+  a warning. A Dapr sidecar reserves `defaultDaprCpu` MHz and `defaultDaprMemory` MB (50 and 64);
+  a service's `dapr` block takes the same three settings for its own sidecar, such as
+  `"services": { "api": { "dapr": { "memory": 128, "memoryMax": 256 } } }`.
 - **Private registries.** `registryUsername` / `registryPassword` add an `auth` block for
   images on the registry they are for: `registryServer` when set (such as
   `"https://myregistry.azurecr.io"`), otherwise the registry in `containerRegistry`, otherwise

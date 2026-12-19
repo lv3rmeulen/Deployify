@@ -171,6 +171,22 @@ public sealed class NomadTargetConfig : INomadTargetSettings
     public int DefaultMemory { get; set; } = 256;
 
     /// <summary>
+    /// Per-service settings, keyed by Aspire resource name: <c>cpu</c>, <c>memory</c>, <c>memoryMax</c>
+    /// and <c>dapr</c> (the same three for its Dapr sidecar)
+    /// (see <see cref="NomadServiceSettings"/>). Unset by default.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, NomadServiceSettings>? Services { get; set; }
+
+    /// <summary>CPU (MHz) reserved for each Dapr sidecar. Unset means 50.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DefaultDaprCpu { get; set; }
+
+    /// <summary>Memory (MB) reserved for each Dapr sidecar. Unset means 64.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DefaultDaprMemory { get; set; }
+
+    /// <summary>
     /// When true (the default), <c>apply</c> creates each host volume a service mounts that Nomad
     /// doesn't have yet (a dynamic host volume, Nomad 1.10 or later), on a node in the datacenters.
     /// Set to false when the host volumes are in the Nomad clients' configuration instead.

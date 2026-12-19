@@ -26,7 +26,8 @@ Generates Nomad job files (`<service>.nomad.json`, the JSON that Nomad's job API
     "enableIngressGateway": false,
     "ingressGatewayName": "ingress-gateway",
     "defaultCpu": 256,
-    "defaultMemory": 256
+    "defaultMemory": 256,
+    "services": { "api": { "memory": 512 } }
   }
 }
 ```
@@ -59,7 +60,8 @@ rollout fails with the reason instead of waiting out its timeout.
 
 With `enableIngressGateway`, one extra job (named `ingressGatewayName`) runs a Consul ingress
 gateway with a TCP listener for every HTTP endpoint marked external in the AppHost.
-`healthCheckType` (`tcp` by default) and the `update` timings work as for the
+`healthCheckType` (`tcp` by default), the `update` timings and per-service `services` settings
+(`cpu`, `memory`, `memoryMax` and the sidecar's `dapr` block) work as for the
 [`Nomad` target](/Deployify/targets/nomad/). Secrets work as on the
 `Nomad` target too: one revision of them per job version, in the job's Nomad Variable. Volumes
 work as on the `Nomad` target as well: host volumes, created by `apply` unless `createVolumes` is

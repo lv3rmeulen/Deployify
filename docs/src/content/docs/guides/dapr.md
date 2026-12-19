@@ -85,6 +85,10 @@ the sidecar gets the same ports there.
 The app gets `DAPR_HTTP_PORT` and `DAPR_GRPC_PORT`, which the Dapr SDKs read to find their
 sidecar, unless the AppHost or a service override sets them already.
 
+Each sidecar reserves 50 MHz of CPU and 64 MB of memory. Change that for every sidecar with the
+target's `defaultDaprCpu` and `defaultDaprMemory`, or for one service's with its `dapr` block in
+`services` (see [CPU and memory on Nomad](/Deployify/targets/nomad/)).
+
 ## Components and configuration on Nomad
 
 On Nomad and Nomad + Consul, `dapr.componentsPath` and `dapr.configPath` take two kinds of

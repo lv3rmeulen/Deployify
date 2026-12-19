@@ -167,7 +167,7 @@ public static class DaprSidecar
     /// </summary>
     public static NomadTask Task(
         string jobName, string? appId, int? appPort, DaprSidecarPorts ports, string version,
-        DaprConfig dapr, DaprFiles files, string driver, bool hostNetwork)
+        DaprConfig dapr, DaprFiles files, string driver, bool hostNetwork, NomadResources? resources = null)
     {
         var args = new List<string>
         {
@@ -227,7 +227,7 @@ public static class DaprSidecar
             Driver = driver,
             Config = config,
             Templates = files.Templates.Count > 0 ? [.. files.Templates] : null,
-            Resources = new NomadResources { Cpu = 50, MemoryMB = 64 },
+            Resources = resources ?? new NomadResources { Cpu = NomadServiceSettings.DefaultDaprCpu, MemoryMB = NomadServiceSettings.DefaultDaprMemory },
             Lifecycle = new NomadTaskLifecycle { Hook = "prestart", Sidecar = true }
         };
     }

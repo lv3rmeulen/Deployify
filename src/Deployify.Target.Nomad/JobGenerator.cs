@@ -25,6 +25,9 @@ namespace Deployify.Target.Nomad;
 /// </remarks>
 public sealed class JobGenerator(ILogger<JobGenerator> logger)
 {
+    /// <summary>The services.<name> entries already warned about, so each warning shows once.</summary>
+    private readonly HashSet<string> _warnedServices = new(StringComparer.Ordinal);
+
     public async Task<IReadOnlyList<object>> GenerateJobsAsync(
         AspireManifest manifest, EnvironmentConfig config, CancellationToken ct = default)
         => [.. await GenerateAsync(manifest, config, ct)];
@@ -213,6 +216,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 "Set the value with a serviceOverrides env entry.", placeholder);
         }
 
+        NomadServiceSettings.WarnUnknown(nc.Services, jobs.Select(j => j.Name), _warnedServices, logger);
         return jobs;
     }
 
@@ -241,7 +245,8 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
         if (daprSidecar)
         {
             tasks.Add(DaprSidecar.Task(job.Name, job.DaprAppId, job.DaprAppPort, job.DaprPorts,
-                job.DaprVersion, config.Dapr, job.DaprFiles, driver, hostNetwork: job.UseHostNetwork));
+                job.DaprVersion, config.Dapr, job.DaprFiles, driver, hostNetwork: job.UseHostNetwork,
+                NomadServiceSettings.DaprResources(job.Name, nc.Services, nc.DefaultDaprCpu, nc.DefaultDaprMemory)));
         }
 
         return new NomadApiJob
@@ -440,7 +445,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 ]
                 : null,
             VolumeMounts = rawExec ? null : NomadVolumes.Mounts(job.Volumes),
-            Resources = new NomadResources { Cpu = nc.DefaultCpu, MemoryMB = nc.DefaultMemory }
+            Resources = NomadServiceSettings.Resources(job.Name, nc.Services, nc.DefaultCpu, nc.DefaultMemory)
         };
     }
 

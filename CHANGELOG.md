@@ -13,6 +13,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Nomad and Nomad + Consul take per-service CPU and memory in a `services` setting, keyed by the
+  service's name in the AppHost: `cpu` and `memory` replace `defaultCpu` and `defaultMemory` for that
+  service, and `memoryMax` sets Nomad's `memory_max`. A service's `dapr` block does the same for its
+  Dapr sidecar, and `defaultDaprCpu` and `defaultDaprMemory` replace the sidecars' fixed 50 MHz and
+  64 MB. A name the AppHost doesn't have is a warning.
 - Nomad and Nomad + Consul take the timings of the jobs' update block in an `update` setting:
   `minHealthyTime` (default `30s`), `healthyDeadline` (`10m`) and `progressDeadline` (`15m`, `0` for
   none), as Go durations, such as `"update": { "healthyDeadline": "20m", "progressDeadline": "30m" }`.

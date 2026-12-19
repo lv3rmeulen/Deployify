@@ -396,4 +396,32 @@ public sealed class ConsulJobFileContentTests
         (await File.ReadAllTextAsync(path2, Ct)).ShouldBe(first);
         Directory.GetFiles(dir.Path).Length.ShouldBe(1);
     }
+
+    [Fact]
+    public async Task Resources_ComeFromTheServicesSettings()
+    {
+        var cfg = Fixtures.DefaultConsulCfg();
+        cfg.Services = new() { ["api"] = new() { Cpu = 1000, MemoryMax = 512 } };
+
+        var resources = (await JobAsync(Fixtures.SimpleManifest(), "api", cfg)).Task()["Resources"]!;
+
+        ((int?)resources["CPU"]).ShouldBe(1000);
+        ((int?)resources["MemoryMB"]).ShouldBe(256);
+        ((int?)resources["MemoryMaxMB"]).ShouldBe(512);
+    }
+
+    [Fact]
+    public async Task DaprSidecarResources_ComeFromTheServicesDaprSettings()
+    {
+        var manifest = Fixtures.SimpleManifest();
+        manifest.Resources["api"].Annotations = new() { ["dapr/enabled"] = "true" };
+        var cfg = Fixtures.DefaultConsulCfg();
+        cfg.DefaultDaprCpu = 80;
+        cfg.Services = new() { ["api"] = new() { Dapr = new() { Memory = 128 } } };
+
+        var resources = (await JobAsync(manifest, "api", cfg)).Task("api-dapr")["Resources"]!;
+
+        ((int?)resources["CPU"]).ShouldBe(80);
+        ((int?)resources["MemoryMB"]).ShouldBe(128);
+    }
 }

@@ -461,6 +461,48 @@ public sealed class JobFileContentTests
     }
 
     [Fact]
+    public async Task Resources_ComeFromTheServicesSettings()
+    {
+        var config = Fixtures.NomadConfig();
+        config.TargetConfig["nomad"] = JsonDocument.Parse(
+            """{ "datacenters": ["dc1"], "defaultCpu": 300, "services": { "api": { "memory": 1024, "memoryMax": 2048 } } }""").RootElement.Clone();
+
+        var resources = (await JobAsync(Fixtures.SingleService("api"), config)).Task()["Resources"]!;
+
+        ((int?)resources["CPU"]).ShouldBe(300);
+        ((int?)resources["MemoryMB"]).ShouldBe(1024);
+        ((int?)resources["MemoryMaxMB"]).ShouldBe(2048);
+    }
+
+    [Fact]
+    public async Task DaprSidecarResources_ComeFromTheTargetsDaprDefaults_AndTheServicesDaprSettings()
+    {
+        var manifest = Fixtures.SimpleManifest();
+        foreach (var name in new[] { "api", "worker" })
+        {
+            manifest.Resources[name].Annotations = new() { ["dapr/enabled"] = "true" };
+        }
+
+        var config = Fixtures.NomadConfig();
+        config.TargetConfig["nomad"] = JsonDocument.Parse(
+            """{ "datacenters": ["dc1"], "defaultDaprMemory": 96, "services": { "api": { "memory": 1024, "dapr": { "cpu": 200, "memoryMax": 256 } } } }""")
+            .RootElement.Clone();
+
+        var api = (await JobAsync(manifest, config, "api")).Task("api-dapr")["Resources"]!;
+        var worker = (await JobAsync(manifest, config, "worker")).Task("worker-dapr")["Resources"]!;
+
+        // The service's own memory isn't its sidecar's.
+        ((int?)api["CPU"], (int?)api["MemoryMB"], (int?)api["MemoryMaxMB"]).ShouldBe((200, 96, 256));
+        ((int?)worker["CPU"], (int?)worker["MemoryMB"]).ShouldBe((50, 96));
+        worker.AsObject().ContainsKey("MemoryMaxMB").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Resources_LeaveOutMemoryMax_WhenItIsntSet()
+        => (await JobAsync(Fixtures.SingleService(), Fixtures.NomadConfig())).Task()["Resources"]!.AsObject()
+            .ContainsKey("MemoryMaxMB").ShouldBeFalse();
+
+    [Fact]
     public async Task UpdateTimings_ThatNomadWouldTurnDown_AreAnErrorThatNamesTheSetting()
     {
         var config = Fixtures.NomadConfig();

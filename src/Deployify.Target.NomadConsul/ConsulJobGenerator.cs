@@ -30,6 +30,9 @@ namespace Deployify.Target.NomadConsul;
 /// </summary>
 public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
 {
+    /// <summary>The services.<name> entries already warned about, so each warning shows once.</summary>
+    private readonly HashSet<string> _warnedServices = new(StringComparer.Ordinal);
+
     /// <summary>Name of the synthetic ingress gateway job.</summary>
     /// <summary>Default name of the synthetic ingress gateway job (see <see cref="NomadConsulTargetConfig.IngressGatewayName"/>).</summary>
     public const string IngressJobName = "ingress-gateway";
@@ -227,6 +230,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 "Set the value with a serviceOverrides env entry.", placeholder);
         }
 
+        NomadServiceSettings.WarnUnknown(consulCfg.Services, jobs.Select(j => j.Name), _warnedServices, logger);
         return jobs;
     }
 
@@ -269,7 +273,8 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         if (job.DaprEnabled)
         {
             tasks.Add(DaprSidecar.Task(job.Name, job.DaprAppId, job.DaprAppPort, job.DaprPorts,
-                job.DaprVersion, config.Dapr, job.DaprFiles, driver, hostNetwork: false));
+                job.DaprVersion, config.Dapr, job.DaprFiles, driver, hostNetwork: false,
+                NomadServiceSettings.DaprResources(job.Name, cfg.Services, cfg.DefaultDaprCpu, cfg.DefaultDaprMemory)));
         }
 
         return new NomadTaskGroup
@@ -389,7 +394,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             Env = job.Env.Count > 0 ? new Dictionary<string, string>(job.Env, StringComparer.Ordinal) : null,
             Templates = job.SecretEnv.Count > 0 ? [NomadVariables.Template(job.Name, job.SecretEnv.Keys)] : null,
             VolumeMounts = NomadVolumes.Mounts(job.Volumes),
-            Resources = new NomadResources { Cpu = cfg.DefaultCpu, MemoryMB = cfg.DefaultMemory }
+            Resources = NomadServiceSettings.Resources(job.Name, cfg.Services, cfg.DefaultCpu, cfg.DefaultMemory)
         };
     }
 

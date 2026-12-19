@@ -146,6 +146,9 @@ public sealed class NomadResources
 {
     [JsonPropertyName("CPU")] public required int Cpu { get; init; }
     public required int MemoryMB { get; init; }
+
+    /// <summary>Memory the task may use beyond <see cref="MemoryMB"/> when the node has it to spare. Null leaves it out.</summary>
+    public int? MemoryMaxMB { get; init; }
 }
 
 public sealed class NomadTaskLifecycle
