@@ -269,6 +269,34 @@ public sealed class HelmDeploymentTargetTests
     }
 
     [Fact]
+    public async Task Restore_PutsTheOutOfBandSecretBack_AndRestartsThePodsAfterTheRollback()
+    {
+        // helm rollback keeps the restartedAt annotation the apply added, so it may leave the pods as they are.
+        var config = Fixtures.Config();
+        config.Secrets.Backend = SecretBackendType.KubernetesSecret;
+        config.Parameters["pg-password"] = "New-pw";
+        var fake = new FakeProcessRunner()
+            .When(["status", "pg"], Ok(Status(3)))
+            .When(["get", "deployment", "pg"], Ok(Deployment(9)))
+            .When(["get", "secret", "pg-secrets", "-n", "test-pg", "-o", "json"],
+                Ok("{\"data\":{\"pg-password\":\"" + Convert.ToBase64String("Old-pw"u8.ToArray()) + "\"}}"))
+            .When(c => c.Args.Contains("jsonpath={.metadata.resourceVersion}"), _ => Ok("7"))
+            .When(c => c.Args.Contains("--server-side"), _ => Ok("8"));
+        var target = Target(fake);
+        var snapshot = await target.CaptureAsync(Fixtures.ManifestWithSecret(), config, "pg", Ct);
+        fake.When(["status", "pg"], Ok(Status(4))); // the rollout's upgrade
+
+        await target.RestoreAsync(config, snapshot, Ct);
+
+        var restore = fake.Calls.FindIndex(c => c.Args.Contains("--server-side") && c.Stdin!.Contains("pg-secrets"));
+        var rollback = fake.Calls.FindIndex(c => c.FileName == "helm" && c.Args.Contains("rollback"));
+        var restart = fake.Calls.FindIndex(c => c.Args.SequenceEqual(new[] { "rollout", "restart", "deployment/pg", "-n", "test-pg" }));
+        restore.ShouldBeGreaterThanOrEqualTo(0);
+        rollback.ShouldBeGreaterThan(restore);
+        restart.ShouldBeGreaterThan(rollback);
+    }
+
+    [Fact]
     public async Task Restore_IsANoOp_WhenTheReleaseIsAlreadyAtTheRevision()
     {
         var fake = new FakeProcessRunner()

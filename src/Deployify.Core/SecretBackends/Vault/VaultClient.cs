@@ -58,9 +58,19 @@ public sealed class VaultClient : IDisposable
     }
 
     /// <summary>Reads a KV v2 entry. Returns <see cref="VaultKvEntry.Missing"/> when it doesn't exist (or was deleted).</summary>
-    public async Task<VaultKvEntry> ReadKvAsync(string mount, string path, CancellationToken ct = default)
+    public Task<VaultKvEntry> ReadKvAsync(string mount, string path, CancellationToken ct = default)
+        => ReadKvUrlAsync(KvUrl(mount, "data", path), mount, path, ct);
+
+    /// <summary>
+    /// Reads one version of a KV v2 entry. Returns <see cref="VaultKvEntry.Missing"/> when that version
+    /// doesn't exist or was deleted or destroyed.
+    /// </summary>
+    public Task<VaultKvEntry> ReadKvVersionAsync(string mount, string path, int version, CancellationToken ct = default)
+        => ReadKvUrlAsync($"{KvUrl(mount, "data", path)}?version={version.ToString(System.Globalization.CultureInfo.InvariantCulture)}", mount, path, ct);
+
+    private async Task<VaultKvEntry> ReadKvUrlAsync(string url, string mount, string path, CancellationToken ct)
     {
-        using var resp = await _http.GetAsync(KvUrl(mount, "data", path), ct);
+        using var resp = await _http.GetAsync(url, ct);
         if (resp.StatusCode == HttpStatusCode.NotFound)
         {
             return VaultKvEntry.Missing;
@@ -69,6 +79,11 @@ public sealed class VaultClient : IDisposable
         await EnsureSuccessAsync(resp, $"read {mount}/{path}", ct);
         using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
         var data = doc.RootElement.GetProperty("data");
+        if (data.ValueKind != JsonValueKind.Object || (data.TryGetProperty("data", out var raw) && raw.ValueKind == JsonValueKind.Null))
+        {
+            return VaultKvEntry.Missing; // a deleted version: the metadata is all that's left
+        }
+
         var version = data.TryGetProperty("metadata", out var meta) && meta.TryGetProperty("version", out var v)
             ? v.GetInt32() : 0;
         var values = new Dictionary<string, SensitiveValue>(StringComparer.Ordinal);

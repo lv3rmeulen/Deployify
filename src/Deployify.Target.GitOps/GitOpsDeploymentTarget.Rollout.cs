@@ -52,11 +52,16 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             snapshot.Data[CommitData] = head;
         }
 
-        // The Secret isn't in the repository (its values are applied with kubectl), so reverting
-        // the commit wouldn't put it back: keep its values to restore them.
-        if (existed &&
-            (await GenerateServicesAsync(manifest, config, ct)).FirstOrDefault(s => s.ServiceName == service) is
-            { UsesSecretRefs: true, UsesKeyVaultCsi: false } svc)
+        // Secrets aren't in the repository (they are applied with kubectl or kept in Vault or Key Vault),
+        // so reverting the commit wouldn't put them back: keep their values, or versions, to restore them.
+        var svc = existed ? (await GenerateServicesAsync(manifest, config, ct)).FirstOrDefault(s => s.ServiceName == service) : null;
+        if (svc is { UsesVaultAgent: true } or { UsesKeyVaultCsi: true })
+        {
+            snapshot.Data[NamespaceData] = svc.Namespace;
+            await Kubernetes.CaptureSecretVersionsAsync(svc, config, snapshot.Data, ct);
+        }
+
+        if (svc is { UsesSecretRefs: true, UsesKeyVaultCsi: false })
         {
             snapshot.Data[NamespaceData] = svc.Namespace;
             try
@@ -184,6 +189,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
 
         var marker = await ProgressiveMarkerAsync(config, snapshot.ServiceName, ct);
         var secretRestored = await RestoreSecretAsync(config, snapshot, ct);
+        secretRestored |= await Kubernetes.RestoreSecretVersionsAsync(config, KubernetesDeploymentTarget.GetConfig(config), snapshot, ct);
 
         var gitops = RequireRepo(config);
         var repoPath = RepoPath(config);

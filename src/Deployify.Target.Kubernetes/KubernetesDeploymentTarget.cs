@@ -757,7 +757,8 @@ public sealed partial class KubernetesDeploymentTarget(
 
     /// <summary>
     /// Records the Deployment's generation, rollout revision and replica count (in the journal),
-    /// and its ConfigMap and Secret (in memory only).
+    /// the versions of its Vault or Key Vault secrets (in the journal), and its ConfigMap and Secret
+    /// (in memory, and as copies in the cluster).
     /// </summary>
     public async Task<ServiceSnapshot> CaptureAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct = default)
@@ -807,6 +808,7 @@ public sealed partial class KubernetesDeploymentTarget(
         }
 
         await BackUpConfigAsync(kubectl, svc.Namespace, service, status.Generation, configMap, secretCaptured, secret, data, ct);
+        await CaptureSecretVersionsAsync(svc, config, data, ct);
 
         return new ServiceSnapshot
         {
@@ -883,7 +885,7 @@ public sealed partial class KubernetesDeploymentTarget(
     }
 
     /// <summary>
-    /// Puts the ConfigMap and Secret back first (so the restored pods read the old values), then
+    /// Puts the ConfigMap and secrets back first (so the restored pods read the old values), then
     /// rolls the pod template back with <c>kubectl rollout undo</c> and restores the replica
     /// count. A Deployment this rollout created is scaled to zero.
     /// </summary>
@@ -899,6 +901,8 @@ public sealed partial class KubernetesDeploymentTarget(
         await DeleteVaultCandidateAsync(config, cfg, service, ct);
         _restartOnPromote.TryRemove($"{ns}/{service}", out _);
         await RestoreConfigAsync(kubectl, ns, snapshot, ct);
+        // Vault and Key Vault values too, before any pod starts again on the old version.
+        var secretsRestored = await RestoreSecretVersionsAsync(config, cfg, snapshot, ct);
 
         var json = await kubectl.GetDeploymentJsonAsync(service, ns, ct);
         if (snapshot is not { Existed: true, Revision: { } revision })
@@ -928,6 +932,7 @@ public sealed partial class KubernetesDeploymentTarget(
             current.RolloutRevision != toRevision)
         {
             await kubectl.RolloutUndoAsync(service, ns, toRevision, ct);
+            secretsRestored = false; // the undo replaces every pod
         }
 
         if (snapshot.Data.TryGetValue(ReplicasKey, out var rawReplicas) &&
@@ -935,6 +940,12 @@ public sealed partial class KubernetesDeploymentTarget(
             replicas != current.SpecReplicas)
         {
             await kubectl.ScaleDeploymentAsync(service, ns, replicas, ct);
+        }
+
+        // The pods kept their template, so nothing replaced them: restart them to read the restored values.
+        if (secretsRestored && !await kubectl.RolloutRestartAsync(service, ns, ct))
+        {
+            logger.LogWarning("The secrets of {Name} were restored but its pods could not be restarted.", service);
         }
 
         var after = await kubectl.GetDeploymentJsonAsync(service, ns, ct)

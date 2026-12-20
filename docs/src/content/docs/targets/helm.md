@@ -58,7 +58,9 @@ listed under *Could not be checked*. A service without a release is new; a relea
 
 **Rollouts** are health-gated like on Kubernetes (the Deployment's generation is watched). The
 snapshot is the release revision, and a rollback is `helm rollback` to it, which also restores the
-ConfigMap and an inline Secret; an out-of-band Secret is restored from memory within the same run.
+ConfigMap and an inline Secret; an out-of-band Secret is restored from memory within the same run,
+and Vault and Key Vault values from their recorded versions, as on Kubernetes. When secrets outside
+the chart were restored, the pods are restarted after the rollback.
 A release the rollout created is uninstalled. **Destroy** and `apply --prune` run `helm uninstall`,
 then delete the labeled namespace.
 

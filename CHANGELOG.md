@@ -493,6 +493,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   service's secrets and restarts its pods when they changed, inline secrets included. The generated
   Vault policy also allows the candidate path; with `manageAuth` off, yours must too. Key Vault still
   writes the new values at the start, because the CSI driver keeps one Secret per service.
+- Rollbacks on the Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux targets put back secrets
+  kept in Vault or Key Vault. They restored the ConfigMap and Kubernetes Secrets only, so a rolled-back
+  service read the new secret values with the old version. The journal now records the versions of a
+  service's Vault entry and Key Vault secrets (never their values), and a rollback, also a later
+  `deployify rollback`, writes those versions' values back as the newest version and restarts the pods
+  when nothing else replaces them. Helm also restarts the pods after restoring its out-of-band Secret,
+  since `helm rollback` can leave them running with the new values.
 - `apply` on the Kubernetes, Helm, OpenShift and OVHcloud targets restarts the pods when inline secrets
   changed. Changed values in `secret.yaml` (or in the chart's Secret, on Helm) reached the cluster, but
   running pods read Secret values only at start, so they kept the old ones until something else

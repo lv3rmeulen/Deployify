@@ -63,7 +63,11 @@ the rollout created is scaled to zero. So that a later `deployify rollback` can 
 the rollout keeps copies of the ConfigMap and Secret in the service's namespace
 (`<service>-config-rollback-g<generation>`, `<service>-secrets-rollback-g<generation>`, labeled
 `deployify/rollback-of=<service>`; the newest 5 are kept), and the journal records only their
-names. Key Vault–backed Secrets are managed by the CSI driver and aren't copied. Kubernetes keeps 10 old ReplicaSets by default (`revisionHistoryLimit`); older revisions can't be
+names. Secrets in Vault or Key Vault are put back too: the journal records their versions (the KV
+entry's version, each Key Vault secret's version id, never a value), and the rollback writes those
+versions' values back as the newest version, so a later `deployify rollback` restores them as well.
+A version Vault or Key Vault no longer has fails the rollback. When nothing replaces the pods (the
+rollout changed only secrets), the rollback restarts them. Kubernetes keeps 10 old ReplicaSets by default (`revisionHistoryLimit`); older revisions can't be
 rolled back to.
 
 On Azure Container Apps, a revision is the Container Apps revision name. A revision is healthy once
@@ -125,8 +129,8 @@ rollout started; history is never rewritten. A service's Secret (with the `Kuber
 backend, for example) is applied with kubectl rather than committed, so the rollback also applies
 the values it had when the
 rollout started (kept in memory only, so a later `deployify rollback` doesn't restore them) and
-restarts the service's pods when that changed it. Key Vault–backed Secrets are managed by the CSI
-driver and aren't restored. A service the rollout added is removed as prune removes it. `gitops.wait` doesn't apply to a rollout, which always waits.
+restarts the service's pods when that changed it. Vault and Key Vault values are restored from
+their recorded versions, as on Kubernetes, also in a later run. A service the rollout added is removed as prune removes it. `gitops.wait` doesn't apply to a rollout, which always waits.
 
 On the Render plugin, a revision is a Render deploy. A deploy that fails to build, start or pass its
 health check never takes traffic: Render keeps the previous one live, which counts as reverted by the

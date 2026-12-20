@@ -372,8 +372,8 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         => Task.FromResult(false);
 
     /// <summary>
-    /// Records the release's current revision (in the journal) and, for services whose Secret
-    /// lives outside the chart, that Secret's values (in memory only).
+    /// Records the release's current revision and the versions of its Vault or Key Vault secrets (in the
+    /// journal) and, for services whose Secret lives outside the chart, that Secret's values (in memory only).
     /// </summary>
     public async Task<ServiceSnapshot> CaptureAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct = default)
@@ -405,6 +405,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         }
 
         data[ReleaseStatusKey] = release.Status;
+        await Kubernetes.CaptureSecretVersionsAsync(svc, config, data, ct);
         return new ServiceSnapshot
         {
             ServiceName = service,
@@ -442,7 +443,8 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         => Kubernetes.ObserveAsync(config, service, revision, ct);
 
     /// <summary>
-    /// Puts the out-of-band Secret back, then <c>helm rollback</c> to the recorded revision
+    /// Puts the secrets outside the chart back (the out-of-band Secret, Vault and Key Vault values),
+    /// then <c>helm rollback</c> to the recorded revision
     /// (which also restores the ConfigMap and any inline Secret, both part of the chart). A
     /// release this rollout created is uninstalled. Returns the Deployment generation to watch.
     /// </summary>
@@ -460,13 +462,19 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         await Kubernetes.DeleteVaultCandidateAsync(config, KubernetesDeploymentTarget.GetConfig(config), service, ct);
         Kubernetes.TakeRestartOnPromote(ns, service);
 
+        // The secrets outside the chart: helm rollback doesn't know them.
+        var secretsRestored = false;
         if (_secretBefore.TryGetValue($"{ns}/{service}", out var secret))
         {
             var kubectl = Kubectl(config);
-            await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Build(ns, $"{service}-secrets", secret,
+            var before = await kubectl.GetResourceVersionAsync("secret", ns, $"{service}-secrets", ct);
+            var after = await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Build(ns, $"{service}-secrets", secret,
                 new Dictionary<string, string> { ["app"] = service }), ct);
+            secretsRestored = before != after;
             _logger.LogInformation("Restored Secret {Namespace}/{Name}-secrets.", ns, service);
         }
+
+        secretsRestored |= await Kubernetes.RestoreSecretVersionsAsync(config, KubernetesDeploymentTarget.GetConfig(config), snapshot, ct);
 
         if (snapshot is not { Existed: true, Revision: { } raw } ||
             !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var revision))
@@ -482,6 +490,13 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         {
             await helm.RollbackAsync(service, ns, revision, ct);
             _logger.LogInformation("Rolled release {Namespace}/{Name} back to revision {Revision}.", ns, service, revision);
+        }
+
+        // helm rollback keeps the restartedAt annotation the apply added with kubectl, so the pods may
+        // stay as they are: restart them to read the restored values.
+        if (secretsRestored && !await Kubectl(config).RolloutRestartAsync(service, ns, ct))
+        {
+            _logger.LogWarning("The secrets of {Name} were restored but its pods could not be restarted.", service);
         }
 
         return await GenerationAsync(config, ns, service, ct);

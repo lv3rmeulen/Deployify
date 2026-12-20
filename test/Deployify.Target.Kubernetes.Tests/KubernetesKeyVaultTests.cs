@@ -24,6 +24,12 @@ internal sealed class FakeKeyVault : IKeyVaultClient
 
     public List<string> Sets { get; } = [];
 
+    /// <summary>Every value written, by name and version, so old versions can be read back.</summary>
+    public Dictionary<(string Name, string Version), string> History { get; } = [];
+
+    public Task<KeyVaultSecret?> GetSecretVersionAsync(string vaultName, string name, string version, CancellationToken ct = default)
+        => Task.FromResult(History.TryGetValue((name, version), out var v) ? new KeyVaultSecret(name, new SensitiveValue(v), version) : null);
+
     public Task<KeyVaultSecret?> GetSecretAsync(string vaultName, string name, CancellationToken ct = default)
         => Task.FromResult(Secrets.TryGetValue(name, out var s) ? new KeyVaultSecret(name, new SensitiveValue(s.Value), s.Version) : null);
 
@@ -35,6 +41,7 @@ internal sealed class FakeKeyVault : IKeyVaultClient
         Sets.Add(name);
         var version = $"v{++_version}";
         Secrets[name] = (value, version, new Dictionary<string, string>(tags));
+        History[(name, version)] = value;
         return Task.FromResult(version);
     }
 }
