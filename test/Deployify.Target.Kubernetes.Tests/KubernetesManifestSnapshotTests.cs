@@ -84,6 +84,8 @@ public sealed class KubernetesManifestSnapshotTests
                 k8s.ImagePullSecrets = ["existing-pull"];
                 k8s.RegistryCredentials = new RegistryCredentialsConfig { Username = "ci", Password = "env:REGISTRY_PASSWORD" };
                 k8s.HealthCheckType = "http";
+                k8s.IngressTls = new KubernetesIngressTlsConfig { ClusterIssuer = "letsencrypt-prod" };
+                k8s.IngressAnnotations = new Dictionary<string, string> { ["nginx.ingress.kubernetes.io/proxy-body-size"] = "10m" };
 
                 // A data volume with its own size, a read-only one, and an entrypoint and args with
                 // a $ that must reach the shell as it is.

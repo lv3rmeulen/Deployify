@@ -407,7 +407,7 @@ public sealed partial class KubernetesDeploymentTarget(
             AdditionalInfo = new Dictionary<string, string>
             {
                 ["namespace"] = svc.Namespace,
-                ["ingress"] = svc.HasIngress ? svc.IngressHost ?? "yes" : "no",
+                ["ingress"] = svc.HasIngress ? $"{(svc.IngressTlsSecretName is null ? "http" : "https")}://{svc.IngressHost}" : "no",
                 ["cpu"] = $"req:{svc.CpuRequest} limit:{svc.CpuLimit}",
                 ["memory"] = $"req:{svc.MemoryRequest} limit:{svc.MemoryLimit}",
                 ["configmap"] = svc.HasConfigMap ? "yes" : "no",

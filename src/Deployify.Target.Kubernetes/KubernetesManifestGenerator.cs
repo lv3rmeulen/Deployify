@@ -105,7 +105,9 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                         Name = PortName(label),
                         ContainerPort = ports[(name, label)],
                         Protocol = binding.Protocol?.ToUpperInvariant() == "UDP" ? "UDP" : "TCP",
-                        IsHttp = binding.IsHttp
+                        IsHttp = binding.IsHttp,
+                        IsExternal = binding.IsExternal,
+                        Scheme = binding.Scheme
                     });
                 }
             }
@@ -128,6 +130,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             {
                 svc.HasIngress = true;
                 svc.IngressHost = $"{name}.{kubernetesConfig.IngressBaseDomain}";
+                ApplyIngressSettings(svc, kubernetesConfig);
             }
 
             svc.RestrictedPodSecurity = kubernetesConfig.RestrictedPodSecurity == true;
@@ -155,6 +158,34 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
 
         Unresolved = [.. resolver.Unresolved];
         return results;
+    }
+
+    /// <summary>
+    /// The Ingress's annotations and TLS from ingressAnnotations and ingressTls. With a ClusterIssuer,
+    /// cert-manager's annotation makes it get the host a certificate and keep it in the Secret.
+    /// </summary>
+    private static void ApplyIngressSettings(KubernetesServiceManifest svc, KubernetesTargetConfig config)
+    {
+        svc.IngressAnnotations = new Dictionary<string, string>(config.IngressAnnotations ?? [], StringComparer.Ordinal);
+        if (config.IngressTls is not { } tls)
+        {
+            return;
+        }
+
+        var issuer = string.IsNullOrWhiteSpace(tls.ClusterIssuer) ? null : tls.ClusterIssuer.Trim();
+        var secret = string.IsNullOrWhiteSpace(tls.SecretName) ? null : tls.SecretName.Trim();
+        if (issuer is null && secret is null)
+        {
+            throw new InvalidOperationException(
+                "kubernetes.ingressTls needs clusterIssuer (cert-manager gets the certificates) or secretName (a certificate you provide).");
+        }
+
+        if (issuer is not null)
+        {
+            svc.IngressAnnotations["cert-manager.io/cluster-issuer"] = issuer;
+        }
+
+        svc.IngressTlsSecretName = secret ?? $"{svc.ServiceName}-tls";
     }
 
     /// <summary>Env var that holds argument <paramref name="index"/> of a service's args when it holds a secret.</summary>

@@ -59,6 +59,28 @@ Two settings exist for OpenShift and are off by default: `"routes": {}` generate
 Pod Security Standard's security context. The [OpenShift target](/Deployify/targets/openshift/)
 turns both on for you, and checks that the cluster serves Routes.
 
+## Ingress and HTTPS
+
+An Ingress sends every path of `{service}.{ingressBaseDomain}` to the service unchanged, on its
+external plain-HTTP endpoint. Set `ingressClassName` to your controller's class (`nginx` by default;
+`traefik`, for one). For HTTPS, give `ingressTls`:
+
+```json
+"kubernetes": {
+  "ingressBaseDomain": "example.com",
+  "ingressTls": { "clusterIssuer": "letsencrypt-prod" },
+  "ingressAnnotations": { "nginx.ingress.kubernetes.io/proxy-body-size": "10m" }
+}
+```
+
+- `clusterIssuer`: a cert-manager ClusterIssuer. cert-manager gets each host a certificate and keeps
+  it in the Secret `{service}-tls` in the service's namespace (or `secretName`, if set). It must be a
+  ClusterIssuer, not an Issuer, since every service has a namespace of its own.
+- `secretName` alone: a `kubernetes.io/tls` Secret you provide, such as a wildcard certificate. An
+  Ingress can only use a Secret in its own namespace, so it must exist in every service namespace.
+
+`ingressAnnotations` are added to every Ingress, for whatever your controller reads there.
+
 ## Entrypoint, args and volumes
 
 A container's entrypoint and args from the AppHost (`WithEntrypoint`, `WithArgs`) become the

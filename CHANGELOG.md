@@ -13,6 +13,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- HTTPS for Ingresses on the Kubernetes targets: `ingressTls.clusterIssuer` has cert-manager get each
+  host a certificate, and `ingressTls.secretName` uses a certificate Secret you provide.
+  `ingressAnnotations` adds annotations to every Ingress, for what the ingress controller reads there.
 - The Kubernetes targets take volume settings: `defaultVolumeSize` (1Gi by default),
   `storageClassName`, and `volumes`, keyed by the volume's name in the AppHost, for one volume's
   `size` and `storageClassName`.
@@ -475,6 +478,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Ingresses on the Kubernetes targets no longer send every request to `/`. They carried
+  `nginx.ingress.kubernetes.io/rewrite-target: /` on the path `/`, which makes ingress-nginx rewrite
+  every path to `/`, so only an app's root page worked; the annotation is gone. An Ingress or Route
+  also points at the external plain-HTTP endpoint now, rather than whichever HTTP endpoint came first,
+  which could be an internal one or a project's https endpoint with nothing listening on it.
 - On the Kubernetes, OpenShift and OVHcloud targets, `apply` removes what a service no longer
   generates. `kubectl apply` only creates and updates, so turning off `generateIngress` or dropping
   `WithExternalHttpEndpoints()` left the Ingress in place and the service public, and moving secret

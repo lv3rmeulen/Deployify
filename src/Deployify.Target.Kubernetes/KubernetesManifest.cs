@@ -108,6 +108,12 @@ public sealed class KubernetesServiceManifest
     public string? IngressHost { get; set; }
     public string IngressClassName { get; set; } = "nginx";
 
+    /// <summary>The Ingress's annotations: ingressAnnotations, plus cert-manager's with ingressTls.clusterIssuer.</summary>
+    public Dictionary<string, string> IngressAnnotations { get; set; } = [];
+
+    /// <summary>The Secret holding the Ingress host's certificate, or null for plain HTTP.</summary>
+    public string? IngressTlsSecretName { get; set; }
+
     // ── OpenShift ─────────────────────────────────────────────────────────────
     /// <summary>An OpenShift Route is generated for the external HTTP binding (instead of an Ingress).</summary>
     public bool HasRoute { get; set; }
@@ -187,6 +193,12 @@ public sealed class KubernetesPort
     public string Name { get; set; } = string.Empty;
     public int ContainerPort { get; set; }
     public string Protocol { get; set; } = "TCP";
+
+    /// <summary>The binding is external (<c>WithExternalHttpEndpoints</c>).</summary>
+    public bool IsExternal { get; set; }
+
+    /// <summary>The binding's scheme (<c>http</c>, <c>https</c>, <c>tcp</c>…), or null when it has none.</summary>
+    public string? Scheme { get; set; }
 
     /// <summary>
     /// True when the port serves HTTP. Set from the Aspire binding's scheme; when not set

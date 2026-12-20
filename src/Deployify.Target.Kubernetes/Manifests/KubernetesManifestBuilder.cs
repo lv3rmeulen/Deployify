@@ -458,18 +458,35 @@ internal static class KubernetesManifestBuilder
         }
     };
 
+    /// <summary>
+    /// The port the Ingress or Route sends requests to: an external HTTP binding first, and of those
+    /// the plain-HTTP one, since a project's https binding has nothing listening without a certificate
+    /// and the Ingress terminates TLS itself.
+    /// </summary>
+    internal static KubernetesPort PublicHttpPort(KubernetesServiceManifest svc)
+        => svc.Ports.Where(p => p.IsHttp)
+            .OrderByDescending(p => p.IsExternal)
+            .ThenBy(p => string.Equals(p.Scheme, "https", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+            .First();
+
+    /// <summary>
+    /// Every path of the host to the service, unchanged: no rewrite, which on ingress-nginx sent every
+    /// request to <c>/</c>. With TLS, the host's certificate is in <see cref="KubernetesServiceManifest.IngressTlsSecretName"/>.
+    /// </summary>
     private static IngressManifest Ingress(KubernetesServiceManifest svc)
     {
-        var httpPort = svc.Ports.First(p => p.IsHttp);
+        var httpPort = PublicHttpPort(svc);
         return new IngressManifest
         {
-            Metadata = Meta(svc, annotations: new Dictionary<string, Quoted>(StringComparer.Ordinal)
-            {
-                ["nginx.ingress.kubernetes.io/rewrite-target"] = "/"
-            }),
+            Metadata = Meta(svc, annotations: svc.IngressAnnotations.Count == 0
+                ? null
+                : svc.IngressAnnotations.ToDictionary(a => a.Key, a => new Quoted(a.Value), StringComparer.Ordinal)),
             Spec = new IngressSpec
             {
                 IngressClassName = svc.IngressClassName,
+                Tls = svc.IngressTlsSecretName is { } secret
+                    ? [new IngressTls { Hosts = [svc.IngressHost!], SecretName = secret }]
+                    : null,
                 Rules =
                 [
                     new IngressRule
@@ -506,7 +523,7 @@ internal static class KubernetesManifestBuilder
     /// </summary>
     private static RouteManifest Route(KubernetesServiceManifest svc)
     {
-        var httpPort = svc.Ports.First(p => p.IsHttp);
+        var httpPort = PublicHttpPort(svc);
         var termination = svc.RouteTermination.Trim().ToLowerInvariant();
         return new RouteManifest
         {

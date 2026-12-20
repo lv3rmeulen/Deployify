@@ -293,7 +293,14 @@ internal sealed class IngressManifest
 internal sealed class IngressSpec
 {
     public required string IngressClassName { get; init; }
+    public List<IngressTls>? Tls { get; init; }
     public required List<IngressRule> Rules { get; init; }
+}
+
+internal sealed class IngressTls
+{
+    public required List<string> Hosts { get; init; }
+    public required Quoted SecretName { get; init; }
 }
 
 internal sealed class IngressRule

@@ -30,6 +30,20 @@ public sealed class KubernetesTargetConfig
     /// <summary>Base domain for auto-generated Ingress hosts. E.g. "example.com" → host "api.example.com".</summary>
     public string? IngressBaseDomain { get; set; }
 
+    /// <summary>
+    /// HTTPS for the Ingresses: a cert-manager ClusterIssuer to get each host a certificate from, and/or
+    /// the Secret holding the certificate. Null serves plain HTTP.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KubernetesIngressTlsConfig? IngressTls { get; set; }
+
+    /// <summary>
+    /// Annotations every Ingress gets, for what the ingress controller reads there, such as
+    /// <c>nginx.ingress.kubernetes.io/proxy-body-size</c> or <c>traefik.ingress.kubernetes.io/router.middlewares</c>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? IngressAnnotations { get; set; }
+
     /// <summary>Default CPU request for all containers.</summary>
     public string CpuRequest { get; set; } = "100m";
 
@@ -117,6 +131,23 @@ public sealed class KubernetesTargetConfig
     internal string? VolumeStorageClass(string volume)
         => Volumes?.GetValueOrDefault(volume)?.StorageClassName is { Length: > 0 } storageClass ? storageClass
             : string.IsNullOrWhiteSpace(StorageClassName) ? null : StorageClassName.Trim();
+}
+
+/// <summary>HTTPS settings for the Ingresses, under targetConfig["kubernetes"].ingressTls.</summary>
+public sealed class KubernetesIngressTlsConfig
+{
+    /// <summary>
+    /// A cert-manager ClusterIssuer (such as <c>letsencrypt-prod</c>): cert-manager then gets each Ingress's host
+    /// a certificate and keeps it in <see cref="SecretName"/>, by default <c>{service}-tls</c>. A ClusterIssuer,
+    /// not an Issuer, since every service has a namespace of its own.
+    /// </summary>
+    public string? ClusterIssuer { get; set; }
+
+    /// <summary>
+    /// The Secret (type <c>kubernetes.io/tls</c>) holding the certificate. Without <see cref="ClusterIssuer"/>, it must
+    /// already exist in every service namespace, such as a copy of a wildcard certificate.
+    /// </summary>
+    public string? SecretName { get; set; }
 }
 
 /// <summary>One volume's settings, under targetConfig["kubernetes"].volumes.</summary>
