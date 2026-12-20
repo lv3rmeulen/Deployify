@@ -182,6 +182,9 @@ public sealed class KubernetesServiceManifest
     public string HealthCheckType { get; set; } = "tcp";
 
     public string HealthCheckPath { get; set; } = "/health";
+
+    /// <summary>Liveness path; null means liveness checks the port only. See KubernetesTargetConfig.HealthCheckLivenessPath.</summary>
+    public string? HealthCheckLivenessPath { get; set; }
 }
 
 /// <summary>A docker-registry Secret Deployify maintains: its name, the registry, and the configured login.</summary>

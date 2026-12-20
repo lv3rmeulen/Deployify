@@ -68,8 +68,17 @@ public sealed class KubernetesTargetConfig
     /// </summary>
     public string HealthCheckType { get; set; } = "tcp";
 
-    /// <summary>HTTP path used when <see cref="HealthCheckType"/> is "http".</summary>
+    /// <summary>HTTP path of the readiness probe when <see cref="HealthCheckType"/> is "http".</summary>
     public string HealthCheckPath { get; set; } = "/health";
+
+    /// <summary>
+    /// HTTP path of the liveness probe when <see cref="HealthCheckType"/> is "http", such as "/alive"
+    /// for Aspire's ServiceDefaults, which only run the checks tagged "live" there. Unset (the default),
+    /// liveness only checks that the port is open: <see cref="HealthCheckPath"/> usually covers the
+    /// app's dependencies too, and a failing liveness probe restarts the pod, which can't bring back a
+    /// database that is down but restarts every replica while it is.
+    /// </summary>
+    public string? HealthCheckLivenessPath { get; set; }
 
     /// <summary>Base port for services whose Aspire bindings carry no port.</summary>
     public int BasePort { get; set; } = 8080;

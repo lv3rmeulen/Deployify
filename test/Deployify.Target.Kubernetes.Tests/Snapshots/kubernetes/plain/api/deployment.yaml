@@ -41,8 +41,7 @@ spec:
               cpu: 500m
               memory: 512Mi
           livenessProbe:
-            httpGet:
-              path: "/health"
+            tcpSocket:
               port: http
             initialDelaySeconds: 15
             periodSeconds: 20

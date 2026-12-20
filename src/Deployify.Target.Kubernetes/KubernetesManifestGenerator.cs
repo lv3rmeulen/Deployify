@@ -32,6 +32,14 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     {
         // Read up front, so a typo fails even for an app with no service to probe.
         var healthCheckType = HealthCheckTypes.Parse(kubernetesConfig.HealthCheckType);
+        foreach (var (name, path) in new[] { ("healthCheckPath", kubernetesConfig.HealthCheckPath), ("healthCheckLivenessPath", kubernetesConfig.HealthCheckLivenessPath) })
+        {
+            if (path is not null && !path.StartsWith('/'))
+            {
+                throw new FormatException($"{name} must start with '/', not '{path}'.");
+            }
+        }
+
         var results = new List<KubernetesServiceManifest>();
         var ports = ServicePorts.Assign(manifest, kubernetesConfig.BasePort);
 
@@ -77,6 +85,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                 Dependencies = resource.References?.Select(r => r.Name).ToList() ?? [],
                 HealthCheckType = healthCheckType,
                 HealthCheckPath = kubernetesConfig.HealthCheckPath,
+                HealthCheckLivenessPath = kubernetesConfig.HealthCheckLivenessPath,
                 Image = ServiceImage.For(name, resource, config)
             };
 

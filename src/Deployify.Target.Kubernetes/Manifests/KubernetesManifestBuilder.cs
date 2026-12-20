@@ -412,19 +412,21 @@ internal static class KubernetesManifestBuilder
                 KubernetesManifestGenerator.VaultSecretsFilePath(svc)));
         }
 
-        // Probes: TCP by default; HTTP only on an HTTP port when explicitly configured.
+        // Probes: TCP by default; HTTP only on an HTTP port when explicitly configured. Liveness
+        // gets its own path or stays TCP: the readiness path usually checks dependencies, and a
+        // failing liveness probe restarts the pod (see KubernetesTargetConfig.HealthCheckLivenessPath).
         var probePort = svc.Ports.FirstOrDefault(p => p.IsHttp) ?? svc.Ports.FirstOrDefault();
-        Probe? Probe(int delay, int period)
+        Probe? Probe(int delay, int period, string? path)
         {
             if (probePort is null || svc.HealthCheckType == HealthCheckTypes.None)
             {
                 return null;
             }
 
-            var useHttp = svc.HealthCheckType == HealthCheckTypes.Http && probePort.IsHttp;
+            var useHttp = svc.HealthCheckType == HealthCheckTypes.Http && probePort.IsHttp && path is not null;
             return new Probe
             {
-                HttpGet = useHttp ? new HttpGetAction { Path = svc.HealthCheckPath, Port = probePort.Name } : null,
+                HttpGet = useHttp ? new HttpGetAction { Path = path!, Port = probePort.Name } : null,
                 TcpSocket = useHttp ? null : new TcpSocketAction { Port = probePort.Name },
                 InitialDelaySeconds = delay,
                 PeriodSeconds = period
@@ -454,8 +456,8 @@ internal static class KubernetesManifestBuilder
                 Requests = new ResourceList { Cpu = svc.CpuRequest, Memory = svc.MemoryRequest },
                 Limits = new ResourceList { Cpu = svc.CpuLimit, Memory = svc.MemoryLimit }
             },
-            LivenessProbe = Probe(15, 20),
-            ReadinessProbe = Probe(5, 10),
+            LivenessProbe = Probe(15, 20, svc.HealthCheckLivenessPath),
+            ReadinessProbe = Probe(5, 10, svc.HealthCheckPath),
             VolumeMounts = NullIfEmpty(VolumeMounts(svc)),
             // No runAsUser: OpenShift assigns each namespace its own UID range and rejects any other.
             SecurityContext = svc.RestrictedPodSecurity

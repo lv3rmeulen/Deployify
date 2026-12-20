@@ -32,8 +32,11 @@ to the Kubernetes API of the cluster it runs in. It refuses to when `context` or
 set, since those name a cluster only kubectl can reach. When kubectl is there and an apply fails,
 that is the result, with kubectl's error.
 
-Probes default to `tcpSocket`; set `"healthCheckType": "http"` (with `"healthCheckPath"`) for
-`httpGet` probes, or `"none"` to omit them; any other value is an error. An `Ingress` is only
+Probes default to `tcpSocket`; set `"healthCheckType": "http"` (with `"healthCheckPath"`) for an
+`httpGet` readiness probe, or `"none"` to omit them; any other value is an error. Liveness stays
+`tcpSocket` unless you also set `"healthCheckLivenessPath"`, such as `"/alive"` for Aspire's
+ServiceDefaults: `/health` runs every check, a database's included, and a failing liveness probe
+restarts the pod, so a database outage would restart every replica. Both paths must start with `/`. An `Ingress` is only
 generated for HTTP endpoints marked external in the AppHost (`WithExternalHttpEndpoints()`). All resources carry the
 `app.kubernetes.io/managed-by=deployify` label.
 

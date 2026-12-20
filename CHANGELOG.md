@@ -493,6 +493,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   service's secrets and restarts its pods when they changed, inline secrets included. The generated
   Vault policy also allows the candidate path; with `manageAuth` off, yours must too. Key Vault still
   writes the new values at the start, because the CSI driver keeps one Secret per service.
+- With `healthCheckType: "http"`, the Kubernetes, Helm, OpenShift and OVHcloud targets no longer use
+  `healthCheckPath` for the liveness probe. Liveness and readiness both called `/health`, which in
+  Aspire's ServiceDefaults runs every check, so a database outage failed liveness and Kubernetes
+  restarted every replica. Liveness is now a TCP check on the same port, or an HTTP check on the new
+  `healthCheckLivenessPath` (`/alive` for ServiceDefaults). A path that doesn't start with `/` is an error.
 - Inline secrets on the Kubernetes, OpenShift and OVHcloud targets no longer end up in kubectl's
   `last-applied-configuration` annotation, and a key the service drops is removed from its Secret.
   `secret.yaml` was applied with client-side `kubectl apply`, which kept a copy of every value in
