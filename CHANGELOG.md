@@ -478,6 +478,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Run-once jobs on the Kubernetes, Helm and OpenShift targets finish when the job does, even with a
+  sidecar next to it. Dapr's sidecar, a service mesh's proxy or the Vault agent kept running after
+  the job's container exited, so the pod and the Job ran on until the timeout and the run failed.
+  Now the job container's exit code is the result: once it has exited, Deployify stops the Job, with
+  its sidecars. On Vault, a job's pod has the agent render the secrets once, as an init container
+  (`agent-pre-populate-only`), and a job's pod names its own container as the default for
+  `kubectl logs`.
 - `validate` on the Kubernetes targets no longer passes manifests the cluster rejects. It kept only
   the lines of a failed `kubectl apply --dry-run` that contained "error", and the API server's own
   refusal reads `The Deployment "api" is invalid: …`, so the file passed with no errors. A failed

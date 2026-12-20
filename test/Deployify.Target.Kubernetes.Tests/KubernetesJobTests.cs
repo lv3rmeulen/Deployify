@@ -165,4 +165,79 @@ public sealed class KubernetesJobTests
     [Fact]
     public void RunNames_FitInALabel()
         => KubernetesDeploymentTarget.RunName(new string('m', 70), At).Length.ShouldBeLessThanOrEqualTo(63);
+
+    /// <summary>The run's pod with the job's container ended and a sidecar (daprd) still running.</summary>
+    private static string PodWithSidecar(int exitCode, string reason = "Completed")
+        => """{"kind":"List","items":[{"status":{"phase":"Running","containerStatuses":[""" +
+           """{"name":"daprd","state":{"running":{"startedAt":"2026-12-12T15:04:10Z"}}},""" +
+           "{\"name\":\"migrations\",\"state\":{\"terminated\":{\"exitCode\":" + exitCode + ",\"reason\":\"" + reason + "\"}}}]}}]}";
+
+    [Fact]
+    public async Task AJobWhoseSidecarKeepsRunning_SucceedsWhenItsOwnContainerDoes_AndTheJobIsStopped()
+    {
+        // Dapr's sidecar (or a mesh proxy) keeps the pod, and so the Job, running after the job is done.
+        var (config, manifest) = Setup();
+        using var dir = new TempDir();
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("deployment"), _ => new ProcessResult(0, "", ""))
+            .When(s => s.Args.Contains("get") && s.Args.Contains("job"), _ => new ProcessResult(0, """{"status":{"active":1}}""", ""))
+            .When(s => s.Args.Contains("pods") && s.Args.Contains("job-name=migrations-20261212-150405"),
+                _ => new ProcessResult(0, PodWithSidecar(0), ""));
+
+        var result = await Target(fake).RunJobAsync(Request(config, manifest, dir.Path), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        fake.Single("delete", "job", "migrations-20261212-150405");
+    }
+
+    [Fact]
+    public async Task AJobWhoseOwnContainerFails_FailsWithItsExitCode_WithoutWaitingForTheSidecar()
+    {
+        var (config, manifest) = Setup();
+        using var dir = new TempDir();
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("deployment"), _ => new ProcessResult(0, "", ""))
+            .When(s => s.Args.Contains("get") && s.Args.Contains("job"), _ => new ProcessResult(0, """{"status":{"active":1}}""", ""))
+            .When(s => s.Args.Contains("pods"), _ => new ProcessResult(0, PodWithSidecar(3, "OOMKilled"), ""))
+            .When(s => s.Args.Contains("logs"), _ => new ProcessResult(0, "migration 0042 failed", ""));
+
+        var result = await Target(fake).RunJobAsync(Request(config, manifest, dir.Path), Ct);
+
+        result.Success.ShouldBeFalse();
+        result.Detail.ShouldBe("exited with code 3 (OOMKilled)");
+        result.Logs.ShouldBe("migration 0042 failed");
+        fake.Single("delete", "job", "migrations-20261212-150405");
+    }
+
+    [Fact]
+    public async Task AJobsPod_NamesItsContainerAsTheDefault_SoLogsReadItNextToASidecar()
+    {
+        var (config, manifest) = Setup();
+        using var dir = new TempDir();
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("job"),
+                _ => new ProcessResult(0, """{"status":{"succeeded":1,"conditions":[{"type":"Complete","status":"True"}]}}""", ""));
+
+        await Target(fake).RunJobAsync(Request(config, manifest, dir.Path), Ct);
+
+        var yaml = await File.ReadAllTextAsync(Path.Combine(dir.Path, "migrations", "job.yaml"), Ct);
+        yaml.ShouldContain("kubectl.kubernetes.io/default-container: \"migrations\"");
+    }
+
+    [Fact]
+    public async Task OnVault_AJobsSecretsAreRenderedOnce_ByAnInitContainer()
+    {
+        // A sidecar agent would keep the pod running after the job ends.
+        var config = SecretManifests.Config(Core.SecretBackends.SecretBackendType.Vault);
+        var svc = (await new KubernetesManifestGenerator().GenerateAsync(
+            SecretManifests.Manifest(), config, KubernetesDeploymentTarget.GetConfig(config), Ct)).Single(s => s.ServiceName == "api");
+        svc.UsesVaultAgent.ShouldBeTrue();
+
+        var job = Manifests.KubernetesManifestBuilder.BuildJob(svc, "api-run", TimeSpan.FromMinutes(5))
+            .Single(f => f.FileName == Manifests.KubernetesManifestBuilder.JobFileName);
+        var deployment = Manifests.KubernetesManifestBuilder.Build(svc).Single(f => f.FileName == "deployment.yaml");
+
+        Manifests.KubernetesManifestBuilder.ToText(job.Model).ShouldContain("vault.hashicorp.com/agent-pre-populate-only: \"true\"");
+        Manifests.KubernetesManifestBuilder.ToText(deployment.Model).ShouldNotContain("agent-pre-populate-only");
+    }
 }

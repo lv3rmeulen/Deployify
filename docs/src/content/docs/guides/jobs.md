@@ -82,7 +82,7 @@ service overrides:
 
 | Target | A run is | Notes |
 |---|---|---|
-| Kubernetes, Helm, OpenShift | a `batch/v1` Job in the job's namespace, `backoffLimit: 0`, deleted a day after it finishes | Applied with kubectl, also on Helm (not as a release). OpenShift runs it under the same pod security as its services. |
+| Kubernetes, Helm, OpenShift | a `batch/v1` Job in the job's namespace, `backoffLimit: 0`, deleted a day after it finishes | Applied with kubectl, also on Helm (not as a release). OpenShift runs it under the same pod security as its services. The job container's exit code is the result, and the Job is stopped then, so a sidecar (Dapr, a service mesh's proxy) doesn't keep it running until the timeout. On Vault, the agent renders the secrets once, before the job starts. |
 | Docker Compose | `docker compose run --rm` of the job's own compose file (`{output}/{job}/compose.yml`) in the project | It reaches the other services by name. |
 | AWS ECS | a standalone task (`ecs run-task`) of the job's task definition, on the services' subnets | A standalone task can't use Service Connect: give the job the database's own address (an RDS endpoint), not a service's name. |
 | Azure Container Apps | a Container Apps job (`triggerType: Manual`) in the environment, started once | Its output is in the environment's Log Analytics workspace. |

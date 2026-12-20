@@ -107,7 +107,7 @@ internal static class KubernetesManifestBuilder
             {
                 ActiveDeadlineSeconds = (long)Math.Ceiling(timeout.TotalSeconds),
                 TtlSecondsAfterFinished = 86400,
-                Template = PodTemplate(svc, labels, restartPolicy: "Never")
+                Template = PodTemplate(svc, labels, restartPolicy: "Never", job: true)
             }
         }));
         return files;
@@ -245,10 +245,19 @@ internal static class KubernetesManifestBuilder
         };
     }
 
-    /// <summary>Pod-template annotations: Dapr sidecar and Vault agent.</summary>
-    private static Dictionary<string, Quoted>? PodAnnotations(KubernetesServiceManifest svc)
+    /// <summary>
+    /// Pod-template annotations: Dapr sidecar and Vault agent. A job's pod also names its own container as the
+    /// default (so <c>kubectl logs job/…</c> reads it next to a sidecar), and has the Vault agent render the
+    /// secrets once, as an init container: a sidecar agent would keep running, and the Job never finish.
+    /// </summary>
+    private static Dictionary<string, Quoted>? PodAnnotations(KubernetesServiceManifest svc, bool job = false)
     {
         var annotations = new Dictionary<string, Quoted>(StringComparer.Ordinal);
+        if (job)
+        {
+            annotations["kubectl.kubernetes.io/default-container"] = svc.ServiceName;
+        }
+
         if (svc.DaprEnabled)
         {
             // The Dapr sidecar injector only reads dapr.io/* annotations. The sidecar's own
@@ -266,6 +275,11 @@ internal static class KubernetesManifestBuilder
             var file = svc.VaultSecretsFileName;
             annotations["vault.hashicorp.com/agent-inject"] = "true";
             annotations["vault.hashicorp.com/role"] = svc.VaultRole!;
+            if (job)
+            {
+                annotations["vault.hashicorp.com/agent-pre-populate-only"] = "true";
+            }
+
             annotations[$"vault.hashicorp.com/agent-inject-secret-{file}"] = svc.VaultKvApiPath!;
             annotations[$"vault.hashicorp.com/agent-inject-template-{file}"] =
                 VaultTemplate.JsonConfigFile(svc.VaultKvApiPath!, svc.SecretEnv).TrimEnd('\n');
@@ -297,7 +311,8 @@ internal static class KubernetesManifestBuilder
     };
 
     /// <summary>The pod of a service's Deployment, or of a job run (with <paramref name="restartPolicy"/> Never).</summary>
-    private static PodTemplate PodTemplate(KubernetesServiceManifest svc, Dictionary<string, string> podLabels, string? restartPolicy = null)
+    private static PodTemplate PodTemplate(
+        KubernetesServiceManifest svc, Dictionary<string, string> podLabels, string? restartPolicy = null, bool job = false)
     {
         if (UsesWorkloadIdentity(svc))
         {
@@ -307,7 +322,7 @@ internal static class KubernetesManifestBuilder
         return new PodTemplate
         {
             // Pod annotations belong under template.metadata, next to its labels.
-            Metadata = new PodTemplateMeta { Labels = podLabels, Annotations = PodAnnotations(svc) },
+            Metadata = new PodTemplateMeta { Labels = podLabels, Annotations = PodAnnotations(svc, job) },
             Spec = new PodSpec
             {
                 ServiceAccountName = svc.NeedsServiceAccount ? svc.ServiceName : null,

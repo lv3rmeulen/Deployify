@@ -97,6 +97,20 @@ public sealed partial class KubernetesDeploymentTarget : IJobTarget
                 return JobRunResult.Succeeded($"{svc.Namespace}/{runName}");
             }
 
+            // A sidecar (Dapr, or a service mesh's proxy the cluster injects) keeps running after the job's
+            // own container exits, and with it the pod and the Job, until the deadline. So the job's
+            // container decides: once it has exited, its exit code is the result, and the Job is stopped.
+            if (status is { Failed: false } &&
+                KubernetesJobPods.Exit(await kubectl.GetJobPodsJsonAsync(runName, svc.Namespace, ct), svc.ServiceName) is { } exit)
+            {
+                var logs = exit.Code == 0 ? null : await kubectl.GetJobLogsAsync(runName, svc.Namespace, ct: CancellationToken.None);
+                await StopJobAsync(kubectl, svc.Namespace, runName);
+                return exit.Code == 0
+                    ? JobRunResult.Succeeded($"{svc.Namespace}/{runName}")
+                    : JobRunResult.Failed($"exited with code {exit.Code.ToString(CultureInfo.InvariantCulture)}" +
+                                          (exit.Reason is { } r ? $" ({r})" : ""), $"{svc.Namespace}/{runName}", logs);
+            }
+
             if (status is { Failed: true } || json is null || DateTimeOffset.UtcNow >= deadline)
             {
                 var logs = await kubectl.GetJobLogsAsync(runName, svc.Namespace, ct: CancellationToken.None);
@@ -106,20 +120,26 @@ public sealed partial class KubernetesDeploymentTarget : IJobTarget
                 if (json is not null && !status!.Failed)
                 {
                     // Stop it, so it doesn't change the database after the apply gave up on it.
-                    try
-                    {
-                        await kubectl.DeleteAsync("job", svc.Namespace, runName, CancellationToken.None);
-                    }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning("Could not delete Job {Namespace}/{Name}: {Message}", svc.Namespace, runName, ex.Message);
-                    }
+                    await StopJobAsync(kubectl, svc.Namespace, runName);
                 }
 
                 return JobRunResult.Failed(reason, $"{svc.Namespace}/{runName}", logs);
             }
 
             await JobPollDelay(JobPollInterval, ct);
+        }
+    }
+
+    /// <summary>Deletes a run's Job, and with it its pod and any sidecar still running there.</summary>
+    private async Task StopJobAsync(KubectlRunner kubectl, string ns, string runName)
+    {
+        try
+        {
+            await kubectl.DeleteAsync("job", ns, runName, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Could not delete Job {Namespace}/{Name}: {Message}", ns, runName, ex.Message);
         }
     }
 
@@ -179,4 +199,54 @@ internal sealed record KubernetesJobStatus(bool Succeeded, bool Failed, string? 
 
     private static string? Str(JsonElement e, string name)
         => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+}
+
+/// <summary>How a job's own container ended.</summary>
+internal sealed record KubernetesJobExit(int Code, string? Reason);
+
+/// <summary>The parts of a Job run's pods (<c>kubectl get pods -o json</c>) a run needs.</summary>
+internal static class KubernetesJobPods
+{
+    /// <summary>
+    /// How <paramref name="container"/> ended in a pod of the run, or null while it hasn't (or there is no
+    /// pod yet). Only that container counts: a sidecar next to it can still be running.
+    /// </summary>
+    public static KubernetesJobExit? Exit(string podsJson, string container)
+    {
+        if (string.IsNullOrWhiteSpace(podsJson))
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(podsJson);
+        if (!doc.RootElement.TryGetProperty("items", out var pods) || pods.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var pod in pods.EnumerateArray())
+        {
+            if (!pod.TryGetProperty("status", out var status) ||
+                !status.TryGetProperty("containerStatuses", out var statuses) || statuses.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var s in statuses.EnumerateArray())
+            {
+                if (s.TryGetProperty("name", out var name) && name.GetString() == container &&
+                    s.TryGetProperty("state", out var state) && state.TryGetProperty("terminated", out var terminated) &&
+                    terminated.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number)
+                {
+                    var reason = terminated.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String &&
+                                 r.GetString() is { Length: > 0 } text && text != "Completed" && text != "Error"
+                        ? text
+                        : null;
+                    return new KubernetesJobExit(code.GetInt32(), reason);
+                }
+            }
+        }
+
+        return null;
+    }
 }

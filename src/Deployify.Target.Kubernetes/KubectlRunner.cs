@@ -580,6 +580,19 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     /// The last <paramref name="tail"/> lines of a Job's pod output, or null when they can't be
     /// read (the pod never started, or is gone). Not logged: the output can hold anything.
     /// </summary>
+    /// <summary>The pods of a Job run (label <c>job-name</c>), as one <c>List</c>. Throws when the cluster can't be asked.</summary>
+    public async Task<string> GetJobPodsJsonAsync(string jobName, string namespaceName, CancellationToken ct = default)
+    {
+        // Not logged: a pod's spec lists its env values.
+        var result = await RunQuietAsync(null, ct, "get", "pods", "-n", namespaceName, "-l", $"job-name={jobName}", "-o", "json");
+        if (!result.Ok)
+        {
+            throw new InvalidOperationException($"kubectl could not list the pods of Job {namespaceName}/{jobName}: {result.Stderr.Trim()}");
+        }
+
+        return result.Stdout;
+    }
+
     public async Task<string?> GetJobLogsAsync(string jobName, string namespaceName, int tail = 50, CancellationToken ct = default)
     {
         var result = await RunQuietAsync(null, ct, "logs", $"job/{jobName}", "-n", namespaceName, $"--tail={tail}");
