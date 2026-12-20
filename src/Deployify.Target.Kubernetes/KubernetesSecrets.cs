@@ -18,7 +18,7 @@ public interface IKubernetesSecretClient
     Task<IReadOnlyDictionary<string, SensitiveValue>?> GetSecretDataAsync(
         string namespaceName, string name, CancellationToken ct = default);
 
-    /// <summary>Returns an object's resourceVersion, or null when it doesn't exist.</summary>
+    /// <summary>Returns an object's resourceVersion, or null when it doesn't exist. Throws when the cluster can't be asked.</summary>
     Task<string?> GetResourceVersionAsync(string kind, string namespaceName, string name, CancellationToken ct = default);
 
     /// <summary>Server-side applies one JSON object from memory and returns its new resourceVersion.</summary>

@@ -236,6 +236,21 @@ public sealed class KubernetesPlanTests : IDisposable
     }
 
     [Fact]
+    public async Task ResourceVersion_IsNullOnlyForAMissingObject_AndAFailureIsAnError()
+    {
+        var fake = new FakeProcessRunner();
+        var kubectl = new KubectlRunner(new KubernetesTargetConfig(), NullLogger.Instance, fake);
+
+        (await kubectl.GetResourceVersionAsync("secret", "shop-api", "api-secrets", Ct)).ShouldBeNull();
+        fake.Single("--ignore-not-found").Args.ShouldContain("jsonpath={.metadata.resourceVersion}");
+
+        fake.When(["get", "secret"], new ProcessResult(1, "", "Unable to connect to the server"));
+        var ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => kubectl.GetResourceVersionAsync("secret", "shop-api", "api-secrets", Ct));
+        ex.Message.ShouldBe("kubectl could not read secret shop-api/api-secrets: Unable to connect to the server");
+    }
+
+    [Fact]
     public async Task UnreachableCluster_IsUnknown_NotAFirstDeploy()
     {
         var fake = new FakeProcessRunner().When(["get", "namespaces"], new ProcessResult(1, "", "connection refused"));

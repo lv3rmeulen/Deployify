@@ -518,7 +518,6 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     internal static string NamespaceFor(KubernetesTargetConfig cfg, string service)
         => $"{cfg.NamespacePrefix}-{service}";
 
-    /// <summary>Kubernetes port names: max 15 chars, lowercase alphanumerics and '-'.</summary>
     /// <summary>File holding the service's inline secret values; written readable by the owner only.</summary>
     internal const string SecretFileName = "secret.yaml";
 

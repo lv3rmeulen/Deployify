@@ -92,7 +92,7 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
     {
         try
         {
-            var resp = await _http.GetAsync("api/v1", ct);
+            using var resp = await _http.GetAsync("api/v1", ct);
             return resp.IsSuccessStatusCode;
         }
         catch (Exception ex)
@@ -102,7 +102,10 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
         }
     }
 
-    /// <summary>Applies a parsed YAML document as a JSON patch to the API.</summary>
+    /// <summary>
+    /// Server-side applies one object (as Deployify's field manager, forcing conflicts). An error
+    /// carries the API's status message, never the body, which can echo a Secret.
+    /// </summary>
     public async Task<(bool Ok, string? Error)> ApplyAsync(
         string resourceKind,
         string apiVersion,
@@ -198,26 +201,6 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
         return KubernetesNamespaces.LabelsOf(doc.RootElement);
     }
 
-    public async Task<IReadOnlyList<string>> GetDeploymentNamesInNamespaceAsync(
-        string namespaceName, CancellationToken ct = default)
-    {
-        try
-        {
-            var resp = await _http.GetFromJsonAsync<JsonElement>(
-                $"apis/apps/v1/namespaces/{namespaceName}/deployments", ct);
-            var items = resp.GetProperty("items");
-            return
-            [
-                .. items.EnumerateArray()
-                    .Select(i => i.GetProperty("metadata").GetProperty("name").GetString() ?? "")
-            ];
-        }
-        catch
-        {
-            return [];
-        }
-    }
-
     // ── Secrets ───────────────────────────────────────────────────────────────
 
     /// <inheritdoc />
@@ -271,9 +254,14 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
     public async Task<string?> GetResourceVersionAsync(string kind, string namespaceName, string name, CancellationToken ct = default)
     {
         using var resp = await _http.GetAsync(BuildResourceUrl("", "v1", kind, namespaceName, name), ct);
-        if (!resp.IsSuccessStatusCode)
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
             return null;
+        }
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"Could not read {kind} {namespaceName}/{name}: HTTP {(int)resp.StatusCode}");
         }
 
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));

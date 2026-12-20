@@ -464,6 +464,13 @@ public sealed partial class KubernetesDeploymentTarget(
         return await CompareWithClusterAsync(services, kubernetesConfig, config, outputDirectory, ct);
     }
 
+    /// <summary>Every service as Unknown, because the cluster couldn't be asked about any of them.</summary>
+    internal static List<DiffEntry> Unreachable(IEnumerable<KubernetesServiceManifest> services, Exception ex)
+        => [.. services.Select(s => new DiffEntry
+        {
+            ServiceName = s.ServiceName, Kind = DiffKind.Unknown, Reason = $"could not reach the cluster: {ex.Message}"
+        })];
+
     /// <summary>
     /// Compares every service's generated YAML with the cluster; plan and diff both use this,
     /// so they always agree. A service whose namespace is missing is Added, one kubectl diff
@@ -473,13 +480,6 @@ public sealed partial class KubernetesDeploymentTarget(
     /// can't be reached: reporting them as Added would look like a first deploy, in --output json
     /// and in PR comments, and would hide that nothing was compared.
     /// </summary>
-    /// <summary>Every service as Unknown, because the cluster couldn't be asked about any of them.</summary>
-    internal static List<DiffEntry> Unreachable(IEnumerable<KubernetesServiceManifest> services, Exception ex)
-        => [.. services.Select(s => new DiffEntry
-        {
-            ServiceName = s.ServiceName, Kind = DiffKind.Unknown, Reason = $"could not reach the cluster: {ex.Message}"
-        })];
-
     private async Task<List<DiffEntry>> CompareWithClusterAsync(
         IReadOnlyList<KubernetesServiceManifest> services, KubernetesTargetConfig kubernetesConfig,
         EnvironmentConfig config, string outputDirectory, CancellationToken ct)

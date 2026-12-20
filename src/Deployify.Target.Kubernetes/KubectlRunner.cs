@@ -147,21 +147,6 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         return (result.ExitCode == 0, output.ToString());
     }
 
-    /// <summary>Returns the names of all deployments in a namespace.</summary>
-    public async Task<IReadOnlyList<string>> GetDeploymentsAsync(string? namespaceName = null, CancellationToken ct = default)
-    {
-        string[] nsArgs = namespaceName is not null ? ["-n", namespaceName] : ["--all-namespaces"];
-        // No shell is involved, so the jsonpath must not be wrapped in quotes — they would
-        // end up in kubectl's output and break every name comparison.
-        var result = await RunAsync(ct, ["get", "deployments", .. nsArgs, "-o", "jsonpath={.items[*].metadata.name}"]);
-        if (result.ExitCode != 0)
-        {
-            return [];
-        }
-
-        return result.Stdout.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    }
-
     /// <summary>
     /// The service namespaces of the environment with <paramref name="prefix"/>: see
     /// <see cref="KubernetesNamespaces.Owns"/>. Throws when kubectl can't reach the cluster.
@@ -324,7 +309,13 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     {
         var result = await RunAsync(ct, "get", kind, name, "-n", namespaceName, "--ignore-not-found",
             "-o", "jsonpath={.metadata.resourceVersion}");
-        return result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.Stdout) ? result.Stdout.Trim() : null;
+        if (!result.Ok)
+        {
+            // Not "it doesn't exist": callers compare versions to decide whether pods must restart.
+            throw new InvalidOperationException($"kubectl could not read {kind} {namespaceName}/{name}: {result.Stderr.Trim()}");
+        }
+
+        return string.IsNullOrWhiteSpace(result.Stdout) ? null : result.Stdout.Trim();
     }
 
     /// <inheritdoc />
@@ -673,11 +664,6 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         return _runner.StreamAsync(new ProcessSpec("kubectl", args) { Sensitive = true }, ct);
     }
 
-    /// <summary>Sets an annotation on an object, or removes it when <paramref name="value"/> is null.</summary>
-    /// <summary>
-    /// The last <paramref name="tail"/> lines of a Job's pod output, or null when they can't be
-    /// read (the pod never started, or is gone). Not logged: the output can hold anything.
-    /// </summary>
     /// <summary>The pods of a Job run (label <c>job-name</c>), as one <c>List</c>. Throws when the cluster can't be asked.</summary>
     public async Task<string> GetJobPodsJsonAsync(string jobName, string namespaceName, CancellationToken ct = default)
     {
@@ -691,12 +677,17 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         return result.Stdout;
     }
 
+    /// <summary>
+    /// The last <paramref name="tail"/> lines of a Job's pod output, or null when they can't be
+    /// read (the pod never started, or is gone). Not logged: the output can hold anything.
+    /// </summary>
     public async Task<string?> GetJobLogsAsync(string jobName, string namespaceName, int tail = 50, CancellationToken ct = default)
     {
         var result = await RunQuietAsync(null, ct, "logs", $"job/{jobName}", "-n", namespaceName, $"--tail={tail}");
         return result.Ok && !string.IsNullOrWhiteSpace(result.Stdout) ? result.Stdout : null;
     }
 
+    /// <summary>Sets an annotation on an object, or removes it when <paramref name="value"/> is null.</summary>
     public async Task AnnotateAsync(string kind, string name, string namespaceName, string key, string? value, CancellationToken ct = default)
     {
         var result = await RunAsync(ct, "annotate", $"{kind}/{name}", "-n", namespaceName,

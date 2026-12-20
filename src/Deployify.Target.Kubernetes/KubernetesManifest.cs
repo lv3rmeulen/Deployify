@@ -187,7 +187,6 @@ public sealed class KubernetesServiceManifest
     public string? HealthCheckLivenessPath { get; set; }
 }
 
-/// <summary>A docker-registry Secret Deployify maintains: its name, the registry, and the configured login.</summary>
 /// <summary>A volume of a service: the claim Deployify creates for it and where the container sees it.</summary>
 /// <param name="Name">The volume's name in the AppHost (or <c>{service}-volume-{n}</c> for an unnamed one).</param>
 /// <param name="ClaimName">The PersistentVolumeClaim, and the pod's volume: a DNS label made from <paramref name="Name"/>.</param>
@@ -198,6 +197,7 @@ public sealed class KubernetesServiceManifest
 public sealed record KubernetesVolume(
     string Name, string ClaimName, string MountPath, bool ReadOnly, string Size, string? StorageClassName);
 
+/// <summary>A docker-registry Secret Deployify maintains: its name, the registry, and the configured login.</summary>
 public sealed record RegistryPullSecret(string Name, string Server, string? Username, string? Password);
 
 public sealed class KubernetesPort

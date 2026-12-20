@@ -493,6 +493,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   service's secrets and restarts its pods when they changed, inline secrets included. The generated
   Vault policy also allows the candidate path; with `manageAuth` off, yours must too. Key Vault still
   writes the new values at the start, because the CSI driver keeps one Secret per service.
+- On the Kubernetes family, a Secret or ConfigMap whose version can't be read now fails the step
+  instead of counting as missing. A failed read before an apply looked like a first write, so pods
+  that needed a restart to pick up new secrets weren't restarted.
 - The resource server (`deployify dashboard`) no longer lists every pod in the cluster with an `app`
   label on each poll of a Kubernetes, Helm, OpenShift or OVHcloud environment. Pod templates now carry
   `app.kubernetes.io/managed-by=deployify`, and pods are listed by that label. Adding it changes every
