@@ -1,0 +1,124 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Deployify.Core.Models;
+
+namespace Deployify.Target.Kubernetes;
+
+/// <summary>
+/// The names Kubernetes accepts, checked before anything is generated: a name kubectl would
+/// reject otherwise passed generate, validate and plan, and failed only at apply, sometimes in
+/// the middle of a rollout. Names are checked, never changed: a renamed service would need its
+/// peers' addresses, its state and its <c>--service</c> name changed with it.
+/// </summary>
+internal static partial class KubernetesNames
+{
+    /// <summary>The longest DNS label, and the longest label value.</summary>
+    internal const int MaxLabel = 63;
+
+    /// <summary>The longest suffix a service's own name gets in a label value: <c>{service}-preview</c>.</summary>
+    internal static readonly int CandidateSuffix = KubernetesTrafficShifter.PreviewName("").Length;
+
+    // A Service's name is a DNS-1035 label (it must start with a letter); the namespace a DNS-1123 label.
+    [GeneratedRegex("^[a-z]([-a-z0-9]*[a-z0-9])?$")]
+    private static partial Regex Dns1035Label();
+
+    [GeneratedRegex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")]
+    private static partial Regex Dns1123Label();
+
+    /// <summary>
+    /// Throws, listing every problem, when the namespace prefix or a service's name can't be used
+    /// for the objects Deployify makes from it.
+    /// </summary>
+    public static void Check(EnvironmentConfig config, KubernetesTargetConfig cfg, IEnumerable<string> services)
+    {
+        var problems = new List<string>();
+        var prefix = cfg.NamespacePrefix;
+        if (!Dns1123Label().IsMatch(prefix))
+        {
+            problems.Add($"kubernetes.namespacePrefix '{prefix}' must be lowercase letters, digits and '-', " +
+                         "starting and ending with a letter or digit.");
+        }
+
+        foreach (var name in services)
+        {
+            if (!Dns1035Label().IsMatch(name))
+            {
+                problems.Add($"'{name}' isn't a valid Kubernetes name: it names the service's Deployment, Service and " +
+                             "namespace, which take lowercase letters, digits and '-', starting with a letter and ending " +
+                             "with a letter or digit. Rename the resource in the AppHost.");
+                continue;
+            }
+
+            var ns = KubernetesManifestGenerator.NamespaceFor(cfg, name);
+            if (ns.Length > MaxLabel)
+            {
+                problems.Add($"'{name}' would deploy to namespace {ns}, which is {ns.Length} characters; Kubernetes allows " +
+                             $"{MaxLabel}. Shorten the resource name or kubernetes.namespacePrefix.");
+            }
+
+            if (UsesCandidates(config, name) && name.Length + CandidateSuffix > MaxLabel)
+            {
+                problems.Add($"'{name}' is {name.Length} characters; with a canary or blue-green rollout its candidate is " +
+                             $"labelled {KubernetesTrafficShifter.PreviewName(name)}, and a label value may have at most " +
+                             $"{MaxLabel}, so the name at most {MaxLabel - CandidateSuffix}. Shorten the resource name.");
+            }
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, problems));
+        }
+    }
+
+    /// <summary>A canary or blue-green rollout, whose candidate is named after the service with a suffix.</summary>
+    private static bool UsesCandidates(EnvironmentConfig config, string service)
+    {
+        try
+        {
+            return RolloutStrategies.For(config, service).Kind != RolloutStrategyKind.Rolling;
+        }
+        catch (FormatException)
+        {
+            return false; // a broken rollout setting is reported where the rollout reads it
+        }
+    }
+
+    /// <summary>
+    /// A container port name Kubernetes accepts (an IANA service name): at most 15 lowercase letters,
+    /// digits and single hyphens, with at least one letter, and not one of <paramref name="taken"/>,
+    /// which it is then added to. Ports are only ever referred to through this name, so it can be
+    /// derived from the endpoint's.
+    /// </summary>
+    public static string PortName(string endpoint, ISet<string> taken)
+    {
+        var name = CollapseHyphens(new string(endpoint.ToLowerInvariant()
+            .Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray())).Trim('-');
+        if (!name.Any(char.IsAsciiLetter))
+        {
+            name = name.Length == 0 ? "port" : $"p-{name}";
+        }
+
+        name = Fit(name, 15);
+        for (var n = 2; !taken.Add(name); n++)
+        {
+            var suffix = $"-{n}";
+            name = Fit($"{Fit(name, 15 - suffix.Length)}{suffix}", 15);
+        }
+
+        return name;
+    }
+
+    private static string Fit(string name, int length) => name.Length <= length ? name : name[..length].TrimEnd('-');
+
+    private static string CollapseHyphens(string name)
+    {
+        while (name.Contains("--", StringComparison.Ordinal))
+        {
+            name = name.Replace("--", "-", StringComparison.Ordinal);
+        }
+
+        return name;
+    }
+}

@@ -40,6 +40,12 @@ restarts the pod, so a database outage would restart every replica. Both paths m
 generated for HTTP endpoints marked external in the AppHost (`WithExternalHttpEndpoints()`). All resources carry the
 `app.kubernetes.io/managed-by=deployify` label.
 
+Service names must be valid Kubernetes names: lowercase letters, digits and `-`, starting with a
+letter and ending with a letter or digit, and short enough that `{namespacePrefix}-{service}` stays
+within 63 characters (55 for the name itself with a canary or blue-green rollout, whose candidate adds
+`-preview`). Generation stops with every name that doesn't fit, before anything is applied; rename the
+resource in the AppHost. Endpoint names are turned into valid port names on their own.
+
 Each service gets the namespace `{namespacePrefix}-{service}`, labeled with its service
 (`deployify/service`). A namespace belongs to an environment only when it carries both labels and its
 name is exactly the environment's prefix, `-`, and that service, so `plan`, `prune` and `destroy`

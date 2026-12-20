@@ -493,6 +493,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   service's secrets and restarts its pods when they changed, inline secrets included. The generated
   Vault policy also allows the candidate path; with `manageAuth` off, yours must too. Key Vault still
   writes the new values at the start, because the CSI driver keeps one Secret per service.
+- The Kubernetes, Helm, OpenShift and OVHcloud targets check service names and the namespace prefix
+  before generating anything. A name kubectl rejects (uppercase, an underscore, a namespace over 63
+  characters, or a candidate label too long for a canary or blue-green rollout) passed `generate`,
+  `validate` and `plan`, and failed only at `apply`, sometimes in the middle of a rollout; every such
+  name is now reported at once. Port names derived from endpoint names no longer come out with two
+  hyphens in a row, without a letter, or the same as another port's after shortening. The
+  `{prefix}-system` error no longer suggests `ignoreResources`, which doesn't leave out a resource
+  Deployify can deploy.
 - With `healthCheckType: "http"`, the Kubernetes, Helm, OpenShift and OVHcloud targets no longer use
   `healthCheckPath` for the liveness probe. Liveness and readiness both called `/health`, which in
   Aspire's ServiceDefaults runs every check, so a database outage failed liveness and Kubernetes

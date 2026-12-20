@@ -40,6 +40,8 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             }
         }
 
+        KubernetesNames.Check(config, kubernetesConfig, manifest.Resources.Where(r => r.Value.IsDeployable).Select(r => r.Key));
+
         var results = new List<KubernetesServiceManifest>();
         var ports = ServicePorts.Assign(manifest, kubernetesConfig.BasePort);
 
@@ -64,7 +66,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             {
                 throw new InvalidOperationException(
                     $"'{name}' would deploy to namespace {NamespaceFor(kubernetesConfig, name)}, which holds the generated parameter " +
-                    "values of the KubernetesSecret backend. Rename the resource in the AppHost, or leave it out with ignoreResources.");
+                    "values of the KubernetesSecret backend. Rename the resource in the AppHost.");
             }
 
             config.ServiceOverrides.TryGetValue(name, out var overrides);
@@ -107,11 +109,12 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
 
             if (resource.Bindings is not null)
             {
+                var portNames = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var (label, binding) in resource.Bindings)
                 {
                     svc.Ports.Add(new KubernetesPort
                     {
-                        Name = PortName(label),
+                        Name = KubernetesNames.PortName(label, portNames),
                         ContainerPort = ports[(name, label)],
                         Protocol = binding.Protocol?.ToUpperInvariant() == "UDP" ? "UDP" : "TCP",
                         IsHttp = binding.IsHttp,
@@ -516,17 +519,6 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
         => $"{cfg.NamespacePrefix}-{service}";
 
     /// <summary>Kubernetes port names: max 15 chars, lowercase alphanumerics and '-'.</summary>
-    private static string PortName(string label)
-    {
-        var name = new string(label.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray()).Trim('-');
-        if (name.Length > 15)
-        {
-            name = name[..15].TrimEnd('-');
-        }
-
-        return name.Length == 0 ? "port" : name;
-    }
-
     /// <summary>File holding the service's inline secret values; written readable by the owner only.</summary>
     internal const string SecretFileName = "secret.yaml";
 
