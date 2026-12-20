@@ -478,6 +478,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- The Kubernetes target's API fallback no longer takes over when kubectl fails. It used to apply the
+  service again through the API after any kubectl error (an invalid object, a webhook's refusal),
+  replacing kubectl's error with its own. Running inside a cluster, it also ignored `context` and
+  `kubeConfigPath` and applied to the cluster the pod runs in. Now the fallback is only used when
+  kubectl isn't installed, and refuses when `context` or `kubeConfigPath` is set; a failed
+  `kubectl apply` is the result, with kubectl's error. The fallback could also never create a
+  service's namespace (it asked for a URL that doesn't exist) and sent files in no particular order;
+  it now applies the Namespace first, at the right URL.
 - Ingresses on the Kubernetes targets no longer send every request to `/`. They carried
   `nginx.ingress.kubernetes.io/rewrite-target: /` on the path `/`, which makes ingress-nginx rewrite
   every path to `/`, so only an app's root page worked; the annotation is gone. An Ingress or Route
@@ -733,6 +741,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- The Kubernetes target's API fallback no longer logs the API's error responses, which can echo
+  the object sent, an inline Secret's values included. An error now carries the API's own message,
+  and for a Secret only the HTTP status.
 - On Nomad and Nomad + Consul, the registry password (`registryPassword`) was written into the
   job when it was sent to Nomad, so anyone who could read the job (`nomad job inspect`, the UI)
   could read it. The task now reads it when it pulls, with a `secret` block, from the Nomad

@@ -12,8 +12,8 @@ using Microsoft.Extensions.Logging;
 namespace Deployify.Target.Kubernetes;
 
 /// <summary>
-/// Wraps kubectl CLI calls. Used as primary apply mechanism.
-/// Falls back to <see cref="KubernetesApiClient"/> on failure.
+/// Wraps kubectl CLI calls: how Deployify talks to the cluster. Only when kubectl isn't installed and
+/// Deployify runs inside a cluster does <see cref="KubernetesApiClient"/> apply instead.
 /// </summary>
 public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger, IProcessRunner? runner = null)
     : IKubernetesSecretClient

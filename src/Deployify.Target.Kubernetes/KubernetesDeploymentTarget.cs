@@ -367,10 +367,15 @@ public sealed partial class KubernetesDeploymentTarget(
                         continue;
                     }
 
-                    logger.LogWarning("kubectl failed for {Name}, trying API fallback.", svc.ServiceName);
+                    // kubectl reached the cluster and was told no (an invalid object, a webhook, RBAC): that
+                    // is the answer. Trying again through the API would apply part of it a second way and
+                    // hide kubectl's error behind the API's.
+                    results.Add(new DeploymentResult { ServiceName = svc.ServiceName, Success = false, Error = output.Trim() });
+                    continue;
                 }
 
-                results.Add(await ApplyViaApiAsync(svc, files, kubernetesConfig, config, syncSecrets: kubectl is null, ct));
+                // Only without kubectl, inside a cluster: see KubernetesApiClient.
+                results.Add(await ApplyViaApiAsync(svc, files, kubernetesConfig, config, ct));
             }
             catch (Exception ex)
             {
@@ -1193,22 +1198,18 @@ public sealed partial class KubernetesDeploymentTarget(
 
     private async Task<DeploymentResult> ApplyViaApiAsync(
         KubernetesServiceManifest svc, IEnumerable<string> files, KubernetesTargetConfig kubernetesConfig,
-        EnvironmentConfig config, bool syncSecrets, CancellationToken ct)
+        EnvironmentConfig config, CancellationToken ct)
     {
         using var api = await KubernetesApiClient.CreateAsync(kubernetesConfig, logger, ct);
-        if (syncSecrets)
-        {
-            // kubectl isn't there, so nothing has checked the namespace yet.
-            await EnsureNamespaceIsFreeAsync(svc, api, ct);
-        }
-
-        if (syncSecrets && await SyncSecretsAsync(svc, config, api, ct))
+        await EnsureNamespaceIsFreeAsync(svc, api, ct);
+        if (await SyncSecretsAsync(svc, config, api, ct))
         {
             logger.LogWarning("Secrets of {Name} changed. Restart its pods to pick them up: kubectl rollout restart " +
                               "deployment/{Name} -n {Namespace}", svc.ServiceName, svc.ServiceName, svc.Namespace);
         }
 
-        foreach (var file in files)
+        // The Namespace first, as ApplyDirectoryAsync does: everything else is created inside it.
+        foreach (var file in files.OrderBy(f => Path.GetFileName(f) == "namespace.yaml" ? 0 : 1).ThenBy(f => f, StringComparer.Ordinal))
         {
             var yaml = await File.ReadAllTextAsync(file, ct);
             var (kind, apiVersion, name, ns) = ExtractMeta(yaml);

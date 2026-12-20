@@ -31,10 +31,29 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
         return new KubernetesApiClient(server, token, caCert, logger);
     }
 
+    /// <summary>A client of <paramref name="server"/> that sends its requests through <paramref name="handler"/>; for tests.</summary>
+    internal static KubernetesApiClient Create(string server, HttpMessageHandler handler, ILogger logger)
+        => new(server, null, handler, logger);
+
     private KubernetesApiClient(string server, string? token, string? caCert, ILogger logger)
+        : this(server, token, TrustingOnly(caCert), logger)
+    {
+    }
+
+    private KubernetesApiClient(string server, string? token, HttpMessageHandler handler, ILogger logger)
     {
         _logger = logger;
+        _http = new HttpClient(handler) { BaseAddress = new Uri(server.TrimEnd('/') + "/") };
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            _http.DefaultRequestHeaders.Authorization =
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+    }
 
+    /// <summary>A handler that trusts the system's roots and, when given, exactly the cluster CA <paramref name="caCert"/>.</summary>
+    private static HttpClientHandler TrustingOnly(string? caCert)
+    {
         var handler = new HttpClientHandler();
         if (caCert is not null)
         {
@@ -66,13 +85,7 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
             };
         }
 
-        _http = new HttpClient(handler) { BaseAddress = new Uri(server.TrimEnd('/') + "/") };
-
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            _http.DefaultRequestHeaders.Authorization =
-                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        }
+        return handler;
     }
 
     public async Task<bool> PingAsync(CancellationToken ct = default)
@@ -102,10 +115,11 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
         var group = apiVersion.Contains('/') ? apiVersion.Split('/')[0] : string.Empty;
         var version = apiVersion.Contains('/') ? apiVersion.Split('/')[1] : apiVersion;
 
-        var url = BuildResourceUrl(group, version, resourceKind, namespaceName, resourceName);
+        // A Namespace isn't inside one: under /namespaces/{ns}/ its URL doesn't exist.
+        var url = BuildResourceUrl(group, version, resourceKind, IsClusterScoped(resourceKind) ? "" : namespaceName, resourceName);
 
-        var content = new StringContent(jsonBody, Encoding.UTF8, "application/apply-patch+yaml");
-        var resp = await _http.PatchAsync(
+        using var content = new StringContent(jsonBody, Encoding.UTF8, "application/apply-patch+yaml");
+        using var resp = await _http.PatchAsync(
             $"{url}?fieldManager=deployify&force=true", content, ct);
 
         if (resp.IsSuccessStatusCode)
@@ -113,9 +127,39 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
             return (true, null);
         }
 
-        var body = await resp.Content.ReadAsStringAsync(ct);
-        _logger.LogError("Kubernetes API error {Status}: {Body}", resp.StatusCode, body);
-        return (false, $"HTTP {(int)resp.StatusCode}: {body}");
+        // The body can echo the object sent, a Secret's values included: pass on the API's own
+        // message, never the body, and for a Secret not even that.
+        var error = $"{resourceKind} {resourceName}: HTTP {(int)resp.StatusCode}";
+        if (!resourceKind.Equals("Secret", StringComparison.OrdinalIgnoreCase) &&
+            StatusMessage(await resp.Content.ReadAsStringAsync(ct)) is { } message)
+        {
+            error += $": {message}";
+        }
+
+        _logger.LogError("Kubernetes API error: {Error}", error);
+        return (false, error);
+    }
+
+    /// <summary>The kinds Deployify writes that don't live in a namespace.</summary>
+    internal static bool IsClusterScoped(string kind) => kind.Equals("Namespace", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The <c>message</c> of a Kubernetes <c>Status</c> body, or null when it isn't one.</summary>
+    internal static string? StatusMessage(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object &&
+                   doc.RootElement.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String &&
+                   kind.GetString() == "Status" &&
+                   doc.RootElement.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
+                ? message.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -269,6 +313,17 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
     {
         const string tokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token";
         const string caCertPath = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
+
+        // A context or kubeconfig names a cluster, possibly not the one this pod runs in (a CI runner
+        // in a tools cluster deploying to production, say). Only kubectl reads them, so without
+        // kubectl Deployify stops rather than deploy to the pod's own cluster instead.
+        if (config.Context is not null || config.KubeConfigPath is not null)
+        {
+            throw new InvalidOperationException(
+                "kubectl was not found on PATH, and kubernetes." + (config.Context is not null ? "context" : "kubeConfigPath") +
+                " names a cluster only kubectl can reach. Install kubectl, or leave both settings out to deploy to the " +
+                "cluster Deployify runs in, with its service account.");
+        }
 
         if (File.Exists(tokenPath) && File.Exists(caCertPath))
         {

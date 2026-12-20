@@ -26,6 +26,12 @@ Generates `Deployment`, `Service`, and optionally `Ingress` manifests. Applies v
 
 Init flags: `--kubernetes-context`, `--kubernetes-namespace-prefix`, `--kubernetes-ingress-domain`
 
+Deployify talks to the cluster through `kubectl`, with your kubeconfig and `context`. Without kubectl
+it can still apply from inside a cluster (a pod with a service account, such as a CI runner), straight
+to the Kubernetes API of the cluster it runs in. It refuses to when `context` or `kubeConfigPath` is
+set, since those name a cluster only kubectl can reach. When kubectl is there and an apply fails,
+that is the result, with kubectl's error.
+
 Probes default to `tcpSocket`; set `"healthCheckType": "http"` (with `"healthCheckPath"`) for
 `httpGet` probes, or `"none"` to omit them; any other value is an error. An `Ingress` is only
 generated for HTTP endpoints marked external in the AppHost (`WithExternalHttpEndpoints()`). All resources carry the
