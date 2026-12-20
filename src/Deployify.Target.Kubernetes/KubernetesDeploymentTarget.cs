@@ -315,7 +315,7 @@ public sealed partial class KubernetesDeploymentTarget(
             await _generator.WriteYamlAsync(svc, outputDirectory, ct);
         }
 
-        return PlanResult.FromDiff(await CompareWithClusterAsync(services, kubernetesConfig, outputDirectory, ct));
+        return PlanResult.FromDiff(await CompareWithClusterAsync(services, kubernetesConfig, config, outputDirectory, ct));
     }
 
     public async Task<IReadOnlyList<DeploymentResult>> ApplyAsync(
@@ -461,7 +461,7 @@ public sealed partial class KubernetesDeploymentTarget(
             await _generator.WriteYamlAsync(svc, outputDirectory, ct);
         }
 
-        return await CompareWithClusterAsync(services, kubernetesConfig, outputDirectory, ct);
+        return await CompareWithClusterAsync(services, kubernetesConfig, config, outputDirectory, ct);
     }
 
     /// <summary>
@@ -474,7 +474,7 @@ public sealed partial class KubernetesDeploymentTarget(
     /// </summary>
     private async Task<List<DiffEntry>> CompareWithClusterAsync(
         IReadOnlyList<KubernetesServiceManifest> services, KubernetesTargetConfig kubernetesConfig,
-        string outputDirectory, CancellationToken ct)
+        EnvironmentConfig config,         string outputDirectory, CancellationToken ct)
     {
         var kubectl = await KubectlAvailableAsync(ct) ? Kubectl(kubernetesConfig) : null;
 
@@ -532,14 +532,15 @@ public sealed partial class KubernetesDeploymentTarget(
             string? secretChange;
             try
             {
-                secretChange = svc.WritesSecretManifest ? await KubernetesOwnedSecret.DescribeInlineChangeAsync(kubectl, svc, ct) : null;
+                // Secrets that aren't in the files at all: apply writes them, and restarts the pods.
+                secretChange = await DescribeSecretChangeAsync(svc, config, kubectl, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 entries.Add(new DiffEntry
                 {
                     ServiceName = svc.ServiceName, Kind = DiffKind.Unknown,
-                    Reason = $"could not read its Secret: {ex.Message}"
+                    Reason = $"could not read its secrets: {ex.Message}"
                 });
                 continue;
             }

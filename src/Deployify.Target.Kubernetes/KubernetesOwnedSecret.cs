@@ -97,18 +97,41 @@ internal static class KubernetesOwnedSecret
     /// value is ever shown), or null when it wouldn't. <c>kubectl diff</c> can't be used: it
     /// compares a client-side apply, which would show the last-applied annotation, values and all.
     /// </summary>
-    public static async Task<string?> DescribeInlineChangeAsync(
+    public static Task<string?> DescribeInlineChangeAsync(
         IKubernetesSecretClient cluster, KubernetesServiceManifest svc, CancellationToken ct)
+        => DescribeChangeAsync(cluster, svc.Namespace, KubernetesManifestGenerator.SecretName(svc), InlineValues(svc), ct);
+
+    /// <summary>
+    /// How <see cref="ApplyAsync"/> with <paramref name="desired"/> would change the live Secret,
+    /// by key name only, or null when it wouldn't.
+    /// </summary>
+    public static async Task<string?> DescribeChangeAsync(
+        IKubernetesSecretClient cluster, string namespaceName, string name,
+        IReadOnlyDictionary<string, SensitiveValue> desired, CancellationToken ct)
     {
-        var name = KubernetesManifestGenerator.SecretName(svc);
-        var desired = InlineValues(svc);
-        var live = await cluster.GetSecretDataAsync(svc.Namespace, name, ct);
-        if (live is null)
+        var live = await cluster.GetSecretDataAsync(namespaceName, name, ct);
+        var lines = KeyChanges($"Secret {name}", desired, live).ToList();
+        if (live is not null && (await cluster.GetSecretShapeAsync(namespaceName, name, ct))?.HasLastApplied == true)
         {
-            return $"+ Secret {name}: created with {string.Join(", ", desired.Keys.Order(StringComparer.Ordinal))}";
+            lines.Add($"~ Secret {name}: last-applied annotation removed");
         }
 
-        var lines = new List<string>();
+        return lines.Count == 0 ? null : string.Join("\n", lines);
+    }
+
+    /// <summary>
+    /// One line per key that writing <paramref name="desired"/> over <paramref name="live"/> (null when
+    /// there is nothing yet) would add, remove or change, naming the key and never its value.
+    /// </summary>
+    public static IEnumerable<string> KeyChanges(
+        string what, IReadOnlyDictionary<string, SensitiveValue> desired, IReadOnlyDictionary<string, SensitiveValue>? live)
+    {
+        if (live is null)
+        {
+            yield return $"+ {what}: created with {string.Join(", ", desired.Keys.Order(StringComparer.Ordinal))}";
+            yield break;
+        }
+
         foreach (var key in desired.Keys.Union(live.Keys).Order(StringComparer.Ordinal))
         {
             var change = (desired.TryGetValue(key, out var want), live.TryGetValue(key, out var have)) switch
@@ -120,15 +143,8 @@ internal static class KubernetesOwnedSecret
             };
             if (change is not null)
             {
-                lines.Add($"~ Secret {name}: {key} {change}");
+                yield return $"~ {what}: {key} {change}";
             }
         }
-
-        if ((await cluster.GetSecretShapeAsync(svc.Namespace, name, ct))?.HasLastApplied == true)
-        {
-            lines.Add($"~ Secret {name}: last-applied annotation removed");
-        }
-
-        return lines.Count == 0 ? null : string.Join("\n", lines);
     }
 }

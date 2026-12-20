@@ -107,7 +107,11 @@ changed. Either way, `apply` writes the Secret server-side from memory rather th
 with kubectl: a client-side apply would keep a copy of every value in kubectl's
 `last-applied-configuration` annotation. A Secret that still has that annotation, from an earlier
 version or a manual `kubectl apply`, loses it on the next `apply`, as it loses any key the service no
-longer has. `diff` and `plan` show which of its keys change, never their values.
+longer has. `diff` and `plan` show which of its keys change, never their values. They do the same
+for the other backends, which `apply` writes without the generated files changing: they compare the
+out-of-band Secret, the service's Vault entry or its Key Vault secrets with the values `apply` would
+write, and list what would change (`~ Vault secret/deployify/shop/api: pg-password changed`). A
+backend `plan` can't read makes the service Unknown, with the reason.
 
 **Vault.** `apply` writes each service's secrets to `<mount>/data/<pathPrefix>/<prefix>/<service>`.
 With `manageAuth` (default `true`) it also writes a read-only policy and a Kubernetes auth role

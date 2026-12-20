@@ -493,6 +493,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   service's secrets and restarts its pods when they changed, inline secrets included. The generated
   Vault policy also allows the candidate path; with `manageAuth` off, yours must too. Key Vault still
   writes the new values at the start, because the CSI driver keeps one Secret per service.
+- `plan` and `diff` on the Kubernetes, Helm, OpenShift and OVHcloud targets show secret changes that
+  aren't in the generated files. With the KubernetesSecret, Key Vault or Vault backends the values
+  aren't on disk, so a service whose only change was a secret showed as Unchanged, and `apply` then
+  wrote the secret and restarted its pods. They now read the out-of-band Secret, the Vault entry or
+  the Key Vault secrets and list the keys that would be added, removed or changed, never the values.
 - The Kubernetes, Helm, OpenShift and OVHcloud targets check service names and the namespace prefix
   before generating anything. A name kubectl rejects (uppercase, an underscore, a namespace over 63
   characters, or a candidate label too long for a canary or blue-green rollout) passed `generate`,

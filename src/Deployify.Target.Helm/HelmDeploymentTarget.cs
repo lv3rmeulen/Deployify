@@ -246,15 +246,34 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
             var diff = await helm.DiffAsync(svc.ServiceName, HelmChartWriter.ChartDirectory(outputDirectory, svc.ServiceName),
                 svc.Namespace, ct);
-            entries.Add(diff.Kind switch
+            if (diff.Kind == KubectlDiffKind.Failed)
             {
-                KubectlDiffKind.Same => new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unchanged },
-                KubectlDiffKind.Different => new DiffEntry
+                entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unknown, Reason = diff.Text });
+                continue;
+            }
+
+            // Secrets outside the chart (an external backend) change without the release changing.
+            string? secretChange;
+            try
+            {
+                secretChange = await Kubernetes.DescribeSecretChangeAsync(svc, config, Kubectl(config), ct, includeInline: false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                entries.Add(new DiffEntry
                 {
-                    ServiceName = svc.ServiceName, Kind = DiffKind.Changed, Field = "release", NewValue = diff.Text
-                },
-                _ => new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unknown, Reason = diff.Text }
-            });
+                    ServiceName = svc.ServiceName, Kind = DiffKind.Unknown, Reason = $"could not read its secrets: {ex.Message}"
+                });
+                continue;
+            }
+
+            entries.Add(diff.Kind == KubectlDiffKind.Same && secretChange is null
+                ? new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unchanged }
+                : new DiffEntry
+                {
+                    ServiceName = svc.ServiceName, Kind = DiffKind.Changed, Field = "release",
+                    NewValue = string.Join("\n", new[] { diff.Text, secretChange ?? "" }.Where(t => t.Length > 0))
+                });
         }
 
         var prefix = KubernetesDeploymentTarget.GetConfig(config).NamespacePrefix + "-";

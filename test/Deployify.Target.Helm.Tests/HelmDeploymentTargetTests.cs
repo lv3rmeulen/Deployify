@@ -190,6 +190,24 @@ public sealed class HelmDeploymentTargetTests
     }
 
     [Fact]
+    public async Task Diff_ReportsASecretOutsideTheChart_ThatWouldChange()
+    {
+        // helm diff finds the release identical; the out-of-band Secret apply writes has an old value.
+        var config = Fixtures.Config();
+        config.Secrets.Backend = SecretBackendType.KubernetesSecret;
+        config.Parameters["pg-password"] = "New-pw";
+        var fake = Cluster(("pg", "test-pg")).When(["diff", "upgrade"], Ok())
+            .When(["get", "secret", "pg-secrets", "-n", "test-pg", "-o", "json"],
+                Ok("{\"metadata\":{},\"data\":{\"pg-password\":\"" + Convert.ToBase64String("Old-pw"u8.ToArray()) + "\"}}"));
+        using var dir = new TempDir();
+
+        var pg = (await Target(fake).DiffAsync(Fixtures.ManifestWithSecret(), config, dir.Path, Ct)).Single(e => e.ServiceName == "pg");
+
+        pg.Kind.ShouldBe(DiffKind.Changed);
+        pg.NewValue.ShouldBe("~ Secret pg-secrets: pg-password changed");
+    }
+
+    [Fact]
     public async Task Diff_ReportsUnchanged_WhenHelmDiffFindsNothing()
     {
         var fake = Cluster(("api", "test-api")).When(["diff", "upgrade"], Ok());
