@@ -81,7 +81,32 @@ public sealed class EnvironmentScopedSettingsTests : IDisposable
         EnvironmentScopedSettings.Scope(env, "pr-1");
         var kubernetes = env["TargetConfig"]!["Kubernetes"]!.AsObject();
         ((string)kubernetes["NamespacePrefix"]!).ShouldBe("pr-1-shop");
-        kubernetes.Count.ShouldBe(2);
+        ((string)kubernetes["IngressHostSuffix"]!).ShouldBe("-pr-1");
+        kubernetes.Count.ShouldBe(3);
+    }
+
+    [Fact]
+    public void Scope_PutsTheEnvironmentBeforeTheBasesHostSuffix()
+    {
+        var env = JsonNode.Parse("""{ "TargetConfig": { "kubernetes": { "namespacePrefix": "shop", "ingressHostSuffix": "-eu" } } }""")!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "PR_7");
+        ((string)env["TargetConfig"]!["kubernetes"]!["ingressHostSuffix"]!).ShouldBe("-pr-7-eu");
+    }
+
+    [Fact]
+    public void Scope_GivesAnExplicitSecretPrefix_TheEnvironmentsName_AndLeavesDefaultsAlone()
+    {
+        // With the base's prefix, every PR environment would write the base's Key Vault secrets.
+        var env = JsonNode.Parse("""
+            { "Secrets": { "keyVault": { "vaultName": "kv", "secretPrefix": "shop" }, "gcpSecretManager": { "secretPrefix": "shop-gcp" } } }
+            """)!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "pr-42");
+        ((string)env["Secrets"]!["keyVault"]!["secretPrefix"]!).ShouldBe("pr-42-shop");
+        ((string)env["Secrets"]!["gcpSecretManager"]!["secretPrefix"]!).ShouldBe("pr-42-shop-gcp");
+
+        var defaults = JsonNode.Parse("""{ "Secrets": { "keyVault": { "vaultName": "kv" } } }""")!.AsObject();
+        EnvironmentScopedSettings.Scope(defaults, "pr-42");
+        defaults["Secrets"]!["keyVault"]!.AsObject().ContainsKey("secretPrefix").ShouldBeFalse();
     }
 
     [Fact]
@@ -112,8 +137,9 @@ public sealed class EnvironmentScopedSettingsTests : IDisposable
         var saved = JsonNode.Parse(await File.ReadAllTextAsync(StatePath, Ct))!["Environments"]!["pr-42"]!.AsObject();
         saved.Select(p => p.Key).ShouldBe(["Extends", "TargetConfig"], ignoreOrder: true);
         var kubernetes = saved["TargetConfig"]!["kubernetes"]!.AsObject();
-        kubernetes.Select(p => p.Key).ShouldBe(["namespacePrefix"]);
+        kubernetes.Select(p => p.Key).ShouldBe(["namespacePrefix", "ingressHostSuffix"]);
         ((string)kubernetes["namespacePrefix"]!).ShouldBe("pr-42-shop");
+        ((string)kubernetes["ingressHostSuffix"]!).ShouldBe("-pr-42");
 
         // Everything else still comes from the base.
         var reloaded = await _sut.LoadFileAsync(_dir.Path, Ct);

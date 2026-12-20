@@ -65,7 +65,8 @@ only has to send the traffic back to the revision that ran before.
 Cloud Run reads secret values from Google Secret Manager, so a service with secret parameters
 needs `"secrets": { "backend": "GcpSecretManager" }`. `apply` writes each secret env var to its
 own secret, `<prefix>-<service>-<VAR>` (the prefix defaults to `deployify-<environment>`; set
-`secrets.gcpSecretManager.secretPrefix` and `projectId` to change it or the project). A new
+`secrets.gcpSecretManager.secretPrefix` and `projectId` to change it or the project). An
+environment added with `env add --extends` turns an explicit prefix into `{environment}-{prefix}`. A new
 version is only added when the value changed. The spec in the output folder references
 `latest`, and the deployed revision is pinned to the version just written. So each revision keeps
 the secrets it was deployed with, and a rollback to an older revision brings back the older

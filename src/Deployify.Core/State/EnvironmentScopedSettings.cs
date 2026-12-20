@@ -2,15 +2,16 @@ using System;
 using System.Text;
 using System.Text.Json.Nodes;
 using Deployify.Core.Models;
+using Deployify.Core.SecretBackends;
 
 namespace Deployify.Core.State;
 
 /// <summary>
 /// Settings that name what an environment owns in a place several environments share, so an
-/// environment must not inherit them unchanged from the one it extends. The Kubernetes targets
-/// put every service in <c>{namespacePrefix}-{service}</c> and treat every labelled namespace under
-/// the prefix as theirs: with the base's prefix, PR environments would deploy over each other and
-/// over the base, and destroying one would delete the others' namespaces.
+/// environment must not inherit them unchanged from the one it extends. With the base's values, PR
+/// environments would deploy over each other and over the base: the Kubernetes targets' namespaces
+/// (<c>{namespacePrefix}-{service}</c>, and destroying one would delete the others'), their Ingress and
+/// Route hosts, and secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>.
 /// </summary>
 /// <remarks>
 /// Applied only when an extending environment is created (<see cref="Services.StateManager.CreateExtending"/>),
@@ -28,6 +29,7 @@ public static class EnvironmentScopedSettings
     /// </summary>
     public static void Scope(JsonObject inherited, string environment)
     {
+        ScopeSecretPrefixes(inherited, NamespaceLabel(environment));
         if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig)) is not { } targetKey ||
             inherited[targetKey] is not JsonObject targetConfig ||
             EnvironmentInheritance.FindKey(targetConfig, "kubernetes") is not { } kubernetesKey ||
@@ -42,6 +44,40 @@ public static class EnvironmentScopedSettings
             ? configured.Trim()
             : DefaultNamespacePrefix;
         kubernetes[prefixKey ?? "NamespacePrefix"] = NamespacePrefix(environment, basePrefix);
+
+        // Spelled like the prefix's key (the state file is camelCase; older ones aren't).
+        var camel = prefixKey is [var first, ..] && char.IsLower(first);
+
+        // Hosts of its own that the base's *.{domain} wildcard still covers: api-pr-42.example.com.
+        var suffixKey = EnvironmentInheritance.FindKey(kubernetes, "ingressHostSuffix");
+        var baseSuffix = suffixKey is not null && kubernetes[suffixKey] is JsonValue suffix && suffix.TryGetValue<string>(out var s)
+            ? s.Trim()
+            : "";
+        kubernetes[suffixKey ?? (camel ? "ingressHostSuffix" : "IngressHostSuffix")] = $"-{NamespaceLabel(environment)}{baseSuffix}";
+    }
+
+    /// <summary>
+    /// An explicit <c>secretPrefix</c> of Key Vault or GCP Secret Manager becomes <c>{label}-{prefix}</c>.
+    /// Their defaults already follow the environment (its namespace prefix or its name); an explicit one
+    /// would have every PR environment write the base's secrets.
+    /// </summary>
+    private static void ScopeSecretPrefixes(JsonObject inherited, string label)
+    {
+        if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.Secrets)) is not { } secretsKey ||
+            inherited[secretsKey] is not JsonObject secrets)
+        {
+            return;
+        }
+
+        foreach (var store in new[] { nameof(SecretsConfig.KeyVault), nameof(SecretsConfig.GcpSecretManager) })
+        {
+            if (EnvironmentInheritance.FindKey(secrets, store) is { } storeKey && secrets[storeKey] is JsonObject settings &&
+                EnvironmentInheritance.FindKey(settings, "secretPrefix") is { } prefixKey &&
+                settings[prefixKey] is JsonValue value && value.TryGetValue<string>(out var prefix) && !string.IsNullOrWhiteSpace(prefix))
+            {
+                settings[prefixKey] = $"{label}-{prefix.Trim()}";
+            }
+        }
     }
 
     /// <summary>

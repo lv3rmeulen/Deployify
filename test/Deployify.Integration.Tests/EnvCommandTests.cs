@@ -309,11 +309,12 @@ public sealed class EnvCommandTests
         NamespacePrefix(sf, "pr-42").ShouldBe("pr-42-shop");
         NamespacePrefix(sf, "pr-43").ShouldBe("pr-43-shop");
 
-        // Only the prefix is its own; every other Kubernetes setting stays inherited.
+        // Only the prefix and the host suffix are its own; every other Kubernetes setting stays inherited.
         var saved = System.Text.Json.Nodes.JsonNode.Parse(
             await System.IO.File.ReadAllTextAsync(System.IO.Path.Combine(dir.Path, "deployify-state.json"), ct))!;
         var kubernetes = saved["Environments"]!["pr-42"]!["TargetConfig"]!["kubernetes"]!.AsObject();
-        kubernetes.Count.ShouldBe(1);
+        System.Linq.Enumerable.Select(kubernetes, p => p.Key).ShouldBe(["NamespacePrefix", "IngressHostSuffix"], ignoreOrder: true);
+        ((string)kubernetes["IngressHostSuffix"]!).ShouldBe("-pr-42");
     }
 
     [Fact]
@@ -332,6 +333,31 @@ public sealed class EnvCommandTests
         (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --kubernetes-namespace-prefix Shop_PR", ct)).ShouldNotBe(0);
         NamespacePrefix(await new StateManager().LoadFileAsync(dir.Path, ct), "pr-42").ShouldBe("shop-pr42");
     }
+
+    [Fact]
+    public async Task EnvSet_ChangesOrRemovesTheIngressHostSuffix_AndRefusesOneThatCantBeAHost()
+    {
+        using var dir = new TempDir();
+        var ct = TestContext.Current.CancellationToken;
+        await Harness.WriteMultiEnvStateAsync(dir.Path, ct);
+        await Root().InvokeAsync(
+            $"env add preview --project-path {dir.Path} --target Kubernetes --non-interactive --kubernetes-ingress-domain example.com", ct);
+        await Root().InvokeAsync($"env add pr-42 --project-path {dir.Path} --extends preview", ct);
+        (await Kubernetes(dir.Path, "pr-42", ct)).IngressHostSuffix.ShouldBe("-pr-42");
+
+        (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --kubernetes-ingress-host-suffix -review-42", ct)).ShouldBe(0);
+        (await Kubernetes(dir.Path, "pr-42", ct)).IngressHostSuffix.ShouldBe("-review-42");
+
+        (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --kubernetes-ingress-host-suffix review_42", ct)).ShouldNotBe(0);
+        (await Kubernetes(dir.Path, "pr-42", ct)).IngressHostSuffix.ShouldBe("-review-42");
+
+        (await Root().InvokeAsync(new[] { "env", "set", "pr-42", "--project-path", dir.Path, "--kubernetes-ingress-host-suffix", "" }, ct)).ShouldBe(0);
+        (await Kubernetes(dir.Path, "pr-42", ct)).IngressHostSuffix.ShouldBeNull();
+    }
+
+    private static async Task<Deployify.Target.Kubernetes.KubernetesTargetConfig> Kubernetes(string dir, string environment, System.Threading.CancellationToken ct)
+        => ((JsonElement)(await new StateManager().LoadFileAsync(dir, ct)).Environments[environment].TargetConfig["kubernetes"]!)
+            .Deserialize<Deployify.Target.Kubernetes.KubernetesTargetConfig>(Deployify.Core.Models.TargetConfigJsonOptions.Default)!;
 
     private static string NamespacePrefix(Deployify.Core.Models.DeployifyStateFile sf, string environment)
         => ((JsonElement)sf.Environments[environment].TargetConfig["kubernetes"]!)

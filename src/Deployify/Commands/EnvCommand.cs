@@ -383,9 +383,14 @@ public static class EnvCommand
         if (config.Extends is not null && config.TargetConfig.ContainsKey("kubernetes"))
         {
             // Not the base's: see EnvironmentScopedSettings.
-            var prefix = ((JsonElement)config.TargetConfig["kubernetes"]!).Deserialize<KubernetesTargetConfig>(TargetConfigJsonOptions.Default)!.NamespacePrefix;
+            var kubernetes = ((JsonElement)config.TargetConfig["kubernetes"]!).Deserialize<KubernetesTargetConfig>(TargetConfigJsonOptions.Default)!;
             AnsiConsole.MarkupLineInterpolated(
-                $"  Kubernetes namespaces: [cyan]{prefix}-<service>[/] (its own; change with [cyan]deployify env set {name} --kubernetes-namespace-prefix[/])");
+                $"  Kubernetes namespaces: [cyan]{kubernetes.NamespacePrefix}-<service>[/] (its own; change with [cyan]deployify env set {name} --kubernetes-namespace-prefix[/])");
+            if (kubernetes.IngressBaseDomain is { } domain)
+            {
+                AnsiConsole.MarkupLineInterpolated(
+                    $"  Ingress hosts: [cyan]<service>{kubernetes.IngressHostSuffix}.{domain}[/] (its own; change with [cyan]deployify env set {name} --kubernetes-ingress-host-suffix[/])");
+            }
         }
 
         if (activated)
@@ -423,6 +428,11 @@ public static class EnvCommand
             Description = "Update the Kubernetes namespace prefix: services go in {prefix}-{service}. Lowercase letters, digits and '-'."
         };
 
+        public readonly Option<string?> KubernetesHostSuffix = new("--kubernetes-ingress-host-suffix")
+        {
+            Description = "Update what follows the service name in Ingress and Route hosts ({service}{suffix}.{domain}), such as -pr-42 (empty string to remove)."
+        };
+
         // Aspire Dashboard
         public readonly Option<bool?> DeployDashboard = new("--deploy-dashboard") { Description = "Enable (true) or disable (false) the Aspire Dashboard." };
         public readonly Option<string?> DashboardTag = new("--dashboard-tag") { Description = "Image tag for the Aspire Dashboard." };
@@ -445,6 +455,7 @@ public static class EnvCommand
             NomadRegistryUser, NomadRegistryPassword,
             NomadRegisterServices, NomadServiceProvider, NomadHealthCheckPath,
             KubernetesPrefix,
+            KubernetesHostSuffix,
             DeployDashboard, DashboardTag, DashboardPort, DashboardOtlpPort, DashboardToken,
             DeployDapr, DaprVersion, DaprComponents, DaprConfigPath, DaprLogLevel,
             PlaintextSecretFlags.AllowOption
@@ -520,6 +531,13 @@ public static class EnvCommand
         {
             AnsiConsole.MarkupLineInterpolated(
                 $"[red]✗[/] --kubernetes-namespace-prefix '{prefix}' can't start a namespace name: use lowercase letters, digits and single '-', such as '{EnvironmentScopedSettings.NamespaceLabel(prefix)}'.");
+            return 1;
+        }
+
+        if (pr.GetValue(o.KubernetesHostSuffix) is { Length: > 0 } suffix && $"-{EnvironmentScopedSettings.NamespaceLabel(suffix)}" != suffix)
+        {
+            AnsiConsole.MarkupLineInterpolated(
+                $"[red]✗[/] --kubernetes-ingress-host-suffix '{suffix}' must be '-' followed by lowercase letters, digits and single '-', such as '-{EnvironmentScopedSettings.NamespaceLabel(suffix)}'.");
             return 1;
         }
 
@@ -610,6 +628,7 @@ public static class EnvCommand
         var kubernetes = element.Deserialize<KubernetesTargetConfig>(TargetConfigJsonOptions.Default)!;
         var before = changes.Names.Count;
         changes.Set(o.KubernetesPrefix, v => kubernetes.NamespacePrefix = v);
+        changes.Set(o.KubernetesHostSuffix, v => kubernetes.IngressHostSuffix = string.IsNullOrEmpty(v) ? null : v);
 
         if (changes.Names.Count > before)
         {

@@ -221,7 +221,9 @@ whoever runs `deployify apply` **Key Vault Secrets Officer**. Use a user-assigne
 system-assigned one only exists once the app does, so it can't be granted access before the first
 revision tries to read its secrets. Without `identityResourceId` the apps use `"system"`, and the first
 deploy will fail until you grant that identity access. Set `vaultUri` for sovereign clouds
-(e.g. `https://shop-kv.vault.azure.cn`) and `secretPrefix` to choose the name prefix.
+(e.g. `https://shop-kv.vault.azure.cn`) and `secretPrefix` to choose the name prefix. An environment
+added with `env add --extends` gets `{environment}-{secretPrefix}`, so PR environments don't write
+their base's secrets.
 
 **Azure Key Vault on Kubernetes (AKS).** This uses the Azure Key Vault provider for the Secrets
 Store CSI driver: the AKS add-on `azure-keyvault-secrets-provider`, or the Helm chart elsewhere.

@@ -133,7 +133,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                 {
                     var domain = string.IsNullOrWhiteSpace(routes.BaseDomain) ? kubernetesConfig.IngressBaseDomain : routes.BaseDomain.Trim();
                     svc.HasRoute = true;
-                    svc.RouteHost = string.IsNullOrWhiteSpace(domain) ? null : $"{name}.{domain}";
+                    svc.RouteHost = string.IsNullOrWhiteSpace(domain) ? null : $"{HostLabel(kubernetesConfig, name)}.{domain}";
                     svc.RouteTermination = RouteTermination(routes.Termination);
                     svc.RouteInsecurePolicy = RouteInsecurePolicy(routes.InsecureEdgeTerminationPolicy);
                 }
@@ -141,7 +141,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             else if (kubernetesConfig.GenerateIngress && externalHttp && kubernetesConfig.IngressBaseDomain is not null)
             {
                 svc.HasIngress = true;
-                svc.IngressHost = $"{name}.{kubernetesConfig.IngressBaseDomain}";
+                svc.IngressHost = $"{HostLabel(kubernetesConfig, name)}.{kubernetesConfig.IngressBaseDomain}";
                 ApplyIngressSettings(svc, kubernetesConfig);
             }
 
@@ -517,6 +517,10 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
 
     internal static string NamespaceFor(KubernetesTargetConfig cfg, string service)
         => $"{cfg.NamespacePrefix}-{service}";
+
+    /// <summary>The first label of a service's Ingress or Route host: the service, then <see cref="KubernetesTargetConfig.IngressHostSuffix"/>.</summary>
+    internal static string HostLabel(KubernetesTargetConfig cfg, string service)
+        => $"{service}{cfg.IngressHostSuffix?.Trim()}";
 
     /// <summary>File holding the service's inline secret values; written readable by the owner only.</summary>
     internal const string SecretFileName = "secret.yaml";

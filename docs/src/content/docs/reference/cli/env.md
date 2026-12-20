@@ -122,6 +122,7 @@ deployify env set <name> [options]
 | `--nomad-service-provider` | Service provider: nomad \| consul. |  |
 | `--nomad-health-check-path` | HTTP path for service health checks. |  |
 | `--kubernetes-namespace-prefix` | Update the Kubernetes namespace prefix: services go in {prefix}-{service}. Lowercase letters, digits and '-'. |  |
+| `--kubernetes-ingress-host-suffix` | Update what follows the service name in Ingress and Route hosts ({service}{suffix}.{domain}), such as -pr-42 (empty string to remove). |  |
 | `--deploy-dashboard` | Enable (true) or disable (false) the Aspire Dashboard. |  |
 | `--dashboard-tag` | Image tag for the Aspire Dashboard. |  |
 | `--dashboard-port` | Host port for the dashboard UI. |  |

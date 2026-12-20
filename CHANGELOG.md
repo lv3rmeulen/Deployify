@@ -493,6 +493,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   service's secrets and restarts its pods when they changed, inline secrets included. The generated
   Vault policy also allows the candidate path; with `manageAuth` off, yours must too. Key Vault still
   writes the new values at the start, because the CSI driver keeps one Secret per service.
+- PR environments (`env add --extends`) no longer share their base's Ingress and Route hosts or an
+  explicit `secretPrefix`. On the Kubernetes family they claimed the same `{service}.{domain}` host
+  as the base, and with `secrets.keyVault.secretPrefix` (or `gcpSecretManager.secretPrefix`) set,
+  every PR environment wrote the base's secrets, on Container Apps and Cloud Run too. A new
+  environment now gets `kubernetes.ingressHostSuffix: "-{environment}"` (hosts like
+  `api-pr-42.example.com`, which the base's wildcard DNS covers) and `{environment}-{prefix}` as its
+  secret prefix. Environments added earlier keep their settings; change the suffix with the new
+  `env set --kubernetes-ingress-host-suffix`.
 - On the Kubernetes family, a Secret or ConfigMap whose version can't be read now fails the step
   instead of counting as missing. A failed read before an apply looked like a first write, so pods
   that needed a restart to pick up new secrets weren't restarted.

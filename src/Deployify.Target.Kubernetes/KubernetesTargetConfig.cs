@@ -31,6 +31,14 @@ public sealed class KubernetesTargetConfig
     public string? IngressBaseDomain { get; set; }
 
     /// <summary>
+    /// Added to the service name in every Ingress and Route host: <c>{service}{suffix}.{domain}</c>.
+    /// An environment added with <c>env add --extends</c> gets <c>-{environment}</c> (<c>api-pr-42.example.com</c>),
+    /// so it doesn't claim its base's hosts, and the base's <c>*.{domain}</c> wildcard DNS and
+    /// certificate still cover it. Lowercase letters, digits and '-', starting with '-'.
+    /// </summary>
+    public string? IngressHostSuffix { get; set; }
+
+    /// <summary>
     /// HTTPS for the Ingresses: a cert-manager ClusterIssuer to get each host a certificate from, and/or
     /// the Secret holding the certificate. Null serves plain HTTP.
     /// </summary>

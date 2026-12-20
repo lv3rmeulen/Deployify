@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Models;
@@ -91,6 +92,51 @@ public sealed class KubernetesNamesTests
             .GenerateAsync(Fixtures.SingleService("ApiService", "project.v0", 8080), Fixtures.KubernetesConfig(), Cfg(), Ct));
 
         ex.Message.ShouldContain("'ApiService'");
+    }
+
+    [Fact]
+    public async Task TheHostSuffix_FollowsTheServiceName_InIngressAndRouteHosts()
+    {
+        var ingress = new KubernetesTargetConfig
+        {
+            NamespacePrefix = "pr-42-shop", GenerateIngress = true, IngressBaseDomain = "example.com", IngressHostSuffix = "-pr-42"
+        };
+        var route = new KubernetesTargetConfig
+        {
+            NamespacePrefix = "pr-42-shop", IngressHostSuffix = "-pr-42", Routes = new KubernetesRouteConfig { BaseDomain = "apps.example.com" }
+        };
+        var manifest = Fixtures.SingleService("api", "project.v0", 8080, external: true);
+
+        (await new KubernetesManifestGenerator().GenerateAsync(manifest, Fixtures.KubernetesConfig(), ingress, Ct)).Single().IngressHost
+            .ShouldBe("api-pr-42.example.com");
+        (await new KubernetesManifestGenerator().GenerateAsync(manifest, Fixtures.KubernetesConfig(), route, Ct)).Single().RouteHost
+            .ShouldBe("api-pr-42.apps.example.com");
+    }
+
+    [Theory]
+    [InlineData("pr-42")]
+    [InlineData("-PR-42")]
+    [InlineData("-pr-")]
+    public void AHostSuffixThatCantBeInAHost_Fails(string suffix)
+    {
+        var cfg = Cfg();
+        cfg.IngressHostSuffix = suffix;
+
+        Should.Throw<InvalidOperationException>(() => Check(new EnvironmentConfig(), cfg, "api"))
+            .Message.ShouldContain($"kubernetes.ingressHostSuffix '{suffix}'");
+    }
+
+    [Fact]
+    public void AHostLabelOver63Characters_FailsOnlyWhenAHostIsGenerated()
+    {
+        var name = new string('a', 50);
+        var cfg = Cfg("s");
+        cfg.IngressHostSuffix = "-pr-1234-preview";
+
+        Check(new EnvironmentConfig(), cfg, name);
+        cfg.IngressBaseDomain = "example.com";
+        Should.Throw<InvalidOperationException>(() => Check(new EnvironmentConfig(), cfg, name))
+            .Message.ShouldContain("whose first part is 66 characters");
     }
 
     // ── Port names ────────────────────────────────────────────────────────────

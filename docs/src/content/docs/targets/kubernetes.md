@@ -46,19 +46,6 @@ within 63 characters (55 for the name itself with a canary or blue-green rollout
 `-preview`). Generation stops with every name that doesn't fit, before anything is applied; rename the
 resource in the AppHost. Endpoint names are turned into valid port names on their own.
 
-Each service gets the namespace `{namespacePrefix}-{service}`, labeled with its service
-(`deployify/service`). A namespace belongs to an environment only when it carries both labels and its
-name is exactly the environment's prefix, `-`, and that service, so `plan`, `prune` and `destroy`
-never take another environment's namespaces for their own, even when the prefixes overlap
-(`shop` and `shop-staging`). Two environments on one cluster still need different prefixes: when a
-prefix and a service name run together into a namespace another environment's service already
-has (`shop` + `staging-api` and `shop-staging` + `api`), `apply` stops and says so rather than take it
-over. `destroy` never deletes a namespace that also holds Deployify's state or generated parameter
-values, and with the `KubernetesSecret` secret backend a service can't be named `system`, since
-`{namespacePrefix}-system` holds those values. An environment added with `env add --extends` gets a
-prefix of its own, `{environment}-{basePrefix}`; change it with
-`deployify env set <name> --kubernetes-namespace-prefix`.
-
 `apply` also removes what a service no longer generates. After applying a service, it deletes the
 objects in the service's namespace that carry Deployify's label but aren't in its generated files: an
 `Ingress` once the endpoint stops being external or `generateIngress` is turned off, the `Secret` of
@@ -74,10 +61,61 @@ Two settings exist for OpenShift and are off by default: `"routes": {}` generate
 Pod Security Standard's security context. The [OpenShift target](/Deployify/targets/openshift/)
 turns both on for you, and checks that the cluster serves Routes.
 
+## Namespaces
+
+Each service gets a namespace of its own, `{namespacePrefix}-{service}`, labeled
+`app.kubernetes.io/managed-by=deployify` and `deployify/service={service}`. A namespace belongs to
+an environment only when it carries both labels and its name is exactly the environment's prefix,
+`-`, and that service. So `plan`, `prune` and `destroy` never take another environment's namespaces
+for their own, even when the prefixes overlap (`shop` and `shop-staging`).
+
+Two environments on one cluster still need different prefixes. When a prefix and a service name run
+together into a namespace another environment's service already has (`shop` + `staging-api` and
+`shop-staging` + `api` both make `shop-staging-api`), `apply` stops and says so rather than take it
+over.
+
+`destroy` never deletes a namespace that also holds Deployify's state or generated parameter values.
+With the `KubernetesSecret` secret backend, `{namespacePrefix}-system` holds those values, so a
+service can't be named `system`.
+
+## PR environments
+
+An environment added with `env add --extends`, as the [GitHub Action](/Deployify/guides/github-action/#pr-environments)
+does for each pull request, gets a namespace prefix of its own: `{environment}-{basePrefix}`. So
+`pr-42` extending a `preview` with prefix `shop` deploys to `pr-42-shop-{service}`, and destroying it,
+or letting its `ttl` expire, can't touch another pull request's namespaces or the base's. Change the
+prefix with `deployify env set <name> --kubernetes-namespace-prefix`.
+
+What follows the prefix is the environment's own too: the Vault paths
+(`{pathPrefix}/{namespacePrefix}/{service}`) and roles, the default Key Vault secret prefix
+(`deployify-{namespacePrefix}`), and `{namespacePrefix}-system`. Two more settings are made its own
+when it's added:
+
+- **Ingress and Route hosts** get `ingressHostSuffix: "-{environment}"`, so `pr-42`'s `api` is
+  `api-pr-42.example.com` rather than the base's `api.example.com`. One level under the domain, it
+  is covered by the base's `*.example.com` wildcard DNS record, and by a wildcard certificate if
+  you use one (with `clusterIssuer`, cert-manager gets each host its own). A suffix the base
+  already has follows (`-pr-42-eu`). Change it with
+  `deployify env set <name> --kubernetes-ingress-host-suffix` (an empty value removes it).
+- **An explicit Key Vault `secretPrefix`** (or GCP Secret Manager's) becomes `{environment}-{prefix}`,
+  so the environment doesn't write the base's secrets. The defaults already follow the environment.
+
+These are set once, by `env add --extends`. An environment added before keeps what it has: set
+its host suffix with `env set`, or remove it and add it again.
+
+Keep in mind:
+
+- **Name length.** The longer prefix leaves less room: `{namespacePrefix}-{service}` must fit in 63
+  characters, and `pr-1234-shop-` already takes 13; so must `{service}{ingressHostSuffix}` when
+  there's a host. `plan` and `apply` stop on a name that doesn't fit, with every such name listed.
+- **One cluster.** The environment keeps the base's `context`, so its namespaces count against the
+  same cluster's capacity and quotas.
+
 ## Ingress and HTTPS
 
-An Ingress sends every path of `{service}.{ingressBaseDomain}` to the service unchanged, on its
-external plain-HTTP endpoint. Set `ingressClassName` to your controller's class (`nginx` by default;
+An Ingress sends every path of `{service}{ingressHostSuffix}.{ingressBaseDomain}` to the service
+unchanged, on its external plain-HTTP endpoint (`ingressHostSuffix` is empty unless set, as it is
+for PR environments). Set `ingressClassName` to your controller's class (`nginx` by default;
 `traefik`, for one). For HTTPS, give `ingressTls`:
 
 ```json

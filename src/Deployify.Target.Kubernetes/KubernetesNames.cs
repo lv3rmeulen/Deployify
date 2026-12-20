@@ -27,6 +27,9 @@ internal static partial class KubernetesNames
     [GeneratedRegex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")]
     private static partial Regex Dns1123Label();
 
+    [GeneratedRegex("^-[a-z0-9]([-a-z0-9]*[a-z0-9])?$")]
+    private static partial Regex HostSuffix();
+
     /// <summary>
     /// Throws, listing every problem, when the namespace prefix or a service's name can't be used
     /// for the objects Deployify makes from it.
@@ -40,6 +43,16 @@ internal static partial class KubernetesNames
             problems.Add($"kubernetes.namespacePrefix '{prefix}' must be lowercase letters, digits and '-', " +
                          "starting and ending with a letter or digit.");
         }
+
+        var suffix = cfg.IngressHostSuffix?.Trim();
+        if (!string.IsNullOrEmpty(suffix) && !HostSuffix().IsMatch(suffix))
+        {
+            problems.Add($"kubernetes.ingressHostSuffix '{suffix}' must be '-' followed by lowercase letters, digits and '-', " +
+                         "ending with a letter or digit, such as '-pr-42'.");
+        }
+
+        // A host is generated only with a domain; then its first label must fit a DNS label too.
+        var hosts = !string.IsNullOrWhiteSpace(cfg.IngressBaseDomain) || !string.IsNullOrWhiteSpace(cfg.Routes?.BaseDomain);
 
         foreach (var name in services)
         {
@@ -56,6 +69,13 @@ internal static partial class KubernetesNames
             {
                 problems.Add($"'{name}' would deploy to namespace {ns}, which is {ns.Length} characters; Kubernetes allows " +
                              $"{MaxLabel}. Shorten the resource name or kubernetes.namespacePrefix.");
+            }
+
+            var hostLabel = KubernetesManifestGenerator.HostLabel(cfg, name);
+            if (hosts && hostLabel.Length > MaxLabel)
+            {
+                problems.Add($"'{name}' would get the host {hostLabel}.…, whose first part is {hostLabel.Length} characters; DNS allows " +
+                             $"{MaxLabel}. Shorten the resource name or kubernetes.ingressHostSuffix.");
             }
 
             if (UsesCandidates(config, name) && name.Length + CandidateSuffix > MaxLabel)

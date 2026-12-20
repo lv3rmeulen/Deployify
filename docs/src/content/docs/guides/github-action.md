@@ -134,7 +134,9 @@ history and lock live in the state backend under its own name, so pull requests 
 On the Kubernetes targets each PR environment also gets namespaces of its own: `env add` gives an
 extending environment the namespace prefix `{environment}-{basePrefix}`, so `pr-42` extending a
 `preview` with prefix `shop` deploys to `pr-42-shop-{service}`, and destroying it can't touch
-another pull request's namespaces or the base's.
+another pull request's namespaces or the base's. Its Ingress hosts are its own too, `{service}-pr-42.{domain}`
+(the base's `*.{domain}` wildcard DNS covers them), and an explicit Key Vault or Secret Manager
+`secretPrefix` becomes `pr-42-{prefix}`, so it doesn't write the base's secrets.
 
 `preview` runs `deployify ci` against it and comments where the preview is. `preview-cleanup` runs
 `deployify destroy --auto-approve --volumes`, which takes the environment's data with it.
