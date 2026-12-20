@@ -158,7 +158,7 @@ public sealed class KubernetesCandidateSecretsTests
         var version = "7";
         var fake = Cluster()
             .When(c => c.Args.Contains("jsonpath={.metadata.resourceVersion}") && c.Args.Contains("api-secrets"), _ => Ok(version))
-            .When(c => c.Args.Contains("apply") && c.Args.Any(a => a.EndsWith("secret.yaml")), _ => { version = "8"; return Ok(); });
+            .When(c => c.Args.Contains("--server-side") && c.Stdin!.Contains("\"name\":\"api-secrets\""), _ => { version = "8"; return Ok(version); });
 
         await Target(fake).PromoteAsync(SecretManifests.Manifest(), config, dir.Path, "api", "api-canary", Ct);
 
@@ -180,14 +180,14 @@ public sealed class KubernetesCandidateSecretsTests
         fake.Calls.ShouldNotContain(c => c.Args.Contains("rollout"));
     }
 
-    /// <summary>A cluster whose inline Secret <c>api-secrets</c> has <paramref name="before"/> as its version until kubectl applies its folder or secret.yaml, and <paramref name="after"/> then.</summary>
+    /// <summary>A cluster whose inline Secret <c>api-secrets</c> has <paramref name="before"/> as its version until Deployify server-side applies it, and <paramref name="after"/> then.</summary>
     private static FakeProcessRunner InlineCluster(string? before, string after)
     {
         var version = before;
         return Cluster()
             .When(c => c.Args.Contains("jsonpath={.metadata.resourceVersion}") && c.Args.Contains("api-secrets"), _ => Ok(version ?? ""))
-            .When(c => c.Args.Contains("apply") && c.Args.Any(a => Path.GetFileName(a) == "api" || a.EndsWith(Path.Combine("api", "secret.yaml"))),
-                _ => { version = after; return Ok(); });
+            .When(c => c.Args.Contains("--server-side") && c.Stdin!.Contains("\"name\":\"api-secrets\""),
+                _ => { version = after; return Ok(after); });
     }
 
     private static async Task<string> GenerateInlineAsync(TempDir dir)

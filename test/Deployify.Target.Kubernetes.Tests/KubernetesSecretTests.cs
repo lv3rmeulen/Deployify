@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Deployify.Core.Models;
 using Shouldly;
+using Deployify.Tests.Shared;
 using Xunit;
 
 namespace Deployify.Target.Kubernetes.Tests;
@@ -73,7 +74,8 @@ public sealed class KubernetesSecretTests
         secret.ShouldContain("name: api-secrets");
         secret.ShouldContain("namespace: test-api");
         secret.ShouldContain("type: Opaque");
-        secret.ShouldContain($"  ConnectionStrings__db: \"Host=pg.test-pg;Password={Secret};Opt=a$b\"");
+        secret.ShouldNotContain("stringData", customMessage: "stringData would leave removed keys behind");
+        SecretYaml.Data(secret)["ConnectionStrings__db"].ShouldBe($"Host=pg.test-pg;Password={Secret};Opt=a$b");
 
         var configMap = await File.ReadAllTextAsync(files.Single(f => f.EndsWith("configmap.yaml")), TestContext.Current.CancellationToken);
         configMap.ShouldNotContain(Secret);

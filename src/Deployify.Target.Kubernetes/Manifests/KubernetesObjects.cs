@@ -36,7 +36,11 @@ internal sealed class SecretManifest
     public string Kind => "Secret";
     public required ObjectMeta Metadata { get; init; }
     public string Type => "Opaque";
-    public required Dictionary<string, Quoted> StringData { get; init; }
+    /// <summary>
+    /// Base64, not <c>stringData</c>: stringData is write-only, so a client-side apply or a Helm upgrade
+    /// that drops a key there leaves it in the live <c>data</c>.
+    /// </summary>
+    public required Dictionary<string, string> Data { get; init; }
 }
 
 internal sealed class ServiceAccountManifest

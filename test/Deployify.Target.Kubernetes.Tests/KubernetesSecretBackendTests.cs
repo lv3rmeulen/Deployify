@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Expressions;
@@ -16,6 +17,7 @@ using Deployify.Core.SecretBackends.Vault;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
+using Deployify.Tests.Shared;
 using Xunit;
 
 namespace Deployify.Target.Kubernetes.Tests;
@@ -199,7 +201,7 @@ public sealed class KubernetesSecretModeTests
 
         var (_, files) = await WriteAsync(dir, "api", SecretManifests.Config(SecretBackendType.Inline));
 
-        files["secret.yaml"].ShouldContain(SecretManifests.Secret);
+        SecretYaml.Values(files["secret.yaml"]).ShouldContain(SecretManifests.Secret);
         files["deployment.yaml"].ShouldContain("secretRef:");
         files["deployment.yaml"].ShouldNotContain("secretKeyRef");
     }
@@ -308,6 +310,36 @@ internal sealed class FakeCluster : IKubernetesSecretClient
     public Dictionary<string, Dictionary<string, SensitiveValue>> Secrets { get; } = [];
 
     public List<JsonDocument> Applied { get; } = [];
+
+    /// <summary>Secrets (namespace/name) that carry kubectl's last-applied annotation, from a client-side apply.</summary>
+    public HashSet<string> LastApplied { get; } = [];
+
+    public List<(string Secret, string Patch)> Patches { get; } = [];
+
+    public Task<KubernetesSecretShape?> GetSecretShapeAsync(string ns, string name, CancellationToken ct = default)
+        => Task.FromResult(Secrets.TryGetValue($"{ns}/{name}", out var data)
+            ? new KubernetesSecretShape([.. data.Keys], LastApplied.Contains($"{ns}/{name}"))
+            : null);
+
+    /// <summary>Applies a merge patch's removals (a null under data or metadata.annotations).</summary>
+    public Task PatchSecretAsync(string ns, string name, string mergePatch, CancellationToken ct = default)
+    {
+        var key = $"{ns}/{name}";
+        Patches.Add((key, mergePatch));
+        var patch = JsonNode.Parse(mergePatch)!;
+        foreach (var (k, _) in patch["data"]?.AsObject() ?? [])
+        {
+            Secrets[key].Remove(k);
+        }
+
+        if (patch["metadata"]?["annotations"]?.AsObject().ContainsKey(KubernetesOwnedSecret.LastAppliedAnnotation) == true)
+        {
+            LastApplied.Remove(key);
+        }
+
+        _version++;
+        return Task.CompletedTask;
+    }
 
     public Task<IReadOnlyDictionary<string, SensitiveValue>?> GetSecretDataAsync(string ns, string name, CancellationToken ct = default)
         => Task.FromResult<IReadOnlyDictionary<string, SensitiveValue>?>(Secrets.GetValueOrDefault($"{ns}/{name}"));

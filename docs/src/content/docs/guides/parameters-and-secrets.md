@@ -101,8 +101,13 @@ platform at run time.
 a connection string, uses Kubernetes dependent variables: the secret is loaded into
 `Parameters__<name>` first, and the value refers to it as `$(Parameters__<name>)`. The kubelet
 expands it when the container starts. `apply` writes the Secret before the Deployment and restarts the
-pods when its data changed. With `Inline` on the Kubernetes targets, the Secret comes from the
-generated `secret.yaml`, and `apply` restarts the pods when applying it changed the Secret.
+pods when its data changed. With `Inline` on the Kubernetes targets, the generated `secret.yaml`
+describes the Secret (its values base64 under `data`), and `apply` restarts the pods when the Secret
+changed. Either way, `apply` writes the Secret server-side from memory rather than applying the file
+with kubectl: a client-side apply would keep a copy of every value in kubectl's
+`last-applied-configuration` annotation. A Secret that still has that annotation, from an earlier
+version or a manual `kubectl apply`, loses it on the next `apply`, as it loses any key the service no
+longer has. `diff` and `plan` show which of its keys change, never their values.
 
 **Vault.** `apply` writes each service's secrets to `<mount>/data/<pathPrefix>/<prefix>/<service>`.
 With `manageAuth` (default `true`) it also writes a read-only policy and a Kubernetes auth role

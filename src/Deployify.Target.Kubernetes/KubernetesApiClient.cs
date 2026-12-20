@@ -240,6 +240,34 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
     }
 
     /// <inheritdoc />
+    public async Task<KubernetesSecretShape?> GetSecretShapeAsync(string namespaceName, string name, CancellationToken ct = default)
+    {
+        using var resp = await _http.GetAsync(BuildResourceUrl("", "v1", "Secret", namespaceName, name), ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"Could not read secret {namespaceName}/{name}: HTTP {(int)resp.StatusCode}");
+        }
+
+        return KubernetesSecretManifest.ReadShape(await resp.Content.ReadAsStringAsync(ct));
+    }
+
+    /// <inheritdoc />
+    public async Task PatchSecretAsync(string namespaceName, string name, string mergePatch, CancellationToken ct = default)
+    {
+        using var content = new StringContent(mergePatch, Encoding.UTF8, "application/merge-patch+json");
+        using var resp = await _http.PatchAsync(BuildResourceUrl("", "v1", "Secret", namespaceName, name), content, ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"Could not patch secret {namespaceName}/{name}: HTTP {(int)resp.StatusCode}");
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<string?> GetResourceVersionAsync(string kind, string namespaceName, string name, CancellationToken ct = default)
     {
         using var resp = await _http.GetAsync(BuildResourceUrl("", "v1", kind, namespaceName, name), ct);

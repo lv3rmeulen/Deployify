@@ -62,7 +62,8 @@ public sealed partial class KubernetesDeploymentTarget : IJobTarget
         {
             await EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
             await SyncSecretsAsync(svc, request.Config, kubectl, ct);
-            var (ok, output) = await kubectl.ApplyFilesAsync(files.Where(f => f.EndsWith(".yaml", StringComparison.Ordinal)).ToList(), ct);
+            var (ok, output) = await kubectl.ApplyFilesAsync(
+                files.Where(f => f.EndsWith(".yaml", StringComparison.Ordinal)).ToList(), ct, KubernetesOwnedSecret.InlineStep(svc, kubectl));
             if (!ok)
             {
                 return JobRunResult.Failed($"kubectl apply failed: {output.Trim()}", runName);

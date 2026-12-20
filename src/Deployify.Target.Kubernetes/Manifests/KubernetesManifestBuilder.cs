@@ -168,7 +168,8 @@ internal static class KubernetesManifestBuilder
     private static SecretManifest Secret(KubernetesServiceManifest svc) => new()
     {
         Metadata = Meta(svc, KubernetesManifestGenerator.SecretName(svc)),
-        StringData = svc.SecretEnv.ToDictionary(e => e.Key, e => new Quoted(e.Value.ToString()), StringComparer.Ordinal)
+        Data = svc.SecretEnv.ToDictionary(
+            e => e.Key, e => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(e.Value.ToString())), StringComparer.Ordinal)
     };
 
     private static ServiceAccountManifest ServiceAccount(KubernetesServiceManifest svc) => new()

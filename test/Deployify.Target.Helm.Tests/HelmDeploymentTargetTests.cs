@@ -132,6 +132,25 @@ public sealed class HelmDeploymentTargetTests
         HelmCall(fake, "upgrade").Sensitive.ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task Apply_RemovesKeysTheChartNoLongerHas_AfterTheUpgrade()
+    {
+        // An earlier chart held the values as stringData, which Helm's merge never removes from data.
+        var fake = new FakeProcessRunner()
+            .When(["get", "secret", "pg-secrets", "-n", "test-pg", "-o", "json"],
+                Ok("""{"metadata":{},"data":{"POSTGRES_PASSWORD":"eA==","OLD_KEY":"eQ=="}}"""));
+        using var dir = new TempDir();
+        var target = Target(fake);
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), Fixtures.Config(), dir.Path, Ct);
+
+        await target.ApplyAsync(Fixtures.ManifestWithSecret(), Fixtures.Config(), dir.Path, Ct);
+
+        var upgrade = fake.Calls.FindIndex(c => c.FileName == "helm" && c.Args.Contains("upgrade"));
+        var patch = fake.Calls.FindIndex(c => c.Args.Contains("patch") && c.Args.Contains("pg-secrets"));
+        patch.ShouldBeGreaterThan(upgrade);
+        fake.Calls[patch].Args[^1].ShouldBe("""{"data":{"OLD_KEY":null}}""");
+    }
+
     [Theory]
     [InlineData("8", true)]
     [InlineData("7", false)]

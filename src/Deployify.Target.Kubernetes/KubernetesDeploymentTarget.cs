@@ -139,9 +139,8 @@ public sealed partial class KubernetesDeploymentTarget(
             var name = KubernetesManifestGenerator.SecretName(svc);
             var before = await cluster.GetResourceVersionAsync("secret", svc.Namespace, name, ct);
             await cluster.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
-            var after = await cluster.ServerSideApplyAsync(
-                KubernetesSecretManifest.Build(svc.Namespace, name, svc.SecretData,
-                    new Dictionary<string, string> { ["app"] = svc.ServiceName }), ct);
+            var after = await KubernetesOwnedSecret.ApplyAsync(
+                cluster, svc.Namespace, name, svc.SecretData, KubernetesOwnedSecret.Labels(svc), ct);
             changed = before is not null && before != after;
             foreach (var key in svc.SecretData.Keys)
             {
@@ -351,7 +350,7 @@ public sealed partial class KubernetesDeploymentTarget(
                     // Secrets go to their backend first, so the pods find them when they start.
                     var secretsChanged = await SyncSecretsAsync(svc, config, kubectl, ct);
                     var inlineBefore = await InlineSecretVersionAsync(svc, kubectl, ct);
-                    var (ok, output) = await kubectl.ApplyDirectoryAsync(svcDir, ct);
+                    var (ok, output) = await kubectl.ApplyDirectoryAsync(svcDir, ct, KubernetesOwnedSecret.InlineStep(svc, kubectl));
                     if (ok)
                     {
                         secretsChanged |= await InlineSecretChangedAsync(svc, kubectl, inlineBefore, ct);
@@ -519,10 +518,29 @@ public sealed partial class KubernetesDeploymentTarget(
             }
 
             var svcDir = Path.Combine(outputDirectory, svc.ServiceName);
-            var diff = await kubectl.DiffFileAsync(svcDir, ct);
+            // An inline Secret is compared by its keys: kubectl diff would show its values.
+            var diff = svc.WritesSecretManifest
+                ? await kubectl.DiffFilesAsync(KubectlRunner.ManifestFiles(svcDir)
+                    .Where(f => Path.GetFileName(f) != KubernetesManifestGenerator.SecretFileName).ToList(), ct)
+                : await kubectl.DiffFileAsync(svcDir, ct);
             if (diff.Kind == KubectlDiffKind.Failed)
             {
                 entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unknown, Reason = diff.Text });
+                continue;
+            }
+
+            string? secretChange;
+            try
+            {
+                secretChange = svc.WritesSecretManifest ? await KubernetesOwnedSecret.DescribeInlineChangeAsync(kubectl, svc, ct) : null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                entries.Add(new DiffEntry
+                {
+                    ServiceName = svc.ServiceName, Kind = DiffKind.Unknown,
+                    Reason = $"could not read its Secret: {ex.Message}"
+                });
                 continue;
             }
 
@@ -542,7 +560,7 @@ public sealed partial class KubernetesDeploymentTarget(
                 continue;
             }
 
-            if (diff.Kind == KubectlDiffKind.Same && stale.Count == 0)
+            if (diff.Kind == KubectlDiffKind.Same && stale.Count == 0 && secretChange is null)
             {
                 entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unchanged });
                 continue;
@@ -552,7 +570,7 @@ public sealed partial class KubernetesDeploymentTarget(
             entries.Add(new DiffEntry
             {
                 ServiceName = svc.ServiceName, Kind = DiffKind.Changed, Field = "manifest",
-                NewValue = string.Join("\n", new[] { diff.Text, removals }.Where(t => t.Length > 0))
+                NewValue = string.Join("\n", new[] { diff.Text, secretChange ?? "", removals }.Where(t => t.Length > 0))
             });
         }
 
@@ -842,7 +860,7 @@ public sealed partial class KubernetesDeploymentTarget(
             await EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
             var secretsChanged = await SyncSecretsAsync(svc, config, kubectl, ct);
             var inlineBefore = await InlineSecretVersionAsync(svc, kubectl, ct);
-            var (ok, output) = await kubectl.ApplyDirectoryAsync(svcDir, ct);
+            var (ok, output) = await kubectl.ApplyDirectoryAsync(svcDir, ct, KubernetesOwnedSecret.InlineStep(svc, kubectl));
             if (!ok)
             {
                 return new AppliedRevision { ServiceName = service, Success = false, Error = output.Trim() };
@@ -1197,9 +1215,10 @@ public sealed partial class KubernetesDeploymentTarget(
 
         if (svc.WritesSecretManifest)
         {
-            var secret = Manifests.KubernetesManifestBuilder.Build(svc).Single(f => f.FileName == KubernetesManifestGenerator.SecretFileName);
+            var candidateLabels = KubernetesOwnedSecret.Labels(svc);
+            candidateLabels[Manifests.CandidateManifests.CandidateOfLabel] = svc.ServiceName;
             await kubectl.ServerSideApplyAsync(
-                Manifests.CandidateManifests.Copy(Manifests.KubernetesManifestBuilder.ToText(secret.Model), svc.ServiceName, name), ct);
+                KubernetesSecretManifest.Build(svc.Namespace, name, KubernetesOwnedSecret.InlineValues(svc), candidateLabels), ct);
             return name;
         }
 
@@ -1283,7 +1302,7 @@ public sealed partial class KubernetesDeploymentTarget(
         var files = Directory.GetFiles(svcDir, "*.yaml", SearchOption.AllDirectories)
             .Where(f => !KubernetesTrafficShifter.IsPreview(service, candidate) || f != serviceFile)
             .ToList();
-        var (ok, output) = await kubectl.ApplyFilesAsync(files, ct);
+        var (ok, output) = await kubectl.ApplyFilesAsync(files, ct, KubernetesOwnedSecret.InlineStep(svc, kubectl));
         if (!ok)
         {
             throw new InvalidOperationException(output.Trim());
@@ -1342,8 +1361,22 @@ public sealed partial class KubernetesDeploymentTarget(
         var inlineBefore = await InlineSecretVersionAsync(svc, api, ct);
 
         // The Namespace first, as ApplyDirectoryAsync does: everything else is created inside it.
-        foreach (var file in files.OrderBy(f => Path.GetFileName(f) == "namespace.yaml" ? 0 : 1).ThenBy(f => f, StringComparer.Ordinal))
+        // An inline Secret goes in next, server-side and not from secret.yaml (see KubernetesOwnedSecret).
+        var inlineSecret = KubernetesOwnedSecret.InlineStep(svc, api);
+        foreach (var file in files
+                     .Where(f => inlineSecret is null || Path.GetFileName(f) != KubernetesManifestGenerator.SecretFileName)
+                     .OrderBy(f => Path.GetFileName(f) == "namespace.yaml" ? 0 : 1).ThenBy(f => f, StringComparer.Ordinal))
         {
+            if (inlineSecret is not null && Path.GetFileName(file) != "namespace.yaml")
+            {
+                if (await ApplyInlineViaApiAsync(svc, inlineSecret, ct) is { } failed)
+                {
+                    return failed;
+                }
+
+                inlineSecret = null;
+            }
+
             var yaml = await File.ReadAllTextAsync(file, ct);
             var (kind, apiVersion, name, ns) = ExtractMeta(yaml);
             var (ok, error) = await api.ApplyAsync(kind, apiVersion, ns ?? svc.Namespace, name, yaml, ct);
@@ -1353,6 +1386,11 @@ public sealed partial class KubernetesDeploymentTarget(
             }
         }
 
+        if (inlineSecret is not null && await ApplyInlineViaApiAsync(svc, inlineSecret, ct) is { } last)
+        {
+            return last;
+        }
+
         if (secretsChanged || await InlineSecretChangedAsync(svc, api, inlineBefore, ct))
         {
             logger.LogWarning("Secrets of {Name} changed. Restart its pods to pick them up: kubectl rollout restart " +
@@ -1360,6 +1398,21 @@ public sealed partial class KubernetesDeploymentTarget(
         }
 
         return new DeploymentResult { ServiceName = svc.ServiceName, DeploymentId = $"ns/{svc.Namespace}", Success = true };
+    }
+
+    /// <summary>The failure to report when the API fallback couldn't apply an inline Secret, or null.</summary>
+    private static async Task<DeploymentResult?> ApplyInlineViaApiAsync(
+        KubernetesServiceManifest svc, Func<CancellationToken, Task> step, CancellationToken ct)
+    {
+        try
+        {
+            await step(ct);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new DeploymentResult { ServiceName = svc.ServiceName, Success = false, Error = ex.Message };
+        }
     }
 
     /// <summary>

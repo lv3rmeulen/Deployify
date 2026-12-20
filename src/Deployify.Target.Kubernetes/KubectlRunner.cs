@@ -103,8 +103,11 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     /// Applies all YAML files in a directory. The namespace file goes first: applying a
     /// directory in one call sends files alphabetically, so on an empty cluster the
     /// ConfigMap and Deployment would be rejected because their namespace doesn't exist yet.
+    /// With <paramref name="secretStep"/>, secret.yaml is left out and that step applies the Secret
+    /// instead, server-side, after the namespace and before everything that reads it.
     /// </summary>
-    public async Task<(bool Ok, string Output)> ApplyDirectoryAsync(string directory, CancellationToken ct = default)
+    public async Task<(bool Ok, string Output)> ApplyDirectoryAsync(
+        string directory, CancellationToken ct = default, Func<CancellationToken, Task>? secretStep = null)
     {
         var output = new StringBuilder();
         var nsFile = Path.Combine(directory, "namespace.yaml");
@@ -117,6 +120,26 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
             }
 
             output.Append(ns.Stdout);
+        }
+
+        if (secretStep is not null)
+        {
+            if (await RunSecretStepAsync(secretStep, ct) is { } error)
+            {
+                return (false, error);
+            }
+
+            var files = ManifestFiles(directory)
+                .Where(f => f != nsFile && Path.GetFileName(f) != KubernetesManifestGenerator.SecretFileName)
+                .ToList();
+            if (files.Count == 0)
+            {
+                return (true, output.ToString());
+            }
+
+            var applied = await RunAsync(ct, ["apply", .. files.SelectMany(f => new[] { "-f", f })]);
+            output.Append(applied.ExitCode == 0 ? applied.Stdout : applied.Stderr);
+            return (applied.ExitCode == 0, output.ToString());
         }
 
         var result = await RunAsync(ct, "apply", "-R", "-f", directory);
@@ -206,9 +229,15 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     /// Diffs a YAML file or directory against the live cluster. kubectl exits with 0 when
     /// nothing differs, 1 when something does, and higher when the diff itself failed.
     /// </summary>
-    public async Task<KubectlDiff> DiffFileAsync(string path, CancellationToken ct = default)
+    public Task<KubectlDiff> DiffFileAsync(string path, CancellationToken ct = default)
+        => DiffAsync(Directory.Exists(path) ? ["diff", "-R", "-f", path] : ["diff", "-f", path], ct);
+
+    /// <summary>Diffs the given files against the live cluster, as <see cref="DiffFileAsync"/> does.</summary>
+    public Task<KubectlDiff> DiffFilesAsync(IReadOnlyList<string> paths, CancellationToken ct = default)
+        => paths.Count == 0 ? Task.FromResult(KubectlDiff.Same) : DiffAsync(["diff", .. paths.SelectMany(p => new[] { "-f", p })], ct);
+
+    private async Task<KubectlDiff> DiffAsync(string[] args, CancellationToken ct)
     {
-        string[] args = Directory.Exists(path) ? ["diff", "-R", "-f", path] : ["diff", "-f", path];
         var result = await RunAsync(ct, args);
         return result.ExitCode switch
         {
@@ -314,6 +343,29 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         return result.Stdout.Trim();
     }
 
+    /// <inheritdoc />
+    public async Task<KubernetesSecretShape?> GetSecretShapeAsync(string namespaceName, string name, CancellationToken ct = default)
+    {
+        // The JSON holds the values: read it without logging it, and keep only the keys.
+        var result = await RunQuietAsync(null, ct, "get", "secret", name, "-n", namespaceName, "-o", "json", "--ignore-not-found");
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"kubectl could not read secret {namespaceName}/{name}: {result.Stderr.Trim()}");
+        }
+
+        return string.IsNullOrWhiteSpace(result.Stdout) ? null : KubernetesSecretManifest.ReadShape(result.Stdout);
+    }
+
+    /// <inheritdoc />
+    public async Task PatchSecretAsync(string namespaceName, string name, string mergePatch, CancellationToken ct = default)
+    {
+        var result = await RunQuietAsync(null, ct, "patch", "secret", name, "-n", namespaceName, "--type", "merge", "-p", mergePatch);
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"kubectl could not patch secret {namespaceName}/{name}: {result.Stderr.Trim()}");
+        }
+    }
+
     /// <summary>Restarts a deployment's pods so they pick up changed secrets.</summary>
     public async Task<bool> RolloutRestartAsync(string deploymentName, string namespaceName, CancellationToken ct = default)
     {
@@ -372,12 +424,31 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         }
     }
 
-    /// <summary>Applies the given files of a service's artifact directory, the namespace first.</summary>
-    public async Task<(bool Ok, string Output)> ApplyFilesAsync(IReadOnlyList<string> paths, CancellationToken ct = default)
+    /// <summary>
+    /// Applies the given files of a service's artifact directory, the namespace first. With
+    /// <paramref name="secretStep"/>, secret.yaml is left out and that step applies the Secret instead,
+    /// as <see cref="ApplyDirectoryAsync"/> does.
+    /// </summary>
+    public async Task<(bool Ok, string Output)> ApplyFilesAsync(
+        IReadOnlyList<string> paths, CancellationToken ct = default, Func<CancellationToken, Task>? secretStep = null)
     {
         var output = new StringBuilder();
-        foreach (var path in paths.OrderBy(p => Path.GetFileName(p) == "namespace.yaml" ? 0 : 1))
+        var ordered = paths
+            .Where(p => secretStep is null || Path.GetFileName(p) != KubernetesManifestGenerator.SecretFileName)
+            .OrderBy(p => Path.GetFileName(p) == "namespace.yaml" ? 0 : 1)
+            .ToList();
+        foreach (var path in ordered)
         {
+            if (secretStep is not null && Path.GetFileName(path) != "namespace.yaml")
+            {
+                if (await RunSecretStepAsync(secretStep, ct) is { } error)
+                {
+                    return (false, error);
+                }
+
+                secretStep = null;
+            }
+
             var result = await RunAsync(ct, "apply", "-f", path);
             if (result.ExitCode != 0)
             {
@@ -387,8 +458,34 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
             output.Append(result.Stdout);
         }
 
+        // Nothing but the namespace: the Secret still goes in.
+        if (secretStep is not null && await RunSecretStepAsync(secretStep, ct) is { } last)
+        {
+            return (false, last);
+        }
+
         return (true, output.ToString());
     }
+
+    /// <summary>The step's error message, or null when it succeeded.</summary>
+    private static async Task<string?> RunSecretStepAsync(Func<CancellationToken, Task> step, CancellationToken ct)
+    {
+        try
+        {
+            await step(ct);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>The files <c>kubectl apply -R -f</c> would read from a directory, in a stable order.</summary>
+    internal static IEnumerable<string> ManifestFiles(string directory)
+        => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+            .Where(f => Path.GetExtension(f) is ".yaml" or ".yml" or ".json")
+            .Order(StringComparer.Ordinal);
 
     /// <summary>A JSON merge patch (<c>kubectl patch --type merge</c>).</summary>
     public async Task PatchAsync(string kind, string namespaceName, string name, string mergePatch, CancellationToken ct = default)

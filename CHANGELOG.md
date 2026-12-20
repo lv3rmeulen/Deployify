@@ -493,6 +493,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   service's secrets and restarts its pods when they changed, inline secrets included. The generated
   Vault policy also allows the candidate path; with `manageAuth` off, yours must too. Key Vault still
   writes the new values at the start, because the CSI driver keeps one Secret per service.
+- Inline secrets on the Kubernetes, OpenShift and OVHcloud targets no longer end up in kubectl's
+  `last-applied-configuration` annotation, and a key the service drops is removed from its Secret.
+  `secret.yaml` was applied with client-side `kubectl apply`, which kept a copy of every value in
+  that annotation (shown by `kubectl get secret -o yaml` and kept by tools that hide only `data`),
+  and its `stringData` left removed keys in the live `data`. `apply`, promotion, run-once jobs and
+  the API fallback now write the Secret server-side from memory, and remove the annotation and stale
+  keys from an existing one. `secret.yaml` now holds its values base64 under `data`. `diff` and
+  `plan` compare the Secret by key name instead of through `kubectl diff`, which showed the
+  annotation with its values. The KubernetesSecret backend and Helm charts also remove stale keys.
 - Rollbacks on the Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux targets put back secrets
   kept in Vault or Key Vault. They restored the ConfigMap and Kubernetes Secrets only, so a rolled-back
   service read the new secret values with the old version. The journal now records the versions of a

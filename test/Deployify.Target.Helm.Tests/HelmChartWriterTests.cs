@@ -171,7 +171,7 @@ public sealed class HelmChartWriterTests
     {
         using var dir = await GenerateAsync(manifest: Fixtures.ManifestWithSecret());
 
-        dir.Read("helm", "pg", "templates", "secret.yaml").ShouldContain(Fixtures.Secret);
+        SecretYaml.Values(dir.Read("helm", "pg", "templates", "secret.yaml")).ShouldContain(Fixtures.Secret);
         dir.Read("helm", "pg", "values.yaml").ShouldNotContain(Fixtures.Secret);
         dir.Read("helm", "pg", "templates", "configmap.yaml").ShouldNotContain(Fixtures.Secret);
     }

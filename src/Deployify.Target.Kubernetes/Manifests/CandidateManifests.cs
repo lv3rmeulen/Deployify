@@ -117,16 +117,6 @@ internal static class CandidateManifests
         }
     }
 
-    /// <summary>A copy of an object (a ConfigMap, a Secret) under <paramref name="name"/>, labelled as <paramref name="service"/>'s candidate's.</summary>
-    public static string Copy(string yaml, string service, string name)
-    {
-        var (stream, root) = Load(yaml);
-        var metadata = Map(root, "metadata");
-        metadata.Children[new YamlScalarNode("name")] = new YamlScalarNode(name);
-        Labels(metadata, service);
-        return Save(stream);
-    }
-
     /// <summary>The service's ConfigMap under <paramref name="name"/>, so the candidate reads the new values and the running pods keep theirs.</summary>
     public static string ConfigMap(string configMapYaml, string service, string name)
     {

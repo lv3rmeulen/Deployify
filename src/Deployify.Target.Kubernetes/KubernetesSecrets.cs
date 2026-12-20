@@ -25,6 +25,15 @@ public interface IKubernetesSecretClient
     Task<string> ServerSideApplyAsync(string json, CancellationToken ct = default);
 
     /// <summary>
+    /// A Secret's data keys, and whether it carries kubectl's last-applied-configuration annotation;
+    /// null when it doesn't exist. No value is returned.
+    /// </summary>
+    Task<KubernetesSecretShape?> GetSecretShapeAsync(string namespaceName, string name, CancellationToken ct = default);
+
+    /// <summary>A JSON merge patch of a Secret, used to remove keys and annotations. Output is never logged.</summary>
+    Task PatchSecretAsync(string namespaceName, string name, string mergePatch, CancellationToken ct = default);
+
+    /// <summary>
     /// A namespace's labels, or null when it doesn't exist. Throws when the cluster can't be asked.
     /// A client that can't read namespaces returns null, which skips the ownership check.
     /// </summary>
@@ -116,7 +125,25 @@ public static class KubernetesSecretManifest
 
         return result;
     }
+
+    /// <summary>The keys of a Secret's data and whether it has the last-applied annotation, from its JSON.</summary>
+    public static KubernetesSecretShape ReadShape(string secretJson)
+    {
+        using var doc = JsonDocument.Parse(secretJson);
+        var root = doc.RootElement;
+        var keys = root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
+            ? data.EnumerateObject().Select(p => p.Name).ToList()
+            : [];
+        var lastApplied = root.TryGetProperty("metadata", out var meta) &&
+                          meta.TryGetProperty("annotations", out var annotations) &&
+                          annotations.ValueKind == JsonValueKind.Object &&
+                          annotations.TryGetProperty(KubernetesOwnedSecret.LastAppliedAnnotation, out _);
+        return new KubernetesSecretShape(keys, lastApplied);
+    }
 }
+
+/// <summary>What <see cref="IKubernetesSecretClient.GetSecretShapeAsync"/> returns: a Secret's keys, never its values.</summary>
+public sealed record KubernetesSecretShape(IReadOnlyList<string> Keys, bool HasLastApplied);
 
 /// <summary>One entry of a container's <c>env</c> list: a <c>secretKeyRef</c> or a value.</summary>
 public sealed record KubernetesEnvVar(string Name, string? Value = null, string? SecretName = null, string? SecretKey = null)

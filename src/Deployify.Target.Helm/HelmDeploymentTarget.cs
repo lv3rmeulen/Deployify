@@ -322,6 +322,14 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
                 return result.ErrorOrOutput.Trim();
             }
 
+            // Helm's merge leaves a key behind that an earlier chart held as stringData (or that came
+            // from a client-side apply, with kubectl's last-applied annotation): remove them.
+            if (svc.WritesSecretManifest)
+            {
+                await KubernetesOwnedSecret.RemoveStaleAsync(kubectl, svc.Namespace, KubernetesManifestGenerator.SecretName(svc),
+                    KubernetesOwnedSecret.InlineValues(svc).Keys, ct);
+            }
+
             secretsChanged |= await KubernetesDeploymentTarget.InlineSecretChangedAsync(svc, kubectl, inlineBefore, ct);
             _logger.LogInformation("[helm] {Name}: release {Namespace}/{Name} upgraded.", svc.ServiceName, svc.Namespace, svc.ServiceName);
             if (secretsChanged && !await kubectl.RolloutRestartAsync(svc.ServiceName, svc.Namespace, ct))

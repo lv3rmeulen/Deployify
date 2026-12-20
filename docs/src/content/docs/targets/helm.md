@@ -46,7 +46,9 @@ manifests (the Vault agent's template, values that contain braces) is escaped so
 
 **Secrets** work as on the Kubernetes target. With the `Inline` backend, values are in the chart's
 `templates/secret.yaml` (owner-only file permissions, as `secret.yaml` is on Kubernetes) and in
-Helm's release record in the cluster. When an upgrade changes that Secret, the pods are restarted. With an external backend, no value is in the chart: the
+Helm's release record in the cluster. When an upgrade changes that Secret, the pods are restarted. Keys the
+chart no longer has are removed after the upgrade, as Helm's merge leaves behind a key that an
+earlier chart held under `stringData`. With an external backend, no value is in the chart: the
 `{service}-secrets` Secret is applied out of band before the release, and the pods are restarted
 when only those values changed.
 
