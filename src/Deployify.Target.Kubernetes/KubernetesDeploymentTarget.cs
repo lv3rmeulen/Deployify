@@ -469,12 +469,20 @@ public sealed partial class KubernetesDeploymentTarget(
     /// so they always agree. A service whose namespace is missing is Added, one kubectl diff
     /// finds identical is Unchanged, one it finds different is Changed. When the comparison
     /// itself fails (kubectl diff errors, or only the API fallback is available) the service
-    /// is Unknown, with the reason, rather than guessed. An unreachable cluster is treated as
-    /// empty, with a warning, as the other targets do.
+    /// is Unknown, with the reason, rather than guessed. So is every service when the cluster
+    /// can't be reached: reporting them as Added would look like a first deploy, in --output json
+    /// and in PR comments, and would hide that nothing was compared.
     /// </summary>
+    /// <summary>Every service as Unknown, because the cluster couldn't be asked about any of them.</summary>
+    internal static List<DiffEntry> Unreachable(IEnumerable<KubernetesServiceManifest> services, Exception ex)
+        => [.. services.Select(s => new DiffEntry
+        {
+            ServiceName = s.ServiceName, Kind = DiffKind.Unknown, Reason = $"could not reach the cluster: {ex.Message}"
+        })];
+
     private async Task<List<DiffEntry>> CompareWithClusterAsync(
         IReadOnlyList<KubernetesServiceManifest> services, KubernetesTargetConfig kubernetesConfig,
-        EnvironmentConfig config,         string outputDirectory, CancellationToken ct)
+        EnvironmentConfig config, string outputDirectory, CancellationToken ct)
     {
         var kubectl = await KubectlAvailableAsync(ct) ? Kubectl(kubernetesConfig) : null;
 
@@ -493,8 +501,7 @@ public sealed partial class KubernetesDeploymentTarget(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning("Could not reach the cluster — assuming all services are new. ({Message})", ex.Message);
-            existingNs = [];
+            return Unreachable(services, ex);
         }
 
         var existing = existingNs.ToHashSet(StringComparer.OrdinalIgnoreCase);

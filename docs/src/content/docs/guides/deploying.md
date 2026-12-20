@@ -17,9 +17,9 @@ deployify generate --env prod --target Helm   # one Helm chart per service, from
 
 ## `plan`
 
-Generates artifacts and compares them against the live cluster state. Exits 0 even when the cluster is unreachable — the diff is best-effort.
+Generates artifacts and compares them against the live cluster state. Exits 0 even when the cluster is unreachable — the diff is best-effort. On the Kubernetes family and Docker Compose, a cluster or Docker daemon that can't be reached puts every service under **Could not be checked** rather than reporting them as new, so it can't pass for a first deploy in `--output json` or a PR comment.
 
-A service that exists on the target but couldn't be compared is listed under **Could not be checked**, with the reason, instead of being guessed as an update. Typical reasons: `kubectl diff` failed (on Windows it needs a `diff` program — add Git's `usr\bin` folder to `PATH` or set `KUBECTL_EXTERNAL_DIFF`), only the in-cluster API fallback is available, Nomad's plan API returned an error, or Docker Compose is older than 2.18 and has no `up --dry-run`. `plan` and `diff` use the same comparison, so they always agree.
+A service that exists on the target but couldn't be compared is listed under **Could not be checked**, with the reason, instead of being guessed as an update. Typical reasons: the cluster can't be reached, Docker isn't running, `kubectl diff` failed (on Windows it needs a `diff` program — add Git's `usr\bin` folder to `PATH` or set `KUBECTL_EXTERNAL_DIFF`), only the in-cluster API fallback is available, Nomad's plan API returned an error, or Docker Compose is older than 2.18 and has no `up --dry-run`. `plan` and `diff` use the same comparison, so they always agree.
 
 Manifest resources Deployify can't deploy (executables, Azure or AWS infrastructure, unknown
 types) are reported before the plan and counted as **not deployed** in

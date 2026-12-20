@@ -171,8 +171,9 @@ public sealed partial class ComposeDeploymentTarget(
     /// Writes the compose files (apply uses them) and compares them with what's running; plan
     /// and diff both use this, so they agree. A service that isn't running is Added. For a
     /// running one, <c>up --dry-run</c> (Compose 2.18+) says whether it would be recreated;
-    /// without dry-run support it is Unknown rather than guessed. Without a compose CLI the
-    /// running set can't be read, and all services are treated as new, with a warning.
+    /// without dry-run support it is Unknown rather than guessed. When the running set can't be
+    /// read (no compose CLI, Docker not reachable, no compose.yml) every service is Unknown, with
+    /// the reason: reporting them as Added would look like a first deploy.
     /// </summary>
     private async Task<List<DiffEntry>> CompareWithRunningAsync(
         IReadOnlyList<ComposeService> services, ComposeTargetConfig cfg, string outputDirectory, CancellationToken ct)
@@ -188,21 +189,30 @@ public sealed partial class ComposeDeploymentTarget(
         }
 
         var desired = services.Select(s => s.Name).ToHashSet();
-        IReadOnlyList<string> running = [];
-        string? dryRun = null;
         var mergedPath = Path.Combine(outputDirectory, "compose.yml");
-
         if (!await CliAvailableAsync(ct))
         {
-            logger.LogWarning("docker compose not found — assuming all services are new.");
+            return Unknown(desired, "neither 'docker compose' nor 'docker-compose' is installed");
         }
-        else if (File.Exists(mergedPath))
+
+        if (!File.Exists(mergedPath))
         {
-            var runner = Runner(cfg);
-            running = await runner.GetRunningServicesAsync(mergedPath, ct);
-            // Same profiles as apply, or services in the "prod" profile would be left out.
-            dryRun = await runner.DryRunUpAsync(mergedPath, cfg.GenerateProfiles ? ["prod"] : null, ct);
+            return Unknown(desired, "there is no compose.yml to compare (generateMergedFile is off)");
         }
+
+        var runner = Runner(cfg);
+        IReadOnlyList<string> running;
+        try
+        {
+            running = await runner.GetRunningServicesAsync(mergedPath, ct);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Unknown(desired, $"could not reach Docker: {ex.Message}");
+        }
+
+        // Same profiles as apply, or services in the "prod" profile would be left out.
+        var dryRun = await runner.DryRunUpAsync(mergedPath, cfg.GenerateProfiles ? ["prod"] : null, ct);
 
         // Dapr sidecars run as "<service>-dapr"; they belong to their service.
         var runningSet = running
@@ -241,6 +251,9 @@ public sealed partial class ComposeDeploymentTarget(
 
         return entries;
     }
+
+    private static List<DiffEntry> Unknown(IEnumerable<string> services, string reason)
+        => [.. services.Select(s => new DiffEntry { ServiceName = s, Kind = DiffKind.Unknown, Reason = reason })];
 
     /// <summary>
     /// <c>up --dry-run</c> names every container it would create or recreate, e.g.
@@ -295,7 +308,22 @@ public sealed partial class ComposeDeploymentTarget(
 
         logger.LogInformation("docker compose up succeeded:\n{Output}", output);
 
-        var nowRunning = (await runner.GetRunningServicesAsync(mergedPath, ct)).ToHashSet();
+        HashSet<string> nowRunning;
+        try
+        {
+            nowRunning = (await runner.GetRunningServicesAsync(mergedPath, ct)).ToHashSet();
+        }
+        catch (InvalidOperationException ex)
+        {
+            return
+            [
+                .. services.Select(s => new DeploymentResult
+                {
+                    ServiceName = s.Name, DeploymentId = $"{cfg.ProjectName}/{s.Name}", Success = false,
+                    Error = $"docker compose up succeeded, but whether it started couldn't be checked: {ex.Message}"
+                })
+            ];
+        }
 
         return
         [

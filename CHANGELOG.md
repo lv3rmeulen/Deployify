@@ -493,6 +493,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   service's secrets and restarts its pods when they changed, inline secrets included. The generated
   Vault policy also allows the candidate path; with `manageAuth` off, yours must too. Key Vault still
   writes the new values at the start, because the CSI driver keeps one Secret per service.
+- `plan` and `diff` on the Kubernetes, Helm, OpenShift and OVHcloud targets report every service as
+  Unknown (could not be checked) when the cluster can't be reached. They logged a warning and reported
+  every service as Added, which looked like a first deploy in `--output json` and PR comments.
+  Docker Compose does the same when Docker isn't reachable, the compose CLI is missing, or
+  `generateMergedFile` is off; an unreachable daemon used to look like an empty project, without even
+  a warning. When `apply` can't check afterwards which services started, it says so instead of
+  reporting them as not started.
 - `plan` and `diff` on the Kubernetes, Helm, OpenShift and OVHcloud targets show secret changes that
   aren't in the generated files. With the KubernetesSecret, Key Vault or Vault backends the values
   aren't on disk, so a service whose only change was a secret showed as Unchanged, and `apply` then

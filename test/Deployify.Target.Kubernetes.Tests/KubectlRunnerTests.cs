@@ -236,13 +236,17 @@ public sealed class KubernetesPlanTests : IDisposable
     }
 
     [Fact]
-    public async Task UnreachableCluster_AssumesAllNew()
+    public async Task UnreachableCluster_IsUnknown_NotAFirstDeploy()
     {
         var fake = new FakeProcessRunner().When(["get", "namespaces"], new ProcessResult(1, "", "connection refused"));
 
         var plan = await Target(fake).PlanAsync(Fixtures.SingleService("api"), Fixtures.KubernetesConfig(), _dir.Path, Ct);
 
-        plan.ToCreate.ShouldBe(["api"]);
+        plan.ToCreate.ShouldBeEmpty();
+        plan.IsUpToDate.ShouldBeFalse();
+        var unknown = plan.Unknown.ShouldHaveSingleItem();
+        unknown.ServiceName.ShouldBe("api");
+        unknown.Reason.ShouldBe("could not reach the cluster: kubectl could not list namespaces: connection refused");
         fake.Calls.ShouldNotContain(c => c.Args.Contains("diff"));
     }
 

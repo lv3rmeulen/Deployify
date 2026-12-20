@@ -107,7 +107,8 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             ["-p", config.ProjectName, "-f", composeFilePath, "ps", "--services", "--filter", "status=running"], ct);
         if (result.ExitCode != 0)
         {
-            return [];
+            // Returning an empty list here would make every service look new.
+            throw new InvalidOperationException($"docker compose could not list running services: {result.ErrorOrOutput.Trim()}");
         }
 
         return

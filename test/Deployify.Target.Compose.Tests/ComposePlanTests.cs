@@ -68,13 +68,62 @@ public sealed class ComposePlanTests : IDisposable
     }
 
     [Fact]
-    public async Task NoComposeCli_AssumesAllNew()
+    public async Task NoComposeCli_IsUnknown_NotAFirstDeploy()
     {
         var fake = new FakeProcessRunner { Missing = { "docker", "docker-compose" } };
 
         var plan = await Target(fake).PlanAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(), _dir.Path, Ct);
 
+        plan.ToCreate.ShouldBeEmpty();
+        plan.Unknown.ShouldHaveSingleItem().Reason.ShouldBe("neither 'docker compose' nor 'docker-compose' is installed");
+    }
+
+    [Fact]
+    public async Task UnreachableDocker_IsUnknown_NotAFirstDeploy()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["ps", "--services"], new ProcessResult(1, "", "Cannot connect to the Docker daemon. Is the docker daemon running?"));
+
+        var plan = await Target(fake).PlanAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(), _dir.Path, Ct);
+
+        plan.ToCreate.ShouldBeEmpty();
+        plan.ToDelete.ShouldBeEmpty();
+        plan.Unknown.ShouldHaveSingleItem().Reason.ShouldBe(
+            "could not reach Docker: docker compose could not list running services: Cannot connect to the Docker daemon. Is the docker daemon running?");
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("--dry-run"));
+    }
+
+    [Fact]
+    public async Task NothingRunning_IsStillAFirstDeploy()
+    {
+        var fake = new FakeProcessRunner().When(["ps", "--services"], new ProcessResult(0, "", ""));
+
+        var plan = await Target(fake).PlanAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(), _dir.Path, Ct);
+
         plan.ToCreate.ShouldBe(["api"]);
+    }
+
+    [Fact]
+    public async Task WithoutAMergedFile_IsUnknown()
+    {
+        var plan = await Target(new FakeProcessRunner()).PlanAsync(
+            Fixtures.SingleService("api"), Fixtures.ComposeConfig(merged: false), _dir.Path, Ct);
+
+        plan.Unknown.ShouldHaveSingleItem().Reason.ShouldContain("generateMergedFile is off");
+    }
+
+    [Fact]
+    public async Task Apply_ThatCantCheckWhatStarted_SaysSo()
+    {
+        var config = Fixtures.ComposeConfig();
+        await Target(new FakeProcessRunner()).PlanAsync(Fixtures.SingleService("api"), config, _dir.Path, Ct);
+        var fake = new FakeProcessRunner()
+            .When(["ps", "--services"], new ProcessResult(1, "", "Cannot connect to the Docker daemon"));
+
+        var result = (await Target(fake).ApplyAsync(Fixtures.SingleService("api"), config, _dir.Path, Ct)).ShouldHaveSingleItem();
+
+        result.Success.ShouldBeFalse();
+        result.Error.ShouldStartWith("docker compose up succeeded, but whether it started couldn't be checked");
     }
 
     [Fact]

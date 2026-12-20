@@ -208,6 +208,21 @@ public sealed class HelmDeploymentTargetTests
     }
 
     [Fact]
+    public async Task Diff_OfAnUnreachableCluster_IsUnknown_NotAFirstDeploy()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["list", "--all-namespaces"], new ProcessResult(1, "", "Error: Kubernetes cluster unreachable"));
+        using var dir = new TempDir();
+
+        var entries = await Target(fake).DiffAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
+
+        entries.ShouldNotBeEmpty();
+        entries.ShouldAllBe(e => e.Kind == DiffKind.Unknown);
+        entries.ShouldAllBe(e => e.Reason!.StartsWith("could not reach the cluster: helm could not list releases"));
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("diff"));
+    }
+
+    [Fact]
     public async Task Diff_ReportsUnchanged_WhenHelmDiffFindsNothing()
     {
         var fake = Cluster(("api", "test-api")).When(["diff", "upgrade"], Ok());

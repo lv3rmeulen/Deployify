@@ -107,12 +107,12 @@ internal static class Fixtures
 
     public static EnvironmentConfig ComposeConfig(
         string project = "testproject", string restart = "unless-stopped",
-        bool profiles = false, bool envFile = false)
+        bool profiles = false, bool envFile = false, bool merged = true)
         => WithTargetConfig(DefaultConfig(DeploymentTargetType.Compose), "compose", new
         {
             projectName = project, restartPolicy = restart,
             generateProfiles = profiles, generateEnvFile = envFile,
-            generateMergedFile = true, generateHealthChecks = true
+            generateMergedFile = merged, generateHealthChecks = true
         });
 }
 

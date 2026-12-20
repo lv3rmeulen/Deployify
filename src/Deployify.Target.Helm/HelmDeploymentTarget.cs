@@ -231,8 +231,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning("Could not reach the cluster — assuming all services are new. ({Message})", ex.Message);
-            releases = [];
+            return KubernetesDeploymentTarget.Unreachable(services, ex);
         }
 
         var installed = releases.Select(r => (r.Namespace, r.Name)).ToHashSet();
