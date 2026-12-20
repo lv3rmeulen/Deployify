@@ -50,7 +50,9 @@ For each resource the dashboard shows:
 - **Properties.** Image, namespace, node, revision or job version, and restarts.
 
 Only Deployify's resources are shown. On Kubernetes that means namespaces labelled
-`app.kubernetes.io/managed-by=deployify` under the environment's `namespacePrefix`. On Nomad it means
+`app.kubernetes.io/managed-by=deployify` under the environment's `namespacePrefix`. Pods are listed by
+that label too, which Deployify puts on every pod template, so a poll doesn't fetch the cluster's other
+pods; a Deployment applied by an earlier version shows its pods after its next `apply`. On Nomad it means
 jobs carrying the `deployify-managed` meta key in the environment's namespace.
 
 :::caution[Secrets]

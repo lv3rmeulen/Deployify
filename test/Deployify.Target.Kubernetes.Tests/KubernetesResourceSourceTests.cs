@@ -119,7 +119,7 @@ public sealed class KubernetesResourceSourceTests
     private static FakeProcessRunner Cluster(string managed = ManagedObjects, string pods = Pods)
         => new FakeProcessRunner()
             .When(["get", "namespaces,deployments,services,ingresses,configmaps"], new ProcessResult(0, managed, ""))
-            .When(["get", "pods", "--all-namespaces", "-l", "app"], new ProcessResult(0, pods, ""));
+            .When(["get", "pods", "--all-namespaces", "-l", "app.kubernetes.io/managed-by=deployify"], new ProcessResult(0, pods, ""));
 
     private static IResourceSource Source(FakeProcessRunner kubectl, string context = "prod")
     {
@@ -162,6 +162,19 @@ public sealed class KubernetesResourceSourceTests
             ("api-5d8f-bbbbb", "Pod", "api"),
             ("worker", "Deployment", null)
         ]);
+    }
+
+    [Fact]
+    public async Task Pods_AreListedByDeployifysLabel_NotEveryPodWithAnAppLabel()
+    {
+        var fake = Cluster();
+        await using var source = Source(fake);
+
+        await FirstSetAsync(source);
+
+        var pods = fake.Calls.Where(c => c.Args.Contains("pods")).ToList();
+        pods.ShouldNotBeEmpty();
+        pods.ShouldAllBe(c => c.Args.Contains("app.kubernetes.io/managed-by=deployify") && !c.Args.Contains("app"));
     }
 
     [Fact]

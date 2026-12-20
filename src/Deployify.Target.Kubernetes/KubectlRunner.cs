@@ -599,12 +599,13 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     }
 
     /// <summary>
-    /// Pods carrying an <c>app</c> label, in every namespace. Deployify's pods only carry
-    /// <c>app</c> (the Deployment's selector), so the caller keeps those in its own namespaces.
+    /// Deployify's pods, in every namespace: their template carries the managed-by label. The
+    /// caller keeps those in the environment's own namespaces. Pods of a Deployment applied by an
+    /// earlier version don't have the label until the next apply replaces them.
     /// </summary>
-    public async Task<string> GetAppPodsJsonAsync(CancellationToken ct = default)
+    public async Task<string> GetManagedPodsJsonAsync(CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, "get", "pods", "--all-namespaces", "-l", "app", "-o", "json");
+        var result = await RunAsync(ct, "get", "pods", "--all-namespaces", "-l", ManagedBySelector, "-o", "json");
         if (!result.Ok)
         {
             throw new InvalidOperationException($"kubectl could not list pods: {result.Stderr.Trim()}");

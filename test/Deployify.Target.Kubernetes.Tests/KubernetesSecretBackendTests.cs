@@ -296,6 +296,7 @@ public sealed class VaultModeTests
                 metadata:
                   labels:
                     app: api
+                    app.kubernetes.io/managed-by: deployify
                   annotations:
                     dapr.io/enabled: "true"
             """.ReplaceLineEndings("\n"));

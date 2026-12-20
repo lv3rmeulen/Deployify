@@ -49,7 +49,7 @@ public sealed class OpenShiftDashboardTests
     {
         var kubectl = new FakeProcessRunner()
             .When(["get", "namespaces,deployments,services,ingresses,routes,configmaps"], new ProcessResult(0, ManagedObjects, ""))
-            .When(["get", "pods", "--all-namespaces", "-l", "app"], new ProcessResult(0, """{ "items": [] }""", ""));
+            .When(["get", "pods", "--all-namespaces", "-l", "app.kubernetes.io/managed-by=deployify"], new ProcessResult(0, """{ "items": [] }""", ""));
         var target = new OpenShiftDeploymentTarget(Substitute.For<IPublisher>(), NullLoggerFactory.Instance, kubectl);
 
         await using var source = target.CreateResourceSource(

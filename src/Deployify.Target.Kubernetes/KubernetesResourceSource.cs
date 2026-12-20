@@ -35,7 +35,7 @@ public sealed class KubernetesResourceSource : PollingResourceSource
     protected override async Task<IReadOnlyList<ResourceSnapshot>> GetResourcesAsync(CancellationToken ct)
     {
         var managed = await _kubectl.GetManagedObjectsJsonAsync(ct);
-        var pods = await _kubectl.GetAppPodsJsonAsync(ct);
+        var pods = await _kubectl.GetManagedPodsJsonAsync(ct);
         var (resources, locations) = KubernetesResourceMapper.Map(managed, pods, _config, Options);
         _locations = locations;
         return resources;

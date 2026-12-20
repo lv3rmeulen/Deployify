@@ -15,6 +15,7 @@ spec:
     metadata:
       labels:
         app: api
+        app.kubernetes.io/managed-by: deployify
         azure.workload.identity/use: "true"
     spec:
       serviceAccountName: api

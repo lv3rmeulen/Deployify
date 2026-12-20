@@ -15,6 +15,7 @@ spec:
     metadata:
       labels:
         app: api
+        app.kubernetes.io/managed-by: deployify
     spec:
       imagePullSecrets:
         - name: "existing-pull"

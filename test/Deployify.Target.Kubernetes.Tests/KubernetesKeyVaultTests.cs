@@ -135,6 +135,7 @@ public sealed class KubernetesKeyVaultTests
         deployment.ShouldContain("""
                   labels:
                     app: api
+                    app.kubernetes.io/managed-by: deployify
                     azure.workload.identity/use: "true"
             """.ReplaceLineEndings("\n"));
         deployment.ShouldContain("serviceAccountName: api");

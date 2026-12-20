@@ -315,6 +315,9 @@ internal static class KubernetesManifestBuilder
     private static PodTemplate PodTemplate(
         KubernetesServiceManifest svc, Dictionary<string, string> podLabels, string? restartPolicy = null, bool job = false)
     {
+        // Lets the dashboard list Deployify's pods only, not every pod in the cluster with an app label.
+        // Not in the selector, which can't change on an existing Deployment.
+        podLabels["app.kubernetes.io/managed-by"] = "deployify";
         if (UsesWorkloadIdentity(svc))
         {
             podLabels["azure.workload.identity/use"] = "true";

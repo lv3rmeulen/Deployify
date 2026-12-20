@@ -240,4 +240,19 @@ public sealed class KubernetesJobTests
         Manifests.KubernetesManifestBuilder.ToText(job.Model).ShouldContain("vault.hashicorp.com/agent-pre-populate-only: \"true\"");
         Manifests.KubernetesManifestBuilder.ToText(deployment.Model).ShouldNotContain("agent-pre-populate-only");
     }
+
+    [Fact]
+    public async Task AJobsPods_CarryDeployifysLabel()
+    {
+        var config = SecretManifests.Config(Core.SecretBackends.SecretBackendType.Inline);
+        var svc = (await new KubernetesManifestGenerator().GenerateAsync(
+            SecretManifests.Manifest(), config, KubernetesDeploymentTarget.GetConfig(config), Ct)).Single(s => s.ServiceName == "api");
+
+        var job = Manifests.KubernetesManifestBuilder.BuildJob(svc, "api-run", TimeSpan.FromMinutes(5))
+            .Single(f => f.FileName == Manifests.KubernetesManifestBuilder.JobFileName);
+        var yaml = Manifests.KubernetesManifestBuilder.ToText(job.Model).ReplaceLineEndings("\n");
+
+        var template = yaml[yaml.IndexOf("  template:", StringComparison.Ordinal)..];
+        template.ShouldContain("app.kubernetes.io/managed-by: deployify");
+    }
 }

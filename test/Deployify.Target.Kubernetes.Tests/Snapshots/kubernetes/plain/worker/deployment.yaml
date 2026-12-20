@@ -15,6 +15,7 @@ spec:
     metadata:
       labels:
         app: worker
+        app.kubernetes.io/managed-by: deployify
       annotations:
         dapr.io/enabled: "true"
         dapr.io/app-id: "worker"

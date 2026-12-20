@@ -15,6 +15,7 @@ spec:
     metadata:
       labels:
         app: api
+        app.kubernetes.io/managed-by: deployify
       annotations:
         vault.hashicorp.com/agent-inject: "true"
         vault.hashicorp.com/role: "shop-api"

@@ -493,6 +493,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   service's secrets and restarts its pods when they changed, inline secrets included. The generated
   Vault policy also allows the candidate path; with `manageAuth` off, yours must too. Key Vault still
   writes the new values at the start, because the CSI driver keeps one Secret per service.
+- The resource server (`deployify dashboard`) no longer lists every pod in the cluster with an `app`
+  label on each poll of a Kubernetes, Helm, OpenShift or OVHcloud environment. Pod templates now carry
+  `app.kubernetes.io/managed-by=deployify`, and pods are listed by that label. Adding it changes every
+  Deployment's pod template, so the next `apply` rolls each one once; until then, a Deployment applied
+  by an earlier version shows no pods in the dashboard.
 - `plan` and `diff` on the Kubernetes, Helm, OpenShift and OVHcloud targets report every service as
   Unknown (could not be checked) when the cluster can't be reached. They logged a warning and reported
   every service as Added, which looked like a first deploy in `--output json` and PR comments.
