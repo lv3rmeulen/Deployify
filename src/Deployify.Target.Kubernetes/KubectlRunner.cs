@@ -112,7 +112,8 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     /// The service namespaces of the environment with <paramref name="prefix"/>: see
     /// <see cref="KubernetesNamespaces.Owns"/>. Throws when kubectl can't reach the cluster.
     /// </summary>
-    public async Task<IReadOnlyList<string>> GetOwnedNamespacesAsync(string prefix, CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> GetOwnedNamespacesAsync(
+        string prefix, CancellationToken ct = default, bool includeDataOnly = false)
     {
         var result = await RunAsync(ct, "get", "namespaces", "-l", ManagedBySelector, "-o", "json");
         if (!result.Ok)
@@ -121,7 +122,7 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
             throw new InvalidOperationException($"kubectl could not list namespaces: {result.Stderr.Trim()}");
         }
 
-        return KubernetesNamespaces.Owned(result.Stdout, prefix);
+        return KubernetesNamespaces.Owned(result.Stdout, prefix, includeDataOnly);
     }
 
     /// <inheritdoc />
@@ -377,6 +378,21 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         }
 
         return result.Stdout.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    /// <summary>
+    /// Deletes the objects of <paramref name="kinds"/> (comma-separated) matching <paramref name="selector"/> in
+    /// a namespace, and waits until they are gone (up to <paramref name="timeout"/>).
+    /// </summary>
+    public async Task DeleteBySelectorAsync(
+        string kinds, string namespaceName, string selector, TimeSpan timeout, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, "delete", kinds, "-n", namespaceName, "-l", selector, "--ignore-not-found", "--wait=true",
+            $"--timeout={(int)timeout.TotalSeconds}s");
+        if (!result.Ok)
+        {
+            throw new InvalidOperationException($"kubectl could not delete {kinds} in {namespaceName}: {result.Stderr.Trim()}");
+        }
     }
 
     public async Task DeleteAsync(string kind, string namespaceName, string name, CancellationToken ct = default)

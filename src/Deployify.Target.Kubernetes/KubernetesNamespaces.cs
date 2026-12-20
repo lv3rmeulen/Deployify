@@ -20,6 +20,13 @@ public static class KubernetesNamespaces
     public const string ManagedByValue = "deployify";
     public const string ServiceLabel = "deployify/service";
 
+    /// <summary>
+    /// On a namespace whose service was removed without <c>--volumes</c>: only its PersistentVolumeClaims
+    /// are left, with the data. It is no longer a deployed service, so plans don't list it; deploying the
+    /// service again takes the label off and finds the data, and destroy --volumes deletes it.
+    /// </summary>
+    public const string DataOnlyLabel = "deployify/data-only";
+
     /// <summary>The labels of a service's namespace.</summary>
     public static Dictionary<string, string> Labels(string service) => new(StringComparer.Ordinal)
     {
@@ -27,11 +34,18 @@ public static class KubernetesNamespaces
         [ServiceLabel] = service
     };
 
-    /// <summary>True when namespace <paramref name="name"/>, with <paramref name="labels"/>, is a service namespace of the environment with <paramref name="prefix"/>.</summary>
-    public static bool Owns(string prefix, string name, IReadOnlyDictionary<string, string> labels)
-        => labels.TryGetValue(ManagedByLabel, out var managedBy) && managedBy == ManagedByValue &&
+    /// <summary>
+    /// True when namespace <paramref name="name"/>, with <paramref name="labels"/>, is a service namespace of the
+    /// environment with <paramref name="prefix"/>; one holding only kept data counts with <paramref name="includeDataOnly"/>.
+    /// </summary>
+    public static bool Owns(string prefix, string name, IReadOnlyDictionary<string, string> labels, bool includeDataOnly = false)
+        => (includeDataOnly || !IsDataOnly(labels)) && labels.TryGetValue(ManagedByLabel, out var managedBy) && managedBy == ManagedByValue &&
            labels.TryGetValue(ServiceLabel, out var service) && !string.IsNullOrEmpty(service) &&
            string.Equals(name, $"{prefix}-{service}", StringComparison.Ordinal);
+
+    /// <summary>True when the namespace only holds a removed service's data: see <see cref="DataOnlyLabel"/>.</summary>
+    public static bool IsDataOnly(IReadOnlyDictionary<string, string>? labels)
+        => labels is not null && labels.TryGetValue(DataOnlyLabel, out var value) && value == "true";
 
     /// <summary>
     /// Why <paramref name="service"/> can't deploy to its namespace <paramref name="name"/>, or null.
@@ -60,7 +74,7 @@ public static class KubernetesNamespaces
     /// The names of the namespaces in <paramref name="json"/> (<c>kubectl get namespaces -o json</c>, a
     /// <c>List</c> or <c>NamespaceList</c>) that belong to the environment with <paramref name="prefix"/>.
     /// </summary>
-    public static IReadOnlyList<string> Owned(string json, string prefix)
+    public static IReadOnlyList<string> Owned(string json, string prefix, bool includeDataOnly = false)
     {
         if (string.IsNullOrWhiteSpace(json))
         {
@@ -77,7 +91,7 @@ public static class KubernetesNamespaces
         [
             .. items.EnumerateArray()
                 .Select(i => (Name: Name(i), Labels: LabelsOf(i)))
-                .Where(n => n.Name is not null && Owns(prefix, n.Name, n.Labels))
+                .Where(n => n.Name is not null && Owns(prefix, n.Name, n.Labels, includeDataOnly))
                 .Select(n => n.Name!)
                 .Order(StringComparer.Ordinal)
         ];

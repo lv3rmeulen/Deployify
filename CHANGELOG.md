@@ -13,6 +13,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- The Kubernetes targets take volume settings: `defaultVolumeSize` (1Gi by default),
+  `storageClassName`, and `volumes`, keyed by the volume's name in the AppHost, for one volume's
+  `size` and `storageClassName`.
 - `env set --kubernetes-namespace-prefix` changes the namespace prefix of an environment on a
   Kubernetes target, including one that extends another.
 - Nomad and Nomad + Consul take per-service CPU and memory in a `services` setting, keyed by the
@@ -472,6 +475,21 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- The Kubernetes targets (Kubernetes, Helm, Argo CD, Flux, OVHcloud and OpenShift) deploy a
+  container's entrypoint, args and volumes from the AppHost. All three were silently dropped, so a
+  database container started on an empty disk after every restart, and Aspire's Redis, which sets
+  its password through its args, ran with no password. Now:
+  - The entrypoint and args become the container's `command` and `args`, with every `$` written as
+    `$$` so the container's shell sees it unchanged. An argument holding a secret parameter is
+    passed through an environment variable kept by the secret backend, as `$(DEPLOYIFY_ARG_n)`.
+  - Each volume is a ReadWriteOnce PersistentVolumeClaim, mounted where the AppHost says. A
+    service with a writable volume runs one pod, replaced on each deploy (`Recreate`): it ignores
+    a higher `defaultReplicas`, a `count` above one is refused, and so are canary and blue-green
+    rollouts. Bind mounts are left out with a warning, since the cluster's nodes don't have the files.
+  - `destroy` and `prune` keep a service's claims unless given `--volumes`: the namespace stays
+    with only the data, labeled `deployify/data-only`, and deploying the service again reattaches
+    it. `destroy --volumes` deletes them, along with the data that earlier prunes kept. On Helm,
+    the claims carry `helm.sh/resource-policy: keep`, so `helm uninstall` leaves them too.
 - PR environments on the Kubernetes targets (Kubernetes, Helm, Argo CD, Flux, OVHcloud and OpenShift)
   no longer share namespaces. An environment added with `env add --extends`, the PR environments
   the GitHub Action adds included, inherited its base's `namespacePrefix`, so every pull request

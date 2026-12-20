@@ -24,7 +24,7 @@ public sealed partial class KubernetesDeploymentTarget(
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IResourceSourceProvider,
         IServiceLogSource
 {
-    private readonly KubernetesManifestGenerator _generator = new();
+    private readonly KubernetesManifestGenerator _generator = new(logger);
     private readonly KubernetesTrafficShifter _shifter = new(logger);
 
     /// <summary>A blue-green's Service file, held back at promotion and applied by <see cref="FinishAsync"/>.</summary>
@@ -193,10 +193,18 @@ public sealed partial class KubernetesDeploymentTarget(
     internal static async Task EnsureNamespaceIsFreeAsync(
         KubernetesServiceManifest svc, IKubernetesSecretClient cluster, CancellationToken ct)
     {
-        if (KubernetesNamespaces.Conflict(svc.ServiceName, svc.Namespace, await cluster.GetNamespaceLabelsAsync(svc.Namespace, ct))
-            is { } conflict)
+        var labels = await cluster.GetNamespaceLabelsAsync(svc.Namespace, ct);
+        if (KubernetesNamespaces.Conflict(svc.ServiceName, svc.Namespace, labels) is { } conflict)
         {
             throw new InvalidOperationException(conflict);
+        }
+
+        if (KubernetesNamespaces.IsDataOnly(labels))
+        {
+            // The service comes back to the data it left: it is a deployed service again. Applied by
+            // the field manager that set the label, which drops it.
+            await cluster.ServerSideApplyAsync(
+                KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
         }
     }
 
@@ -406,7 +414,9 @@ public sealed partial class KubernetesDeploymentTarget(
                     : svc.UsesKeyVaultCsi ? $"key vault {KeyVaultSecrets.VaultName(svc.KeyVault!)} via {KubernetesManifestGenerator.SecretProviderClassName(svc)}"
                     : svc.UsesSecretRefs ? $"{KubernetesManifestGenerator.SecretName(svc)} (applied by apply, not written to disk)"
                     : KubernetesManifestGenerator.SecretName(svc),
-                ["pvc"] = svc.HasPvc ? svc.PvcStorageSize ?? "1Gi" : "no"
+                ["volumes"] = svc.Volumes.Count == 0 ? "no"
+                    : string.Join(", ", svc.Volumes.Select(v =>
+                        $"{v.Name} → {v.MountPath}{(v.ReadOnly ? " (read-only)" : "")}, claim {v.ClaimName} ({v.Size}{(v.StorageClassName is null ? "" : ", " + v.StorageClassName)})"))
             }
         };
 
@@ -559,7 +569,7 @@ public sealed partial class KubernetesDeploymentTarget(
         var cfg = GetConfig(config);
         var kubectl = await RequireKubectlForLifecycleAsync(cfg, ct);
         var ns = KubernetesManifestGenerator.NamespaceFor(cfg, service);
-        var managed = await kubectl.GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct);
+        var managed = await kubectl.GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct, includeDataOnly: true);
         if (!managed.Contains(ns, StringComparer.Ordinal))
         {
             logger.LogInformation("Namespace {Namespace} is not there (or not this environment's); nothing to delete.", ns);
@@ -567,8 +577,50 @@ public sealed partial class KubernetesDeploymentTarget(
         }
 
         await EnsureHoldsNoDeployifyDataAsync(kubectl, ns, service, ct);
+        var claims = await kubectl.ListNamesAsync("persistentvolumeclaims", ns, KubectlRunner.ManagedBySelector, ct);
+        if (claims.Count > 0 && !options.RemoveVolumes)
+        {
+            // Volumes hold data: without --volumes the service goes and its claims stay, as Compose
+            // keeps its volumes. Its pods, ReplicaSets and job pods go with their owners.
+            var kinds = "deployments,services,jobs,configmaps,secrets,serviceaccounts,ingresses" +
+                        (cfg.Routes is { Enabled: true } ? ",routes" : "");
+            await kubectl.DeleteBySelectorAsync(kinds, ns, KubectlRunner.ManagedBySelector, s_namespaceDeleteTimeout, ct);
+            var labels = KubernetesNamespaces.Labels(service);
+            labels[KubernetesNamespaces.DataOnlyLabel] = "true";
+            await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(ns, labels), ct);
+            logger.LogInformation(
+                "Removed {Service} from {Namespace}, keeping its volumes ({Claims}) with their data. Destroy with --volumes deletes them.",
+                service, ns, string.Join(", ", claims));
+            return;
+        }
+
         await kubectl.DeleteNamespaceOrThrowAsync(ns, s_namespaceDeleteTimeout, ct);
         logger.LogInformation("Deleted namespace {Namespace}.", ns);
+    }
+
+    /// <summary>
+    /// With --volumes, after every service went: the namespaces that only held the kept volumes of
+    /// services removed before (see <see cref="KubernetesNamespaces.DataOnlyLabel"/>).
+    /// </summary>
+    public async Task<IReadOnlyList<string>> DestroyEnvironmentAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
+    {
+        if (!options.RemoveVolumes)
+        {
+            return [];
+        }
+
+        var cfg = GetConfig(config);
+        var kubectl = await RequireKubectlForLifecycleAsync(cfg, ct);
+        var services = await kubectl.GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct);
+        var removed = new List<string>();
+        foreach (var ns in (await kubectl.GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct, includeDataOnly: true)).Except(services))
+        {
+            await EnsureHoldsNoDeployifyDataAsync(kubectl, ns, ns[(cfg.NamespacePrefix.Length + 1)..], ct);
+            await kubectl.DeleteNamespaceOrThrowAsync(ns, s_namespaceDeleteTimeout, ct);
+            removed.Add($"namespace {ns} with the volumes of a removed service");
+        }
+
+        return removed;
     }
 
     /// <summary>
@@ -607,6 +659,12 @@ public sealed partial class KubernetesDeploymentTarget(
         if (options.KeepSecrets)
         {
             kept.Add("not the services' own Kubernetes Secrets: they live in the service namespaces, so --keep-secrets can't keep them");
+        }
+
+        if (!options.RemoveVolumes)
+        {
+            kept.Add("the volumes (PersistentVolumeClaims) of services that have them, with their data, each in its service's " +
+                     "namespace; --volumes deletes them");
         }
 
         return Task.FromResult<IReadOnlyList<string>>(kept);
@@ -975,9 +1033,19 @@ public sealed partial class KubernetesDeploymentTarget(
     /// <summary>A canary's share follows from its number of pods; see <see cref="KubernetesTrafficShifter"/>.</summary>
     public TrafficPrecision Precision => TrafficPrecision.Instances;
 
-    public Task<string?> GetStrategyUnsupportedReasonAsync(
+    /// <summary>
+    /// A canary or preview runs next to the service's own pods: with a writable volume both would
+    /// write to the same files, and a ReadWriteOnce claim can't even be mounted by both on two nodes.
+    /// </summary>
+    public async Task<string?> GetStrategyUnsupportedReasonAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, RolloutStrategy strategy, CancellationToken ct = default)
-        => Task.FromResult<string?>(null);
+    {
+        var svc = await FindServiceAsync(manifest, config, GetConfig(config), service, ct);
+        return svc.HasWritableVolume
+            ? $"it has a volume ({string.Join(", ", svc.Volumes.Where(v => !v.ReadOnly).Select(v => v.Name))}), " +
+              "and the new version would run next to the old one, both writing to it"
+            : null;
+    }
 
     public async Task<AppliedRevision> StartCandidateAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, string service, RolloutStrategy strategy,

@@ -85,14 +85,22 @@ public sealed class KubernetesManifestSnapshotTests
                 k8s.RegistryCredentials = new RegistryCredentialsConfig { Username = "ci", Password = "env:REGISTRY_PASSWORD" };
                 k8s.HealthCheckType = "http";
 
-                return (manifest, config, k8s, svc =>
+                // A data volume with its own size, a read-only one, and an entrypoint and args with
+                // a $ that must reach the shell as it is.
+                manifest.Resources["redis"].ExtensionData = new Dictionary<string, System.Text.Json.JsonElement>
                 {
-                    if (svc.ServiceName == "redis")
+                    ["entrypoint"] = System.Text.Json.JsonSerializer.SerializeToElement("/bin/sh"),
+                    ["args"] = System.Text.Json.JsonSerializer.SerializeToElement(new[] { "-c", "redis-server --requirepass $REDIS_PASSWORD" }),
+                    ["volumes"] = System.Text.Json.JsonSerializer.SerializeToElement(new object[]
                     {
-                        svc.HasPvc = true;
-                        svc.PvcStorageSize = "5Gi";
-                    }
-                });
+                        new { name = "Shop.AppHost-redis-data", target = "/data", readOnly = false },
+                        new { name = "redis-conf", target = "/usr/local/etc/redis", readOnly = true }
+                    })
+                };
+                k8s.Volumes = new Dictionary<string, KubernetesVolumeConfig> { ["Shop.AppHost-redis-data"] = new() { Size = "5Gi" } };
+                k8s.StorageClassName = "fast-ssd";
+
+                return (manifest, config, k8s, _ => { });
             }
 
             case "inline-secret":

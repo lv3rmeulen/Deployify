@@ -59,8 +59,15 @@ internal sealed class DeploymentManifest
 internal sealed class DeploymentSpec
 {
     public required int Replicas { get; init; }
+    /// <summary>Recreate for a service with a writable volume: see KubernetesManifestBuilder.</summary>
+    public DeploymentStrategy? Strategy { get; init; }
     public required LabelSelector Selector { get; init; }
     public required PodTemplate Template { get; init; }
+}
+
+internal sealed class DeploymentStrategy
+{
+    public required string Type { get; init; }
 }
 
 // ── Job (run-once) ─────────────────────────────────────────────────────────────
@@ -141,6 +148,11 @@ internal sealed class Container
     public required string Name { get; init; }
     public required Quoted Image { get; init; }
     public string ImagePullPolicy => "Always";
+    /// <summary>The AppHost's entrypoint, in place of the image's ENTRYPOINT.</summary>
+    public List<Quoted>? Command { get; init; }
+
+    /// <summary>The AppHost's args, in place of the image's CMD. <c>$(NAME)</c> is an env var; <c>$$</c> a literal <c>$</c>.</summary>
+    public List<Quoted>? Args { get; init; }
     public List<NamedContainerPort>? Ports { get; init; }
     public List<EnvFromSource>? EnvFrom { get; init; }
     public List<EnvVar>? Env { get; init; }
@@ -222,13 +234,20 @@ internal sealed class VolumeMount
 {
     public required string Name { get; init; }
     public required string MountPath { get; init; }
-    public bool ReadOnly { get; init; }
+    public bool? ReadOnly { get; init; }
 }
 
 internal sealed class Volume
 {
     public required string Name { get; init; }
-    public required CsiVolumeSource Csi { get; init; }
+    public CsiVolumeSource? Csi { get; init; }
+    public PersistentVolumeClaimVolumeSource? PersistentVolumeClaim { get; init; }
+}
+
+internal sealed class PersistentVolumeClaimVolumeSource
+{
+    public required string ClaimName { get; init; }
+    public bool? ReadOnly { get; init; }
 }
 
 internal sealed class CsiVolumeSource
@@ -358,6 +377,7 @@ internal sealed class PersistentVolumeClaimManifest
 internal sealed class PersistentVolumeClaimSpec
 {
     public required List<string> AccessModes { get; init; }
+    public string? StorageClassName { get; init; }
     public required StorageRequest Resources { get; init; }
 }
 

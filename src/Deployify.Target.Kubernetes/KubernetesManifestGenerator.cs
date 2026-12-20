@@ -16,9 +16,11 @@ namespace Deployify.Target.Kubernetes;
 
 /// <summary>
 /// Generates Kubernetes YAML manifests from Aspire resources.
-/// One namespace per service. Generates: Namespace, ConfigMap, Deployment, Service, Ingress or Route, PVC.
+/// One namespace per service. Generates: Namespace, ConfigMap, Deployment, Service, Ingress or Route,
+/// and a PersistentVolumeClaim per volume.
 /// </summary>
-public sealed class KubernetesManifestGenerator
+/// <param name="logger">Where warnings go, such as about bind mounts that are left out.</param>
+public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILogger? logger = null)
 {
     /// <summary>Env var pointing at the file the Vault agent renders.</summary>
     public const string SecretsFileVariable = "DEPLOYIFY_SECRETS_FILE";
@@ -58,13 +60,15 @@ public sealed class KubernetesManifestGenerator
             }
 
             config.ServiceOverrides.TryGetValue(name, out var overrides);
+            var volumes = ReadVolumes(name, resource, kubernetesConfig);
 
             var svc = new KubernetesServiceManifest
             {
                 ServiceName = name,
                 Namespace = NamespaceFor(kubernetesConfig, name),
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
-                Replicas = overrides?.Count ?? kubernetesConfig.DefaultReplicas,
+                Replicas = Replicas(name, overrides?.Count, kubernetesConfig.DefaultReplicas, volumes),
+                Volumes = volumes,
                 CpuRequest = kubernetesConfig.CpuRequest,
                 CpuLimit = kubernetesConfig.CpuLimit,
                 MemoryRequest = kubernetesConfig.MemoryRequest,
@@ -82,7 +86,15 @@ public sealed class KubernetesManifestGenerator
             var env = await resolver.ResolveEnvironmentAsync(resource.Env, overrides?.Env, ct);
             svc.Env = env.Plain;
             svc.SecretEnv = env.Secrets;
+            var secretArgs = await ApplyCommandAsync(svc, resource, resolver, ct);
             ApplySecretSettings(svc, config, kubernetesConfig, resource);
+            if (secretArgs && svc.UsesVaultAgent)
+            {
+                // The agent writes secrets into a file, not env vars, so $(NAME) would stay as it is.
+                throw new InvalidOperationException(
+                    $"An argument of '{name}' holds a secret, which the Vault backend can't pass to a project's command line. " +
+                    "Read it from configuration instead.");
+            }
 
             if (resource.Bindings is not null)
             {
@@ -144,6 +156,159 @@ public sealed class KubernetesManifestGenerator
         Unresolved = [.. resolver.Unresolved];
         return results;
     }
+
+    /// <summary>Env var that holds argument <paramref name="index"/> of a service's args when it holds a secret.</summary>
+    public static string SecretArgVariable(int index) => $"DEPLOYIFY_ARG_{index.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+
+    /// <summary>
+    /// The container's command (the AppHost's entrypoint) and args, which replace the image's
+    /// ENTRYPOINT and CMD as they do under Docker. Every <c>$</c> is doubled, since Kubernetes reads
+    /// <c>$(NAME)</c> in an argument as an env var; a shell's <c>$VAR</c> and <c>$(cmd)</c> reach the
+    /// shell unchanged. An argument that holds a secret goes into an env var of its own, kept like
+    /// the other secrets, and the argument becomes <c>$(DEPLOYIFY_ARG_n)</c>, so no secret is written
+    /// into the Deployment. Returns true when an argument holds a secret.
+    /// </summary>
+    private static async Task<bool> ApplyCommandAsync(
+        KubernetesServiceManifest svc, AspireResource resource, PlaceholderResolver resolver, CancellationToken ct)
+    {
+        if (resource.ExtensionData is not { } ext)
+        {
+            return false;
+        }
+
+        if (ext.TryGetValue("entrypoint", out var entrypoint) && entrypoint.ValueKind == System.Text.Json.JsonValueKind.String &&
+            entrypoint.GetString() is { Length: > 0 } command)
+        {
+            svc.Command = [KubernetesSecretEnv.Escape(command)];
+        }
+
+        if (!ext.TryGetValue("args", out var args) || args.ValueKind != System.Text.Json.JsonValueKind.Array || args.GetArrayLength() == 0)
+        {
+            return false;
+        }
+
+        var secret = false;
+        svc.Args = [];
+        foreach (var arg in args.EnumerateArray().Where(a => a.ValueKind == System.Text.Json.JsonValueKind.String))
+        {
+            var value = await resolver.Expressions.ResolveAsync(arg.GetString()!, ct);
+            if (!value.IsSecret)
+            {
+                svc.Args.Add(KubernetesSecretEnv.Escape(value.ToString()));
+                continue;
+            }
+
+            var variable = SecretArgVariable(svc.Args.Count);
+            while (svc.Env.ContainsKey(variable) || svc.SecretEnv.ContainsKey(variable))
+            {
+                variable += "_";
+            }
+
+            svc.SecretEnv[variable] = value;
+            svc.Args.Add($"$({variable})");
+            secret = true;
+        }
+
+        return secret;
+    }
+
+    /// <summary>
+    /// The resource's volumes (<c>WithVolume</c>, <c>WithDataVolume</c>), each to be a PersistentVolumeClaim.
+    /// Bind mounts name files on the machine that ran the AppHost, which the cluster's nodes don't
+    /// have, so they are left out with a warning.
+    /// </summary>
+    internal List<KubernetesVolume> ReadVolumes(string service, AspireResource resource, KubernetesTargetConfig config)
+    {
+        if (resource.ExtensionData is not { } ext)
+        {
+            return [];
+        }
+
+        if (ext.TryGetValue("bindMounts", out var binds) && binds.ValueKind == System.Text.Json.JsonValueKind.Array &&
+            binds.GetArrayLength() > 0)
+        {
+            Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                "{Service} has bind mounts, which name files on this machine that the cluster's nodes don't have; they are " +
+                "left out. Use a volume, or put the files in the image.", service);
+        }
+
+        if (!ext.TryGetValue("volumes", out var list) || list.ValueKind != System.Text.Json.JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var volumes = new List<KubernetesVolume>();
+        var claims = new HashSet<string>(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var v in list.EnumerateArray().Where(v => v.ValueKind == System.Text.Json.JsonValueKind.Object))
+        {
+            index++;
+            var target = v.TryGetProperty("target", out var t) && t.ValueKind == System.Text.Json.JsonValueKind.String ? t.GetString() : null;
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                throw new InvalidOperationException($"Volume {index} of '{service}' has no target path, so it can't be mounted.");
+            }
+
+            // An unnamed volume still gets a stable name, so its data survives a redeploy.
+            var name = v.TryGetProperty("name", out var n) && n.ValueKind == System.Text.Json.JsonValueKind.String &&
+                       n.GetString() is { Length: > 0 } named
+                ? named
+                : $"{service}-volume-{index.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            var claim = ClaimName(name);
+            for (var i = 2; !claims.Add(claim); i++)
+            {
+                claim = ClaimName($"{name}-{i.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+            }
+
+            volumes.Add(new KubernetesVolume(name, claim, target,
+                v.TryGetProperty("readOnly", out var ro) && ro.ValueKind == System.Text.Json.JsonValueKind.True,
+                config.VolumeSize(name), config.VolumeStorageClass(name)));
+        }
+
+        return volumes;
+    }
+
+    /// <summary>
+    /// The service's replicas: its count, or the default, except that a service with a writable
+    /// volume gets one unless its count says otherwise, and its count can't be more than one.
+    /// </summary>
+    private static int Replicas(string service, int? count, int defaultReplicas, IReadOnlyList<KubernetesVolume> volumes)
+    {
+        var writable = volumes.Where(v => !v.ReadOnly).Select(v => v.Name).ToList();
+        if (writable.Count == 0)
+        {
+            return count ?? defaultReplicas;
+        }
+
+        if (count > 1)
+        {
+            throw new InvalidOperationException(
+                $"'{service}' has a volume ({string.Join(", ", writable)}) and a count of {count}: its pods would share the " +
+                "volume's files, which a database doesn't survive, and a ReadWriteOnce claim is only mounted on one node. " +
+                $"Set serviceOverrides.{service}.count to 1.");
+        }
+
+        return count ?? 1;
+    }
+
+    /// <summary>
+    /// A volume's claim name: a DNS label (lowercase letters, digits and '-', at most 63 characters),
+    /// since it also names the pod's volume. A name that has to be shortened ends in a hash of the
+    /// whole name, so two long names don't become the same claim.
+    /// </summary>
+    internal static string ClaimName(string volume)
+    {
+        var label = DnsLabel(volume);
+        if (label.Length <= 63)
+        {
+            return label;
+        }
+
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(volume)))[..8].ToLowerInvariant();
+        return $"{label[..54].TrimEnd('-')}-{hash}";
+    }
+
+    private static string DnsLabel(string name) => Deployify.Core.State.EnvironmentScopedSettings.NamespaceLabel(name);
 
     /// <summary>
     /// The pod's <c>imagePullSecrets</c>: the configured ones, plus the registry Secret Deployify
@@ -354,6 +519,12 @@ public sealed class KubernetesManifestGenerator
         foreach (var stale in s_optionalFiles.Except(rendered.Select(r => r.FileName)))
         {
             File.Delete(Path.Combine(dir, stale));
+        }
+
+        foreach (var stale in Directory.GetFiles(dir, KubernetesManifestBuilder.VolumeFilePrefix + "*.yaml")
+                     .Where(f => !rendered.Any(r => r.FileName == Path.GetFileName(f))))
+        {
+            File.Delete(stale);
         }
 
         // Whatever the renderers do, an external backend means no secret value on disk.

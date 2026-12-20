@@ -89,6 +89,44 @@ public sealed class KubernetesTargetConfig
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? RestrictedPodSecurity { get; set; }
+
+    /// <summary>
+    /// Storage each volume's PersistentVolumeClaim requests, unless <see cref="Volumes"/> gives it its own.
+    /// Null means 1Gi. A claim can grow later if its storage class allows it, never shrink.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DefaultVolumeSize { get; set; }
+
+    /// <summary>Storage class of the volumes' claims. Null uses the cluster's default class.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StorageClassName { get; set; }
+
+    /// <summary>
+    /// Settings for single volumes, keyed by the volume's name in the AppHost (as <c>deployify explain</c>
+    /// shows it): <c>{ "pg-data": { "size": "20Gi" } }</c>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, KubernetesVolumeConfig>? Volumes { get; set; }
+
+    /// <summary>The size a volume's claim requests.</summary>
+    internal string VolumeSize(string volume)
+        => Volumes?.GetValueOrDefault(volume)?.Size is { Length: > 0 } size ? size
+            : string.IsNullOrWhiteSpace(DefaultVolumeSize) ? "1Gi" : DefaultVolumeSize.Trim();
+
+    /// <summary>The storage class of a volume's claim, or null for the cluster's default.</summary>
+    internal string? VolumeStorageClass(string volume)
+        => Volumes?.GetValueOrDefault(volume)?.StorageClassName is { Length: > 0 } storageClass ? storageClass
+            : string.IsNullOrWhiteSpace(StorageClassName) ? null : StorageClassName.Trim();
+}
+
+/// <summary>One volume's settings, under targetConfig["kubernetes"].volumes.</summary>
+public sealed class KubernetesVolumeConfig
+{
+    /// <summary>Storage the claim requests, e.g. <c>20Gi</c>.</summary>
+    public string? Size { get; set; }
+
+    /// <summary>The claim's storage class.</summary>
+    public string? StorageClassName { get; set; }
 }
 
 /// <summary>OpenShift Route settings, under targetConfig["kubernetes"].routes or targetConfig["openshift"].routes.</summary>

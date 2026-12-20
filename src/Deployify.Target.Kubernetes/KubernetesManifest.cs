@@ -123,8 +123,25 @@ public sealed class KubernetesServiceManifest
 
     /// <summary>Pods carry the restricted Pod Security Standard's security context.</summary>
     public bool RestrictedPodSecurity { get; set; }
-    public bool HasPvc { get; set; }
-    public string? PvcStorageSize { get; set; }
+    // ── Command and volumes ───────────────────────────────────────────────────
+    /// <summary>The AppHost's entrypoint (<c>WithEntrypoint</c>), or null for the image's.</summary>
+    public List<string>? Command { get; set; }
+
+    /// <summary>
+    /// The AppHost's args (<c>WithArgs</c>), or null for the image's, as the manifest writes them:
+    /// every <c>$</c> doubled, and an argument holding a secret as <c>$(NAME)</c> of the env var that
+    /// holds it (see <see cref="KubernetesManifestGenerator.SecretArgVariable"/>).
+    /// </summary>
+    public List<string>? Args { get; set; }
+
+    /// <summary>The AppHost's volumes, each a PersistentVolumeClaim in the service's namespace.</summary>
+    public List<KubernetesVolume> Volumes { get; set; } = [];
+
+    /// <summary>
+    /// A volume the service writes to. Its pods then run one at a time (one replica, Recreate):
+    /// a ReadWriteOnce claim is mounted on one node, and two copies of a database must not share its files.
+    /// </summary>
+    public bool HasWritableVolume => Volumes.Any(v => !v.ReadOnly);
 
     /// <summary>Secrets the pod lists in <c>imagePullSecrets</c>.</summary>
     public List<string> ImagePullSecrets { get; set; } = [];
@@ -153,6 +170,16 @@ public sealed class KubernetesServiceManifest
 }
 
 /// <summary>A docker-registry Secret Deployify maintains: its name, the registry, and the configured login.</summary>
+/// <summary>A volume of a service: the claim Deployify creates for it and where the container sees it.</summary>
+/// <param name="Name">The volume's name in the AppHost (or <c>{service}-volume-{n}</c> for an unnamed one).</param>
+/// <param name="ClaimName">The PersistentVolumeClaim, and the pod's volume: a DNS label made from <paramref name="Name"/>.</param>
+/// <param name="MountPath">Where the container sees it.</param>
+/// <param name="ReadOnly">Mounted read-only.</param>
+/// <param name="Size">The storage the claim requests.</param>
+/// <param name="StorageClassName">The claim's storage class, or null for the cluster's default.</param>
+public sealed record KubernetesVolume(
+    string Name, string ClaimName, string MountPath, bool ReadOnly, string Size, string? StorageClassName);
+
 public sealed record RegistryPullSecret(string Name, string Server, string? Username, string? Password);
 
 public sealed class KubernetesPort

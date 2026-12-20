@@ -69,9 +69,9 @@ internal static class KubernetesManifestBuilder
             files.Add(("ingress.yaml", Ingress(svc)));
         }
 
-        if (svc.HasPvc)
+        foreach (var volume in svc.Volumes)
         {
-            files.Add(("pvc.yaml", Pvc(svc)));
+            files.Add((VolumeFileName(volume), Claim(svc, volume)));
         }
 
         return files;
@@ -112,6 +112,12 @@ internal static class KubernetesManifestBuilder
         }));
         return files;
     }
+
+    /// <summary>The file of a volume's PersistentVolumeClaim.</summary>
+    public static string VolumeFileName(KubernetesVolume volume) => $"{VolumeFilePrefix}{volume.ClaimName}.yaml";
+
+    /// <summary>What every volume file's name starts with, so stale ones can be found.</summary>
+    public const string VolumeFilePrefix = "volume-";
 
     /// <summary>The label on a job run and its pods: the job's name.</summary>
     public const string JobLabel = "deployify/job";
@@ -279,6 +285,9 @@ internal static class KubernetesManifestBuilder
         Spec = new DeploymentSpec
         {
             Replicas = svc.Replicas,
+            // A ReadWriteOnce claim stays attached to the old pod's node until that pod is gone, and two
+            // copies of a database must never write to the same files: replace the pod, don't overlap.
+            Strategy = svc.HasWritableVolume ? new DeploymentStrategy { Type = "Recreate" } : null,
             Selector = new LabelSelector
             {
                 MatchLabels = new Dictionary<string, string>(StringComparer.Ordinal) { ["app"] = svc.ServiceName }
@@ -305,29 +314,59 @@ internal static class KubernetesManifestBuilder
                 RestartPolicy = restartPolicy,
                 ImagePullSecrets = NullIfEmpty([.. svc.ImagePullSecrets.Select(n => new PullSecretReference { Name = n })]),
                 Containers = [Container(svc)],
-                Volumes = svc.UsesKeyVaultCsi
-                    ?
-                    [
-                        new Volume
-                        {
-                            Name = "keyvault-secrets",
-                            Csi = new CsiVolumeSource
-                            {
-                                Driver = "secrets-store.csi.k8s.io",
-                                ReadOnly = true,
-                                VolumeAttributes = new Dictionary<string, string>(StringComparer.Ordinal)
-                                {
-                                    ["secretProviderClass"] = KubernetesManifestGenerator.SecretProviderClassName(svc)
-                                }
-                            }
-                        }
-                    ]
-                    : null,
+                Volumes = NullIfEmpty(PodVolumes(svc)),
                 SecurityContext = svc.RestrictedPodSecurity
                     ? new PodSecurityContext { RunAsNonRoot = true, SeccompProfile = new SeccompProfile { Type = "RuntimeDefault" } }
                     : null
             }
         };
+    }
+
+    /// <summary>The pod's volumes: the Key Vault CSI mount, then one per claim.</summary>
+    private static List<Volume> PodVolumes(KubernetesServiceManifest svc)
+    {
+        var volumes = new List<Volume>();
+        if (svc.UsesKeyVaultCsi)
+        {
+            volumes.Add(new Volume
+            {
+                Name = "keyvault-secrets",
+                Csi = new CsiVolumeSource
+                {
+                    Driver = "secrets-store.csi.k8s.io",
+                    ReadOnly = true,
+                    VolumeAttributes = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["secretProviderClass"] = KubernetesManifestGenerator.SecretProviderClassName(svc)
+                    }
+                }
+            });
+        }
+
+        volumes.AddRange(svc.Volumes.Select(v => new Volume
+        {
+            Name = v.ClaimName,
+            PersistentVolumeClaim = new PersistentVolumeClaimVolumeSource { ClaimName = v.ClaimName }
+        }));
+        return volumes;
+    }
+
+    /// <summary>Where the container sees each pod volume.</summary>
+    private static List<VolumeMount> VolumeMounts(KubernetesServiceManifest svc)
+    {
+        var mounts = new List<VolumeMount>();
+        if (svc.UsesKeyVaultCsi)
+        {
+            // Mounting the volume is what makes the driver fetch the secrets and sync the
+            // Secret the env vars read, so it's needed even though the app reads env vars.
+            mounts.Add(new VolumeMount { Name = "keyvault-secrets", MountPath = KubernetesManifestGenerator.KeyVaultMountPath, ReadOnly = true });
+        }
+
+        mounts.AddRange(svc.Volumes.Select(v => new VolumeMount
+        {
+            Name = v.ClaimName, MountPath = v.MountPath, ReadOnly = v.ReadOnly ? true : null
+        }));
+        return mounts;
     }
 
     private static Container Container(KubernetesServiceManifest svc)
@@ -380,6 +419,8 @@ internal static class KubernetesManifestBuilder
         {
             Name = svc.ServiceName,
             Image = ImageReference.Format(svc.Image!, svc.ImageTag),
+            Command = svc.Command is null ? null : [.. svc.Command.Select(c => new Quoted(c))],
+            Args = svc.Args is null ? null : [.. svc.Args.Select(a => new Quoted(a))],
             Ports = NullIfEmpty([.. svc.Ports.Select(p => new NamedContainerPort { Name = p.Name, ContainerPort = p.ContainerPort, Protocol = p.Protocol })]),
             EnvFrom = NullIfEmpty(envFrom),
             Env = NullIfEmpty(
@@ -399,11 +440,7 @@ internal static class KubernetesManifestBuilder
             },
             LivenessProbe = Probe(15, 20),
             ReadinessProbe = Probe(5, 10),
-            // Mounting the volume is what makes the driver fetch the secrets and sync the
-            // Secret the env vars read, so it's needed even though the app reads env vars.
-            VolumeMounts = svc.UsesKeyVaultCsi
-                ? [new VolumeMount { Name = "keyvault-secrets", MountPath = KubernetesManifestGenerator.KeyVaultMountPath, ReadOnly = true }]
-                : null,
+            VolumeMounts = NullIfEmpty(VolumeMounts(svc)),
             // No runAsUser: OpenShift assigns each namespace its own UID range and rejects any other.
             SecurityContext = svc.RestrictedPodSecurity
                 ? new ContainerSecurityContext { AllowPrivilegeEscalation = false, Capabilities = new Capabilities { Drop = ["ALL"] } }
@@ -490,15 +527,24 @@ internal static class KubernetesManifestBuilder
         };
     }
 
-    private static PersistentVolumeClaimManifest Pvc(KubernetesServiceManifest svc) => new()
+    /// <summary>
+    /// A volume's PersistentVolumeClaim. <c>helm.sh/resource-policy: keep</c> makes <c>helm uninstall</c>
+    /// leave it, so on the Helm target too only destroy's --volumes deletes data.
+    /// </summary>
+    private static PersistentVolumeClaimManifest Claim(KubernetesServiceManifest svc, KubernetesVolume volume) => new()
     {
-        Metadata = Meta(svc, $"{svc.ServiceName}-pvc"),
+        Metadata = Meta(svc, volume.ClaimName, new Dictionary<string, Quoted>(StringComparer.Ordinal)
+        {
+            ["deployify/volume"] = volume.Name,
+            ["helm.sh/resource-policy"] = "keep"
+        }),
         Spec = new PersistentVolumeClaimSpec
         {
             AccessModes = ["ReadWriteOnce"],
+            StorageClassName = volume.StorageClassName,
             Resources = new StorageRequest
             {
-                Requests = new Dictionary<string, string>(StringComparer.Ordinal) { ["storage"] = svc.PvcStorageSize ?? "1Gi" }
+                Requests = new Dictionary<string, string>(StringComparer.Ordinal) { ["storage"] = volume.Size }
             }
         }
     };

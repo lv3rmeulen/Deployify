@@ -49,6 +49,46 @@ Two settings exist for OpenShift and are off by default: `"routes": {}` generate
 Pod Security Standard's security context. The [OpenShift target](/Deployify/targets/openshift/)
 turns both on for you, and checks that the cluster serves Routes.
 
+## Entrypoint, args and volumes
+
+A container's entrypoint and args from the AppHost (`WithEntrypoint`, `WithArgs`) become the
+container's `command` and `args`, replacing the image's `ENTRYPOINT` and `CMD` as Docker does. Every
+`$` is written as `$$`, so a shell argument such as `redis-server --requirepass $REDIS_PASSWORD`
+reaches the shell as written. An argument that holds a secret parameter goes into an environment
+variable of its own, kept by the secret backend like the other secrets, and the argument becomes
+`$(DEPLOYIFY_ARG_n)`, so no secret is written into the Deployment. (The Vault backend renders a
+project's secrets into a file, so a project's secret argument is refused there.)
+
+Each volume (`WithVolume`, `WithDataVolume`) becomes a `ReadWriteOnce` PersistentVolumeClaim in the
+service's namespace, named after the volume and mounted where the AppHost says; an unnamed volume
+is named `{service}-volume-{n}`. Claims request 1Gi from the cluster's default storage class unless
+you say otherwise:
+
+```json
+"kubernetes": {
+  "defaultVolumeSize": "5Gi",
+  "storageClassName": "fast-ssd",
+  "volumes": { "pg-data": { "size": "50Gi" } }
+}
+```
+
+`volumes` is keyed by the volume's name in the AppHost, which `deployify explain` shows. A claim can
+grow later if its storage class allows it, but never shrink.
+
+A service with a writable volume runs one pod, and a new version replaces it (`Recreate`) rather than
+running next to it: the claim is mounted on one node, and two copies of a database must not share
+its files. It gets one replica even when `defaultReplicas` is higher, a `count` above one in
+`serviceOverrides` is refused, and canary and blue-green rollouts are refused for it. Read-only
+volumes change none of this. Bind mounts name files on the machine that ran the AppHost, which the
+cluster's nodes don't have, so they are left out with a warning.
+
+Volumes hold data, so `destroy` and `prune` keep them unless you pass `--volumes`: the service's
+workloads go, and its namespace stays with only the claims, labeled `deployify/data-only`. Plans
+don't list such a namespace as a deployed service. Deploying the service again reattaches its data,
+and `destroy --volumes` deletes the claims and the namespace, including those left by earlier
+prunes. This holds for the Kubernetes, Helm, OpenShift and OVHcloud targets; on Argo CD and Flux
+the controller's own pruning decides what happens to a claim.
+
 ## Private registries
 
 To pull images from a private registry, either list pull Secrets you manage yourself, or give

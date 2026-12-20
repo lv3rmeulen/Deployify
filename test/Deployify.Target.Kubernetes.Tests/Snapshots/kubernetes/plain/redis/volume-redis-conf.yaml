@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-conf
+  namespace: shop-redis
+  labels:
+    app: redis
+    app.kubernetes.io/managed-by: deployify
+  annotations:
+    deployify/volume: "redis-conf"
+    helm.sh/resource-policy: "keep"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: fast-ssd
+  resources:
+    requests:
+      storage: 1Gi

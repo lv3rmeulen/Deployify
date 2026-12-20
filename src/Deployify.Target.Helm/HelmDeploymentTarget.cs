@@ -581,6 +581,10 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         await Kubernetes.DeleteServiceAsync(config, service, options, ct);
     }
 
+    /// <summary>As on Kubernetes: with --volumes, the namespaces that only held a removed service's volumes.</summary>
+    public Task<IReadOnlyList<string>> DestroyEnvironmentAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
+        => Kubernetes.DestroyEnvironmentAsync(config, options, ct);
+
     public Task<IReadOnlyList<string>> DescribeKeptAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
         => Kubernetes.DescribeKeptAsync(config, options, ct);
 }
