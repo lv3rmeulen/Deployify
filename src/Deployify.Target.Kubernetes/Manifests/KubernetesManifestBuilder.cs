@@ -45,7 +45,7 @@ internal static class KubernetesManifestBuilder
         if (svc.UsesVaultAgent)
         {
             // For reference (and for setting up roles by hand when manageAuth is off); kubectl ignores .hcl files.
-            files.Add(("vault-policy.hcl", VaultPolicy.ReadOnly(svc.VaultKvApiPath!)));
+            files.Add(("vault-policy.hcl", VaultPolicy.ReadOnly(svc.VaultKvApiPath!, svc.VaultCandidateKvApiPath!)));
         }
 
         // Key Vault: the CSI driver reads the secrets with the pod's identity and syncs them into a Secret.

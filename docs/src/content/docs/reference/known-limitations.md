@@ -50,7 +50,9 @@ Smaller limitations are described on the page they apply to:
   at its node's address. ([Nomad](/Deployify/targets/nomad/))
 - Canary and blue-green aren't available on Docker Compose, IIS, the host target, DigitalOcean App
   Platform, Fly.io, Radius, Railway, Render or plugin targets, and Helm has no blue-green. On Kubernetes, canary weights are rounded to whole
-  pods; on Nomad, the canaries' share is fixed for the whole rollout.
+  pods; on Nomad, the canaries' share is fixed for the whole rollout. With Key Vault on the Kubernetes targets,
+  the candidate's new secrets reach the CSI driver's shared Secret at the start, so a running pod
+  that restarts before promotion reads them.
   ([Canary and blue-green](/Deployify/guides/rollout-strategies/))
 - On OpenShift, the deploy account must be able to create and label namespaces (one per service),
   so an account that can only request projects can't deploy. Container images that need root or a

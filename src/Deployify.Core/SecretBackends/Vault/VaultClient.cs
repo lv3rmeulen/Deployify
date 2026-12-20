@@ -126,6 +126,18 @@ public sealed class VaultClient : IDisposable
         return (await WriteKvAsync(mount, path, data, current.Version, ct), true);
     }
 
+    /// <summary>Deletes an entry with all its versions; one that isn't there is no error.</summary>
+    public async Task DeleteKvAsync(string mount, string path, CancellationToken ct = default)
+    {
+        using var resp = await _http.DeleteAsync(KvUrl(mount, "metadata", path), ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return;
+        }
+
+        await EnsureSuccessAsync(resp, $"delete {mount}/{path}", ct);
+    }
+
     /// <summary>Creates or replaces an ACL policy.</summary>
     public async Task WritePolicyAsync(string name, string hcl, CancellationToken ct = default)
     {

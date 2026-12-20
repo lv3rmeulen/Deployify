@@ -23,29 +23,29 @@ namespace Deployify.Target.Kubernetes;
 /// is pointed at the preview pods.</item>
 /// </list>
 /// Promotion applies the generated manifests, so the service ends up exactly as a plain apply
-/// leaves it; the candidate's objects are then deleted. The candidate reads a copy of the new
-/// ConfigMap, so the running pods keep their values until promotion.
+/// leaves it; the candidate's objects are then deleted. The candidate reads copies of the new
+/// ConfigMap and secrets, so the running pods keep their values until promotion.
 /// </summary>
 internal sealed class KubernetesTrafficShifter(ILogger logger)
 {
-    /// <summary>Services whose secrets changed when the candidate started; their pods restart at promotion.</summary>
-    private readonly ConcurrentDictionary<string, bool> _restartOnPromote = new();
-
     public static string CanaryName(string service) => $"{service}-canary";
 
     public static string PreviewName(string service) => $"{service}-preview";
 
     public static string CandidateConfigName(string service) => $"{service}-config-candidate";
 
+    /// <summary>The candidate's copy of the service's Secret, holding the new values.</summary>
+    public static string CandidateSecretName(string service) => $"{service}-secrets-candidate";
+
     public static bool IsPreview(string service, string candidate) => candidate == PreviewName(service);
 
     /// <summary>
-    /// Starts the candidate. <paramref name="syncSecrets"/> puts the service's secrets in their
-    /// backend (as a plain apply would) and reports whether running pods need a restart to see them.
+    /// Starts the candidate, after the caller removed any earlier one and put its secrets in place:
+    /// <paramref name="candidateSecret"/> is the Secret holding them, which the candidate refers to
+    /// instead of the service's own, or null when it reads them some other way.
     /// </summary>
     public async Task<AppliedRevision> StartAsync(
-        KubectlRunner kubectl, KubernetesServiceManifest svc, RolloutStrategy strategy,
-        Func<CancellationToken, Task<bool>> syncSecrets, CancellationToken ct)
+        KubectlRunner kubectl, KubernetesServiceManifest svc, RolloutStrategy strategy, string? candidateSecret, CancellationToken ct)
     {
         var service = svc.ServiceName;
         var ns = svc.Namespace;
@@ -54,14 +54,6 @@ internal sealed class KubernetesTrafficShifter(ILogger logger)
         var stable = Math.Max(1, KubernetesDeploymentStatus.Parse(live).SpecReplicas);
         var preview = strategy.Kind == RolloutStrategyKind.BlueGreen;
         var name = preview ? PreviewName(service) : CanaryName(service);
-
-        // Leftovers of an interrupted rollout would keep their old pods and selector.
-        await RemoveCandidatesAsync(kubectl, ns, service, ct);
-
-        if (await syncSecrets(ct))
-        {
-            _restartOnPromote[$"{ns}/{service}"] = true;
-        }
 
         var files = KubernetesManifestBuilder.Build(svc);
         string? configName = null;
@@ -75,7 +67,7 @@ internal sealed class KubernetesTrafficShifter(ILogger logger)
         var deployment = files.First(f => f.FileName == "deployment.yaml").Model;
         await kubectl.ApplyTextAsync(CandidateManifests.Deployment(
             KubernetesManifestBuilder.ToText(deployment), service, name, preview,
-            preview ? stable : 1, configName, $"{service}-config"), ct);
+            preview ? stable : 1, configName, $"{service}-config", candidateSecret, KubernetesManifestGenerator.SecretName(svc)), ct);
 
         string? url = null;
         if (preview && files.FirstOrDefault(f => f.FileName == "service.yaml").Model is { } serviceModel)
@@ -157,9 +149,6 @@ internal sealed class KubernetesTrafficShifter(ILogger logger)
         logger.LogInformation("Removed the candidate of {Namespace}/{Name}.", ns, service);
     }
 
-    /// <summary>True (once) when the service's pods must restart at promotion to read changed secrets.</summary>
-    public bool TakeRestart(string ns, string service) => _restartOnPromote.TryRemove($"{ns}/{service}", out _);
-
     /// <summary>
     /// Sends all traffic back to the service's own pods and deletes any candidate. Safe to call
     /// when there is none; used before a restore and before starting a new candidate.
@@ -175,6 +164,7 @@ internal sealed class KubernetesTrafficShifter(ILogger logger)
         await kubectl.DeleteAsync("deployment", ns, PreviewName(service), ct);
         await kubectl.DeleteAsync("service", ns, PreviewName(service), ct);
         await kubectl.DeleteAsync("configmap", ns, CandidateConfigName(service), ct);
+        await kubectl.DeleteAsync("secret", ns, CandidateSecretName(service), ct);
     }
 
     internal static string SelectorPatch(string app)

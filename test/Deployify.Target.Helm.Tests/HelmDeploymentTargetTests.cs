@@ -132,6 +132,25 @@ public sealed class HelmDeploymentTargetTests
         HelmCall(fake, "upgrade").Sensitive.ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData("8", true)]
+    [InlineData("7", false)]
+    public async Task Apply_RestartsThePods_WhenTheInlineSecretGotANewVersion(string after, bool restarts)
+    {
+        // The inline Secret is part of the chart, so only its version tells whether the upgrade changed it.
+        var version = "7";
+        var fake = new FakeProcessRunner()
+            .When(c => c.Args.Contains("jsonpath={.metadata.resourceVersion}") && c.Args.Contains("pg-secrets"), _ => Ok(version))
+            .When(c => c.FileName == "helm" && c.Args.Contains("upgrade") && c.Args.Contains("pg"), _ => { version = after; return Ok(); });
+        using var dir = new TempDir();
+        var target = Target(fake);
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), Fixtures.Config(), dir.Path, Ct);
+
+        await target.ApplyAsync(Fixtures.ManifestWithSecret(), Fixtures.Config(), dir.Path, Ct);
+
+        fake.Calls.Any(c => c.Args.SequenceEqual(new[] { "rollout", "restart", "deployment/pg", "-n", "test-pg" })).ShouldBe(restarts);
+    }
+
     // ── plan / diff ──────────────────────────────────────────────────────────
 
     [Fact]

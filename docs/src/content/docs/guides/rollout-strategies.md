@@ -114,8 +114,14 @@ soon as it is ready. The output says what share each step really got. Blue-green
 Service selector at the preview's pods. Promotion applies the generated manifests, so the
 service's own Deployment rolls out the new version (for blue-green while the Service still points
 at the preview, so no request reaches a half-updated Deployment), then the candidate is deleted.
-The candidate reads a copy of the new ConfigMap (`<service>-config-candidate`), so the running pods
-keep their values until promotion.
+The candidate reads copies of the new ConfigMap (`<service>-config-candidate`) and secrets, so the
+running pods keep their values until promotion, and an aborted rollout leaves them as they were.
+With the `Inline` and `KubernetesSecret` backends the copy is a `<service>-secrets-candidate` Secret;
+with Vault it is `<path>/_candidate`, next to the service's own path, which the generated policy
+also lets the service read (with `manageAuth` off, your policy must allow it too). Promotion writes
+the service's own secrets and restarts its pods when they changed; the copies are deleted with the
+candidate. Key Vault is the exception: the CSI driver keeps one Secret per service, so new values
+are written at the start, and a running pod that restarts before promotion reads them.
 
 **Helm.** Canary works as on Kubernetes: the canary Deployment is applied with kubectl next to
 the release, and promotion is a normal `helm upgrade`. Blue-green isn't offered, because

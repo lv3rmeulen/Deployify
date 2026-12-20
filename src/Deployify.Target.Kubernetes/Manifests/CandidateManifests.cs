@@ -25,7 +25,7 @@ internal static class CandidateManifests
     /// </summary>
     public static string Deployment(
         string deploymentYaml, string service, string name, bool preview, int replicas,
-        string? configMapName, string originalConfigMapName)
+        string? configMapName, string originalConfigMapName, string? secretName = null, string? originalSecretName = null)
     {
         var (stream, root) = Load(deploymentYaml);
         var metadata = Map(root, "metadata");
@@ -51,6 +51,15 @@ internal static class CandidateManifests
 
         podLabels.Children[new YamlScalarNode(CandidateOfLabel)] = new YamlScalarNode(service);
 
+        if (secretName is not null && originalSecretName is not null &&
+            Child(Map(template, "spec"), "containers") is YamlSequenceNode secretContainers)
+        {
+            foreach (var container in secretContainers.Children.OfType<YamlMappingNode>())
+            {
+                RenameSecretReferences(container, originalSecretName, secretName);
+            }
+        }
+
         if (configMapName is not null && Child(Map(template, "spec"), "containers") is YamlSequenceNode containers)
         {
             foreach (var container in containers.Children.OfType<YamlMappingNode>())
@@ -71,6 +80,50 @@ internal static class CandidateManifests
             }
         }
 
+        return Save(stream);
+    }
+
+    /// <summary>
+    /// Points a container's <c>envFrom.secretRef</c> and <c>env[].valueFrom.secretKeyRef</c> at <paramref name="to"/>
+    /// where they name <paramref name="from"/>: the candidate reads the new values from its own copy.
+    /// </summary>
+    private static void RenameSecretReferences(YamlMappingNode container, string from, string to)
+    {
+        if (Child(container, "envFrom") is YamlSequenceNode envFrom)
+        {
+            foreach (var source in envFrom.Children.OfType<YamlMappingNode>())
+            {
+                Rename(Child(source, "secretRef") as YamlMappingNode);
+            }
+        }
+
+        if (Child(container, "env") is YamlSequenceNode env)
+        {
+            foreach (var variable in env.Children.OfType<YamlMappingNode>())
+            {
+                if (Child(variable, "valueFrom") is YamlMappingNode valueFrom)
+                {
+                    Rename(Child(valueFrom, "secretKeyRef") as YamlMappingNode);
+                }
+            }
+        }
+
+        void Rename(YamlMappingNode? reference)
+        {
+            if (reference is not null && Child(reference, "name") is YamlScalarNode { Value: { } current } && current == from)
+            {
+                reference.Children[new YamlScalarNode("name")] = new YamlScalarNode(to);
+            }
+        }
+    }
+
+    /// <summary>A copy of an object (a ConfigMap, a Secret) under <paramref name="name"/>, labelled as <paramref name="service"/>'s candidate's.</summary>
+    public static string Copy(string yaml, string service, string name)
+    {
+        var (stream, root) = Load(yaml);
+        var metadata = Map(root, "metadata");
+        metadata.Children[new YamlScalarNode("name")] = new YamlScalarNode(name);
+        Labels(metadata, service);
         return Save(stream);
     }
 

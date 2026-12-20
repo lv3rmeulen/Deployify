@@ -485,6 +485,20 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   its sidecars. On Vault, a job's pod has the agent render the secrets once, as an init container
   (`agent-pre-populate-only`), and a job's pod names its own container as the default for
   `kubectl logs`.
+- Canary and blue-green rollouts on the Kubernetes, Helm, OpenShift and OVHcloud targets no longer
+  give the running pods the new secrets at the start. The service's own Secret, or its Vault path,
+  was written before the candidate started, so a stable pod that restarted during the rollout read
+  the new values, and an aborted rollout left them in place. The candidate now reads its own copy
+  (`<service>-secrets-candidate`, or `<path>/_candidate` on Vault), and promotion writes the
+  service's secrets and restarts its pods when they changed, inline secrets included. The generated
+  Vault policy also allows the candidate path; with `manageAuth` off, yours must too. Key Vault still
+  writes the new values at the start, because the CSI driver keeps one Secret per service.
+- `apply` on the Kubernetes, Helm, OpenShift and OVHcloud targets restarts the pods when inline secrets
+  changed. Changed values in `secret.yaml` (or in the chart's Secret, on Helm) reached the cluster, but
+  running pods read Secret values only at start, so they kept the old ones until something else
+  restarted them. `apply` now compares the Secret's version before and after and restarts the pods,
+  as it already did for the other backends. Without kubectl, the API fallback prints the restart
+  command instead.
 - `validate` on the Kubernetes targets no longer passes manifests the cluster rejects. It kept only
   the lines of a failed `kubectl apply --dry-run` that contained "error", and the API server's own
   refusal reads `The Deployment "api" is invalid: …`, so the file passed with no errors. A failed

@@ -2,3 +2,7 @@
 path "secret/data/deployify/shop/api" {
   capabilities = ["read"]
 }
+
+path "secret/data/deployify/shop/api/_candidate" {
+  capabilities = ["read"]
+}

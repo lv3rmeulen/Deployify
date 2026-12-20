@@ -95,6 +95,15 @@ public sealed class KubernetesServiceManifest
     /// <summary>Vault: API path used in templates and policies, e.g. <c>secret/data/deployify/shop/api</c>.</summary>
     public string? VaultKvApiPath => VaultPath is null ? null : VaultClient.KvApiPath(VaultMount, VaultPath);
 
+    /// <summary>
+    /// Vault: where a canary or preview reads its secrets (<c>{path}/_candidate</c>), so the running pods' agents
+    /// don't render the new values before promotion. The service's policy can read both.
+    /// </summary>
+    public string? VaultCandidatePath => VaultPath is null ? null : $"{VaultPath}/_candidate";
+
+    /// <summary>Vault: the API path of <see cref="VaultCandidatePath"/>.</summary>
+    public string? VaultCandidateKvApiPath => VaultCandidatePath is null ? null : VaultClient.KvApiPath(VaultMount, VaultCandidatePath);
+
     /// <summary>Vault: name of the Kubernetes auth role and the policy.</summary>
     public string? VaultRole { get; set; }
 

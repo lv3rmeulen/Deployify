@@ -164,9 +164,7 @@ public sealed partial class KubernetesDeploymentTarget(
             changed |= written && version > 1;
             if (vault.ManageAuth)
             {
-                await client.WritePolicyAsync(svc.VaultRole!, VaultPolicy.ReadOnly(svc.VaultKvApiPath!), ct);
-                await client.WriteKubernetesRoleAsync(
-                    vault.AuthMount, svc.VaultRole!, svc.ServiceName, svc.Namespace, [svc.VaultRole!], ct);
+                await WriteVaultAuthAsync(client, vault, svc, ct);
             }
 
             foreach (var key in svc.SecretData.Keys)
@@ -352,9 +350,11 @@ public sealed partial class KubernetesDeploymentTarget(
                     await EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
                     // Secrets go to their backend first, so the pods find them when they start.
                     var secretsChanged = await SyncSecretsAsync(svc, config, kubectl, ct);
+                    var inlineBefore = await InlineSecretVersionAsync(svc, kubectl, ct);
                     var (ok, output) = await kubectl.ApplyDirectoryAsync(svcDir, ct);
                     if (ok)
                     {
+                        secretsChanged |= await InlineSecretChangedAsync(svc, kubectl, inlineBefore, ct);
                         logger.LogInformation("[kubectl] {Name}: {Out}", svc.ServiceName, output.Trim());
                         if (secretsChanged && !await kubectl.RolloutRestartAsync(svc.ServiceName, svc.Namespace, ct))
                         {
@@ -839,11 +839,14 @@ public sealed partial class KubernetesDeploymentTarget(
         {
             await EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
             var secretsChanged = await SyncSecretsAsync(svc, config, kubectl, ct);
+            var inlineBefore = await InlineSecretVersionAsync(svc, kubectl, ct);
             var (ok, output) = await kubectl.ApplyDirectoryAsync(svcDir, ct);
             if (!ok)
             {
                 return new AppliedRevision { ServiceName = service, Success = false, Error = output.Trim() };
             }
+
+            secretsChanged |= await InlineSecretChangedAsync(svc, kubectl, inlineBefore, ct);
 
             if (secretsChanged && !await kubectl.RolloutRestartAsync(service, svc.Namespace, ct))
             {
@@ -893,6 +896,8 @@ public sealed partial class KubernetesDeploymentTarget(
 
         // Traffic back to the service's own pods first, then any canary or preview goes.
         await KubernetesTrafficShifter.RemoveCandidatesAsync(kubectl, ns, service, ct);
+        await DeleteVaultCandidateAsync(config, cfg, service, ct);
+        _restartOnPromote.TryRemove($"{ns}/{service}", out _);
         await RestoreConfigAsync(kubectl, ns, snapshot, ct);
 
         var json = await kubectl.GetDeploymentJsonAsync(service, ns, ct);
@@ -1105,11 +1110,121 @@ public sealed partial class KubernetesDeploymentTarget(
         try
         {
             await EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
-            return await _shifter.StartAsync(kubectl, svc, strategy, c => SyncSecretsAsync(svc, config, kubectl, c), ct);
+            await KubernetesTrafficShifter.RemoveCandidatesAsync(kubectl, svc.Namespace, service, ct);
+            var candidateSecret = await PrepareCandidateSecretsAsync(svc, config, kubectl, ct);
+            return await _shifter.StartAsync(kubectl, svc, strategy, candidateSecret, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return new AppliedRevision { ServiceName = service, Success = false, Error = ex.Message };
+        }
+    }
+
+    /// <summary>
+    /// Puts the new secret values where only the candidate reads them, so the service's running pods
+    /// keep theirs until promotion, and an aborted rollout leaves them as they were:
+    /// <list type="bullet">
+    /// <item>Kubernetes Secret backends and inline secrets: a copy of the Secret, <c>{service}-secrets-candidate</c>,
+    /// whose name is returned so the candidate's Deployment refers to it;</item>
+    /// <item>the Vault agent: <see cref="KubernetesServiceManifest.VaultCandidatePath"/>, which
+    /// <paramref name="svc"/> is pointed at, so the candidate's agent renders it;</item>
+    /// <item>Key Vault: the vault itself, as before. The CSI driver keeps one Secret per service, so the
+    /// running pods read the new values if they restart before promotion.</item>
+    /// </list>
+    /// The service's own secrets are written at promotion (<see cref="PromoteAsync"/>).
+    /// </summary>
+    internal async Task<string?> PrepareCandidateSecretsAsync(
+        KubernetesServiceManifest svc, EnvironmentConfig config, KubectlRunner kubectl, CancellationToken ct)
+    {
+        // The candidate pulls the same image with the same login.
+        if (svc.RegistrySecret is { } registry)
+        {
+            await SyncRegistrySecretAsync(svc, registry, kubectl, ct);
+        }
+
+        if (!svc.HasSecret)
+        {
+            return null;
+        }
+
+        var name = KubernetesTrafficShifter.CandidateSecretName(svc.ServiceName);
+        var labels = new Dictionary<string, string>
+        {
+            ["app"] = svc.ServiceName,
+            [Manifests.CandidateManifests.CandidateOfLabel] = svc.ServiceName
+        };
+
+        if (svc.UsesKeyVaultCsi)
+        {
+            if (await SyncSecretsAsync(svc, config, kubectl, ct))
+            {
+                _restartOnPromote[$"{svc.Namespace}/{svc.ServiceName}"] = true;
+            }
+
+            return null;
+        }
+
+        if (svc.UsesVaultAgent)
+        {
+            var vault = config.Secrets.Vault;
+            using var client = VaultClientFactory(vault);
+            await client.WriteKvAsync(svc.VaultMount, svc.VaultCandidatePath!, svc.SecretData, ct: ct);
+            if (vault.ManageAuth)
+            {
+                await WriteVaultAuthAsync(client, vault, svc, ct);
+            }
+
+            svc.VaultPath = svc.VaultCandidatePath;
+            return null;
+        }
+
+        if (svc.UsesSecretRefs)
+        {
+            await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Build(svc.Namespace, name, svc.SecretData, labels), ct);
+            return name;
+        }
+
+        if (svc.WritesSecretManifest)
+        {
+            var secret = Manifests.KubernetesManifestBuilder.Build(svc).Single(f => f.FileName == KubernetesManifestGenerator.SecretFileName);
+            await kubectl.ServerSideApplyAsync(
+                Manifests.CandidateManifests.Copy(Manifests.KubernetesManifestBuilder.ToText(secret.Model), svc.ServiceName, name), ct);
+            return name;
+        }
+
+        return null;
+    }
+
+    /// <summary>The Vault policy (the service's path and its candidate path) and the Kubernetes auth role of a service.</summary>
+    private static async Task WriteVaultAuthAsync(VaultClient client, VaultConfig vault, KubernetesServiceManifest svc, CancellationToken ct)
+    {
+        await client.WritePolicyAsync(svc.VaultRole!, VaultPolicy.ReadOnly(svc.VaultKvApiPath!, svc.VaultCandidateKvApiPath!), ct);
+        await client.WriteKubernetesRoleAsync(vault.AuthMount, svc.VaultRole!, svc.ServiceName, svc.Namespace, [svc.VaultRole!], ct);
+    }
+
+    /// <summary>Services whose secrets reached their running pods' backend at the candidate's start (Key Vault); they restart at promotion.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _restartOnPromote = new();
+
+    /// <summary>True (once) when the service's pods must restart at promotion: see PrepareCandidateSecretsAsync.</summary>
+    internal bool TakeRestartOnPromote(string ns, string service) => _restartOnPromote.TryRemove($"{ns}/{service}", out _);
+
+    /// <summary>Deletes the candidate's Vault entry, which a rollout that ended (either way) no longer needs.</summary>
+    internal async Task DeleteVaultCandidateAsync(EnvironmentConfig config, KubernetesTargetConfig cfg, string service, CancellationToken ct)
+    {
+        if (config.Secrets.Backend != SecretBackendType.Vault)
+        {
+            return;
+        }
+
+        var vault = config.Secrets.Vault;
+        try
+        {
+            using var client = VaultClientFactory(vault);
+            await client.DeleteKvAsync(vault.Mount, $"{KubernetesManifestGenerator.VaultServicePath(vault, cfg, service)}/_candidate", ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Could not delete the candidate secrets of {Name} from Vault: {Message}", service, ex.Message);
         }
     }
 
@@ -1147,6 +1262,12 @@ public sealed partial class KubernetesDeploymentTarget(
             throw new InvalidOperationException($"Artifact directory not found: {svcDir}. Run 'deployify plan' first.");
         }
 
+        // The service's own secrets only now: until promotion its running pods kept the old values, and
+        // the candidate read the new ones from its own copy (see PrepareCandidateSecretsAsync).
+        var svc = await FindServiceAsync(manifest, config, cfg, service, ct);
+        var secretsChanged = await SyncSecretsAsync(svc, config, kubectl, ct);
+        var inlineBefore = await InlineSecretVersionAsync(svc, kubectl, ct);
+
         var serviceFile = Path.Combine(svcDir, "service.yaml");
         var files = Directory.GetFiles(svcDir, "*.yaml", SearchOption.AllDirectories)
             .Where(f => !KubernetesTrafficShifter.IsPreview(service, candidate) || f != serviceFile)
@@ -1157,15 +1278,18 @@ public sealed partial class KubernetesDeploymentTarget(
             throw new InvalidOperationException(output.Trim());
         }
 
+        secretsChanged |= await InlineSecretChangedAsync(svc, kubectl, inlineBefore, ct);
+
         if (KubernetesTrafficShifter.IsPreview(service, candidate) && File.Exists(serviceFile))
         {
             _serviceFileAfterSwitch[$"{ns}/{service}"] = serviceFile;
         }
 
         // Against every generated file, the held-back Service included; candidates keep their own label.
-        await PruneStaleAsync(kubectl, await FindServiceAsync(manifest, config, cfg, service, ct), Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
+        await PruneStaleAsync(kubectl, svc, Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
 
-        if (_shifter.TakeRestart(ns, service) && !await kubectl.RolloutRestartAsync(service, ns, ct))
+        secretsChanged |= _restartOnPromote.TryRemove($"{ns}/{service}", out _);
+        if (secretsChanged && !await kubectl.RolloutRestartAsync(service, ns, ct))
         {
             logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted.", service);
         }
@@ -1194,6 +1318,7 @@ public sealed partial class KubernetesDeploymentTarget(
         }
 
         await _shifter.FinishAsync(kubectl, ns, service, ct);
+        await DeleteVaultCandidateAsync(config, cfg, service, ct);
     }
 
     private async Task<DeploymentResult> ApplyViaApiAsync(
@@ -1202,11 +1327,8 @@ public sealed partial class KubernetesDeploymentTarget(
     {
         using var api = await KubernetesApiClient.CreateAsync(kubernetesConfig, logger, ct);
         await EnsureNamespaceIsFreeAsync(svc, api, ct);
-        if (await SyncSecretsAsync(svc, config, api, ct))
-        {
-            logger.LogWarning("Secrets of {Name} changed. Restart its pods to pick them up: kubectl rollout restart " +
-                              "deployment/{Name} -n {Namespace}", svc.ServiceName, svc.ServiceName, svc.Namespace);
-        }
+        var secretsChanged = await SyncSecretsAsync(svc, config, api, ct);
+        var inlineBefore = await InlineSecretVersionAsync(svc, api, ct);
 
         // The Namespace first, as ApplyDirectoryAsync does: everything else is created inside it.
         foreach (var file in files.OrderBy(f => Path.GetFileName(f) == "namespace.yaml" ? 0 : 1).ThenBy(f => f, StringComparer.Ordinal))
@@ -1220,8 +1342,29 @@ public sealed partial class KubernetesDeploymentTarget(
             }
         }
 
+        if (secretsChanged || await InlineSecretChangedAsync(svc, api, inlineBefore, ct))
+        {
+            logger.LogWarning("Secrets of {Name} changed. Restart its pods to pick them up: kubectl rollout restart " +
+                              "deployment/{Name} -n {Namespace}", svc.ServiceName, svc.ServiceName, svc.Namespace);
+        }
+
         return new DeploymentResult { ServiceName = svc.ServiceName, DeploymentId = $"ns/{svc.Namespace}", Success = true };
     }
+
+    /// <summary>
+    /// The resource version of the service's inline Secret (secret.yaml), or null with another backend
+    /// or before the Secret exists. The apply brings inline values with the other manifests, so comparing
+    /// this before and after it is how Deployify knows they changed and the pods must restart.
+    /// </summary>
+    internal static Task<string?> InlineSecretVersionAsync(KubernetesServiceManifest svc, IKubernetesSecretClient cluster, CancellationToken ct)
+        => svc.WritesSecretManifest
+            ? cluster.GetResourceVersionAsync("secret", svc.Namespace, KubernetesManifestGenerator.SecretName(svc), ct)
+            : Task.FromResult<string?>(null);
+
+    /// <summary>True when an inline Secret that existed before the apply (<paramref name="before"/>) has a new version now.</summary>
+    internal static async Task<bool> InlineSecretChangedAsync(
+        KubernetesServiceManifest svc, IKubernetesSecretClient cluster, string? before, CancellationToken ct)
+        => before is not null && await InlineSecretVersionAsync(svc, cluster, ct) != before;
 
     private static (string Kind, string ApiVersion, string Name, string? Ns) ExtractMeta(string yaml)
         => Manifests.KubernetesYaml.ReadMetadata(yaml);

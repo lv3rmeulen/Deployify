@@ -314,12 +314,15 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
 
             var secretsChanged = await Kubernetes.SyncSecretsAsync(svc, config, kubectl, ct);
+            // An inline Secret is part of the chart: a new version after the upgrade means new values.
+            var inlineBefore = await KubernetesDeploymentTarget.InlineSecretVersionAsync(svc, kubectl, ct);
             var result = await Helm(config).UpgradeInstallAsync(svc.ServiceName, chart, svc.Namespace, ct);
             if (!result.Ok)
             {
                 return result.ErrorOrOutput.Trim();
             }
 
+            secretsChanged |= await KubernetesDeploymentTarget.InlineSecretChangedAsync(svc, kubectl, inlineBefore, ct);
             _logger.LogInformation("[helm] {Name}: release {Namespace}/{Name} upgraded.", svc.ServiceName, svc.Namespace, svc.ServiceName);
             if (secretsChanged && !await kubectl.RolloutRestartAsync(svc.ServiceName, svc.Namespace, ct))
             {
@@ -454,6 +457,8 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
         // A canary from this or an earlier run goes first; it isn't part of the release.
         await KubernetesTrafficShifter.RemoveCandidatesAsync(Kubectl(config), ns, service, ct);
+        await Kubernetes.DeleteVaultCandidateAsync(config, KubernetesDeploymentTarget.GetConfig(config), service, ct);
+        Kubernetes.TakeRestartOnPromote(ns, service);
 
         if (_secretBefore.TryGetValue($"{ns}/{service}", out var secret))
         {
@@ -507,7 +512,11 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         var kubectl = Kubectl(config);
         try
         {
-            return await _shifter.StartAsync(kubectl, svc, strategy, c => Kubernetes.SyncSecretsAsync(svc, config, kubectl, c), ct);
+            // As on Kubernetes: the candidate gets the new secrets, the release's pods keep theirs until promotion.
+            await KubernetesDeploymentTarget.EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
+            await KubernetesTrafficShifter.RemoveCandidatesAsync(kubectl, svc.Namespace, service, ct);
+            var candidateSecret = await Kubernetes.PrepareCandidateSecretsAsync(svc, config, kubectl, ct);
+            return await _shifter.StartAsync(kubectl, svc, strategy, candidateSecret, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -533,7 +542,8 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         }
 
         var kubectl = Kubectl(config);
-        if (_shifter.TakeRestart(svc.Namespace, service) && !await kubectl.RolloutRestartAsync(service, svc.Namespace, ct))
+        // The release's own secrets were written by the install above; Key Vault's already at the start.
+        if (Kubernetes.TakeRestartOnPromote(svc.Namespace, service) && !await kubectl.RolloutRestartAsync(service, svc.Namespace, ct))
         {
             _logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted.", service);
         }
@@ -541,8 +551,11 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         return await GenerationAsync(config, svc.Namespace, service, ct);
     }
 
-    public Task FinishAsync(EnvironmentConfig config, string service, string candidate, CancellationToken ct = default)
-        => _shifter.FinishAsync(Kubectl(config), NamespaceOf(config, service), service, ct);
+    public async Task FinishAsync(EnvironmentConfig config, string service, string candidate, CancellationToken ct = default)
+    {
+        await _shifter.FinishAsync(Kubectl(config), NamespaceOf(config, service), service, ct);
+        await Kubernetes.DeleteVaultCandidateAsync(config, KubernetesDeploymentTarget.GetConfig(config), service, ct);
+    }
 
     private static string NamespaceOf(EnvironmentConfig config, string service)
         => KubernetesManifestGenerator.NamespaceFor(KubernetesDeploymentTarget.GetConfig(config), service);

@@ -101,7 +101,8 @@ platform at run time.
 a connection string, uses Kubernetes dependent variables: the secret is loaded into
 `Parameters__<name>` first, and the value refers to it as `$(Parameters__<name>)`. The kubelet
 expands it when the container starts. `apply` writes the Secret before the Deployment and restarts the
-pods when its data changed.
+pods when its data changed. With `Inline` on the Kubernetes targets, the Secret comes from the
+generated `secret.yaml`, and `apply` restarts the pods when applying it changed the Secret.
 
 **Vault.** `apply` writes each service's secrets to `<mount>/data/<pathPrefix>/<prefix>/<service>`.
 With `manageAuth` (default `true`) it also writes a read-only policy and a Kubernetes auth role
@@ -117,7 +118,9 @@ builder.Configuration.AddJsonFile(
 
 Container resources (postgres, redis, …) can't read that file. They fall back to a Kubernetes Secret
 with `secretKeyRef`, as with `KubernetesSecret`. Each service folder also gets a `vault-policy.hcl`
-showing the policy, useful when `manageAuth` is off and roles are managed elsewhere.
+showing the policy, useful when `manageAuth` is off and roles are managed elsewhere. The policy
+also allows `<path>/_candidate`, where a canary or blue-green candidate reads the new values until
+promotion ([canary and blue-green](/Deployify/guides/rollout-strategies/)).
 
 | `vault` setting | Default | |
 |---|---|---|
