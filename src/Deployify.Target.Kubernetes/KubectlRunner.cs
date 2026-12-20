@@ -61,6 +61,37 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         throw new InvalidOperationException($"kubectl could not ask the cluster for {groupVersion}: {result.Stderr.Trim()}");
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _servedApis = new(StringComparer.Ordinal);
+
+    /// <summary><see cref="ServesApiAsync"/>, asked once per group version for this runner's lifetime.</summary>
+    public async Task<bool> ServesApiCachedAsync(string groupVersion, CancellationToken ct = default)
+    {
+        if (_servedApis.TryGetValue(groupVersion, out var served))
+        {
+            return served;
+        }
+
+        served = await ServesApiAsync(groupVersion, ct);
+        _servedApis[groupVersion] = served;
+        return served;
+    }
+
+    /// <summary>
+    /// The objects of <paramref name="kinds"/> (comma-separated) in a namespace that carry Deployify's label,
+    /// as one <c>List</c>. Secrets come back with their data, so the output is never logged. Throws
+    /// when kubectl can't ask the cluster.
+    /// </summary>
+    public async Task<string> GetManagedObjectsInNamespaceJsonAsync(string kinds, string namespaceName, CancellationToken ct = default)
+    {
+        var result = await RunQuietAsync(null, ct, "get", kinds, "-n", namespaceName, "-l", ManagedBySelector, "-o", "json");
+        if (!result.Ok)
+        {
+            throw new InvalidOperationException($"kubectl could not list Deployify's objects in {namespaceName}: {result.Stderr.Trim()}");
+        }
+
+        return result.Stdout;
+    }
+
     /// <summary>Applies a YAML file. Returns (success, output).</summary>
     public async Task<(bool Ok, string Output)> ApplyFileAsync(string yamlPath, CancellationToken ct = default)
     {

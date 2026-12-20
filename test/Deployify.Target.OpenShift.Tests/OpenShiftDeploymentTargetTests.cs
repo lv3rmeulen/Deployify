@@ -341,7 +341,8 @@ public sealed class OpenShiftDeploymentTargetTests
         var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
 
         results.ShouldAllBe(r => r.Success);
-        kubectl.Calls.ShouldNotContain(c => c.Args.Contains("--raw"));
+        // Routes aren't asked about; other APIs may be (the pruner asks whether SecretProviderClasses exist).
+        kubectl.Calls.ShouldNotContain(c => c.Args.Contains("--raw") && c.Args.Any(a => a.Contains("route.openshift.io")));
     }
 
     [Fact]

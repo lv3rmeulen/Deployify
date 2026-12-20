@@ -44,6 +44,16 @@ values, and with the `KubernetesSecret` secret backend a service can't be named 
 prefix of its own, `{environment}-{basePrefix}`; change it with
 `deployify env set <name> --kubernetes-namespace-prefix`.
 
+`apply` also removes what a service no longer generates. After applying a service, it deletes the
+objects in the service's namespace that carry Deployify's label but aren't in its generated files: an
+`Ingress` once the endpoint stops being external or `generateIngress` is turned off, the `Secret` of
+secret values that moved to Vault, a `ServiceAccount` no longer needed. `plan` and `diff` list these
+deletions. Kept are the Secret Deployify applies from memory, the registry Secret, rollback copies,
+canary and preview objects, run-once Jobs, and PersistentVolumeClaims, which hold data. A run-once
+job removes the Service and Ingress left from when it ran as a service. Files a service no longer
+has are deleted from its output folder too. Without kubectl, the in-cluster API fallback doesn't
+remove anything.
+
 Two settings exist for OpenShift and are off by default: `"routes": {}` generates an OpenShift
 `Route` instead of an `Ingress`, and `"restrictedPodSecurity": true` gives every pod the restricted
 Pod Security Standard's security context. The [OpenShift target](/Deployify/targets/openshift/)

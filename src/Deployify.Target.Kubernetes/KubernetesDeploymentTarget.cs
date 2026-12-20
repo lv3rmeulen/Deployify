@@ -361,6 +361,8 @@ public sealed partial class KubernetesDeploymentTarget(
                             logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted.", svc.ServiceName);
                         }
 
+                        await PruneStaleAsync(kubectl, svc, files, kubernetesConfig, ct);
+
                         results.Add(new DeploymentResult { ServiceName = svc.ServiceName, DeploymentId = $"ns/{svc.Namespace}", Success = true });
                         continue;
                     }
@@ -511,15 +513,41 @@ public sealed partial class KubernetesDeploymentTarget(
                 continue;
             }
 
-            var diff = await kubectl.DiffFileAsync(Path.Combine(outputDirectory, svc.ServiceName), ct);
-            entries.Add(diff.Kind switch
+            var svcDir = Path.Combine(outputDirectory, svc.ServiceName);
+            var diff = await kubectl.DiffFileAsync(svcDir, ct);
+            if (diff.Kind == KubectlDiffKind.Failed)
             {
-                KubectlDiffKind.Same => new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unchanged },
-                KubectlDiffKind.Different => new DiffEntry
+                entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unknown, Reason = diff.Text });
+                continue;
+            }
+
+            // kubectl diff only compares what the files hold; apply also deletes what they no longer do.
+            IReadOnlyList<StaleObject> stale;
+            try
+            {
+                stale = await KubernetesPruner.FindAsync(kubectl, svc, Directory.GetFiles(svcDir, "*.yaml"), kubernetesConfig, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                entries.Add(new DiffEntry
                 {
-                    ServiceName = svc.ServiceName, Kind = DiffKind.Changed, Field = "manifest", NewValue = diff.Text
-                },
-                _ => new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unknown, Reason = diff.Text }
+                    ServiceName = svc.ServiceName, Kind = DiffKind.Unknown,
+                    Reason = $"could not list what apply would remove: {ex.Message}"
+                });
+                continue;
+            }
+
+            if (diff.Kind == KubectlDiffKind.Same && stale.Count == 0)
+            {
+                entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unchanged });
+                continue;
+            }
+
+            var removals = string.Join("\n", stale.Select(s => $"- {s} (no longer generated; apply deletes it)"));
+            entries.Add(new DiffEntry
+            {
+                ServiceName = svc.ServiceName, Kind = DiffKind.Changed, Field = "manifest",
+                NewValue = string.Join("\n", new[] { diff.Text, removals }.Where(t => t.Length > 0))
             });
         }
 
@@ -817,6 +845,8 @@ public sealed partial class KubernetesDeploymentTarget(
                 logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted.", service);
             }
 
+            await PruneStaleAsync(kubectl, svc, Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
+
             // Read back after the restart, which bumps the generation once more.
             var json = await kubectl.GetDeploymentJsonAsync(service, svc.Namespace, ct)
                        ?? throw new InvalidOperationException($"Deployment {svc.Namespace}/{service} is missing after apply.");
@@ -946,6 +976,19 @@ public sealed partial class KubernetesDeploymentTarget(
         {
             logger.LogWarning("Could not keep a copy of the config of {Name} ({Message}); only a rollback in this run " +
                               "will restore it.", service, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// After an apply: deletes what the service no longer generates (see <see cref="KubernetesPruner"/>),
+    /// such as an Ingress after its endpoint stopped being external.
+    /// </summary>
+    internal async Task PruneStaleAsync(
+        KubectlRunner kubectl, KubernetesServiceManifest svc, IEnumerable<string> files, KubernetesTargetConfig cfg, CancellationToken ct)
+    {
+        foreach (var obj in await KubernetesPruner.PruneAsync(kubectl, svc, files, cfg, ct))
+        {
+            logger.LogInformation("Removed {Object} from {Namespace}: {Service} no longer has it.", obj, svc.Namespace, svc.ServiceName);
         }
     }
 
@@ -1113,6 +1156,9 @@ public sealed partial class KubernetesDeploymentTarget(
         {
             _serviceFileAfterSwitch[$"{ns}/{service}"] = serviceFile;
         }
+
+        // Against every generated file, the held-back Service included; candidates keep their own label.
+        await PruneStaleAsync(kubectl, await FindServiceAsync(manifest, config, cfg, service, ct), Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
 
         if (_shifter.TakeRestart(ns, service) && !await kubectl.RolloutRestartAsync(service, ns, ct))
         {

@@ -475,6 +475,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On the Kubernetes, OpenShift and OVHcloud targets, `apply` removes what a service no longer
+  generates. `kubectl apply` only creates and updates, so turning off `generateIngress` or dropping
+  `WithExternalHttpEndpoints()` left the Ingress in place and the service public, and moving secret
+  values to Vault left the old Secret holding them. Now each apply, health-gated rollout, promotion
+  and run-once job deletes the labelled objects in the service's namespace that its generated files
+  no longer contain, and `plan` and `diff` list them. The Secret applied from memory, the registry
+  Secret, rollback copies, canary and preview objects, Jobs and PersistentVolumeClaims are kept.
+  Stale files in a service's output folder, such as an old `configmap.yaml` or `service.yaml`, are
+  deleted rather than applied again. (Helm, Argo CD and Flux already pruned.)
 - The Kubernetes targets (Kubernetes, Helm, Argo CD, Flux, OVHcloud and OpenShift) deploy a
   container's entrypoint, args and volumes from the AppHost. All three were silently dropped, so a
   database container started on an empty disk after every restart, and Aspire's Redis, which sets

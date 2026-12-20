@@ -490,13 +490,6 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     /// <summary>File holding the service's inline secret values; written readable by the owner only.</summary>
     internal const string SecretFileName = "secret.yaml";
 
-    /// <summary>
-    /// Files a service has only with some settings. apply reads every file in the folder, so one
-    /// the service no longer has (above all a secret) is deleted rather than left behind.
-    /// </summary>
-    private static readonly string[] s_optionalFiles =
-        [SecretFileName, "serviceaccount.yaml", "vault-policy.hcl", "secretproviderclass.yaml", "ingress.yaml", "route.yaml"];
-
     public async Task<List<string>> WriteYamlAsync(
         KubernetesServiceManifest svc,
         string outputDirectory,
@@ -516,13 +509,11 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             }
         }
 
-        foreach (var stale in s_optionalFiles.Except(rendered.Select(r => r.FileName)))
-        {
-            File.Delete(Path.Combine(dir, stale));
-        }
-
-        foreach (var stale in Directory.GetFiles(dir, KubernetesManifestBuilder.VolumeFilePrefix + "*.yaml")
-                     .Where(f => !rendered.Any(r => r.FileName == Path.GetFileName(f))))
+        // apply reads every manifest in the folder, so one the service no longer has (an Ingress,
+        // above all a secret) is deleted rather than applied again. The folder is Deployify's own.
+        foreach (var stale in Directory.GetFiles(dir)
+                     .Where(f => Path.GetExtension(f) is ".yaml" or ".yml" or ".json" or ".hcl" &&
+                                 !rendered.Any(r => r.FileName == Path.GetFileName(f))))
         {
             File.Delete(stale);
         }

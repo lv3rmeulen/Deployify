@@ -74,6 +74,12 @@ public sealed partial class KubernetesDeploymentTarget : IJobTarget
                 await kubectl.DeleteAsync("deployment", svc.Namespace, request.Job, ct);
                 request.OnProgress?.Invoke($"removed Deployment {svc.Namespace}/{request.Job} from when it ran as a service");
             }
+
+            // And its Service, Ingress or Route from then: the job's files have none.
+            foreach (var obj in await KubernetesPruner.PruneAsync(kubectl, svc, files, cfg, ct))
+            {
+                request.OnProgress?.Invoke($"removed {obj} from {svc.Namespace}: the job doesn't have it");
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
