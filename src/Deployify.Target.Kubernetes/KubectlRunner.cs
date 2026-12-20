@@ -251,12 +251,27 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
             return [];
         }
 
-        return
-        [
-            .. result.Stderr
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Where(l => l.Contains("error", StringComparison.OrdinalIgnoreCase))
-        ];
+        return ValidationErrors(result.ExitCode, result.Stderr);
+    }
+
+    /// <summary>
+    /// What a failed dry run reports, never nothing: a failed dry run is an error even when its message
+    /// doesn't say "error". The API server's own refusal reads <c>The Deployment "api" is invalid: …</c>,
+    /// which keeping only lines with "error" in them used to drop, so the file passed. Warnings (such as
+    /// a deprecated API) are left out when there is anything else.
+    /// </summary>
+    internal static IReadOnlyList<string> ValidationErrors(int exitCode, string stderr)
+    {
+        var lines = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var errors = lines.Where(l => !l.StartsWith("Warning:", StringComparison.Ordinal)).ToList();
+        if (errors.Count > 0)
+        {
+            return errors;
+        }
+
+        return lines.Length > 0
+            ? lines
+            : [$"kubectl apply --dry-run failed (exit code {exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)}) without an error message."];
     }
 
     // ── Secrets ───────────────────────────────────────────────────────────────

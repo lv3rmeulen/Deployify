@@ -478,6 +478,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- `validate` on the Kubernetes targets no longer passes manifests the cluster rejects. It kept only
+  the lines of a failed `kubectl apply --dry-run` that contained "error", and the API server's own
+  refusal reads `The Deployment "api" is invalid: …`, so the file passed with no errors. A failed
+  dry run now always reports its message (or says it failed without one); warnings are left out
+  when there is anything else.
 - The Kubernetes target's API fallback no longer takes over when kubectl fails. It used to apply the
   service again through the API after any kubectl error (an invalid object, a webhook's refusal),
   replacing kubectl's error with its own. Running inside a cluster, it also ignored `context` and

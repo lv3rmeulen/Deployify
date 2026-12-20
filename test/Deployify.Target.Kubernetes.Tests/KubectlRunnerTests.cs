@@ -88,6 +88,33 @@ public sealed class KubectlRunnerTests
     }
 
     [Fact]
+    public async Task Validate_ReportsTheServersRefusal_ThoughItDoesntSayError()
+    {
+        // A server-side dry run that the API server rejects (422) says "is invalid", not "error".
+        var fake = new FakeProcessRunner
+        {
+            Default = new ProcessResult(1, "",
+                "Warning: autoscaling/v2beta2 is deprecated\nThe Deployment \"api\" is invalid: spec.template.spec.containers[0].ports[0].name: Invalid value: \"management-http-1\"\n")
+        };
+
+        var errors = await Kubectl(fake).ValidateFileAsync("deployment.yaml", Ct);
+
+        errors.ShouldBe(["The Deployment \"api\" is invalid: spec.template.spec.containers[0].ports[0].name: Invalid value: \"management-http-1\""]);
+    }
+
+    [Theory]
+    [InlineData("", "without an error message")]
+    [InlineData("Warning: something odd\n", "Warning: something odd")]
+    public async Task Validate_NeverPassesAFailedDryRun(string stderr, string expected)
+    {
+        var fake = new FakeProcessRunner { Default = new ProcessResult(1, "", stderr) };
+
+        var errors = await Kubectl(fake).ValidateFileAsync("deployment.yaml", Ct);
+
+        errors.Single().ShouldContain(expected);
+    }
+
+    [Fact]
     public async Task SecretRead_IsNotLogged()
     {
         var fake = new FakeProcessRunner { Default = new ProcessResult(0, "", "") };
