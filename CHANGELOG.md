@@ -478,6 +478,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Argo CD and Flux no longer restart a service's pods from outside the controller when its secrets
+  change. The restart ran right after the push, before the controller had applied the commit, so
+  when the commit also changed the Deployment the old version restarted with the new values. With
+  `gitops.wait` on, it ran after the wait had reported success, so nothing watched it. Now the commit
+  carries the change: the pod template gets a `deployify/secrets-updated` annotation with the time
+  the secrets changed, and the controller rolls the pods as part of applying the commit, where its
+  health checks, `gitops.wait`, the rollout's health gate and a canary or blue-green strategy see it.
+  A rollback that restores the secrets still restarts the pods when the restored commit leaves the
+  annotation as it is.
 - `gitops.wait` on Argo CD and Flux no longer fails a deploy when the branch moves on while it
   waits. It counted a service done only when the controller was at the exact commit the apply
   pushed, but both controllers follow the branch: a push in between (another environment in the same

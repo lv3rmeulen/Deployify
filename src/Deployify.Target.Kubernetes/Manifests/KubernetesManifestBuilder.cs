@@ -247,9 +247,10 @@ internal static class KubernetesManifestBuilder
     }
 
     /// <summary>
-    /// Pod-template annotations: Dapr sidecar and Vault agent. A job's pod also names its own container as the
-    /// default (so <c>kubectl logs job/…</c> reads it next to a sidecar), and has the Vault agent render the
-    /// secrets once, as an init container: a sidecar agent would keep running, and the Job never finish.
+    /// Pod-template annotations: Dapr sidecar, Vault agent, and when the GitOps targets last changed the
+    /// secrets. A job's pod also names its own container as the default (so <c>kubectl logs job/…</c> reads
+    /// it next to a sidecar), and has the Vault agent render the secrets once, as an init container: a
+    /// sidecar agent would keep running, and the Job never finish.
     /// </summary>
     private static Dictionary<string, Quoted>? PodAnnotations(KubernetesServiceManifest svc, bool job = false)
     {
@@ -257,6 +258,11 @@ internal static class KubernetesManifestBuilder
         if (job)
         {
             annotations["kubectl.kubernetes.io/default-container"] = svc.ServiceName;
+        }
+
+        if (!job && svc.SecretsUpdated is { } updated)
+        {
+            annotations[KubernetesServiceManifest.SecretsUpdatedAnnotation] = updated;
         }
 
         if (svc.DaprEnabled)

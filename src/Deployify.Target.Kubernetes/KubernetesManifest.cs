@@ -14,6 +14,21 @@ namespace Deployify.Target.Kubernetes;
 /// </summary>
 public sealed class KubernetesServiceManifest
 {
+    /// <summary>
+    /// Pod-template annotation of the GitOps targets that changes when the service's secrets do. A
+    /// controller applying a commit can't see a Secret, Vault path or Key Vault secret change, but it
+    /// rolls the pods when their template does: with this in the commit, it rolls them together with
+    /// the rest of the commit, where its health check and Deployify's wait can see it.
+    /// </summary>
+    public const string SecretsUpdatedAnnotation = "deployify/secrets-updated";
+
+    /// <summary>
+    /// When the GitOps targets last changed the service's secrets, written as
+    /// <see cref="SecretsUpdatedAnnotation"/>; null leaves it out. The other targets restart the pods
+    /// themselves and never set it.
+    /// </summary>
+    public string? SecretsUpdated { get; set; }
+
     public string ServiceName { get; set; } = string.Empty;
     public string Namespace { get; set; } = string.Empty;
     public string? Image { get; set; }

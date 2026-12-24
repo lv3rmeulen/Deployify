@@ -146,7 +146,7 @@ public sealed class GitOpsRolloutTests : IDisposable
     }
 
     [Fact]
-    public async Task Restore_PutsTheSecretBack_AndRestartsThePods()
+    public async Task Restore_PutsTheSecretBack_AndTheCommitRollsThePods()
     {
         // The Secret lives in the cluster, not in the repository: the cluster below keeps it.
         string? secretJson = null;
@@ -179,12 +179,17 @@ public sealed class GitOpsRolloutTests : IDisposable
         await target.GenerateAsync(Fixtures.ManifestWithSecret(), after, _dir.Path, Ct);
         (await target.ApplyServiceAsync(Fixtures.ManifestWithSecret(), after, _dir.Path, "pg", Ct)).Success.ShouldBeTrue();
         KubernetesSecret(secretJson!)["pg-password"].ShouldBe("a-new-password");
+        RemoteFile("deployify/test/pg/deployment.yaml").ShouldContain(Deployify.Target.Kubernetes.KubernetesServiceManifest.SecretsUpdatedAnnotation);
         _kubectl.Calls.Clear();
 
         await target.RestoreAsync(after, snapshot, Ct);
 
         KubernetesSecret(secretJson!)["pg-password"].ShouldBe(Fixtures.Secret);
-        _kubectl.Calls.ShouldContain(c => c.Args.Contains("restart") && c.Args.Contains("deployment/pg"));
+
+        // The restored commit takes the stamp back off the pod template, so Argo CD rolls the pods, which read
+        // the restored values, as it applies it: nothing restarts them before that.
+        RemoteFile("deployify/test/pg/deployment.yaml").ShouldNotContain(Deployify.Target.Kubernetes.KubernetesServiceManifest.SecretsUpdatedAnnotation);
+        _kubectl.Calls.ShouldNotContain(c => c.Args.Contains("restart"));
     }
 
     private static IReadOnlyDictionary<string, string> KubernetesSecret(string json)

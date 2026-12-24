@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -348,10 +349,42 @@ public abstract partial class GitOpsDeploymentTarget
         var repoPath = RepoPath(config);
         return await GitOpsTree.WriteAsync(
             services, svc => RenderServiceRegistration(svc, config, repoPath), RenderEnvironmentRegistration(config),
-            GitOpsTree.TreeDirectory(outputDirectory), ct,
-            (svc, files) => RolloutStrategies.For(config, svc.ServiceName) is { IsProgressive: true } strategy
-                ? WithStrategy(svc, strategy, config, files)
-                : files);
+            GitOpsTree.TreeDirectory(outputDirectory), ct, Adjust(config));
+    }
+
+    /// <summary>A service's files as committed: for a canary or blue-green strategy, with the progressive-delivery controller's object.</summary>
+    private Func<KubernetesServiceManifest, IReadOnlyList<(string FileName, string Content)>, IReadOnlyList<(string FileName, string Content)>> Adjust(
+        EnvironmentConfig config)
+        => (svc, files) => RolloutStrategies.For(config, svc.ServiceName) is { IsProgressive: true } strategy
+            ? WithStrategy(svc, strategy, config, files)
+            : files;
+
+    /// <summary>Clock for <see cref="KubernetesServiceManifest.SecretsUpdated"/>; replaceable in tests.</summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    /// <summary>
+    /// Sets each service's <see cref="KubernetesServiceManifest.SecretsUpdated"/> in its generated
+    /// folder, rewriting the folders where that changes it. A service whose secrets this run changed
+    /// (<paramref name="secretsChanged"/>) gets the current time, so the commit changes its pod
+    /// template and the controller rolls its pods, which read the new values, as part of applying the
+    /// commit. Every other service keeps the value committed already, so it stays unchanged.
+    /// </summary>
+    private async Task StampSecretsUpdatedAsync(
+        IEnumerable<KubernetesServiceManifest> services, IReadOnlySet<string> secretsChanged, EnvironmentConfig config,
+        string tree, string environment, CancellationToken ct)
+    {
+        var now = Clock.GetUtcNow().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+        foreach (var svc in services)
+        {
+            var updated = secretsChanged.Contains(svc.ServiceName)
+                ? now
+                : GitOpsTree.SecretsUpdated(Path.Combine(environment, svc.ServiceName));
+            if (updated != GitOpsTree.SecretsUpdated(Path.Combine(tree, svc.ServiceName)))
+            {
+                svc.SecretsUpdated = updated;
+                await GitOpsTree.WriteServiceAsync(svc, tree, Adjust(config), ct);
+            }
+        }
     }
 
     // ── Secrets ───────────────────────────────────────────────────────────────
@@ -498,6 +531,8 @@ public abstract partial class GitOpsDeploymentTarget
             return [.. services.Select(s => Unknown(s.ServiceName, ex.Message))];
         }
 
+        // What the commit has, so a service whose secrets didn't change compares equal.
+        await StampSecretsUpdatedAsync(services, new HashSet<string>(), config, tree, environment, ct);
         var committed = GitOpsTree.ListServices(environment);
         var entries = new List<DiffEntry>();
         foreach (var svc in services)
@@ -587,6 +622,8 @@ public abstract partial class GitOpsDeploymentTarget
             var environment = EnvironmentDirectory(git, repoPath);
             GitOpsTree.CheckPlacement(git.CheckoutDirectory, environment);
             CheckOwner(config, environment, repoPath);
+            await StampSecretsUpdatedAsync(services, secretsChanged.Select(s => s.ServiceName).ToHashSet(StringComparer.Ordinal),
+                config, tree, environment, ct);
             var changed = services.ToDictionary(s => s.ServiceName, s => GitOpsTree.Compare(tree, environment, s.ServiceName), StringComparer.Ordinal);
             await GitOpsTree.CopyIntoAsync(tree, environment, services.Select(s => s.ServiceName), ct);
             await GitOpsTree.ClaimAsync(environment, EnvironmentName(config), ct);
@@ -658,16 +695,6 @@ public abstract partial class GitOpsDeploymentTarget
         else if (gitops.Wait && wontSync is not null)
         {
             Logger.LogWarning("Not waiting for {Controller}: {Reason}.", ControllerName, wontSync);
-        }
-
-        // The controller can't see a change to an out-of-band Secret: restart the pods that read it.
-        var kube = Kubectl(config);
-        foreach (var svc in secretsChanged)
-        {
-            if (!await kube.RolloutRestartAsync(svc.ServiceName, svc.Namespace, ct))
-            {
-                Logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted (is it deployed yet?).", svc.ServiceName);
-            }
         }
 
         return results;

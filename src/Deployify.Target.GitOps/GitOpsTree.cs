@@ -60,23 +60,7 @@ public static class GitOpsTree
         var paths = new List<string>();
         foreach (var svc in services)
         {
-            var dir = Path.Combine(treeDirectory, svc.ServiceName);
-            Directory.CreateDirectory(dir);
-            var files = new List<string>();
-            var rendered = KubernetesManifestGenerator.Render(svc);
-            foreach (var (name, content) in adjust is null ? rendered : adjust(svc, rendered))
-            {
-                files.Add(await KubernetesManifestGenerator.WriteAsync(dir, name, content, ct));
-            }
-
-            files.Add(await KubernetesManifestGenerator.WriteAsync(dir, KustomizationFile,
-                RenderKustomization(files.Select(f => Path.GetFileName(f)).OfType<string>()), ct));
-            if (svc.HasSecret)
-            {
-                SecretLeakScanner.EnsureClean(files, svc.SecretData);
-            }
-
-            paths.AddRange(files);
+            paths.AddRange(await WriteServiceAsync(svc, treeDirectory, adjust, ct));
         }
 
         var registration = Path.Combine(treeDirectory, RegistrationFolder);
@@ -94,6 +78,65 @@ public static class GitOpsTree
         paths.Add(await KubernetesManifestGenerator.WriteAsync(treeDirectory, KustomizationFile,
             RenderKustomization(services.Select(s => s.ServiceName)), ct));
         return paths;
+    }
+
+    /// <summary>
+    /// Writes one service's folder of the tree, replacing what is there: its manifests and their
+    /// <c>kustomization.yaml</c>. Throws when it would put a secret value in a file.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> WriteServiceAsync(
+        KubernetesServiceManifest svc,
+        string treeDirectory,
+        Func<KubernetesServiceManifest, IReadOnlyList<(string FileName, string Content)>, IReadOnlyList<(string FileName, string Content)>>? adjust,
+        CancellationToken ct = default)
+    {
+        var dir = Path.Combine(treeDirectory, svc.ServiceName);
+        if (Directory.Exists(dir))
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+
+        Directory.CreateDirectory(dir);
+        var files = new List<string>();
+        var rendered = KubernetesManifestGenerator.Render(svc);
+        foreach (var (name, content) in adjust is null ? rendered : adjust(svc, rendered))
+        {
+            files.Add(await KubernetesManifestGenerator.WriteAsync(dir, name, content, ct));
+        }
+
+        files.Add(await KubernetesManifestGenerator.WriteAsync(dir, KustomizationFile,
+            RenderKustomization(files.Select(f => Path.GetFileName(f)).OfType<string>()), ct));
+        if (svc.HasSecret)
+        {
+            SecretLeakScanner.EnsureClean(files, svc.SecretData);
+        }
+
+        return files;
+    }
+
+    /// <summary>
+    /// The <see cref="KubernetesServiceManifest.SecretsUpdatedAnnotation"/> of the Deployment in a
+    /// service folder, or null when it has none.
+    /// </summary>
+    public static string? SecretsUpdated(string serviceFolder)
+    {
+        var file = Path.Combine(serviceFolder, "deployment.yaml");
+        if (!File.Exists(file))
+        {
+            return null;
+        }
+
+        var key = KubernetesServiceManifest.SecretsUpdatedAnnotation + ":";
+        foreach (var line in File.ReadLines(file))
+        {
+            var text = line.Trim();
+            if (text.StartsWith(key, StringComparison.Ordinal))
+            {
+                return text[key.Length..].Trim().Trim('"', '\'') is { Length: > 0 } value ? value : null;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>A Kustomization listing <paramref name="resources"/>; files that aren't YAML (a Vault policy) are left out.</summary>

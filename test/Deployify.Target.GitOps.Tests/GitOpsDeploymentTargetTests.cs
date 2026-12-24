@@ -205,6 +205,116 @@ public sealed class GitOpsDeploymentTargetTests
         }
     }
 
+    // ── secrets ──────────────────────────────────────────────────────────────
+
+    /// <summary>A cluster holding pg's out-of-band Secret, as apply reads and writes it with kubectl.</summary>
+    private sealed class SecretCluster
+    {
+        private int _version = 1;
+
+        public SecretCluster(string password)
+            => Json = Deployify.Target.Kubernetes.KubernetesSecretManifest.Build("test-pg", "pg-secrets",
+                new System.Collections.Generic.Dictionary<string, Deployify.Core.SecretBackends.SensitiveValue> { ["pg-password"] = new(password) });
+
+        public string Json { get; private set; }
+
+        public string Password => Deployify.Target.Kubernetes.KubernetesSecretManifest.ReadData(Json)["pg-password"].Reveal();
+
+        public FakeProcessRunner Tools() => Fixtures.Tools()
+            .When(s => s.Args.Contains("--server-side") && s.Stdin?.Contains("pg-secrets") == true && s.Stdin.Contains("Secret"), s =>
+            {
+                if (s.Stdin != Json)
+                {
+                    Json = s.Stdin!;
+                    _version++;
+                }
+
+                return new ProcessResult(0, Version, "");
+            })
+            .When(s => s.Args.Contains("secret") && s.Args.Contains("pg-secrets") && s.Args.Contains("json"), _ => new ProcessResult(0, Json, ""))
+            .When(s => s.Args.Contains("secret") && s.Args.Contains("pg-secrets") && s.Args.Any(a => a.Contains("resourceVersion")),
+                _ => new ProcessResult(0, Version, ""));
+
+        private string Version => _version.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private sealed class FixedClock(System.DateTimeOffset now) : System.TimeProvider
+    {
+        public System.DateTimeOffset Now { get; set; } = now;
+
+        public override System.DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static EnvironmentConfig SecretConfig(TempDir dir, string password)
+    {
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, dir.File("checkout"),
+            backend: Deployify.Core.SecretBackends.SecretBackendType.KubernetesSecret);
+        config.Parameters["pg-password"] = password;
+        return config;
+    }
+
+    private static string CommittedDeployment(TempDir dir) => dir.Read("checkout", "deployify", "test", "pg", "deployment.yaml");
+
+    [Fact]
+    public async Task Apply_WhenTheSecretsChange_StampsThePodTemplate_InsteadOfRestartingThePods()
+    {
+        // The controller rolls the pods when it applies the commit; a restart before that would start
+        // the old version with the new values.
+        var cluster = new SecretCluster("old-password");
+        var fake = cluster.Tools();
+        using var dir = new TempDir();
+        var config = SecretConfig(dir, "new-password");
+        var target = Fixtures.Argo(fake);
+        target.Clock = new FixedClock(new System.DateTimeOffset(2026, 12, 24, 22, 0, 0, System.TimeSpan.Zero));
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), config, dir.Path, Ct);
+
+        (await target.ApplyAsync(Fixtures.ManifestWithSecret(), config, dir.Path, Ct)).ShouldAllBe(r => r.Success);
+
+        cluster.Password.ShouldBe("new-password");
+        CommittedDeployment(dir).ShouldContain("deployify/secrets-updated: \"2026-12-24T22:00:00.000Z\"");
+        fake.Calls.ShouldNotContain(c => c.FileName == "kubectl" && c.Args.Contains("restart"));
+    }
+
+    [Fact]
+    public async Task Apply_WhenTheSecretsDontChange_KeepsTheStampCommitted_AndPlanSeesNoChange()
+    {
+        var cluster = new SecretCluster("old-password");
+        var fake = cluster.Tools();
+        using var dir = new TempDir();
+        var config = SecretConfig(dir, "new-password");
+        var target = Fixtures.Argo(fake);
+        var clock = new FixedClock(new System.DateTimeOffset(2026, 12, 24, 22, 0, 0, System.TimeSpan.Zero));
+        target.Clock = clock;
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), config, dir.Path, Ct);
+        await target.ApplyAsync(Fixtures.ManifestWithSecret(), config, dir.Path, Ct);
+
+        // Later, with the same values: nothing about the pods changes.
+        clock.Now = clock.Now.AddHours(1);
+        var plan = await target.PlanAsync(Fixtures.ManifestWithSecret(), config, dir.Path, Ct);
+        plan.Unchanged.ShouldBe(["pg"]);
+        (await target.ApplyAsync(Fixtures.ManifestWithSecret(), config, dir.Path, Ct)).ShouldAllBe(r => r.Success);
+        CommittedDeployment(dir).ShouldContain("deployify/secrets-updated: \"2026-12-24T22:00:00.000Z\"");
+
+        // New values: a new stamp, so the controller rolls the pods again.
+        var changed = SecretConfig(dir, "newer-password");
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), changed, dir.Path, Ct);
+        (await target.ApplyAsync(Fixtures.ManifestWithSecret(), changed, dir.Path, Ct)).ShouldAllBe(r => r.Success);
+        CommittedDeployment(dir).ShouldContain("deployify/secrets-updated: \"2026-12-24T23:00:00.000Z\"");
+    }
+
+    [Fact]
+    public async Task Apply_WithoutSecrets_WritesNoStamp()
+    {
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, dir.File("checkout"));
+        var target = Fixtures.Argo(Fixtures.Tools());
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        await target.ApplyAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        dir.Read("checkout", "deployify", "test", "api", "deployment.yaml").ShouldNotContain("secrets-updated");
+    }
+
     // ── wait ─────────────────────────────────────────────────────────────────
 
     [Fact]

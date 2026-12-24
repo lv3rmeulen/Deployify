@@ -111,6 +111,8 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
                 var environment = EnvironmentDirectory(git, repoPath);
                 GitOpsTree.CheckPlacement(git.CheckoutDirectory, environment);
                 CheckOwner(config, environment, repoPath);
+                await StampSecretsUpdatedAsync([svc], secretsChanged ? new HashSet<string>(StringComparer.Ordinal) { service } : new HashSet<string>(),
+                    config, tree, environment, ct);
                 var changed = GitOpsTree.Compare(tree, environment, service);
                 await GitOpsTree.CopyIntoAsync(tree, environment, [service], ct);
                 await GitOpsTree.ClaimAsync(environment, EnvironmentName(config), ct);
@@ -131,12 +133,6 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             }
 
             await RefreshAsync(Controller(config), config, [RegistrationName(config, service)], ct);
-
-            // The controller can't see a change to an out-of-band Secret: restart the pods that read it.
-            if (secretsChanged && !await kubectl.RolloutRestartAsync(svc.ServiceName, svc.Namespace, ct))
-            {
-                Logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted (is it deployed yet?).", service);
-            }
 
             return new AppliedRevision { ServiceName = service, Success = true, Revision = commit };
         }
@@ -221,12 +217,16 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         var repoPath = RepoPath(config);
         var git = Git(config);
         string? created;
+        // Restored secrets reach the pods when the controller rolls them, which it does when the restored
+        // commit changes their secrets stamp; otherwise they are restarted here.
+        var restart = secretRestored;
         await using (await git.LockAsync(ct))
         {
             await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
             CheckOwner(config, EnvironmentDirectory(git, repoPath), repoPath);
             var folder = Path.Combine(EnvironmentDirectory(git, repoPath), snapshot.ServiceName);
             var workloadBefore = WorkloadFiles(folder);
+            var stampBefore = GitOpsTree.SecretsUpdated(folder);
             await git.RestorePathsAsync(before,
                 [$"{repoPath}/{snapshot.ServiceName}", $"{repoPath}/{GitOpsTree.RegistrationFolder}/{snapshot.ServiceName}.yaml"], ct);
             var workloadChanged = WorkloadFiles(folder) != workloadBefore;
@@ -246,6 +246,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             }
 
             Expect(config, snapshot.ServiceName, created, marker, workloadChanged || secretRestored);
+            restart = secretRestored && GitOpsTree.SecretsUpdated(folder) == stampBefore;
 
             await git.PushAsync(gitops.Branch, ct);
             Logger.LogInformation("[git] Pushed {Commit}: {Service} back as it was at {Before}.",
@@ -259,7 +260,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         }
 
         await RefreshAsync(Controller(config), config, [RegistrationName(config, snapshot.ServiceName)], ct);
-        await RestartForSecretAsync(config, snapshot, secretRestored, ct);
+        await RestartForSecretAsync(config, snapshot, restart, ct);
         return created;
     }
 
@@ -288,8 +289,8 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
     }
 
     /// <summary>
-    /// The controller can't see a change to an out-of-band Secret: restart the pods that read it,
-    /// as an apply that changes one does.
+    /// The controller can't see a change to secrets kept outside the repository: restart the pods that
+    /// read them, when the restored commit doesn't make the controller roll them.
     /// </summary>
     private async Task RestartForSecretAsync(EnvironmentConfig config, ServiceSnapshot snapshot, bool secretRestored, CancellationToken ct)
     {
