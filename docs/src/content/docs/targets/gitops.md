@@ -114,7 +114,8 @@ any other change, and a canary or blue-green strategy takes the new values throu
 Plan doesn't read the secrets, so it doesn't list a change to their values alone; apply commits it.
 If apply fails before the new version is pushed (a rejected push, say), it puts the Secret back as it
 was, so the running pods don't pick up values meant for a version that never shipped when they next
-restart. A rollout does the same when it rolls a service back.
+restart. A rollout does the same when it rolls a service back; if the secrets can't be put back then,
+it still restores the service's folder and fails, saying so.
 
 **Destroy** and `apply --prune` delete the service's Application or Kustomization and wait while the
 controller removes what it deployed (including the namespace), then remove the folder and push. With

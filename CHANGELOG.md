@@ -478,6 +478,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- A rollback on Argo CD or Flux puts the service's manifests back even when its secrets can't be.
+  Restoring the out-of-band Secret, or the Vault or Key Vault versions, came first, and when kubectl or
+  the vault failed there, the rollback stopped before reverting the commit: the service kept the
+  version being rolled back. Now the repository is restored either way, and the rollback still fails,
+  saying the secrets weren't put back.
 - On Argo CD, `gitops.wait` and the rollouts' health gate no longer count a service healthy while its
   sync operation is still running. Argo CD can report an Application Synced and Healthy before the
   operation is over (resources of a later sync wave, or the pruning `PruneLast` leaves to the end,

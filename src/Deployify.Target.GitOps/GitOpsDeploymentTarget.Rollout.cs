@@ -210,9 +210,49 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         }
 
         var marker = await ProgressiveMarkerAsync(config, snapshot.ServiceName, ct);
-        var secretRestored = await RestoreSecretAsync(config, snapshot, ct);
-        secretRestored |= await Kubernetes.RestoreSecretVersionsAsync(config, KubernetesDeploymentTarget.GetConfig(config), snapshot, ct);
 
+        // Secrets first, so the pods the restored commit rolls read the restored values. When that fails, the
+        // repository is still put back: the manifests must not stay at the version being rolled back either.
+        var secretRestored = false;
+        var secretFailures = new List<string>();
+        try
+        {
+            secretRestored = await RestoreSecretAsync(config, snapshot, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            secretFailures.Add(ex.Message);
+        }
+
+        try
+        {
+            secretRestored |= await Kubernetes.RestoreSecretVersionsAsync(config, KubernetesDeploymentTarget.GetConfig(config), snapshot, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            secretFailures.Add(ex.Message);
+        }
+
+        var restored = await RestoreRepositoryAsync(config, snapshot, before, marker, secretRestored, ct);
+        if (secretFailures.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"{snapshot.ServiceName} is back as it was in the repository ({ArgoCdManifests.Short(restored)}), but its secrets " +
+                $"couldn't be put back: {string.Join("; ", secretFailures)}. Its pods may run that version with the values " +
+                "of the one rolled back: put the secrets back, or deploy again.");
+        }
+
+        return restored;
+    }
+
+    /// <summary>
+    /// Puts the service's folder and registration back as they were at <paramref name="before"/>, in a new
+    /// commit, and returns the commit to wait for.
+    /// </summary>
+    private async Task<string?> RestoreRepositoryAsync(
+        EnvironmentConfig config, ServiceSnapshot snapshot, string before, (bool Watch, string? Marker) marker, bool secretRestored,
+        CancellationToken ct)
+    {
         var gitops = RequireRepo(config);
         var repoPath = RepoPath(config);
         var git = Git(config);

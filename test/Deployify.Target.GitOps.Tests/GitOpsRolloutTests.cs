@@ -192,6 +192,58 @@ public sealed class GitOpsRolloutTests : IDisposable
         _kubectl.Calls.ShouldNotContain(c => c.Args.Contains("restart"));
     }
 
+    [Fact]
+    public async Task Restore_PutsTheRepositoryBack_EvenWhenTheSecretCantBe_AndSaysSo()
+    {
+        string? secretJson = null;
+        var version = 0;
+        var clusterDown = false;
+        _kubectl
+            .When(s => s.Args.Contains("--server-side") && s.Stdin?.Contains("pg-secrets") == true && s.Stdin.Contains("Secret"), s =>
+            {
+                if (clusterDown)
+                {
+                    return new ProcessResult(1, "", "error: the server is currently unable to handle the request");
+                }
+
+                if (s.Stdin != secretJson)
+                {
+                    secretJson = s.Stdin;
+                    version++;
+                }
+
+                return new ProcessResult(0, version.ToString(System.Globalization.CultureInfo.InvariantCulture), "");
+            })
+            .When(s => s.Args.Contains("secret") && s.Args.Contains("pg-secrets") && s.Args.Contains("json"),
+                _ => new ProcessResult(0, secretJson ?? "", ""))
+            .When(s => s.Args.Contains("secret") && s.Args.Contains("pg-secrets") && s.Args.Any(a => a.Contains("resourceVersion")),
+                _ => new ProcessResult(0, secretJson is null ? "" : version.ToString(System.Globalization.CultureInfo.InvariantCulture), ""));
+        var target = Target();
+        var before = Config();
+        before.Secrets.Backend = SecretBackendType.KubernetesSecret;
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), before, _dir.Path, Ct);
+        (await target.ApplyServiceAsync(Fixtures.ManifestWithSecret(), before, _dir.Path, "pg", Ct)).Success.ShouldBeTrue();
+
+        var after = Config("v2.0.0");
+        after.Secrets.Backend = SecretBackendType.KubernetesSecret;
+        after.Parameters["pg-password"] = "a-new-password";
+        var snapshot = await target.CaptureAsync(Fixtures.ManifestWithSecret(), after, "pg", Ct);
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), after, _dir.Path, Ct);
+        (await target.ApplyServiceAsync(Fixtures.ManifestWithSecret(), after, _dir.Path, "pg", Ct)).Success.ShouldBeTrue();
+        RemoteFile("deployify/test/pg/deployment.yaml").ShouldContain(Deployify.Target.Kubernetes.KubernetesServiceManifest.SecretsUpdatedAnnotation);
+        clusterDown = true;
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => target.RestoreAsync(after, snapshot, Ct));
+
+        // The manifests went back regardless (without the second deploy's secrets stamp), and the error says
+        // the secrets didn't.
+        RemoteFile("deployify/test/pg/deployment.yaml").ShouldNotContain(Deployify.Target.Kubernetes.KubernetesServiceManifest.SecretsUpdatedAnnotation);
+        ex.Message.ShouldContain("pg is back as it was in the repository");
+        ex.Message.ShouldContain("couldn't be put back");
+        ex.Message.ShouldContain("currently unable to handle the request");
+        KubernetesSecret(secretJson!)["pg-password"].ShouldBe("a-new-password");
+    }
+
     private static IReadOnlyDictionary<string, string> KubernetesSecret(string json)
         => Deployify.Target.Kubernetes.KubernetesSecretManifest.ReadData(json).ToDictionary(kv => kv.Key, kv => kv.Value.Reveal());
 
