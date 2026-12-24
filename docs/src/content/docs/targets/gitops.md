@@ -81,7 +81,13 @@ the controller's objects from the committed folder (`kubectl apply`), fails with
 controller's CRD isn't installed, and asks the controller to look now (Argo CD's refresh annotation,
 Flux's `reconcile.fluxcd.io/requestedAt`). Turn `register` off when the objects are managed elsewhere,
 for instance with an app-of-apps pointing at `{path}/_registration`. With `push` off, apply only
-commits, for a pipeline that pushes or opens a pull request itself. With `wait` on, apply returns once
+commits, for a pipeline that pushes or opens a pull request itself: push from the clone
+(`gitops.checkoutDirectory`; apply logs where it is). Until the remote has that commit, on the branch
+or on a branch for a pull request, Deployify doesn't update the clone, since that would throw the
+commit away: plan, apply and destroy stop and say so. To throw the commit away instead, delete the
+`.unpushed` file beside the clone. Secrets still change when apply runs, not when the commit is
+merged, and with `register` on the Application or Kustomization of a new service reports its folder
+missing until then. With `wait` on, apply returns once
 every service's object has applied the new commit, or a later one that includes it (another
 environment in the same repository may push meanwhile), and is healthy, and fails a service the
 controller reports as failed or degraded.

@@ -103,6 +103,8 @@ public sealed class GitOpsDeploymentTargetTests
         fake.Calls.ShouldContain(c => c.Args.Contains("commit"));
         fake.Calls.ShouldNotContain(c => c.Args.Contains("push"));
         fake.Calls.ShouldNotContain(c => c.FileName == "kubectl");
+        // Remembered, so the next run doesn't reset the clone before the pipeline pushes it.
+        File.ReadAllText(dir.File("checkout.unpushed")).ShouldBe($"{Fixtures.Commit}\nmain\ndeployify/test\n");
     }
 
     [Fact]

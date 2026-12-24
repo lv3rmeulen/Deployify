@@ -517,7 +517,8 @@ public abstract partial class GitOpsDeploymentTarget
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logger.LogWarning("Could not read {Repo}: {Message}", gitops.RepoUrl, ex.Message);
-            return [.. services.Select(s => Unknown(s.ServiceName, $"could not read the repository: {ex.Message}"))];
+            var reason = ex is UnpushedCommitException ? ex.Message : $"could not read the repository: {ex.Message}";
+            return [.. services.Select(s => Unknown(s.ServiceName, reason))];
         }
 
         var tree = GitOpsTree.TreeDirectory(outputDirectory);
@@ -641,8 +642,17 @@ public abstract partial class GitOpsDeploymentTarget
             }
             else
             {
-                Logger.LogWarning("[git] Committed {Commit} without pushing (gitops.push is off); {Controller} won't see it until it is pushed.",
-                    ArgoCdManifests.Short(created), ControllerName);
+                await git.MarkUnpushedAsync(created, gitops.Branch, repoPath, ct);
+                Logger.LogWarning("[git] Committed {Commit} to {Branch} in {Checkout} without pushing (gitops.push is off). Push it from " +
+                                  "there, to {Branch} or to a branch for a pull request: {Controller} applies it once {Branch} has it, and " +
+                                  "Deployify doesn't update the clone until the remote has it.",
+                    ArgoCdManifests.Short(created), gitops.Branch, git.CheckoutDirectory, gitops.Branch, ControllerName, gitops.Branch);
+                if (secretsChanged.Count > 0)
+                {
+                    Logger.LogWarning("The secrets of {Services} are changed in the cluster already, not when the commit is merged: " +
+                                      "their pods read the new values if they restart before {Controller} applies it.",
+                        string.Join(", ", secretsChanged.Select(s => s.ServiceName)), ControllerName);
+                }
             }
 
             // From here the repository holds what the Secrets go with (or, with push off, the
@@ -953,6 +963,10 @@ public abstract partial class GitOpsDeploymentTarget
         if (commit is not null && gitops.Push)
         {
             await git.PushAsync(gitops.Branch, ct);
+        }
+        else if (commit is not null)
+        {
+            await git.MarkUnpushedAsync(commit, gitops.Branch, repoPath, ct);
         }
 
         Logger.LogInformation("[git] Removed {Path}/{Name}{Pushed}.", repoPath, service, commit is not null && gitops.Push ? " and pushed" : string.Empty);

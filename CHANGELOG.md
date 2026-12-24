@@ -478,6 +478,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- With `gitops.push` off, Argo CD and Flux no longer throw away the commit apply made. It existed only
+  in Deployify's clone, and the next plan, apply, drift check or destroy on that environment reset the
+  clone to the remote, so a pipeline that hadn't pushed it yet lost it. Apply now logs where the clone
+  is, and until the remote has the commit (on the branch, on a branch for a pull request, or merged
+  with the same contents) Deployify stops rather than update the clone, and says how to push it or
+  throw it away. Apply also warns that changed secrets are live in the cluster before the commit is.
 - Argo CD and Flux no longer restart a service's pods from outside the controller when its secrets
   change. The restart ran right after the push, before the controller had applied the commit, so
   when the commit also changed the Deployment the old version restarted with the new values. With

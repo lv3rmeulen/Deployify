@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -69,6 +70,73 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
         }
     }
 
+    /// <summary>
+    /// File next to the clone naming a commit made with <c>gitops.push</c> off: its id, branch and
+    /// the environment's folder, one per line. Next to the clone, like <see cref="LockFile"/>.
+    /// </summary>
+    public string UnpushedFile => System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(CheckoutDirectory)) + ".unpushed";
+
+    /// <summary>
+    /// Remembers <paramref name="commit"/>, made in the clone but not pushed, so that
+    /// <see cref="SyncAsync"/> doesn't reset it away before someone pushes it.
+    /// </summary>
+    public Task MarkUnpushedAsync(string commit, string branch, string path, CancellationToken ct = default)
+        => File.WriteAllTextAsync(UnpushedFile, $"{commit}\n{branch}\n{path}\n", ct);
+
+    /// <summary>
+    /// Throws when the clone holds a commit made with push off (<see cref="MarkUnpushedAsync"/>) that
+    /// the remote doesn't have yet: resetting the clone to the remote would throw it away. The remote
+    /// has it once a branch there contains it (it was pushed, to the branch or to one for a pull
+    /// request) or once the branch holds the same folder (a squash merge). Called after a fetch.
+    /// </summary>
+    private async Task KeepUnpushedAsync(string repoUrl, CancellationToken ct)
+    {
+        if (!File.Exists(UnpushedFile))
+        {
+            return;
+        }
+
+        var lines = (await File.ReadAllTextAsync(UnpushedFile, ct)).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var commit = lines.ElementAtOrDefault(0);
+        var branch = lines.ElementAtOrDefault(1);
+        var path = lines.ElementAtOrDefault(2);
+
+        // Gone with the clone it was made in, or not a commit: nothing left to keep.
+        if (!IsCommitId(commit) || !(await RunAsync(["cat-file", "-e", $"{commit}^{{commit}}"], ct)).Ok)
+        {
+            File.Delete(UnpushedFile);
+            return;
+        }
+
+        var onARemoteBranch = await RunAsync(["for-each-ref", "--count=1", $"--contains={commit}", "refs/remotes/origin/"], ct);
+        var merged = branch is not null && path is not null && !path.StartsWith('-') && IsBranchName(branch) &&
+                     (await RunAsync(["diff", "--quiet", commit, $"refs/remotes/origin/{branch}", "--", path], ct)).ExitCode == 0;
+        if ((onARemoteBranch.Ok && !string.IsNullOrWhiteSpace(onARemoteBranch.Stdout)) || merged)
+        {
+            File.Delete(UnpushedFile);
+            return;
+        }
+
+        throw new UnpushedCommitException(
+            $"The GitOps clone {CheckoutDirectory} holds commit {ArgoCdManifests.Short(commit)}, which an apply made with " +
+            $"gitops.push off and which {Redact(repoUrl)} doesn't have yet: updating the clone would throw it away. " +
+            $"Push it (git -C \"{CheckoutDirectory}\" push origin {commit}:refs/heads/{branch ?? "<branch>"}, or to a branch " +
+            $"for a pull request), then run this again. To throw it away instead, delete {UnpushedFile}.");
+    }
+
+    private static bool IsBranchName(string branch)
+    {
+        try
+        {
+            CheckBranch(branch);
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>True when git is on PATH.</summary>
     public static Task<bool> IsAvailableAsync(IProcessRunner runner, CancellationToken ct = default)
         => runner.IsAvailableAsync("git", ["--version"], ct: ct);
@@ -130,7 +198,7 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
     }
 
     /// <summary>True when <paramref name="commit"/> is a commit id (4 to 64 hex digits), full or abbreviated.</summary>
-    internal static bool IsCommitId(string? commit)
+    internal static bool IsCommitId([NotNullWhen(true)] string? commit)
         => commit is { Length: >= 4 and <= 64 } && commit.All(char.IsAsciiHexDigit);
 
     /// <summary>Checks that the repository can be read with the user's credentials.</summary>
@@ -143,8 +211,9 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
 
     /// <summary>
     /// Makes the clone match the remote branch exactly, cloning it first when needed. Local
-    /// changes are discarded. When the branch doesn't exist yet the working tree is emptied and
-    /// the first commit starts it. Returns whether the branch exists on the remote.
+    /// changes are discarded. A commit made with push off that the remote doesn't have yet stops it
+    /// instead (see <see cref="MarkUnpushedAsync"/>). When the branch doesn't exist yet the working
+    /// tree is emptied and the first commit starts it. Returns whether the branch exists on the remote.
     /// </summary>
     public async Task<bool> SyncAsync(string repoUrl, string branch, CancellationToken ct = default)
     {
@@ -162,6 +231,7 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
         }
 
         (await RunAsync(["fetch", "--prune", "origin"], ct)).EnsureSuccess($"git fetch {repoUrl}");
+        await KeepUnpushedAsync(repoUrl, ct);
 
         var heads = await RunAsync(["ls-remote", "--heads", "origin", branch], ct);
         heads.EnsureSuccess($"git ls-remote {repoUrl}");
@@ -295,3 +365,6 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
             LogTag = "git"
         }, ct);
 }
+
+/// <summary>The clone holds a commit made with push off that the remote doesn't have yet (<see cref="GitRunner.MarkUnpushedAsync"/>).</summary>
+public sealed class UnpushedCommitException(string message) : InvalidOperationException(message);

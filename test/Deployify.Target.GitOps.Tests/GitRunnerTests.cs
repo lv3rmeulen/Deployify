@@ -136,6 +136,85 @@ public sealed class GitRunnerTests : IDisposable
         RunGit(repo, "show", "HEAD:deployify/prod/api/deployment.yaml").ShouldContain("v2.0.0");
     }
 
+    // ── a commit made with push off ──────────────────────────────────────────
+
+    /// <summary>A bare remote with one commit on main, and Deployify's clone of it.</summary>
+    private async Task<(string Remote, GitRunner Git)> RemoteWithACommitAsync()
+    {
+        var remote = _dir.File("remote.git");
+        RunGit(_dir.Path, "init", "--quiet", "--bare", "--initial-branch=main", remote);
+        var git = new GitRunner(_dir.File("clone"), NullLogger.Instance);
+        await git.SyncAsync(remote, "main", Ct);
+        await WriteAsync(git, "deployify/prod/api/deployment.yaml", "image: app:v1\n");
+        await git.CommitAsync("deployify/prod", "first", "t", "t@example.com", Ct);
+        await git.PushAsync("main", Ct);
+        return (remote, git);
+    }
+
+    private async Task<string> CommitWithoutPushingAsync(GitRunner git, string image)
+    {
+        await WriteAsync(git, "deployify/prod/api/deployment.yaml", $"image: app:{image}\n");
+        var commit = (await git.CommitAsync("deployify/prod", "second", "t", "t@example.com", Ct))!;
+        await git.MarkUnpushedAsync(commit, "main", "deployify/prod", Ct);
+        return commit;
+    }
+
+    private Task WriteAsync(GitRunner git, string path, string content)
+    {
+        var file = System.IO.Path.Combine(git.CheckoutDirectory, path);
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
+        return System.IO.File.WriteAllTextAsync(file, content, Ct);
+    }
+
+    [Fact]
+    public async Task AnUnpushedCommit_IsKept_UntilTheRemoteHasIt_OnAnyBranch()
+    {
+        var (remote, git) = await RemoteWithACommitAsync();
+        var commit = await CommitWithoutPushingAsync(git, "v2");
+
+        // A plan or a second apply would reset the clone to the remote: it stops instead.
+        var ex = await Should.ThrowAsync<UnpushedCommitException>(() => git.SyncAsync(remote, "main", Ct));
+        ex.Message.ShouldContain(commit[..7]);
+        ex.Message.ShouldContain(git.UnpushedFile);
+        RunGit(git.CheckoutDirectory, "rev-parse", "HEAD").Trim().ShouldBe(commit);
+
+        // The pipeline pushes it to a branch for a pull request.
+        RunGit(git.CheckoutDirectory, "push", "--quiet", "origin", $"{commit}:refs/heads/deployify-prod");
+
+        await git.SyncAsync(remote, "main", Ct);
+        System.IO.File.Exists(git.UnpushedFile).ShouldBeFalse();
+        RunGit(git.CheckoutDirectory, "rev-parse", "HEAD").Trim().ShouldNotBe(commit); // back on main, as the remote has it
+    }
+
+    [Fact]
+    public async Task AnUnpushedCommit_IsLetGo_OnceTheBranchHasTheSameFolder_AsASquashMergeLeavesIt()
+    {
+        var (remote, git) = await RemoteWithACommitAsync();
+        await CommitWithoutPushingAsync(git, "v2");
+
+        // Someone else lands the same change on main as a commit of their own.
+        var other = _dir.File("other");
+        RunGit(_dir.Path, "clone", "--quiet", remote, other);
+        System.IO.File.WriteAllText(System.IO.Path.Combine(other, "deployify", "prod", "api", "deployment.yaml"), "image: app:v2\n");
+        RunGit(other, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-am", "squashed");
+        RunGit(other, "push", "--quiet", "origin", "main");
+
+        await git.SyncAsync(remote, "main", Ct);
+
+        System.IO.File.Exists(git.UnpushedFile).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AnUnpushedCommit_ThatTheCloneNoLongerHas_IsForgotten()
+    {
+        var (remote, git) = await RemoteWithACommitAsync();
+        await git.MarkUnpushedAsync("0123456789abcdef0123456789abcdef01234567", "main", "deployify/prod", Ct);
+
+        await git.SyncAsync(remote, "main", Ct);
+
+        System.IO.File.Exists(git.UnpushedFile).ShouldBeFalse();
+    }
+
     private static string RunGit(string directory, params string[] args)
     {
         var psi = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
