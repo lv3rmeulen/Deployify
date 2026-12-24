@@ -478,6 +478,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On Argo CD, `gitops.wait` and the rollouts' health gate no longer count a service healthy while its
+  sync operation is still running. Argo CD can report an Application Synced and Healthy before the
+  operation is over (resources of a later sync wave, or the pruning `PruneLast` leaves to the end,
+  aren't done yet), and a failure after that point went unseen. A `Running` or `Terminating`
+  operation now counts as still progressing.
 - With `gitops.push` off, Argo CD and Flux no longer throw away the commit apply made. It existed only
   in Deployify's clone, and the next plan, apply, drift check or destroy on that environment reset the
   clone to the remote, so a pipeline that hadn't pushed it yet lost it. Apply now logs where the clone

@@ -566,6 +566,9 @@ public sealed class GitOpsDeploymentTargetTests
     [InlineData("Synced", "Progressing", null, HealthState.Progressing)]
     [InlineData("Synced", "Degraded", null, HealthState.Failed)]
     [InlineData("OutOfSync", "Missing", "Failed", HealthState.Failed)]
+    // Synced and Healthy while the operation still runs: a later wave, or PruneLast's pruning, isn't done.
+    [InlineData("Synced", "Healthy", "Running", HealthState.Progressing)]
+    [InlineData("Synced", "Healthy", "Terminating", HealthState.Progressing)]
     public void ArgoCd_Status(string sync, string health, string? phase, HealthState expected)
         => ArgoCdManifests.Evaluate(Application(sync, health, phase), Fixtures.Commit).State.ShouldBe(expected);
 

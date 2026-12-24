@@ -16,7 +16,7 @@ They differ only in those objects and in how status is read:
 | Per service | `Application` `{namespacePrefix}-{service}` in `argocd` | `Kustomization` `{namespacePrefix}-{service}` in `flux-system` |
 | Shared | — (repository credentials are configured in Argo CD) | a `GitRepository` (or an existing one: `createSource: false`) |
 | Removing a service | the Application's resources finalizer | `prune: true` on the Kustomization |
-| `wait` watches | `status.sync.revision`, sync and health status | `lastAppliedRevision` and the `Ready` condition |
+| `wait` watches | `status.sync.revision`, sync and health status, and that the sync operation has finished | `lastAppliedRevision` and the `Ready` condition |
 
 ```json
 "target": "ArgoCd",

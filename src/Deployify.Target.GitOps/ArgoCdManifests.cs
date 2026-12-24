@@ -74,10 +74,6 @@ public static class ArgoCdManifests
         return sb.ToString();
     }
 
-    /// <summary>
-    /// Healthy once Argo CD has synced <paramref name="commit"/> and the Application is Healthy;
-    /// Failed when the sync operation failed or the app is Degraded at that commit.
-    /// </summary>
     /// <summary>The commit an Application is synced to (<c>status.sync.revision</c>), or null.</summary>
     public static string? Revision(string? json)
     {
@@ -90,6 +86,10 @@ public static class ArgoCdManifests
         return doc.RootElement.TryGetProperty("status", out var status) ? Get(status, "sync", "revision") : null;
     }
 
+    /// <summary>
+    /// Healthy once Argo CD has synced <paramref name="commit"/>, the sync operation has finished and the
+    /// Application is Healthy; Failed when the sync operation failed or the app is Degraded at that commit.
+    /// </summary>
     public static HealthObservation Evaluate(string? json, string commit)
     {
         if (json is null)
@@ -118,6 +118,13 @@ public static class ArgoCdManifests
         if (health == "Degraded")
         {
             return HealthObservation.Failed($"degraded: {Get(status, "health", "message") ?? "see Argo CD"}");
+        }
+
+        // Synced and Healthy show before a sync operation is over: resources of a later wave, and the
+        // pruning PruneLast leaves to the end, aren't done yet, and the operation can still fail.
+        if (phase is "Running" or "Terminating")
+        {
+            return HealthObservation.Progressing($"sync {phase.ToLowerInvariant()}: {Get(status, "operationState", "message") ?? "in progress"}");
         }
 
         return sync == "Synced" && health == "Healthy"
