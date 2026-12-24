@@ -42,7 +42,14 @@ Kubernetes namespace names, and `flux.sourceName` and `flux.secretRef` Kubernete
 plan says which setting isn't. Environments can share a repository, even with
 nested paths (`deployify` and `deployify/staging`): a folder that holds another environment (it
 has a `_registration` folder) is never taken for a service. Apply refuses a path inside another
-environment's service folder, and a service whose folder would replace another environment. `repoUrl` can't start with `-`, and `branch` must be
+environment's service folder, and a service whose folder would replace another environment.
+Each environment folder names its environment in `_registration/.deployify-environment`, and plan,
+apply, rollback, prune and destroy refuse a folder that names another one, before changing anything.
+A folder an earlier release wrote, without that file, goes to the environment that gives its
+Applications or Kustomizations the names they have. An environment added with `env add --extends` (a PR
+environment) that inherits an explicit `path` gets `{path}-{environment}`, such as
+`deployify/prod-pr-42`; without one, it gets `deployify/{environment}` anyway.
+`repoUrl` can't start with `-`, and `branch` must be
 a branch name git accepts (no spaces, `..`, `:`, `~`, `^`, `?`, `*` or `[`, and not starting with
 `-`): git would read either as an option otherwise. `repoUrl` can't hold a password or token
 (`https://user:token@…`) either: it is committed in the Application or GitRepository and applied

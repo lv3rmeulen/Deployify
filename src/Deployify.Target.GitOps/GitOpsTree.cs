@@ -292,4 +292,90 @@ public static class GitOpsTree
 
     private static bool SameText(string pathA, string pathB)
         => File.ReadAllText(pathA).ReplaceLineEndings("\n") == File.ReadAllText(pathB).ReplaceLineEndings("\n");
+
+    // ── Which environment a folder belongs to ─────────────────────────────────
+
+    /// <summary>
+    /// File in <see cref="RegistrationFolder"/> that names the environment the folder belongs to.
+    /// Not YAML, so an app-of-apps pointed at <see cref="RegistrationFolder"/> doesn't read it.
+    /// </summary>
+    public const string OwnerFile = ".deployify-environment";
+
+    /// <summary>
+    /// Throws unless the environment folder in the clone is <paramref name="environment"/>'s, or no
+    /// environment's yet. Two environments with the same <c>gitops.path</c> (a PR environment that
+    /// inherited its base's) would otherwise replace each other's services: the base's Application
+    /// would sync the PR's manifests and prune the base's objects, and destroying the PR
+    /// environment would remove the base's folders.
+    /// </summary>
+    /// <param name="registrationName">The name this environment gives a service's Application or Kustomization.</param>
+    public static void CheckOwner(string environmentDirectory, string repoPath, string environment, Func<string, string> registrationName)
+    {
+        var registration = Path.Combine(environmentDirectory, RegistrationFolder);
+        var ownerFile = Path.Combine(registration, OwnerFile);
+        if (File.Exists(ownerFile))
+        {
+            var owner = File.ReadAllText(ownerFile).Trim();
+            if (!string.Equals(owner, environment, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"The folder {repoPath} belongs to environment '{owner}', not '{environment}' " +
+                    $"({RegistrationFolder}/{OwnerFile} says so): nothing was changed. Give '{environment}' a folder of " +
+                    "its own in targetConfig.gitops.path, such as the path of the environment it extends followed by " +
+                    $"-{environment}. Any Applications or Kustomizations '{environment}' registered point at the other " +
+                    "environment's folder: remove them without deleting what they deployed (Argo CD: take off the resources " +
+                    "finalizer first; Flux: set prune to false first), not with destroy.");
+            }
+
+            return;
+        }
+
+        // Written before the owner file existed: the registrations say whose it is.
+        if (!Directory.Exists(registration))
+        {
+            return;
+        }
+
+        foreach (var file in Directory.GetFiles(registration, "*.yaml").Order(StringComparer.Ordinal))
+        {
+            var service = Path.GetFileNameWithoutExtension(file);
+            if (Path.GetFileName(file) == EnvironmentFile || ObjectName(File.ReadAllText(file)) is not { } name)
+            {
+                continue;
+            }
+
+            var expected = registrationName(service);
+            if (!string.Equals(name, expected, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"The folder {repoPath} was written by another environment: its {RegistrationFolder}/{service}.yaml " +
+                    $"registers {service} as {name}, where '{environment}' would name it {expected}. Nothing was changed. " +
+                    $"If the folder is another environment's (one that '{environment}' extends, say), give '{environment}' a " +
+                    "folder of its own in targetConfig.gitops.path. If it is this environment's (its namespace " +
+                    $"prefix changed, or an environment that extends it wrote over it), commit a file {RegistrationFolder}/{OwnerFile} holding '{environment}' to claim it.");
+            }
+        }
+    }
+
+    /// <summary>Marks the environment folder in the clone as <paramref name="environment"/>'s; committed with the services.</summary>
+    public static async Task ClaimAsync(string environmentDirectory, string environment, CancellationToken ct = default)
+    {
+        var registration = Path.Combine(environmentDirectory, RegistrationFolder);
+        Directory.CreateDirectory(registration);
+        await File.WriteAllTextAsync(Path.Combine(registration, OwnerFile), environment + "\n", ct);
+    }
+
+    /// <summary><c>metadata.name</c> of an object Deployify rendered: its first <c>name:</c> indented two spaces.</summary>
+    private static string? ObjectName(string yaml)
+    {
+        foreach (var line in yaml.ReplaceLineEndings("\n").Split('\n'))
+        {
+            if (line.StartsWith("  name:", StringComparison.Ordinal))
+            {
+                return line["  name:".Length..].Trim().Trim('"', '\'') is { Length: > 0 } name ? name : null;
+            }
+        }
+
+        return null;
+    }
 }

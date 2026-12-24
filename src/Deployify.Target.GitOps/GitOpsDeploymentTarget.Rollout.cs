@@ -110,8 +110,10 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
                 await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
                 var environment = EnvironmentDirectory(git, repoPath);
                 GitOpsTree.CheckPlacement(git.CheckoutDirectory, environment);
+                CheckOwner(config, environment, repoPath);
                 var changed = GitOpsTree.Compare(tree, environment, service);
                 await GitOpsTree.CopyIntoAsync(tree, environment, [service], ct);
+                await GitOpsTree.ClaimAsync(environment, EnvironmentName(config), ct);
 
                 var created = await git.CommitAsync(repoPath, CommitMessage(config, "update", [service]), gitops.AuthorName, gitops.AuthorEmail, ct);
                 if (created is not null)
@@ -198,6 +200,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
         await using (await git.LockAsync(ct))
         {
             await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
+            CheckOwner(config, EnvironmentDirectory(git, repoPath), repoPath);
             var folder = Path.Combine(EnvironmentDirectory(git, repoPath), snapshot.ServiceName);
             var workloadBefore = WorkloadFiles(folder);
             await git.RestorePathsAsync(before,

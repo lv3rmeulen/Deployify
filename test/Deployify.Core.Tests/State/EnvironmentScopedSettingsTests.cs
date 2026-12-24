@@ -126,6 +126,55 @@ public sealed class EnvironmentScopedSettingsTests : IDisposable
         env.ToJsonString().ShouldBe(json);
     }
 
+    [Theory]
+    [InlineData("clusters/prod", "clusters/prod-pr-42")]
+    [InlineData(" deployify/prod/ ", "deployify/prod-pr-42")]
+    [InlineData("clusters\\prod", "clusters/prod-pr-42")]
+    public void Scope_GivesAnExplicitGitOpsPath_AFolderOfItsOwn(string basePath, string expected)
+    {
+        // With the base's folder, the PR environment's services would replace the base's, which the base's
+        // Applications or Kustomizations deploy.
+        var env = JsonNode.Parse($$"""{ "TargetConfig": { "gitops": { "repoUrl": "https://git.example.com/c.git", "path": {{JsonSerializer.Serialize(basePath)}} } } }""")!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "PR_42");
+        ((string)env["TargetConfig"]!["gitops"]!["path"]!).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void Scope_LeavesTheDefaultGitOpsPathAlone_SinceItFollowsTheEnvironmentsName()
+    {
+        var env = JsonNode.Parse("""{ "TargetConfig": { "gitops": { "repoUrl": "https://git.example.com/c.git" } } }""")!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "pr-42");
+        env["TargetConfig"]!["gitops"]!.AsObject().ContainsKey("path").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ANewExtendingEnvironment_OnArgoCd_SavesAGitOpsPathOfItsOwn()
+    {
+        await File.WriteAllTextAsync(StatePath, """
+            {
+              "environments": {
+                "prod": {
+                  "target": "ArgoCd",
+                  "targetConfig": {
+                    "kubernetes": { "namespacePrefix": "shop" },
+                    "gitops": { "repoUrl": "https://git.example.com/c.git", "path": "deployify/prod" }
+                  }
+                }
+              }
+            }
+            """, Ct);
+        var file = await _sut.LoadFileAsync(_dir.Path, Ct);
+        file.Environments["pr-42"] = StateManager.CreateExtending(file.Environments["prod"], "prod", "pr-42");
+        await _sut.SaveFileAsync(file, _dir.Path, Ct);
+
+        var reloaded = await _sut.LoadFileAsync(_dir.Path, Ct);
+        var gitops = JsonNode.Parse(((JsonElement)reloaded.Environments["pr-42"].TargetConfig["gitops"]!).GetRawText())!;
+        ((string)gitops["path"]!).ShouldBe("deployify/prod-pr-42");
+        ((string)gitops["repoUrl"]!).ShouldBe("https://git.example.com/c.git");
+        var prod = JsonNode.Parse(((JsonElement)reloaded.Environments["prod"].TargetConfig["gitops"]!).GetRawText())!;
+        ((string)prod["path"]!).ShouldBe("deployify/prod");
+    }
+
     [Fact]
     public async Task ANewExtendingEnvironment_HasItsOwnPrefix_AndSavesOnlyThat()
     {

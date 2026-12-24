@@ -478,6 +478,19 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- PR environments on Argo CD and Flux no longer write into their base's folder in the config
+  repository. An environment added with `env add --extends`, the PR environments the GitHub Action
+  adds included, inherited an explicit `gitops.path` (which the interactive `deployify init` saves),
+  so a pull request's apply replaced the base's service folders: the base's Applications or
+  Kustomizations then deployed the pull request's manifests and pruned the base's objects, and
+  `preview-cleanup` or `env expire` removed the base's folders. A new extending environment now gets
+  `{path}-{environment}` (`deployify/prod-pr-42`); without an explicit path it already got
+  `deployify/{environment}`. Each environment folder now names its environment in
+  `_registration/.deployify-environment`, and plan, apply, rollback, prune and destroy refuse a folder
+  that names another environment, before anything in the repository or the cluster changes. A
+  folder an earlier release wrote is claimed on the next apply when its Applications or
+  Kustomizations have this environment's names, and refused when they don't. PR environments
+  already in the state file keep the base's path: set `targetConfig.gitops.path` on each of them.
 - Run-once jobs on the Kubernetes, Helm and OpenShift targets finish when the job does, even with a
   sidecar next to it. Dapr's sidecar, a service mesh's proxy or the Vault agent kept running after
   the job's container exited, so the pod and the Job ran on until the timeout and the run failed.

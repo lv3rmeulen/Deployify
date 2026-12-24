@@ -293,6 +293,13 @@ public abstract partial class GitOpsDeploymentTarget
     protected static string RegistrationName(EnvironmentConfig config, string service)
         => KubernetesManifestGenerator.NamespaceFor(KubernetesConfig(config), service);
 
+    /// <summary>The environment's name, as the owner file of its folder holds it.</summary>
+    private static string EnvironmentName(EnvironmentConfig config) => config.Name ?? "default";
+
+    /// <summary>Throws unless the environment folder in the synced clone is this environment's (<see cref="GitOpsTree.CheckOwner"/>).</summary>
+    private static void CheckOwner(EnvironmentConfig config, string environment, string repoPath)
+        => GitOpsTree.CheckOwner(environment, repoPath, EnvironmentName(config), service => RegistrationName(config, service));
+
     private GitRunner Git(EnvironmentConfig config) => new(CheckoutDirectory(config), Logger, Processes);
 
     private KubectlRunner Kubectl(EnvironmentConfig config) => new(KubernetesConfig(config), Logger, Processes);
@@ -482,6 +489,15 @@ public abstract partial class GitOpsDeploymentTarget
 
         var tree = GitOpsTree.TreeDirectory(outputDirectory);
         var environment = EnvironmentDirectory(git, RepoPath(config));
+        try
+        {
+            CheckOwner(config, environment, RepoPath(config));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return [.. services.Select(s => Unknown(s.ServiceName, ex.Message))];
+        }
+
         var committed = GitOpsTree.ListServices(environment);
         var entries = new List<DiffEntry>();
         foreach (var svc in services)
@@ -570,8 +586,10 @@ public abstract partial class GitOpsDeploymentTarget
             await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
             var environment = EnvironmentDirectory(git, repoPath);
             GitOpsTree.CheckPlacement(git.CheckoutDirectory, environment);
+            CheckOwner(config, environment, repoPath);
             var changed = services.ToDictionary(s => s.ServiceName, s => GitOpsTree.Compare(tree, environment, s.ServiceName), StringComparer.Ordinal);
             await GitOpsTree.CopyIntoAsync(tree, environment, services.Select(s => s.ServiceName), ct);
+            await GitOpsTree.ClaimAsync(environment, EnvironmentName(config), ct);
 
             var created = await git.CommitAsync(repoPath, CommitMessage(config, "update", services.Select(s => s.ServiceName)),
                 gitops.AuthorName, gitops.AuthorEmail, ct);
@@ -845,6 +863,7 @@ public abstract partial class GitOpsDeploymentTarget
         var git = Git(config);
         await using var clone = await git.LockAsync(ct);
         await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
+        CheckOwner(config, EnvironmentDirectory(git, repoPath), repoPath);
         return [.. GitOpsTree.ListServices(EnvironmentDirectory(git, repoPath)).Select(s => new ManagedService(s, TargetId: $"{repoPath}/{s}"))];
     }
 
@@ -860,6 +879,16 @@ public abstract partial class GitOpsDeploymentTarget
         if (await MissingToolsAsync(config, gitops.Register, ct) is { } reason)
         {
             throw new InvalidOperationException(reason);
+        }
+
+        var repoPath = RepoPath(config);
+        var git = Git(config);
+        // Before the controller's object goes: in a folder another environment wrote, it may manage that
+        // environment's services, and deleting it would delete them.
+        await using (await git.LockAsync(ct))
+        {
+            await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
+            CheckOwner(config, EnvironmentDirectory(git, repoPath), repoPath);
         }
 
         if (gitops.Register)
@@ -885,11 +914,10 @@ public abstract partial class GitOpsDeploymentTarget
                 RegistrationKind, service, ControllerName);
         }
 
-        var repoPath = RepoPath(config);
-        var git = Git(config);
-        // Taken only now: the controller's delete above can take minutes and doesn't touch the clone.
+        // Held again only now: the controller's delete above can take minutes and doesn't touch the clone.
         await using var clone = await git.LockAsync(ct);
         await git.SyncAsync(gitops.RepoUrl, gitops.Branch, ct);
+        CheckOwner(config, EnvironmentDirectory(git, repoPath), repoPath);
         await GitOpsTree.RemoveAsync(EnvironmentDirectory(git, repoPath), service, ct);
         var commit = await git.CommitAsync(repoPath, CommitMessage(config, "remove", [service]), gitops.AuthorName, gitops.AuthorEmail, ct);
         if (commit is not null && gitops.Push)

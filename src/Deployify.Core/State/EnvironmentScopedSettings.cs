@@ -11,7 +11,8 @@ namespace Deployify.Core.State;
 /// environment must not inherit them unchanged from the one it extends. With the base's values, PR
 /// environments would deploy over each other and over the base: the Kubernetes targets' namespaces
 /// (<c>{namespacePrefix}-{service}</c>, and destroying one would delete the others'), their Ingress and
-/// Route hosts, and secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>.
+/// Route hosts, secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, and the
+/// folder an explicit <c>gitops.path</c> gives the Argo CD and Flux targets in their config repository.
 /// </summary>
 /// <remarks>
 /// Applied only when an extending environment is created (<see cref="Services.StateManager.CreateExtending"/>),
@@ -30,6 +31,7 @@ public static class EnvironmentScopedSettings
     public static void Scope(JsonObject inherited, string environment)
     {
         ScopeSecretPrefixes(inherited, NamespaceLabel(environment));
+        ScopeGitOpsPath(inherited, NamespaceLabel(environment));
         if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig)) is not { } targetKey ||
             inherited[targetKey] is not JsonObject targetConfig ||
             EnvironmentInheritance.FindKey(targetConfig, "kubernetes") is not { } kubernetesKey ||
@@ -54,6 +56,24 @@ public static class EnvironmentScopedSettings
             ? s.Trim()
             : "";
         kubernetes[suffixKey ?? (camel ? "ingressHostSuffix" : "IngressHostSuffix")] = $"-{NamespaceLabel(environment)}{baseSuffix}";
+    }
+
+    /// <summary>
+    /// An explicit <c>gitops.path</c> (Argo CD and Flux) becomes <c>{path}-{label}</c>: <c>deployify/prod</c> for
+    /// <c>pr-42</c> gets <c>deployify/prod-pr-42</c>. The default, <c>deployify/{environment}</c>, already follows
+    /// the environment; with an explicit one every PR environment would write its services into the base's
+    /// folder, which the base's Applications or Kustomizations deploy.
+    /// </summary>
+    private static void ScopeGitOpsPath(JsonObject inherited, string label)
+    {
+        if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig)) is { } targetKey &&
+            inherited[targetKey] is JsonObject targetConfig &&
+            EnvironmentInheritance.FindKey(targetConfig, "gitops") is { } gitopsKey && targetConfig[gitopsKey] is JsonObject gitops &&
+            EnvironmentInheritance.FindKey(gitops, "path") is { } pathKey &&
+            gitops[pathKey] is JsonValue value && value.TryGetValue<string>(out var path) && !string.IsNullOrWhiteSpace(path))
+        {
+            gitops[pathKey] = $"{path.Trim().Replace('\\', '/').TrimEnd('/')}-{label}";
+        }
     }
 
     /// <summary>
