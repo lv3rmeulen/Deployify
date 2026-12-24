@@ -478,6 +478,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- `gitops.wait` on Argo CD and Flux no longer fails a deploy when the branch moves on while it
+  waits. It counted a service done only when the controller was at the exact commit the apply
+  pushed, but both controllers follow the branch: a push in between (another environment in the same
+  repository, a PR environment, a person) left them at a later commit, and the wait ran out of time
+  and failed every service. A later commit that includes the apply's now counts, as it already did
+  for health-gated rollouts.
 - PR environments on Argo CD and Flux no longer write into their base's folder in the config
   repository. An environment added with `env add --extends`, the PR environments the GitHub Action
   adds included, inherited an explicit `gitops.path` (which the interactive `deployify init` saves),

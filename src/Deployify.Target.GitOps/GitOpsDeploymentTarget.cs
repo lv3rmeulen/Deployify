@@ -754,7 +754,7 @@ public abstract partial class GitOpsDeploymentTarget
             ControllerName, services.Count, RegistrationNamespace(config));
     }
 
-    /// <summary>Polls every service's object until all have applied <paramref name="commit"/> and are healthy, one failed, or time is up.</summary>
+    /// <summary>Polls every service's object until all have applied <paramref name="commit"/> (or a later commit) and are healthy, one failed, or time is up.</summary>
     private async Task<List<DeploymentResult>> WaitAsync(
         EnvironmentConfig config, IReadOnlyList<KubernetesServiceManifest> services, string commit, CancellationToken ct)
     {
@@ -766,6 +766,8 @@ public abstract partial class GitOpsDeploymentTarget
         var clock = Stopwatch.StartNew();
         var done = new Dictionary<string, DeploymentResult>(StringComparer.Ordinal);
         var last = new Dictionary<string, string?>(StringComparer.Ordinal);
+        // Commits after this one the controllers have been seen at; another push moves the branch on.
+        var later = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
 
         while (true)
         {
@@ -774,8 +776,9 @@ public abstract partial class GitOpsDeploymentTarget
                 HealthObservation seen;
                 try
                 {
+                    var json = await controller.GetJsonAsync(RegistrationResource, ns, RegistrationName(config, svc.ServiceName), ct);
                     seen = await WithProgressiveAsync(config, svc.ServiceName, commit,
-                        Evaluate(await controller.GetJsonAsync(RegistrationResource, ns, RegistrationName(config, svc.ServiceName), ct), commit), ct);
+                        Evaluate(json, await CommitToJudgeAsync(config, json, commit, later, ct)), ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

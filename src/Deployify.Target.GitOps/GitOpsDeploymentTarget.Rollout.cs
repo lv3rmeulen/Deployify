@@ -156,16 +156,40 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
     {
         var json = await Controller(config).GetJsonAsync(
             RegistrationResource, RegistrationNamespace(config), RegistrationName(config, service), ct);
-        var commit = revision;
-        if (ControllerRevision(json) is { } seen && !ArgoCdManifests.SameCommit(seen, revision) &&
-            await IsAncestorAsync(Git(config), revision, seen, ct))
-        {
-            commit = seen;
-        }
-
-        var observation = Evaluate(json, commit);
+        var observation = Evaluate(json, await CommitToJudgeAsync(config, json, revision, later: null, ct));
         observation = observation with { Detail = observation.Detail is null ? null : $"{ControllerName}: {observation.Detail}" };
         return await WithProgressiveAsync(config, service, revision, observation, ct);
+    }
+
+    /// <summary>
+    /// The commit to judge a service's object at: <paramref name="commit"/>, or the later commit the
+    /// controller has taken up instead. Both controllers follow the branch, which other commits move
+    /// on while Deployify waits: the next service of a rollout, another environment in the same
+    /// repository, a person. One that is at a commit after <paramref name="commit"/> has applied it
+    /// too. <paramref name="later"/>, when given, remembers commits found to come after it, so a
+    /// wait that polls doesn't ask git each time.
+    /// </summary>
+    private async Task<string> CommitToJudgeAsync(
+        EnvironmentConfig config, string? json, string commit, ConcurrentDictionary<string, bool>? later, CancellationToken ct)
+    {
+        if (ControllerRevision(json) is not { } seen || ArgoCdManifests.SameCommit(seen, commit))
+        {
+            return commit;
+        }
+
+        if (later is not null && later.ContainsKey(seen))
+        {
+            return seen;
+        }
+
+        // Not remembered when false: a fetch that failed this time may work the next.
+        if (!await IsAncestorAsync(Git(config), commit, seen, ct))
+        {
+            return commit;
+        }
+
+        later?.TryAdd(seen, true);
+        return seen;
     }
 
     /// <summary>Asks the clone, which may fetch, so it takes the clone's lock.</summary>

@@ -82,8 +82,9 @@ controller's CRD isn't installed, and asks the controller to look now (Argo CD's
 Flux's `reconcile.fluxcd.io/requestedAt`). Turn `register` off when the objects are managed elsewhere,
 for instance with an app-of-apps pointing at `{path}/_registration`. With `push` off, apply only
 commits, for a pipeline that pushes or opens a pull request itself. With `wait` on, apply returns once
-every service's object has applied the new commit and is healthy, and fails a service the controller
-reports as failed or degraded.
+every service's object has applied the new commit, or a later one that includes it (another
+environment in the same repository may push meanwhile), and is healthy, and fails a service the
+controller reports as failed or degraded.
 
 **Rollouts.** `apply`, `ci` and `aspire deploy` deploy one service at a time, as
 [health-gated rollouts](/Deployify/guides/rollouts/): each service is a commit of its own, pushed,

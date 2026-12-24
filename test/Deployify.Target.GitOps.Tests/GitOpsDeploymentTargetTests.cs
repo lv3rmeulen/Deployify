@@ -245,6 +245,76 @@ public sealed class GitOpsDeploymentTargetTests
         fake.Calls.ShouldNotContain(c => c.Args.Contains("get") && c.Args.Contains(ArgoCdManifests.Resource) && c.Args.Contains("test-api"));
     }
 
+    private const string LaterCommit = "abcdef0123456789abcdef0123456789abcdef01";
+
+    private static string FluxAt(string commit)
+        => $$"""
+            {
+              "status": {
+                "lastAppliedRevision": "main@sha1:{{commit}}",
+                "lastAttemptedRevision": "main@sha1:{{commit}}",
+                "conditions": [ { "type": "Ready", "status": "True", "reason": "ReconciliationSucceeded", "message": "Applied" } ]
+              }
+            }
+            """;
+
+    [Fact]
+    public async Task Wait_CountsALaterCommit_ThatIncludesTheDeploysOwn()
+    {
+        // Another environment in the same repository pushed while this apply waited: Argo CD is at that commit.
+        var fake = Fixtures.Tools()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("-o"),
+                _ => new ProcessResult(0, Application("Synced", "Healthy", revision: LaterCommit), ""))
+            .When(s => s.FileName == "git" && s.Args.Contains("merge-base"), _ => new ProcessResult(0, "", ""));
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, dir.File("checkout"),
+            gitops: new { repoUrl = Fixtures.RepoUrl, checkoutDirectory = dir.File("checkout"), wait = true, waitTimeoutSeconds = 5 });
+        var target = Fixtures.Argo(fake);
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        results.ShouldAllBe(r => r.Success && r.DeploymentId == "commit/0123456");
+        // Asked once whether the deploy's commit comes before the controller's, then remembered.
+        var ancestry = fake.Calls.Where(c => c.FileName == "git" && c.Args.Contains("merge-base")).ToList();
+        ancestry.Count.ShouldBe(1);
+        ancestry[0].Args.ShouldContain("--is-ancestor");
+        ancestry[0].Args.ToList().IndexOf(Fixtures.Commit).ShouldBeLessThan(ancestry[0].Args.ToList().IndexOf(LaterCommit));
+    }
+
+    [Fact]
+    public async Task Wait_OnFlux_CountsALaterCommit_ThatIncludesTheDeploysOwn()
+    {
+        var fake = Fixtures.Tools()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("-o"), _ => new ProcessResult(0, FluxAt(LaterCommit), ""))
+            .When(s => s.FileName == "git" && s.Args.Contains("merge-base"), _ => new ProcessResult(0, "", ""));
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.Flux, dir.File("checkout"),
+            gitops: new { repoUrl = Fixtures.RepoUrl, checkoutDirectory = dir.File("checkout"), wait = true, waitTimeoutSeconds = 5 });
+        var target = Fixtures.Flux(fake);
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        (await target.ApplyAsync(Fixtures.Manifest(), config, dir.Path, Ct)).ShouldAllBe(r => r.Success);
+    }
+
+    [Fact]
+    public async Task Wait_DoesntCountAnotherCommit_ThatDoesntIncludeTheDeploysOwn()
+    {
+        // An older commit, or one on a branch that was force-pushed over this deploy's.
+        var fake = Fixtures.Tools()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("-o"), _ => new ProcessResult(0, FluxAt(LaterCommit), ""))
+            .When(s => s.FileName == "git" && s.Args.Contains("merge-base"), _ => new ProcessResult(1, "", ""));
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.Flux, dir.File("checkout"),
+            gitops: new { repoUrl = Fixtures.RepoUrl, checkoutDirectory = dir.File("checkout"), wait = true, waitTimeoutSeconds = 1 });
+        var target = Fixtures.Flux(fake);
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        results.ShouldAllBe(r => !r.Success && r.Error!.Contains("did not finish") && r.Error.Contains("abcdef0"));
+    }
+
     [Fact]
     public async Task Wait_GivesUp_AfterTheTimeout()
     {
