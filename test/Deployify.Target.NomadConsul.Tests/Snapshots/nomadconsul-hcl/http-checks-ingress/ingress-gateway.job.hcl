@@ -10,6 +10,13 @@ job "ingress-gateway" {
   group "ingress-gateway" {
     count = 1
 
+    update {
+      min_healthy_time = "30s"
+      healthy_deadline = "10m"
+      progress_deadline = "15m"
+      auto_revert = false
+    }
+
     network {
       mode = "bridge"
       port "inbound_api" {

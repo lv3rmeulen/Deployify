@@ -59,7 +59,15 @@ Consul token needs `service:read` and `node:read` there. When Consul turns the t
 rollout fails with the reason instead of waiting out its timeout.
 
 With `enableIngressGateway`, one extra job (named `ingressGatewayName`) runs a Consul ingress
-gateway with a TCP listener for every HTTP endpoint marked external in the AppHost.
+gateway with a TCP listener for every HTTP endpoint marked external in the AppHost. An endpoint's
+container port is its listener's port on the node. When two endpoints have the same one, the later in
+the AppHost gets the next free port, and Deployify warns which. A project is exposed on its `http`
+endpoint, also when only its `https` one is external, because its container serves no HTTPS.
+`autoRevert` and the `update` timings apply to the gateway's job as well, but it is always a rolling
+update: a canary couldn't run next to it on the same host ports.
+The gateway takes `cpu`, `memory` and `memoryMax` too, under its own name, such as
+`"services": { "ingress-gateway": { "memory": 256 } }`. Without them it gets Nomad's defaults for a
+gateway (250 MHz and 128 MB), not `defaultCpu` and `defaultMemory`. Changing them replaces the gateway.
 `healthCheckType` (`tcp` by default), the `update` timings and per-service `services` settings
 (`cpu`, `memory`, `memoryMax` and the sidecar's `dapr` block) work as for the
 [`Nomad` target](/Deployify/targets/nomad/). Secrets work as on the
@@ -96,8 +104,8 @@ one for each connection the app makes:
   `web` referencing `api`, which has an `http` and a `grpc` binding, needs `web` → `api` and
   `web` → `api-grpc`.
 - **From the ingress gateway to what it exposes.** With `enableIngressGateway`, the gateway connects
-  as `ingressGatewayName` (`ingress-gateway` by default) to each service with an external HTTP
-  endpoint.
+  as `ingressGatewayName` (`ingress-gateway` by default) to the Connect service of each
+  external HTTP endpoint: the service's own name for its first HTTP binding, `<service>-<binding>` for another.
 
 `deployify explain` lists each service's upstreams (the Connect services it connects to) and
 whether it is behind the ingress gateway. For the example above, as config entries:

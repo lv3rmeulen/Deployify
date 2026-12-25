@@ -76,7 +76,7 @@ public sealed class ConsulJob : INomadJobModel
     /// </summary>
     public bool IsIngressGateway { get; set; }
 
-    /// <summary>Listeners of the ingress gateway job: one per exposed service.</summary>
+    /// <summary>Listeners of the ingress gateway job: one per external HTTP endpoint.</summary>
     public List<IngressListener> IngressListeners { get; set; } = [];
 
     /// <summary>Path written by the generator, set after WriteJobAsync.</summary>

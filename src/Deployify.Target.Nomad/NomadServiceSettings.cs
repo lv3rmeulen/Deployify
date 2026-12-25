@@ -64,6 +64,12 @@ public sealed class NomadServiceSettings : NomadTaskResourceSettings
     /// <summary>Default memory (MB) of a Dapr sidecar.</summary>
     public const int DefaultDaprMemory = 64;
 
+    /// <summary>CPU (MHz) Nomad gives a Consul gateway's task by default.</summary>
+    private const int DefaultGatewayCpu = 250;
+
+    /// <summary>Memory (MB) Nomad gives a Consul gateway's task by default.</summary>
+    private const int DefaultGatewayMemory = 128;
+
     /// <summary>
     /// CPU and memory of the service's Dapr sidecar, in place of the target's <c>defaultDaprCpu</c>
     /// and <c>defaultDaprMemory</c>.
@@ -87,6 +93,16 @@ public sealed class NomadServiceSettings : NomadTaskResourceSettings
         string service, IReadOnlyDictionary<string, NomadServiceSettings>? services, int? defaultCpu, int? defaultMemory)
         => Resolve(services?.GetValueOrDefault(service)?.Dapr, $"services.{service}.dapr.",
             defaultCpu ?? DefaultDaprCpu, "defaultDaprCpu", defaultMemory ?? DefaultDaprMemory, "defaultDaprMemory");
+
+    /// <summary>
+    /// The resources of the Consul ingress gateway <paramref name="gateway"/>, or null when its
+    /// settings have none, which leaves them to Nomad. A setting it doesn't have gets Nomad's default
+    /// for a gateway: the target's <c>defaultCpu</c> and <c>defaultMemory</c> are for services.
+    /// </summary>
+    public static NomadResources? GatewayResources(string gateway, IReadOnlyDictionary<string, NomadServiceSettings>? services)
+        => services?.GetValueOrDefault(gateway) is { } own && (own.Cpu ?? own.Memory ?? own.MemoryMax) is not null
+            ? Resolve(own, $"services.{gateway}.", DefaultGatewayCpu, "Nomad's default CPU", DefaultGatewayMemory, "Nomad's default memory")
+            : null;
 
     /// <summary>
     /// Warns, once per name in <paramref name="warned"/>, about settings for a service that isn't in

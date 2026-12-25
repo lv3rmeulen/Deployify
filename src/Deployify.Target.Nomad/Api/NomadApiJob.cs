@@ -163,6 +163,26 @@ public sealed class NomadConsulConnect
 {
     public NomadSidecarService? SidecarService { get; init; }
     public NomadConsulGateway? Gateway { get; init; }
+    public NomadConnectSidecarTask? SidecarTask { get; init; }
+}
+
+/// <summary>
+/// Overrides for the proxy task Nomad adds for a gateway. Once a job has this block, Nomad fills in
+/// what it leaves out with the defaults of an ordinary task, not with those of a gateway.
+/// </summary>
+public sealed class NomadConnectSidecarTask
+{
+    public required NomadResources Resources { get; init; }
+    public required NomadLogConfig LogConfig { get; init; }
+
+    /// <summary>In nanoseconds.</summary>
+    public required long ShutdownDelay { get; init; }
+}
+
+public sealed class NomadLogConfig
+{
+    public required int MaxFiles { get; init; }
+    public required int MaxFileSizeMB { get; init; }
 }
 
 public sealed class NomadSidecarService

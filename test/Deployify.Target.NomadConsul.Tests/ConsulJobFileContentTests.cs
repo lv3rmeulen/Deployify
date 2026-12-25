@@ -93,6 +93,66 @@ public sealed class ConsulJobFileContentTests
         NomadJobJson.Strings(job.Config()["args"]).ShouldBe(["-c", "serve --port $${PORT:-8080} --name ${NAME}", "%%{http_code}"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IngressGateway_FollowsAutoRevertAndTheUpdateTimings_WithoutCanaries(bool autoRevert)
+    {
+        var cfg = Fixtures.DefaultConsulCfg(ingress: true);
+        cfg.AutoRevert = autoRevert;
+        cfg.Update = new NomadUpdateSettings { HealthyDeadline = "20m", ProgressDeadline = "30m" };
+        var config = Fixtures.EnvConfig(consulCfg: cfg);
+        config.Rollout = new RolloutConfig { Strategy = RolloutStrategyKind.BlueGreen };
+
+        var gateway = await JobAsync(Fixtures.SingleService("api", "project.v0", 8080, "http", external: true), "ingress-gateway", cfg, config);
+
+        var update = gateway.Group["Update"]!.AsObject();
+        ((bool)update["AutoRevert"]!).ShouldBe(autoRevert);
+        ((long)update["MinHealthyTime"]!).ShouldBe(NomadJobJson.Seconds(30));
+        ((long)update["HealthyDeadline"]!).ShouldBe(NomadJobJson.Seconds(20 * 60));
+        ((long)update["ProgressDeadline"]!).ShouldBe(NomadJobJson.Seconds(30 * 60));
+        // It takes fixed host ports, which a canary would need too.
+        update.ContainsKey("Canary").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task IngressGatewayResources_ComeFromTheServicesSettings_AndKeepNomadsOtherGatewayDefaults()
+    {
+        var cfg = Fixtures.DefaultConsulCfg(ingress: true);
+        cfg.Services = new() { ["ingress-gateway"] = new() { Memory = 256, MemoryMax = 512 } };
+
+        var gateway = (await GatewayAsync(cfg)).ShouldNotBeNull();
+
+        var task = gateway.Service!["Connect"]!["SidecarTask"]!;
+        ((int?)task["Resources"]!["CPU"]).ShouldBe(250);
+        ((int?)task["Resources"]!["MemoryMB"]).ShouldBe(256);
+        ((int?)task["Resources"]!["MemoryMaxMB"]).ShouldBe(512);
+        // Nomad would replace these with an ordinary task's defaults if they were left out.
+        ((int?)task["LogConfig"]!["MaxFiles"]).ShouldBe(2);
+        ((int?)task["LogConfig"]!["MaxFileSizeMB"]).ShouldBe(2);
+        ((long)task["ShutdownDelay"]!).ShouldBe(NomadJobJson.Seconds(5));
+    }
+
+    [Fact]
+    public async Task IngressGatewayResources_AreLeftToNomad_WhenTheyArentSet()
+    {
+        var cfg = Fixtures.DefaultConsulCfg(ingress: true);
+        cfg.DefaultMemory = 1024;
+        cfg.Services = new() { ["api"] = new() { Memory = 512 } };
+
+        (await GatewayAsync(cfg))!.Service!["Connect"]!.AsObject().ContainsKey("SidecarTask").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task IngressGatewayResources_NomadWouldTurnDown_NameTheSetting()
+    {
+        var cfg = Fixtures.DefaultConsulCfg(ingress: true);
+        cfg.Services = new() { ["ingress-gateway"] = new() { Memory = 5 } };
+
+        (await Should.ThrowAsync<System.FormatException>(() => GatewayAsync(cfg)))
+            .Message.ShouldContain("services.ingress-gateway.memory");
+    }
+
     // ── Structure ─────────────────────────────────────────────────────────────
 
     [Fact]

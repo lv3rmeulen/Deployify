@@ -5,6 +5,7 @@ using System.Linq;
 using Deployify.Core.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Shouldly;
 using Xunit;
 
@@ -341,5 +342,82 @@ public sealed class ConsulJobGeneratorModelTests
             Fixtures.EnvConfig(),
             cfg, TestContext.Current.CancellationToken);
         jobs[0].ExposeViaIngressGateway.ShouldBeFalse();
+    }
+
+    private Task<IReadOnlyList<ConsulJob>> WithGatewayAsync(string resources, ConsulJobGenerator? generator = null)
+        => (generator ?? _sut).GenerateAsync(
+            System.Text.Json.JsonSerializer.Deserialize<AspireManifest>($$"""{ "resources": {{resources}} }""")!,
+            Fixtures.EnvConfig(), Fixtures.DefaultConsulCfg(ingress: true), TestContext.Current.CancellationToken);
+
+    private static (string, int)[] Listeners(IReadOnlyList<ConsulJob> jobs)
+        => [.. jobs.Single(j => j.IsIngressGateway).IngressListeners.Select(l => (l.ServiceName, l.Port))];
+
+    [Fact]
+    public async Task IngressGateway_ExposesTheExternalEndpoint_NotTheFirstHttpOne()
+    {
+        var jobs = await WithGatewayAsync("""
+            {
+              "app": {
+                "type": "container.v0", "image": "app:1",
+                "bindings": {
+                  "admin": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 9000 },
+                  "public": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 8000, "external": true }
+                }
+              }
+            }
+            """);
+
+        // "app" is the admin endpoint's service, which must stay inside the mesh.
+        jobs.Single(j => j.Name == "app").Ports.Select(p => (p.ServiceName, p.ContainerPort)).ShouldBe([("app", 9000), ("app-public", 8000)]);
+        Listeners(jobs).ShouldBe([("app-public", 8000)]);
+    }
+
+    [Fact]
+    public async Task IngressGateway_ExposesEveryExternalHttpEndpoint()
+        => Listeners(await WithGatewayAsync("""
+            {
+              "app": {
+                "type": "container.v0", "image": "app:1",
+                "bindings": {
+                  "web": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 8000, "external": true },
+                  "api": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 8001, "external": true },
+                  "raw": { "scheme": "tcp", "protocol": "tcp", "transport": "tcp", "targetPort": 8002, "external": true }
+                }
+              }
+            }
+            """)).ShouldBe([("app", 8000), ("app-api", 8001)]);
+
+    [Theory]
+    [InlineData(true, true)] // WithExternalHttpEndpoints marks both
+    [InlineData(false, true)]
+    public async Task IngressGateway_ReachesAProjectOnItsHttpPort(bool httpExternal, bool httpsExternal)
+        => Listeners(await WithGatewayAsync($$"""
+            {
+              "api": {
+                "type": "project.v0", "path": "Api.csproj",
+                "bindings": {
+                  "http": { "scheme": "http", "protocol": "tcp", "transport": "http", "external": {{(httpExternal ? "true" : "false")}} },
+                  "https": { "scheme": "https", "protocol": "tcp", "transport": "http", "external": {{(httpsExternal ? "true" : "false")}} }
+                }
+              }
+            }
+            """)).ShouldBe([("api", 8080)]);
+
+    [Fact]
+    public async Task IngressGateway_GivesEndpointsOnTheSamePort_PortsOfTheirOwn()
+    {
+        static string Web(string name, int port) => $$"""
+            "{{name}}": {
+              "type": "container.v0", "image": "nginx:1",
+              "bindings": { "http": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": {{port}}, "external": true } }
+            }
+            """;
+        var logger = Substitute.For<Microsoft.Extensions.Logging.ILogger<ConsulJobGenerator>>();
+
+        var jobs = await WithGatewayAsync($"{{ {Web("a", 80)}, {Web("b", 80)}, {Web("c", 81)}, {Web("d", 80)} }}", new ConsulJobGenerator(logger));
+
+        // 81 is c's own port, so b doesn't take it.
+        Listeners(jobs).ShouldBe([("a", 80), ("b", 82), ("c", 81), ("d", 83)]);
+        logger.ReceivedCalls().Count(c => c.GetArguments()[0] is Microsoft.Extensions.Logging.LogLevel.Warning).ShouldBe(2);
     }
 }

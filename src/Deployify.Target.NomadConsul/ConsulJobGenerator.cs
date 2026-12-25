@@ -58,6 +58,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         var jobs = new List<ConsulJob>();
         var unresolved = new HashSet<string>();
         var inDynamicRange = new SortedSet<string>(StringComparer.Ordinal);
+        var listeners = new List<IngressListener>();
 
         foreach (var (name, resource) in manifest.Resources)
         {
@@ -78,9 +79,17 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                     .Where(d => manifest.Resources.TryGetValue(d, out var dep) && dep.IsDeployable)
                     .ToList() ?? [],
                 IsProjectService = resource.IsProject,
-                ExposeViaIngressGateway = consulCfg.EnableIngressGateway &&
-                    resource.Bindings?.Values.Any(b => b is { IsHttp: true, IsExternal: true }) == true
             };
+
+            // A listener per external HTTP endpoint, on that endpoint's own Connect service: the service
+            // named after the job is its first HTTP binding, which may be an internal one.
+            if (consulCfg.EnableIngressGateway)
+            {
+                var exposed = ExposedBindings(resource);
+                job.ExposeViaIngressGateway = exposed.Count > 0;
+                listeners.AddRange(MeshServices(name, resource).Where(b => exposed.Contains(b.Label))
+                    .Select(b => new IngressListener { ServiceName = names.JobId(b.Service), Port = ports[(name, b.Label)] }));
+            }
 
             job.Image = ServiceImage.For(name, resource, config);
 
@@ -201,21 +210,17 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             jobs.Add(job);
         }
 
-        // One ingress gateway job for every exposed service.
-        var exposed = jobs.Where(jj => jj is { ExposeViaIngressGateway: true, Ports.Count: > 0 }).ToList();
-        if (exposed.Count > 0)
+        // One ingress gateway job for every exposed endpoint.
+        if (listeners.Count > 0)
         {
+            ResolvePortClashes(listeners);
             var gateway = string.IsNullOrWhiteSpace(consulCfg.IngressGatewayName) ? IngressJobName : consulCfg.IngressGatewayName;
             jobs.Add(new ConsulJob
             {
                 Name = gateway,
                 JobId = names.JobId(gateway),
                 IsIngressGateway = true,
-                IngressListeners =
-                [
-                    .. exposed
-                        .Select(j => new IngressListener { ServiceName = j.JobId, Port = j.Ports[0].ContainerPort })
-                ]
+                IngressListeners = listeners
             });
         }
 
@@ -266,7 +271,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             Namespace = cfg.NomadNamespace,
             Datacenters = [.. cfg.Datacenters],
             Meta = new NomadJobNames(cfg.JobPrefix).Meta(),
-            TaskGroups = [job.IsIngressGateway ? IngressGatewayGroup(job) : ServiceGroup(job, config, cfg, driver)]
+            TaskGroups = [job.IsIngressGateway ? IngressGatewayGroup(job, cfg) : ServiceGroup(job, config, cfg, driver)]
         };
     }
 
@@ -414,10 +419,12 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
     /// The ingress gateway group: one static host port and one TCP listener per exposed
     /// service. TCP listeners work without extra Consul service-defaults entries.
     /// </summary>
-    private static NomadTaskGroup IngressGatewayGroup(ConsulJob job) => new()
+    private static NomadTaskGroup IngressGatewayGroup(ConsulJob job, NomadConsulTargetConfig cfg) => new()
     {
         Name = job.Name,
         Count = job.Count,
+        // Always a rolling update: a canary couldn't run next to it on the same host ports.
+        Update = JobGenerator.UpdateStrategy(cfg.AutoRevert, strategy: null, job.Count, cfg.Update),
         Networks =
         [
             new NomadNetwork
@@ -440,6 +447,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 PortLabel = job.IngressListeners[0].Port.ToString(CultureInfo.InvariantCulture),
                 Connect = new NomadConsulConnect
                 {
+                    SidecarTask = GatewayTask(job, cfg),
                     Gateway = new NomadConsulGateway
                     {
                         Proxy = new NomadConsulGatewayProxy(),
@@ -461,6 +469,20 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         ]
     };
 
+    /// <summary>
+    /// The gateway's CPU and memory from its <c>services</c> settings, or null when it has none. The
+    /// log limits and shutdown delay are the ones Nomad gives a gateway without this block.
+    /// </summary>
+    private static NomadConnectSidecarTask? GatewayTask(ConsulJob job, NomadConsulTargetConfig cfg)
+        => NomadServiceSettings.GatewayResources(job.Name, cfg.Services) is { } resources
+            ? new NomadConnectSidecarTask
+            {
+                Resources = resources,
+                LogConfig = new NomadLogConfig { MaxFiles = 2, MaxFileSizeMB = 2 },
+                ShutdownDelay = NomadDuration.Parse("5s")
+            }
+            : null;
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -472,6 +494,46 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         => (resource.Bindings ?? [])
             .OrderBy(b => b.Value.IsHttp ? 0 : 1)
             .Select((b, i) => (b.Key, b.Value, i == 0 ? name : $"{name}-{ServiceNamePart(b.Key)}"));
+
+    /// <summary>
+    /// The bindings of a resource the ingress gateway exposes: its external HTTP ones. A project's https
+    /// binding stands for its http one, as in every reference to it (see
+    /// <see cref="ExpressionResolver.ProjectHttpsAsHttp"/>): nothing listens on its https port.
+    /// </summary>
+    private static HashSet<string> ExposedBindings(AspireResource resource)
+    {
+        var http = resource.IsProject ? resource.Bindings?.FirstOrDefault(b => b.Value.Scheme == "http").Key : null;
+        return (resource.Bindings ?? [])
+            .Where(b => b.Value is { IsHttp: true, IsExternal: true })
+            .Select(b => http is not null && b.Value.Scheme == "https" ? http : b.Key)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Gives every listener a port of its own: all of them take host ports of one job, and Nomad turns
+    /// down a job that takes a port twice. The first endpoint on a container port keeps it as its
+    /// listener's port; each later one gets the next port no listener wants, with a warning.
+    /// </summary>
+    private void ResolvePortClashes(List<IngressListener> listeners)
+    {
+        var wanted = listeners.Select(l => l.Port).ToHashSet();
+        var taken = new HashSet<int>();
+        foreach (var listener in listeners.Where(l => !taken.Add(l.Port)))
+        {
+            var port = listener.Port;
+            while (wanted.Contains(port))
+            {
+                port++;
+            }
+
+            logger.LogWarning(
+                "{Service} and {Other} both listen on container port {Port}. The ingress gateway can't use one port for two " +
+                "services, so it exposes {Service} on port {GatewayPort}. Give one of them another target port in the AppHost to choose the port.",
+                listener.ServiceName, listeners.First(l => l.Port == listener.Port).ServiceName, listener.Port, listener.ServiceName, port);
+            wanted.Add(port);
+            listener.Port = port;
+        }
+    }
 
     /// <summary>Consul service names keep lowercase letters, digits and '-'.</summary>
     private static string ServiceNamePart(string label)

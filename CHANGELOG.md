@@ -680,6 +680,19 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   Nomad reads them as templates, so `${PORT:-8080}`, a `${NAME}` the service doesn't set, or `%{http_code}`
   in a curl format was an error; Deployify now escapes those. A `${NAME}` the service sets and Nomad's own
   references, such as `${NOMAD_ALLOC_ID}` and `${node.datacenter}`, are still filled in by Nomad.
+- On Nomad + Consul, the ingress gateway exposes the endpoints the AppHost marks external. It exposed each
+  such service's first HTTP endpoint instead, so with an internal `admin` endpoint before an external
+  `public` one, the gateway published `admin` and left `public` unreachable. Every external HTTP endpoint now
+  gets a listener, on that endpoint's own Connect service. Two endpoints on the same container port made
+  a job Nomad turned down; the second now gets the next free port, with a warning that names it. When
+  Consul denies by default, an endpoint that isn't the service's first needs an intention from the gateway
+  to `<service>-<binding>`.
+- On Nomad + Consul, `autoRevert` and the `update` timings apply to the ingress gateway's job too. It had no
+  update block, so Nomad used its own timings and didn't revert a gateway deployment that failed. Adding
+  the block doesn't restart a running gateway.
+- On Nomad + Consul, `cpu`, `memory` and `memoryMax` under `services` work for the ingress gateway too, by
+  its `ingressGatewayName`. They were ignored without a warning. A gateway that already has them set is
+  replaced once, on the next deploy.
 - PR environments on Nomad and Nomad + Consul no longer replace and destroy their base's jobs. An
   environment added with `env add --extends`, the PR environments the GitHub Action adds included,
   inherited its base's Nomad namespace, and jobs were named after their service alone, so a pull
