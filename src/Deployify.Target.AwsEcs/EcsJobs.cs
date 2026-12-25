@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.AwsEcs;
@@ -62,9 +63,10 @@ public sealed partial class EcsDeploymentTarget : IJobTarget
         var taskId = taskArn[(taskArn.LastIndexOf('/') + 1)..];
         request.OnProgress?.Invoke($"started task {taskId}");
         var deadline = DateTimeOffset.UtcNow + request.Timeout;
+        var watch = new JobRunWatch(request, JobRunWatch.CloudLostAfter);
         while (true)
         {
-            var status = await client.DescribeTaskAsync(taskArn, svc.Name, ct);
+            var status = await watch.LookAsync(() => client.DescribeTaskAsync(taskArn, svc.Name, ct), ct);
             if (status is { Stopped: true })
             {
                 if (status.ExitCode == 0)
@@ -79,21 +81,11 @@ public sealed partial class EcsDeploymentTarget : IJobTarget
                     taskId, await LogsAsync(client, svc.Name, taskId));
             }
 
-            if (status is null || DateTimeOffset.UtcNow >= deadline)
+            if (watch.Lost || DateTimeOffset.UtcNow >= deadline)
             {
-                try
-                {
-                    await client.StopTaskAsync(taskArn, "Deployify: run-once job timed out", CancellationToken.None);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning("Could not stop task {Task}: {Message}", taskId, ex.Message);
-                }
-
-                return JobRunResult.Failed(status is null
-                        ? "ECS no longer knows the task"
-                        : $"still {status.LastStatus.ToLowerInvariant()} after {request.Timeout.TotalMinutes.ToString("0.#", CultureInfo.InvariantCulture)} min; the task was stopped",
-                    taskId, await LogsAsync(client, svc.Name, taskId));
+                var reason = await watch.GiveUpAsync("ECS no longer knows the task", $"still {status?.LastStatus.ToLowerInvariant()}",
+                    () => client.StopTaskAsync(taskArn, "Deployify: run-once job timed out", CancellationToken.None));
+                return JobRunResult.Failed(reason, taskId, await LogsAsync(client, svc.Name, taskId));
             }
 
             await JobPollDelay(JobPollInterval, ct);

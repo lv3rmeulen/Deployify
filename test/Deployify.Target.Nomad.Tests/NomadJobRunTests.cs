@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
@@ -156,6 +158,115 @@ public sealed class NomadJobRunTests
         nomad.Requests.ShouldNotContain(r => r.Method == "POST" && r.Path == "/v1/jobs");
     }
 
+    public enum Fault
+    {
+        /// <summary>The connection breaks.</summary>
+        Broken,
+
+        /// <summary>The request takes longer than the HTTP client waits, which it reports as a cancellation.</summary>
+        TimedOut
+    }
+
+    [Theory]
+    [InlineData(Fault.Broken)]
+    [InlineData(Fault.TimedOut)]
+    public async Task ARun_IsStillWaitedFor_WhenRequestsAboutItFail(Fault fault)
+    {
+        using var nomad = new FakeNomad("complete");
+        // The first look at the registered job's version, then two looks at its allocations.
+        var registered = false;
+        var left = new Dictionary<string, int> { ["/v1/job/migrations"] = 1, ["/v1/job/migrations/allocations"] = 2 };
+
+        var (result, progress) = await RunAsync(nomad, TimeSpan.FromSeconds(20), fault, (method, path) =>
+        {
+            var fails = registered && method == "GET" && left.GetValueOrDefault(path) > 0;
+            registered |= method == "POST" && path == "/v1/jobs";
+            left[path] = left.GetValueOrDefault(path) - (fails ? 1 : 0);
+            return fails;
+        });
+
+        left.Values.ShouldAllBe(n => n == 0);
+        result.Detail.ShouldBeNull();
+        result.Success.ShouldBeTrue();
+        result.RunId.ShouldBe("migrations v0");
+        // Said once for each time Nomad stops answering, not at every look.
+        progress.Count(p => p.StartsWith("could not read the run's state, trying again")).ShouldBe(1);
+        nomad.RunIds.Count.ShouldBe(1);
+        nomad.Vars.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, "the job was stopped")]
+    [InlineData(true, "could not be stopped and may still run")]
+    public async Task ARun_WhoseStateStaysUnknown_FailsAtItsTimeout_AndSaysWhetherItWasStopped(bool stopFails, string expected)
+    {
+        using var nomad = new FakeNomad("complete");
+
+        var (result, _) = await RunAsync(nomad, TimeSpan.Zero, Fault.Broken, (method, path) =>
+            path == "/v1/job/migrations/allocations" || (stopFails && method == "DELETE" && path == "/v1/job/migrations"));
+
+        result.Success.ShouldBeFalse();
+        result.Detail.ShouldNotBeNull().ShouldContain("how it ended is unknown");
+        result.Detail.ShouldContain(expected);
+        nomad.Vars.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ARun_ThatCantBeRegistered_FailsAtOnce()
+    {
+        using var nomad = new FakeNomad("complete");
+
+        var (result, _) = await RunAsync(nomad, TimeSpan.FromSeconds(20), Fault.TimedOut, (method, path) => method == "POST" && path == "/v1/jobs");
+
+        result.Success.ShouldBeFalse();
+        nomad.Requests.ShouldNotContain(r => r.Path == "/v1/job/migrations/allocations");
+    }
+
+    [Fact]
+    public async Task Cancelling_StillEndsTheWait()
+    {
+        using var nomad = new FakeNomad("running");
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        await Should.ThrowAsync<OperationCanceledException>(() => RunAsync(nomad, TimeSpan.FromSeconds(20), Fault.Broken, (_, path) =>
+        {
+            if (path == "/v1/job/migrations/allocations")
+            {
+                cancel.Cancel();
+            }
+
+            return false;
+        }, cancel.Token));
+    }
+
+    /// <summary>One run with a secret, in which the requests that <paramref name="fails"/> picks fail.</summary>
+    private static async Task<(JobRunResult Result, List<string> Progress)> RunAsync(
+        FakeNomad nomad, TimeSpan timeout, Fault fault, Func<string, string, bool> fails, CancellationToken? ct = null)
+    {
+        using var dir = new TempDir();
+        var path = Path.Combine(dir.Path, "migrations.nomad.json");
+        await File.WriteAllTextAsync(path, JobFile, TestContext.Current.CancellationToken);
+        using var client = new NomadClient(nomad.Address, null, NullLogger<NomadClient>.Instance, handler: new FaultyHandler(fault, fails));
+        var progress = new List<string>();
+        var request = new JobRunRequest
+        {
+            Manifest = new AspireManifest(), Config = new EnvironmentConfig(), OutputDirectory = dir.Path,
+            Job = "migrations", OnProgress = progress.Add, Timeout = timeout
+        };
+        var result = await NomadJobRuns.RunAsync(client, path, "migrations", new Dictionary<string, string> { ["DB"] = "s3cret" },
+            request, DateTimeOffset.UtcNow, (_, _) => Task.CompletedTask, ct ?? TestContext.Current.CancellationToken);
+        return (result, progress);
+    }
+
+    private sealed class FaultyHandler(Fault fault, Func<string, string, bool> fails) : DelegatingHandler(new HttpClientHandler())
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => !fails(request.Method.Method, request.RequestUri!.AbsolutePath) ? base.SendAsync(request, cancellationToken)
+                : throw (fault == Fault.TimedOut
+                    ? new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout", new TimeoutException())
+                    : new HttpRequestException("Connection refused"));
+    }
+
     private const string JobFile = """
         {"Job":{"ID":"migrations","Name":"migrations","Type":"service","Meta":{"deployify-managed":"true"},
           "TaskGroups":[{"Name":"migrations","Count":1,"Tasks":[{"Name":"migrations","Driver":"docker",
@@ -272,6 +383,8 @@ public sealed class NomadJobRunTests
                     job["Version"] = _version;
                     job["Status"] = "dead";
                     return (200, job.ToJsonString());
+                case ("DELETE", "/v1/job/migrations"):
+                    return (200, "{\"EvalID\":\"e2\"}");
                 case ("POST", "/v1/jobs"):
                     var submitted = JsonNode.Parse(body)!["Job"]!.AsObject();
                     // Like Nomad: the same job again is no new version.

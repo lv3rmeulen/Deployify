@@ -100,4 +100,23 @@ public sealed class CloudRunJobTests
         status.Done.ShouldBe(done);
         status.Succeeded.ShouldBe(succeeded);
     }
+
+    [Fact]
+    public async Task ARunningExecution_IsStillWaitedFor_WhenGcloudFailsOrDoesntListItYet()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var looks = 0;
+        var fake = Gcloud("").When(s => s.Args.Contains("executions") && s.Args.Contains("describe"), _ => ++looks switch
+        {
+            1 => new ProcessResult(1, "", "NOT_FOUND"),
+            2 => new ProcessResult(1, "", "UNAVAILABLE: 503"),
+            _ => new ProcessResult(0, """{"status":{"succeededCount":1}}""", "")
+        });
+
+        var result = await Fixtures.Target(fake).RunJobAsync(Request(dir, Fixtures.Config()), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        looks.ShouldBe(3);
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("cancel"));
+    }
 }

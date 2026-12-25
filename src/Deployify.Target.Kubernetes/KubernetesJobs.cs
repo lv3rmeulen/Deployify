@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Deployify.Target.Kubernetes.Manifests;
 using Microsoft.Extensions.Logging;
 
@@ -89,11 +90,11 @@ public sealed partial class KubernetesDeploymentTarget : IJobTarget
 
         request.OnProgress?.Invoke($"started Job {svc.Namespace}/{runName}");
         var deadline = DateTimeOffset.UtcNow + request.Timeout;
+        var watch = new JobRunWatch(request);
         while (true)
         {
-            var json = await kubectl.GetJsonAsync("job", svc.Namespace, runName, ct);
-            var status = json is null ? null : KubernetesJobStatus.Parse(json);
-            if (status is { Succeeded: true })
+            var run = await watch.LookAsync(() => LookAsync(kubectl, svc.Namespace, runName, svc.ServiceName, ct), ct);
+            if (run is { Status.Succeeded: true })
             {
                 return JobRunResult.Succeeded($"{svc.Namespace}/{runName}");
             }
@@ -101,8 +102,7 @@ public sealed partial class KubernetesDeploymentTarget : IJobTarget
             // A sidecar (Dapr, or a service mesh's proxy the cluster injects) keeps running after the job's
             // own container exits, and with it the pod and the Job, until the deadline. So the job's
             // container decides: once it has exited, its exit code is the result, and the Job is stopped.
-            if (status is { Failed: false } &&
-                KubernetesJobPods.Exit(await kubectl.GetJobPodsJsonAsync(runName, svc.Namespace, ct), svc.ServiceName) is { } exit)
+            if (run is { Exit: { } exit })
             {
                 var logs = exit.Code == 0 ? null : await kubectl.GetJobLogsAsync(runName, svc.Namespace, ct: CancellationToken.None);
                 await StopJobAsync(kubectl, svc.Namespace, runName);
@@ -112,23 +112,34 @@ public sealed partial class KubernetesDeploymentTarget : IJobTarget
                                           (exit.Reason is { } r ? $" ({r})" : ""), $"{svc.Namespace}/{runName}", logs);
             }
 
-            if (status is { Failed: true } || json is null || DateTimeOffset.UtcNow >= deadline)
+            if (run is { Status.Failed: true } || watch.Lost || DateTimeOffset.UtcNow >= deadline)
             {
+                // Read before the Job is deleted, which takes its pod and its output with it.
                 var logs = await kubectl.GetJobLogsAsync(runName, svc.Namespace, ct: CancellationToken.None);
-                var reason = json is null ? "the Job disappeared"
-                    : status!.Failed ? status.Reason ?? "the pod failed"
-                    : $"still running after {request.Timeout.TotalMinutes.ToString("0.#", CultureInfo.InvariantCulture)} min";
-                if (json is not null && !status!.Failed)
-                {
-                    // Stop it, so it doesn't change the database after the apply gave up on it.
-                    await StopJobAsync(kubectl, svc.Namespace, runName);
-                }
-
+                var reason = run is { Status: { Failed: true } failed }
+                    ? failed.Reason ?? "the pod failed"
+                    : await watch.GiveUpAsync("the Job disappeared", "still running",
+                        () => kubectl.DeleteAsync("job", svc.Namespace, runName, CancellationToken.None));
                 return JobRunResult.Failed(reason, $"{svc.Namespace}/{runName}", logs);
             }
 
             await JobPollDelay(JobPollInterval, ct);
         }
+    }
+
+    /// <summary>The run's Job and, while that hasn't ended, how the job's own container did; null when there is no such Job.</summary>
+    private static async Task<KubernetesJobLook?> LookAsync(
+        KubectlRunner kubectl, string ns, string runName, string container, CancellationToken ct)
+    {
+        if (await kubectl.GetJsonAsync("job", ns, runName, ct) is not { } json)
+        {
+            return null;
+        }
+
+        var status = KubernetesJobStatus.Parse(json);
+        return new KubernetesJobLook(status, status.Succeeded || status.Failed
+            ? null
+            : KubernetesJobPods.Exit(await kubectl.GetJobPodsJsonAsync(runName, ns, ct), container));
     }
 
     /// <summary>Deletes a run's Job, and with it its pod and any sidecar still running there.</summary>
@@ -201,6 +212,9 @@ internal sealed record KubernetesJobStatus(bool Succeeded, bool Failed, string? 
     private static string? Str(JsonElement e, string name)
         => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 }
+
+/// <summary>One look at a run: its Job, and how the job's own container ended if only that has.</summary>
+internal sealed record KubernetesJobLook(KubernetesJobStatus Status, KubernetesJobExit? Exit);
 
 /// <summary>How a job's own container ended.</summary>
 internal sealed record KubernetesJobExit(int Code, string? Reason);

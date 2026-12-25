@@ -126,7 +126,7 @@ public static class NomadJobRuns
                 request.OnProgress?.Invoke($"deleted the run's registry password ({registry})");
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             request.OnProgress?.Invoke($"could not delete the run's secrets ({path}): {ex.Message}; delete the variable by hand");
         }
@@ -138,7 +138,6 @@ public static class NomadJobRuns
     {
         var runId = NewRunId(now);
         string? mainTask;
-        long version;
         try
         {
             if (await client.GetJobJsonAsync(name, ct) is { } existing)
@@ -160,25 +159,48 @@ public static class NomadJobRuns
             mainTask = MainTask(job);
 
             await client.SubmitJobAsync(ToBatch(job, name, runId), ct);
-            version = (await client.GetJobAsync(name, ct))?.Version
-                      ?? throw new InvalidOperationException($"Job '{name}' was submitted but Nomad doesn't list it.");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested) // a request that timed out is an OperationCanceledException too
         {
             return JobRunResult.Failed(ex.Message, name);
         }
 
-        var runName = $"{name} v{version.ToString(CultureInfo.InvariantCulture)}";
-        request.OnProgress?.Invoke($"registered batch job {runName}");
+        // The run goes on in Nomad from here, whether or not a request to Nomad fails: a failed look at
+        // it is tried again until the run's time is up.
         var deadline = DateTimeOffset.UtcNow + request.Timeout;
-        string? seen = null;
+        var runName = name;
+        long? version = null;
+        NomadAllocationStatus? allocation = null;
+        string? unanswered = null;
         while (true)
         {
-            var allocation = Latest(await client.GetJobAllocationsJsonAsync(name, ct), version);
-            if (allocation is { } a && a.Id != seen)
+            try
             {
-                seen = a.Id;
-                request.OnProgress?.Invoke($"allocation {a.Id[..Math.Min(8, a.Id.Length)]} placed");
+                if (version is null)
+                {
+                    version = (await client.GetJobAsync(name, ct))?.Version
+                              ?? throw new InvalidOperationException($"job '{name}' was submitted but Nomad doesn't list it");
+                    runName = $"{name} v{version.Value.ToString(CultureInfo.InvariantCulture)}";
+                    request.OnProgress?.Invoke($"registered batch job {runName}");
+                }
+
+                var latest = Latest(await client.GetJobAllocationsJsonAsync(name, ct), version.Value);
+                if (latest is { } a && a.Id != allocation?.Id)
+                {
+                    request.OnProgress?.Invoke($"allocation {a.Id[..Math.Min(8, a.Id.Length)]} placed");
+                }
+
+                allocation = latest;
+                unanswered = null;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                if (unanswered is null)
+                {
+                    request.OnProgress?.Invoke($"could not read the run's state, trying again: {ex.Message}");
+                }
+
+                unanswered = ex.Message;
             }
 
             switch (allocation?.ClientStatus)
@@ -193,25 +215,27 @@ public static class NomadJobRuns
             if (DateTimeOffset.UtcNow >= deadline)
             {
                 var logs = allocation is { } running ? await LogsAsync(client, running.Id, mainTask ?? name) : null;
+                var reason = unanswered is not null
+                    ? $"Nomad gave no answer about the run when its {Minutes(request.Timeout)} were up, so how it ended is unknown ({unanswered})"
+                    : allocation is null
+                        ? $"no allocation was placed within {Minutes(request.Timeout)} (check the job's evaluation in Nomad)"
+                        : $"still running after {Minutes(request.Timeout)}";
                 try
                 {
                     await client.StopJobAsync(name, purge: false, CancellationToken.None);
+                    reason += "; the job was stopped";
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-                    // Reported below; the run has failed either way.
+                    reason += $"; the job could not be stopped and may still run ({ex.Message}): stop it with 'nomad job stop {name}'";
                 }
 
-                return JobRunResult.Failed(allocation is null
-                        ? $"no allocation was placed within {Minutes(request.Timeout)} (check the job's evaluation in Nomad)"
-                        : $"still running after {Minutes(request.Timeout)}; the job was stopped",
-                    runName, logs);
+                return JobRunResult.Failed(reason, runName, logs);
             }
 
             await delay(PollInterval, ct);
         }
     }
-
     private static string Minutes(TimeSpan t) => $"{t.TotalMinutes.ToString("0.#", CultureInfo.InvariantCulture)} min";
 
     /// <summary>The newest allocation of <paramref name="version"/>, from GET /v1/job/:id/allocations.</summary>

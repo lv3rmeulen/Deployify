@@ -255,4 +255,58 @@ public sealed class KubernetesJobTests
         var template = yaml[yaml.IndexOf("  template:", StringComparison.Ordinal)..];
         template.ShouldContain("app.kubernetes.io/managed-by: deployify");
     }
+
+    [Theory]
+    [InlineData("job")]
+    [InlineData("pods")]
+    public async Task ARunningJob_IsStillWaitedFor_WhenKubectlFails(string failing)
+    {
+        var (config, manifest) = Setup();
+        using var dir = new TempDir();
+        var failed = false;
+        var looks = 0;
+        ProcessResult Answer(string kind, string json)
+        {
+            if (kind == failing && !failed)
+            {
+                failed = true;
+                return new ProcessResult(1, "", "Unable to connect to the server: net/http: TLS handshake timeout");
+            }
+
+            return new ProcessResult(0, json, "");
+        }
+
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("deployment"), _ => new ProcessResult(0, "", ""))
+            .When(s => s.Args.Contains("get") && s.Args.Contains("job"),
+                _ => Answer("job", ++looks < 3 ? """{"status":{"active":1}}""" : """{"status":{"succeeded":1}}"""))
+            .When(s => s.Args.Contains("pods"), _ => Answer("pods", """{"items":[]}"""));
+
+        var result = await Target(fake).RunJobAsync(Request(config, manifest, dir.Path), Ct);
+
+        failed.ShouldBeTrue();
+        result.Success.ShouldBeTrue(result.Detail);
+        looks.ShouldBe(3);
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("delete") && c.Args.Contains("job"));
+    }
+
+    [Fact]
+    public async Task AJobWhoseStateStaysUnknown_FailsAtItsTimeout_AndIsDeleted()
+    {
+        var (config, manifest) = Setup();
+        using var dir = new TempDir();
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("deployment"), _ => new ProcessResult(0, "", ""))
+            .When(s => s.Args.Contains("get") && s.Args.Contains("job"), _ => new ProcessResult(1, "", "connection refused"));
+
+        var result = await Target(fake).RunJobAsync(new JobRunRequest
+        {
+            Manifest = manifest, Config = config, OutputDirectory = dir.Path, Job = "migrations", Timeout = TimeSpan.Zero
+        }, Ct);
+
+        result.Success.ShouldBeFalse();
+        result.Detail.ShouldNotBeNull().ShouldContain("how it ended is unknown");
+        result.Detail.ShouldEndWith("; it was stopped");
+        fake.Single("delete", "job", "migrations-20261212-150405");
+    }
 }

@@ -77,4 +77,23 @@ public sealed class AcaJobTests
         result.Success.ShouldBeFalse();
         result.Detail!.ShouldStartWith("execution failed");
     }
+
+    [Fact]
+    public async Task ARunningExecution_IsStillWaitedFor_WhenAzureFailsOrDoesntListItYet()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var looks = 0;
+        var fake = Az("Succeeded").When(s => s.Args.Contains("execution") && s.Args.Contains("show"), _ => ++looks switch
+        {
+            1 => new ProcessResult(3, "", "ResourceNotFound"),
+            2 => new ProcessResult(1, "", "Connection reset by peer"),
+            _ => new ProcessResult(0, """{"properties":{"status":"Succeeded"}}""", "")
+        });
+
+        var result = await Target(fake).RunJobAsync(Request(dir), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        looks.ShouldBe(3);
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("job") && c.Args.Contains("stop"));
+    }
 }

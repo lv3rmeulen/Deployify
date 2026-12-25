@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.AzureContainerApps;
@@ -62,9 +63,10 @@ public sealed partial class AcaDeploymentTarget : IJobTarget
 
         // Container Apps stops the replica itself at replicaTimeout; this is the backstop.
         var deadline = DateTimeOffset.UtcNow + request.Timeout + TimeSpan.FromMinutes(2);
+        var watch = new JobRunWatch(request, JobRunWatch.CloudLostAfter);
         while (true)
         {
-            var status = await client.GetJobExecutionStatusAsync(app.Name, execution, ct);
+            var status = await watch.LookAsync(() => client.GetJobExecutionStatusAsync(app.Name, execution, ct), ct);
             switch (status)
             {
                 case "Succeeded":
@@ -76,21 +78,11 @@ public sealed partial class AcaDeploymentTarget : IJobTarget
                         execution);
             }
 
-            if (status is null || DateTimeOffset.UtcNow >= deadline)
+            if (watch.Lost || DateTimeOffset.UtcNow >= deadline)
             {
-                try
-                {
-                    await client.StopJobExecutionAsync(app.Name, execution, CancellationToken.None);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning("Could not stop execution {Execution}: {Message}", execution, ex.Message);
-                }
-
-                return JobRunResult.Failed(status is null
-                    ? "Azure no longer knows the execution"
-                    : $"still {status.ToLowerInvariant()} after {request.Timeout.TotalMinutes.ToString("0.#", CultureInfo.InvariantCulture)} min; it was stopped",
-                    execution);
+                var reason = await watch.GiveUpAsync("Azure no longer knows the execution", $"still {status?.ToLowerInvariant()}",
+                    () => client.StopJobExecutionAsync(app.Name, execution, CancellationToken.None));
+                return JobRunResult.Failed(reason, execution);
             }
 
             await JobPollDelay(JobPollInterval, ct);

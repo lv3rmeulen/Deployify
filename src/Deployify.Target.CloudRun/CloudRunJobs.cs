@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Deployify.Core.SecretBackends;
 using Microsoft.Extensions.Logging;
 
@@ -75,9 +76,10 @@ public sealed partial class CloudRunDeploymentTarget : IJobTarget
 
         // The task stops itself at timeoutSeconds; this is the backstop.
         var deadline = DateTimeOffset.UtcNow + request.Timeout + TimeSpan.FromMinutes(2);
+        var watch = new JobRunWatch(request, JobRunWatch.CloudLostAfter);
         while (true)
         {
-            var status = await client.DescribeExecutionAsync(execution, ct);
+            var status = await watch.LookAsync(() => client.DescribeExecutionAsync(execution, ct), ct);
             if (status is { Done: true })
             {
                 return status.Succeeded
@@ -85,21 +87,11 @@ public sealed partial class CloudRunDeploymentTarget : IJobTarget
                     : JobRunResult.Failed(status.Message ?? "the execution failed", execution, await LogsAsync(client, cfg, svc.Name, execution));
             }
 
-            if (status is null || DateTimeOffset.UtcNow >= deadline)
+            if (watch.Lost || DateTimeOffset.UtcNow >= deadline)
             {
-                try
-                {
-                    await client.CancelExecutionAsync(execution, CancellationToken.None);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning("Could not cancel execution {Execution}: {Message}", execution, ex.Message);
-                }
-
-                return JobRunResult.Failed(status is null
-                    ? "Cloud Run no longer knows the execution"
-                    : $"still running after {request.Timeout.TotalMinutes.ToString("0.#", CultureInfo.InvariantCulture)} min; it was cancelled",
-                    execution, await LogsAsync(client, cfg, svc.Name, execution));
+                var reason = await watch.GiveUpAsync("Cloud Run no longer knows the execution", "still running",
+                    () => client.CancelExecutionAsync(execution, CancellationToken.None));
+                return JobRunResult.Failed(reason, execution, await LogsAsync(client, cfg, svc.Name, execution));
             }
 
             await JobPollDelay(JobPollInterval, ct);

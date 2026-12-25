@@ -690,6 +690,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - On Nomad + Consul, `autoRevert` and the `update` timings apply to the ingress gateway's job too. It had no
   update block, so Nomad used its own timings and didn't revert a gateway deployment that failed. Adding
   the block doesn't restart a running gateway.
+- On Kubernetes, Helm, OpenShift, AWS ECS, Azure Container Apps and Cloud Run, a kubectl, aws, az or gcloud
+  call that fails while a run-once job runs no longer fails the apply with the job still running. Deployify
+  tries again until the job's timeout. ECS, Container Apps and Cloud Run also stopped a job the first time
+  they didn't list it, which ECS documents can happen right after a start; that now takes ten looks in a row.
+  When the timeout is reached, the error says whether the job could be stopped.
+- On Nomad and Nomad + Consul, a request to Nomad that fails while a run-once job runs no longer fails the
+  apply, with the job still running and its secrets left in Nomad. Deployify tries again until the job's
+  timeout. When the timeout is reached and the job can't be stopped, the error now says so.
 - On Nomad and Nomad + Consul, a run-once job can become a normal service again. Nomad doesn't change a job's
   type, so the apply failed until Nomad's garbage collector had removed the last run. Apply now removes that
   run first, and fails with the reason while it is still going. If the new service fails its health gate,

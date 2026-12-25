@@ -82,4 +82,42 @@ public sealed class EcsJobTests
         status.Stopped.ShouldBe(stopped);
         status.ExitCode.ShouldBe(exitCode);
     }
+
+    [Fact]
+    public async Task ARunningTask_IsStillWaitedFor_WhenAwsFailsOrDoesntListItYet()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var looks = 0;
+        var fake = Aws("").When(s => s.Args.Contains("describe-tasks"), _ => ++looks switch
+        {
+            1 => new ProcessResult(0, """{"tasks":[],"failures":[{"reason":"MISSING"}]}""", ""), // ECS is eventually consistent
+            2 => new ProcessResult(254, "", "An error occurred (ThrottlingException): Rate exceeded"),
+            _ => new ProcessResult(0, """{"tasks":[{"lastStatus":"STOPPED","containers":[{"name":"worker","exitCode":0}]}]}""", "")
+        });
+
+        var result = await Target(fake).RunJobAsync(Request(dir), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        looks.ShouldBe(3);
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("stop-task"));
+    }
+
+    [Theory]
+    [InlineData(0, "still running after 0 min; it was stopped")]
+    [InlineData(254, "still running after 0 min; it could not be stopped and may still run (ecs stop-task failed: AccessDenied)")]
+    public async Task ATaskThatRunsTooLong_SaysWhetherItWasStopped(int stopExit, string expected)
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Aws("""{"tasks":[{"lastStatus":"RUNNING","containers":[{"name":"worker"}]}]}""")
+            .When(["stop-task"], new ProcessResult(stopExit, "", stopExit == 0 ? "" : "AccessDenied"));
+        var request = Request(dir);
+
+        var result = await Target(fake).RunJobAsync(new JobRunRequest
+        {
+            Manifest = request.Manifest, Config = request.Config, OutputDirectory = dir, Job = request.Job, Timeout = TimeSpan.Zero
+        }, Ct);
+
+        result.Success.ShouldBeFalse();
+        result.Detail.ShouldBe(expected);
+    }
 }
