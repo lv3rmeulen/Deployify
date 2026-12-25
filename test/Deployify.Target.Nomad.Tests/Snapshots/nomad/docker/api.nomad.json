@@ -61,7 +61,7 @@
                 "Timeout": 1500000000,
                 "CheckRestart": {
                   "Limit": 3,
-                  "Grace": 30000000000
+                  "Grace": 600000000000
                 }
               }
             ]

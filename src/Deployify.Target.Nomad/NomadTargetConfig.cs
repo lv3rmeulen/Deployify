@@ -169,6 +169,13 @@ public sealed class NomadTargetConfig : INomadTargetSettings
     public string HealthCheckTimeout { get; set; } = "2s";
 
     /// <summary>
+    /// How long after a task starts (its image pull included) failed health checks don't restart it, as a Go
+    /// duration. Unset by default, which means the update block's <c>healthyDeadline</c> (10m).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HealthCheckGrace { get; set; }
+
+    /// <summary>
     /// Base port for automatic port assignment when Aspire bindings have no containerPort.
     /// Each service binding gets an incrementing port starting from this value.
     /// Defaults to 8080.

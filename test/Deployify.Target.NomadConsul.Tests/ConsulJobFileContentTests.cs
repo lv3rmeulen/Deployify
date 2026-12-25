@@ -590,6 +590,18 @@ public sealed class ConsulJobFileContentTests
         ((string?)(await JobAsync(Dns("tcp"), cfg: cfg)).Service!["Checks"]?[0]!["Type"]).ShouldBe(expected);
     }
 
+    [Theory]
+    [InlineData(null, 1200)]
+    [InlineData("1m", 60)]
+    public async Task FailedChecks_DontRestartATask_BeforeItsHealthyDeadline_OrTheGraceSet(string? grace, int seconds)
+    {
+        var cfg = Fixtures.DefaultConsulCfg();
+        cfg.Update = new NomadUpdateSettings { HealthyDeadline = "20m", ProgressDeadline = "30m" };
+        cfg.HealthCheckGrace = grace;
+
+        ((long)(await JobAsync(Dns("tcp"), cfg: cfg)).Service!["Checks"]![0]!["CheckRestart"]!["Grace"]!).ShouldBe(NomadJobJson.Seconds(seconds));
+    }
+
     [Fact]
     public async Task AMistypedHealthCheckType_IsAnError()
     {

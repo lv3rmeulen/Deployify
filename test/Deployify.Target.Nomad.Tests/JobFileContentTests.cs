@@ -502,7 +502,7 @@ public sealed class JobFileContentTests
         ((long?)job.Group["Update"]!["ProgressDeadline"]).ShouldBe(NomadJobJson.Seconds(900));
         ((long?)job.Check!["Interval"]).ShouldBe(NomadJobJson.Seconds(10));
         ((long?)job.Check["Timeout"]).ShouldBe(NomadJobJson.Seconds(2));
-        ((long?)job.Check["CheckRestart"]!["Grace"]).ShouldBe(NomadJobJson.Seconds(30));
+        ((long?)job.Check["CheckRestart"]!["Grace"]).ShouldBe(NomadJobJson.Seconds(600));
     }
 
     [Fact]
@@ -597,6 +597,33 @@ public sealed class JobFileContentTests
         config.TargetConfig["nomad"] = JsonDocument.Parse($$"""{ "datacenters": ["dc1"], "healthCheckType": "{{type}}" }""").RootElement.Clone();
 
         ((string?)(await JobAsync(Dns("tcp"), config)).Service!["Checks"]?[0]!["Type"]).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("", 600)]
+    [InlineData(""", "update": { "healthyDeadline": "20m", "progressDeadline": "30m" }""", 1200)]
+    [InlineData(""", "healthCheckGrace": "1m30s" """, 90)]
+    [InlineData(""", "healthCheckGrace": "0s" """, 0)]
+    public async Task FailedChecks_DontRestartATask_BeforeItsHealthyDeadline_OrTheGraceSet(string settings, int seconds)
+    {
+        var config = Fixtures.NomadConfig();
+        config.TargetConfig["nomad"] = JsonDocument.Parse($$"""{ "datacenters": ["dc1"]{{settings}} }""").RootElement.Clone();
+
+        var restart = (await JobAsync(Dns("tcp"), config)).Check!["CheckRestart"]!;
+
+        ((long)restart["Grace"]!).ShouldBe(NomadJobJson.Seconds(seconds));
+        ((int)restart["Limit"]!).ShouldBe(3);
+    }
+
+    [Theory]
+    [InlineData("90")]
+    [InlineData("-1s")]
+    public async Task AHealthCheckGrace_NomadWouldTurnDown_NamesTheSetting(string grace)
+    {
+        var config = Fixtures.NomadConfig();
+        config.TargetConfig["nomad"] = JsonDocument.Parse($$"""{ "datacenters": ["dc1"], "healthCheckGrace": "{{grace}}" }""").RootElement.Clone();
+
+        (await Should.ThrowAsync<FormatException>(() => JobAsync(Dns("tcp"), config))).Message.ShouldStartWith("healthCheckGrace");
     }
 
     [Fact]

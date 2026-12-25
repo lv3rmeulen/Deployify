@@ -383,14 +383,37 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                         Path = checkType == "http" ? nc.HealthCheckPath : null,
                         Interval = NomadDuration.Parse(nc.HealthCheckInterval),
                         Timeout = NomadDuration.Parse(nc.HealthCheckTimeout),
-                        CheckRestart = CheckRestart()
+                        CheckRestart = CheckRestart(nc.HealthCheckGrace, nc.Update)
                     }
                 ]
         };
     }
 
-    /// <summary>Restart a task after three failed checks, with 30s grace after it starts.</summary>
-    public static NomadCheckRestart CheckRestart() => new() { Limit = 3, Grace = NomadDuration.Parse("30s") };
+    /// <summary>
+    /// Restarts a task after three failed checks, not counting those within <paramref name="grace"/> (the
+    /// <c>healthCheckGrace</c> setting) of its start. Unset, that is the update block's healthy deadline: both
+    /// count from before the image is pulled, so a shorter grace would restart a task that still has time.
+    /// </summary>
+    public static NomadCheckRestart CheckRestart(string? grace, NomadUpdateSettings? timings) => new()
+    {
+        Limit = 3,
+        Grace = string.IsNullOrWhiteSpace(grace) ? (timings ?? new NomadUpdateSettings()).ToNanoseconds().HealthyDeadline : ParseGrace(grace)
+    };
+
+    private static long ParseGrace(string grace)
+    {
+        long ns;
+        try
+        {
+            ns = NomadDuration.Parse(grace);
+        }
+        catch (FormatException ex)
+        {
+            throw new FormatException($"healthCheckGrace: {ex.Message}", ex);
+        }
+
+        return ns >= 0 ? ns : throw new FormatException($"healthCheckGrace can't be negative ('{grace}').");
+    }
 
     private static NomadTask MainTask(NomadJob job, EnvironmentConfig config, NomadTargetConfig nc, bool rawExec, string driver)
     {

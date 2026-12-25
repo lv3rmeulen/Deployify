@@ -690,6 +690,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - On Nomad + Consul, `autoRevert` and the `update` timings apply to the ingress gateway's job too. It had no
   update block, so Nomad used its own timings and didn't revert a gateway deployment that failed. Adding
   the block doesn't restart a running gateway.
+- On Nomad and Nomad + Consul, a service that takes longer than about 50 seconds to start, its image pull
+  included, is no longer restarted by its own health check before it is up. Failed checks don't restart a
+  task within the update block's `healthyDeadline` (10m by default) of its start, where that was 30 seconds.
+  The new `healthCheckGrace` setting makes it shorter. Running services aren't restarted by this change.
 - On Nomad and Nomad + Consul, `healthCheckType: "none"` turns off the health check of every service, as on
   Kubernetes. Services without an HTTP endpoint, such as Redis or Postgres, kept a TCP check. With `none`
   set, they lose it on the next deploy.

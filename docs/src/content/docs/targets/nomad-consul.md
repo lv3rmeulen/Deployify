@@ -68,7 +68,7 @@ update: a canary couldn't run next to it on the same host ports.
 The gateway takes `cpu`, `memory` and `memoryMax` too, under its own name, such as
 `"services": { "ingress-gateway": { "memory": 256 } }`. Without them it gets Nomad's defaults for a
 gateway (250 MHz and 128 MB), not `defaultCpu` and `defaultMemory`. Changing them replaces the gateway.
-`healthCheckType` (`tcp` by default), the `update` timings and per-service `services` settings
+`healthCheckType` (`tcp` by default), `healthCheckGrace`, the `update` timings and per-service `services` settings
 (`cpu`, `memory`, `memoryMax` and the sidecar's `dapr` block) work as for the
 [`Nomad` target](/Deployify/targets/nomad/). Secrets work as on the
 `Nomad` target too: one revision of them per job version, in the job's Nomad Variable. A

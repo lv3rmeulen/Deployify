@@ -302,4 +302,11 @@ public sealed class NomadConsulTargetConfig : IJsonOnDeserialized, INomadTargetS
 
     /// <summary>Health check timeout. Defaults to "2s".</summary>
     public string HealthCheckTimeout { get; set; } = "2s";
+
+    /// <summary>
+    /// How long after a task starts (its image pull included) failed health checks don't restart it, as a Go
+    /// duration. Unset by default, which means the update block's <c>healthyDeadline</c> (10m).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HealthCheckGrace { get; set; }
 }

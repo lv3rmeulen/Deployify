@@ -343,7 +343,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                     PortLabel = http ? null : servicePort.ContainerPort.ToString(CultureInfo.InvariantCulture),
                     Interval = NomadDuration.Parse(cfg.HealthCheckInterval),
                     Timeout = NomadDuration.Parse(cfg.HealthCheckTimeout),
-                    CheckRestart = JobGenerator.CheckRestart()
+                    CheckRestart = JobGenerator.CheckRestart(cfg.HealthCheckGrace, cfg.Update)
                 };
             }
         }

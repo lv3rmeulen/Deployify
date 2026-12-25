@@ -36,7 +36,7 @@ job "api" {
 
         check_restart {
           limit = 3
-          grace = "30s"
+          grace = "10m"
         }
       }
 
