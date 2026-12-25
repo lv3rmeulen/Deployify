@@ -212,6 +212,17 @@ public sealed class NomadJobRunTests
     }
 
     [Fact]
+    public async Task AFailedRun_ThatPrintedOneLine_ShowsIt()
+    {
+        using var nomad = new FakeNomad("failed") { Output = "connection string is not set" };
+
+        var (result, _) = await RunAsync(nomad, TimeSpan.FromSeconds(20), Fault.Broken, (_, _) => false);
+
+        result.Success.ShouldBeFalse();
+        result.Logs.ShouldNotBeNull().ShouldContain("connection string is not set");
+    }
+
+    [Fact]
     public async Task ARun_ThatCantBeRegistered_FailsAtOnce()
     {
         using var nomad = new FakeNomad("complete");
@@ -301,6 +312,9 @@ public sealed class NomadJobRunTests
         public Dictionary<string, string> Vars { get; } = [];
         public List<string> RunIds { get; } = [];
 
+        /// <summary>What the run wrote, to either stream.</summary>
+        public string? Output { get; init; }
+
         /// <summary>A job already registered under the name (its JSON), as if from before the run.</summary>
         public string? ExistingJob
         {
@@ -385,6 +399,8 @@ public sealed class NomadJobRunTests
                     return (200, job.ToJsonString());
                 case ("DELETE", "/v1/job/migrations"):
                     return (200, "{\"EvalID\":\"e2\"}");
+                case ("GET", "/v1/client/fs/logs/alloc-0") when Output is not null:
+                    return (200, Output);
                 case ("POST", "/v1/jobs"):
                     var submitted = JsonNode.Parse(body)!["Job"]!.AsObject();
                     // Like Nomad: the same job again is no new version.

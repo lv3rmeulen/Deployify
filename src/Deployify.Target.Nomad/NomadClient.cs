@@ -540,13 +540,74 @@ public sealed class NomadClient : IDisposable
 
     /// <summary>
     /// Lines of a task's stdout or stderr (GET /v1/client/fs/logs/:alloc_id, plain text), starting
-    /// <paramref name="bytesFromEnd"/> bytes before the end (the first, partial line dropped), at
+    /// <paramref name="bytesFromEnd"/> bytes before the end (a first line that is cut off is dropped), at
     /// the end when 0, or at the start of the oldest log file Nomad keeps when null; with
     /// <paramref name="follow"/> keeps streaming until cancelled.
     /// </summary>
     public async IAsyncEnumerable<string> StreamTaskLogLinesAsync(
         string allocId, string task, bool stderr, bool follow, long? bytesFromEnd,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var skipFirst = false;
+        if (bytesFromEnd is { } n and > 0)
+        {
+            // Nomad doesn't say when a log is shorter than that, and its first line then isn't cut off. So one
+            // byte more is asked for: no more than n bytes is the whole log. Otherwise that byte is from before
+            // the window, and what comes up to the first line break is the line to drop (nothing, when the
+            // byte is a line break itself).
+            byte[] window;
+            using (var tail = await OpenTaskLogAsync(allocId, task, stderr, follow: false, n + 1, ct))
+            {
+                if (tail is null)
+                {
+                    yield break;
+                }
+
+                window = await tail.Content.ReadAsByteArrayAsync(ct);
+            }
+
+            skipFirst = window.Length > n;
+            if (!follow)
+            {
+                using var lines = new StreamReader(new MemoryStream(window), Encoding.UTF8);
+                while (await lines.ReadLineAsync(ct) is { } line)
+                {
+                    if (!skipFirst)
+                    {
+                        yield return line;
+                    }
+
+                    skipFirst = false;
+                }
+
+                yield break;
+            }
+
+            bytesFromEnd = skipFirst ? n + 1 : null;
+        }
+
+        using var resp = await OpenTaskLogAsync(allocId, task, stderr, follow, bytesFromEnd, ct);
+        if (resp is null)
+        {
+            yield break;
+        }
+
+        await using var body = await resp.Content.ReadAsStreamAsync(ct);
+        using var reader = new StreamReader(body, Encoding.UTF8);
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (!skipFirst)
+            {
+                yield return line;
+            }
+
+            skipFirst = false;
+        }
+    }
+
+    /// <summary>A task's log from Nomad, or null when the task never wrote to this stream or its allocation's files are gone.</summary>
+    private async Task<HttpResponseMessage?> OpenTaskLogAsync(
+        string allocId, string task, bool stderr, bool follow, long? bytesFromEnd, CancellationToken ct)
     {
         var origin = bytesFromEnd is { } n
             ? $"&origin=end&offset={n.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
@@ -555,26 +616,22 @@ public sealed class NomadClient : IDisposable
                   $"&type={(stderr ? "stderr" : "stdout")}&follow={(follow ? "true" : "false")}{origin}&plain=true";
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         // Headers only: the body is a stream that stays open while following.
-        using var resp = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+        var resp = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        try
         {
-            // The task never wrote to this stream, or its allocation's files are gone.
-            yield break;
-        }
-
-        await EnsureSuccessAsync(resp, $"read logs of allocation {allocId}", ct);
-        await using var body = await resp.Content.ReadAsStreamAsync(ct);
-        using var reader = new StreamReader(body, Encoding.UTF8);
-        var skipPartial = bytesFromEnd > 0;
-        while (await reader.ReadLineAsync(ct) is { } line)
-        {
-            if (skipPartial)
+            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                skipPartial = false;
-                continue;
+                resp.Dispose();
+                return null;
             }
 
-            yield return line;
+            await EnsureSuccessAsync(resp, $"read logs of allocation {allocId}", ct);
+            return resp;
+        }
+        catch
+        {
+            resp.Dispose();
+            throw;
         }
     }
 

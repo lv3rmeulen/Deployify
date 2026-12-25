@@ -224,9 +224,9 @@ public sealed class NomadResourceSourceTests : IDisposable
     [Fact]
     public async Task Logs_OfAnAllocation_AreItsMainTasksStdoutAndStderr()
     {
-        _nomad.Routes["GET /v1/client/fs/logs/aaaaaaaa-1111-2222-3333-444444444444?type=stdout"] = "partial line\nlistening on 8080\n";
-        _nomad.Routes["GET /v1/client/fs/logs/aaaaaaaa-1111-2222-3333-444444444444?type=stderr"] = "partial\nwarn: slow\n";
-        await using var source = Source();
+        _nomad.Routes["GET /v1/client/fs/logs/aaaaaaaa-1111-2222-3333-444444444444?type=stdout"] = new string('x', 200) + " starting\nlistening on 8080\n";
+        _nomad.Routes["GET /v1/client/fs/logs/aaaaaaaa-1111-2222-3333-444444444444?type=stderr"] = "warn: slow\n";
+        await using var source = Source(logTailLines: 1);
         await FirstSetAsync(source);
 
         var lines = new List<ResourceLogLine>();
@@ -235,7 +235,7 @@ public sealed class NomadResourceSourceTests : IDisposable
             lines.Add(line);
         }
 
-        // The first line of each stream starts mid-file, so it is dropped.
+        // The tail of stdout starts inside its first line, which is dropped; stderr is shorter than the tail.
         lines.OrderBy(l => l.IsStdErr).ShouldBe([new ResourceLogLine("listening on 8080"), new ResourceLogLine("warn: slow", true)]);
         var request = _nomad.Requests.First(r => r.Contains("type=stdout"));
         request.ShouldContain("task=api&");
@@ -264,8 +264,8 @@ public sealed class NomadResourceSourceTests : IDisposable
     [Fact]
     public async Task Logs_OfAJob_ArePrefixedWithTheirAllocation()
     {
-        _nomad.Routes["GET /v1/client/fs/logs/aaaaaaaa-1111-2222-3333-444444444444?type=stdout"] = "x\none\n";
-        _nomad.Routes["GET /v1/client/fs/logs/bbbbbbbb-1111-2222-3333-444444444444?type=stdout"] = "x\ntwo\n";
+        _nomad.Routes["GET /v1/client/fs/logs/aaaaaaaa-1111-2222-3333-444444444444?type=stdout"] = "one\n";
+        _nomad.Routes["GET /v1/client/fs/logs/bbbbbbbb-1111-2222-3333-444444444444?type=stdout"] = "two\n";
         await using var source = Source();
         await FirstSetAsync(source);
 
@@ -336,6 +336,11 @@ public sealed class NomadResourceSourceTests : IDisposable
                     : null;
                 ctx.Response.StatusCode = body is null ? 404 : 200;
                 var bytes = Encoding.UTF8.GetBytes(body ?? "not found");
+                if (type is not null && body is not null && request.QueryString["origin"] == "end")
+                {
+                    bytes = bytes[Math.Max(0, bytes.Length - int.Parse(request.QueryString["offset"]!))..];
+                }
+
                 await ctx.Response.OutputStream.WriteAsync(bytes);
                 ctx.Response.Close();
             }

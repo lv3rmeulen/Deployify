@@ -66,8 +66,28 @@ public sealed class NomadLogsTests : IDisposable
         var lines = await NomadLogs.ReadAsync(client, "api", new ServiceLogQuery { Service = "api", Tail = 10 }, Ct).ToListAsync(Ct);
 
         lines.Where(l => l.Instance == "aaaaaaaa" && !l.IsError).Select(l => l.Text).ShouldBe(["first", "second"]);
-        _nomad.LogRequests.ShouldContain(r => r.Contains("aaaaaaaa") && r.Contains("type=stdout") && r.Contains("origin=end&offset=5120"));
+        _nomad.LogRequests.ShouldContain(r => r.Contains("aaaaaaaa") && r.Contains("type=stdout") && r.Contains("origin=end&offset=5121"));
         _nomad.LogRequests.ShouldContain(r => r.Contains("aaaaaaaa") && r.Contains("type=stdout") && r.Contains("origin=start"));
+    }
+
+    [Theory]
+    [InlineData("one\ntwo\n", 100, false, "one,two")] // shorter than the window
+    [InlineData("one\ntwo\n", 8, false, "one,two")] // exactly the window
+    [InlineData("one\ntwo\n", 4, false, "two")] // the window starts at a line
+    [InlineData("one\ntwo\n", 6, false, "two")] // the window starts inside a line
+    [InlineData("crashed", 100, false, "crashed")]
+    [InlineData("one\ntwo\n", 100, true, "one,two,new")]
+    [InlineData("one\ntwo\n", 6, true, "two,new")]
+    [InlineData("", 100, true, "new")]
+    public async Task ABytesTail_DropsItsFirstLine_OnlyWhenThatIsCutOff(string log, long bytes, bool follow, string expected)
+    {
+        _nomad.Logs[("a", "stdout")] = log;
+        _nomad.FollowLogs[("a", "stdout")] = "new\n";
+        using var client = Client();
+
+        var lines = await client.StreamTaskLogLinesAsync("a", "api", stderr: false, follow, bytes, Ct).ToListAsync(Ct);
+
+        lines.ShouldBe(expected.Split(','));
     }
 
     [Fact]
@@ -185,7 +205,7 @@ public sealed class NomadLogsTests : IDisposable
         private string? LogBody(string alloc, System.Collections.Specialized.NameValueCollection q)
         {
             var key = (alloc, q["type"]!);
-            if (q["follow"] == "true")
+            if (q["follow"] == "true" && q["offset"] == "0" && q["origin"] == "end")
             {
                 return FollowLogs.TryGetValue(key, out var more) ? more : Logs.ContainsKey(key) ? "" : null;
             }
@@ -196,13 +216,14 @@ public sealed class NomadLogsTests : IDisposable
             }
 
             var bytes = Encoding.UTF8.GetBytes(all);
+            var later = q["follow"] == "true" ? FollowLogs.GetValueOrDefault(key) : "";
             if (q["origin"] == "end")
             {
                 var offset = int.Parse(q["offset"]!, System.Globalization.CultureInfo.InvariantCulture);
-                return Encoding.UTF8.GetString(bytes, Math.Max(0, bytes.Length - offset), Math.Min(bytes.Length, offset));
+                return Encoding.UTF8.GetString(bytes, Math.Max(0, bytes.Length - offset), Math.Min(bytes.Length, offset)) + later;
             }
 
-            return all;
+            return all + later;
         }
 
         public void Dispose() => _listener.Close();

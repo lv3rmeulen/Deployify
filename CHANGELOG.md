@@ -690,6 +690,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - On Nomad + Consul, `autoRevert` and the `update` timings apply to the ingress gateway's job too. It had no
   update block, so Nomad used its own timings and didn't revert a gateway deployment that failed. Adding
   the block doesn't restart a running gateway.
+- On Nomad and Nomad + Consul, the first line of a short log is no longer missing from the dashboard, nor from
+  the output shown when a run-once job fails, where a job that printed one line showed nothing.
 - On Kubernetes, Helm, OpenShift, AWS ECS, Azure Container Apps and Cloud Run, a kubectl, aws, az or gcloud
   call that fails while a run-once job runs no longer fails the apply with the job still running. Deployify
   tries again until the job's timeout. ECS, Container Apps and Cloud Run also stopped a job the first time
