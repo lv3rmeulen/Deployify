@@ -72,7 +72,9 @@ operating system frees the lock when a process ends, so a crashed run never leav
 builds each service folder with `kubectl kustomize`. `plan` and `diff` compare it with what is
 committed on the branch — the desired state the controller works from, not the live cluster:
 a service without a folder is new, one whose files differ is changed (the files are listed), and a
-committed folder the AppHost no longer has is listed for removal.
+service folder Deployify committed that the AppHost no longer has is listed for removal. A folder
+counts as a service only with its registration in `_registration/`: other folders under the path, such
+as Kustomize folders of your own, are left alone, and apply refuses to replace one named like a service.
 
 **Apply** puts secrets in their backend, copies the folders into the clone, commits
 (`deployify: update {env} (…)`) and pushes; nothing is committed when nothing changed. A rejected

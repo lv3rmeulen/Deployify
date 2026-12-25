@@ -208,7 +208,27 @@ public static class GitOpsTree
         }
     }
 
-    /// <summary>The service folders in an environment directory (those with a kustomization.yaml).</summary>
+    /// <summary>
+    /// Throws when the service's folder holds files but no registration file: Deployify didn't write it,
+    /// and replacing it would throw away what someone else committed there.
+    /// </summary>
+    private static void EnsureNotSomeoneElses(string environmentDirectory, string service)
+    {
+        var folder = Path.Combine(environmentDirectory, service);
+        if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any() &&
+            !File.Exists(RegistrationFile(environmentDirectory, service)))
+        {
+            throw new InvalidOperationException(
+                $"The folder for service '{service}' ({folder}) is in the repository already, but Deployify didn't write it " +
+                $"(there is no {RegistrationFolder}/{service}.yaml): nothing was changed. Move that folder, or rename the service.");
+        }
+    }
+
+    /// <summary>
+    /// The service folders Deployify committed in an environment directory: those with a kustomization.yaml
+    /// and a registration file in <see cref="RegistrationFolder"/>. Other folders there are someone else's,
+    /// never planned for removal, pruned or listed in the root kustomization.yaml.
+    /// </summary>
     public static IReadOnlyList<string> ListServices(string environmentDirectory)
     {
         if (!Directory.Exists(environmentDirectory))
@@ -223,6 +243,8 @@ public static class GitOpsTree
                 .OfType<string>()
                 .Where(n => n != RegistrationFolder && !n.StartsWith('.'))
                 .Where(n => File.Exists(Path.Combine(environmentDirectory, n, KustomizationFile)))
+                // Written together with its registration: a Kustomize folder of someone else's has none.
+                .Where(n => File.Exists(RegistrationFile(environmentDirectory, n)))
                 .Where(n => !IsEnvironmentFolder(Path.Combine(environmentDirectory, n)))
                 .OrderBy(n => n, StringComparer.Ordinal)
         ];
@@ -273,6 +295,7 @@ public static class GitOpsTree
         foreach (var service in names)
         {
             EnsureNotAnEnvironment(Path.Combine(environmentDirectory, service), service);
+            EnsureNotSomeoneElses(environmentDirectory, service);
         }
 
         Directory.CreateDirectory(Path.Combine(environmentDirectory, RegistrationFolder));

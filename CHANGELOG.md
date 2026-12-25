@@ -478,6 +478,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Argo CD and Flux count only the folders they committed as services. Any folder with a
+  `kustomization.yaml` under `gitops.path` was one, so with a path shared with folders of your own
+  (`clusters/prod`, say), plan listed those for removal, the root `kustomization.yaml` listed them,
+  and they counted toward the services prune's safety check compares with. A service folder now needs
+  its registration in `_registration/`, which Deployify always writes with it, and apply refuses to
+  replace a folder named like a service that doesn't have one.
 - Argo CD and Flux deploys whose new pods crash or can't pull their image now fail with that reason,
   instead of running until the wait or the rollout's health gate gives up. Neither controller reports
   such a service failed before a deadline: Argo CD keeps an Application Progressing until the

@@ -18,6 +18,33 @@ public sealed class GitOpsTreeTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task AFolderSomeoneElseCommitted_IsNeitherAServiceNorReplaced()
+    {
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, dir.File("checkout"));
+        await Fixtures.Argo(new FakeProcessRunner()).GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+        var environment = dir.File("checkout", "deployify", "test");
+        Directory.CreateDirectory(Path.Combine(environment, "monitoring"));
+        File.WriteAllText(Path.Combine(environment, "monitoring", "kustomization.yaml"), "resources: []\n");
+        Directory.CreateDirectory(Path.Combine(environment, "api"));
+        File.WriteAllText(Path.Combine(environment, "api", "kustomization.yaml"), "resources: [mine.yaml]\n");
+
+        // A folder named like a service, but not Deployify's: apply leaves it, and says so.
+        var ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => GitOpsTree.CopyIntoAsync(GitOpsTree.TreeDirectory(dir.Path), environment, ["api", "worker"], Ct));
+        ex.Message.ShouldContain("Deployify didn't write it");
+        File.ReadAllText(Path.Combine(environment, "api", "kustomization.yaml")).ShouldBe("resources: [mine.yaml]\n");
+
+        await GitOpsTree.CopyIntoAsync(GitOpsTree.TreeDirectory(dir.Path), environment, ["worker"], Ct);
+
+        GitOpsTree.ListServices(environment).ShouldBe(["worker"]);
+        var root = File.ReadAllText(Path.Combine(environment, "kustomization.yaml"));
+        root.ShouldContain("  - worker");
+        root.ShouldNotContain("monitoring");
+        File.Exists(Path.Combine(environment, "monitoring", "kustomization.yaml")).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task Generate_WritesAFolderPerService_WithAKustomizationListingItsManifests()
     {
         using var dir = new TempDir();

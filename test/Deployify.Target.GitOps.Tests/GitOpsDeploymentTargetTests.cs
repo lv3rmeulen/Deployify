@@ -547,7 +547,8 @@ public sealed class GitOpsDeploymentTargetTests
         var config = Fixtures.Config(DeploymentTargetType.ArgoCd, checkout);
         var target = Fixtures.Argo(fake);
 
-        // Committed: api exactly as generated, worker with an edited deployment, and "old".
+        // Committed: api exactly as generated, worker with an edited deployment, "old" (a service Deployify
+        // committed that the AppHost no longer has), and "monitoring", a Kustomize folder of someone else's.
         await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
         var environment = Path.Combine(checkout, "deployify", "test");
         Directory.CreateDirectory(Path.Combine(checkout, ".git"));
@@ -555,12 +556,16 @@ public sealed class GitOpsDeploymentTargetTests
         File.AppendAllText(Path.Combine(environment, "worker", "deployment.yaml"), "# edited\n");
         Directory.CreateDirectory(Path.Combine(environment, "old"));
         File.WriteAllText(Path.Combine(environment, "old", "kustomization.yaml"), "resources: []\n");
+        File.WriteAllText(GitOpsTree.RegistrationFile(environment, "old"), "metadata:\n  name: test-old\n");
+        Directory.CreateDirectory(Path.Combine(environment, "monitoring"));
+        File.WriteAllText(Path.Combine(environment, "monitoring", "kustomization.yaml"), "resources: []\n");
 
         var plan = await target.PlanAsync(Fixtures.Manifest(), config, dir.Path, Ct);
 
         plan.Unchanged.ShouldBe(["api"]);
         plan.ToUpdate.ShouldBe(["worker"]);
         plan.ToDelete.ShouldBe(["old"]);
+        (await target.ListManagedAsync(config, Ct)).Select(m => m.Name).ShouldBe(["api", "old", "worker"]);
         fake.Calls.ShouldNotContain(c => c.Args.Contains("clone"));
     }
 
