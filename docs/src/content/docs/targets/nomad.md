@@ -39,7 +39,10 @@ Notes:
   task's template, which looks up an instance of `api` (`nomadService`, or Consul's `service`
   when `serviceProvider` is `consul`) when the task starts and takes its address and host port,
   which the service registers as a `deployify-port-<label>` tag. If a dependency moves, the task
-  restarts with its new address. This needs `registerServices` (on by default) and Nomad 1.4 or
+  restarts with its new address. While a dependency has no registered instance at all, a running task
+  keeps the address it has, and a new one waits to start: Nomad then shows
+  `Missing: nomad.var.block(nomad/jobs/<job>/<service>/<service>…)` for the task, a variable that never
+  exists. A dependency with `count` 0 isn't waited for. This needs `registerServices` (on by default) and Nomad 1.4 or
   later. A load balancer in front of the services reads them from the catalog the same way.
   Container `args` can't be templated, so a service address in `args` stays on `localhost`;
   pass it as an environment variable instead (see [known limitations](/Deployify/reference/known-limitations/#nomad-container-args)).

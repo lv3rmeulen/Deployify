@@ -149,7 +149,7 @@ public static partial class NomadSecretRevisions
             {
                 used.UnionWith(refs);
             }
-            else if (template.Contains("nomadVar", StringComparison.Ordinal))
+            else if (OwnVariableRegex().IsMatch(template))
             {
                 used.Add(0);
             }
@@ -192,6 +192,10 @@ public static partial class NomadSecretRevisions
 
     private static bool SameItems(IReadOnlyDictionary<string, string> a, IReadOnlyDictionary<string, string> b)
         => a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && v == kv.Value);
+
+    /// <summary>Reads the variable at the job's own path, which holds its secrets; ServiceDiscovery waits on a longer one.</summary>
+    [GeneratedRegex("nomadVar \"nomad/jobs/[^/\"]+\"")]
+    private static partial Regex OwnVariableRegex();
 
     [GeneratedRegex(@"^r([0-9]{1,9})__(.+)$", RegexOptions.Singleline)]
     private static partial Regex ItemRegex();

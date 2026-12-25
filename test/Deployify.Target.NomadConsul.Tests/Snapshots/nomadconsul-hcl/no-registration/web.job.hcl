@@ -1,31 +1,24 @@
 job "web" {
   namespace = "mesh"
-  datacenters = ["dc1"]
   type = "service"
-
+  datacenters = ["dc1"]
   meta = {
     "deployify-managed" = "true"
   }
-
   group "web" {
     count = 1
-
     update {
       min_healthy_time = "30s"
       healthy_deadline = "10m"
       progress_deadline = "15m"
       auto_revert = true
     }
-
     network {
       mode = "bridge"
-      port "http" { to = 3000 }
     }
-
     service {
       name = "web"
       port = "3000"
-
       connect {
         sidecar_service {
           proxy {
@@ -34,29 +27,29 @@ job "web" {
               local_bind_port = 15000
             }
             upstreams {
-              destination_name = "pg"
+              destination_name = "api-metrics"
               local_bind_port = 15001
+            }
+            upstreams {
+              destination_name = "pg"
+              local_bind_port = 15002
             }
           }
         }
       }
     }
-
     task "web" {
       driver = "podman"
-
       config {
         image = "registry.example.com/myapp/web:1"
         args = ["--api", "http://localhost:15000"]
-        ports = ["http"]
       }
-
       env = {
         "NOMAD_UPSTREAM_ADDR_API" = "localhost:15000"
-        "NOMAD_UPSTREAM_ADDR_PG" = "localhost:15001"
+        "NOMAD_UPSTREAM_ADDR_API_METRICS" = "localhost:15001"
+        "NOMAD_UPSTREAM_ADDR_PG" = "localhost:15002"
         "API_URL" = "http://localhost:15000"
       }
-
       resources {
         cpu = 256
         memory = 256

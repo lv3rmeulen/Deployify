@@ -28,6 +28,9 @@ public sealed class NomadJob : INomadJobModel
     /// They are written by the task's template block, which looks the address up at runtime.
     /// </summary>
     public Dictionary<string, string> DiscoveredEnv { get; set; } = [];
+
+    /// <summary>The services (job IDs) set to run no instance (<c>count: 0</c>), whose address the task doesn't wait for.</summary>
+    public IReadOnlySet<string> StoppedServices { get; set; } = new HashSet<string>();
     public List<NomadPort> Ports { get; set; } = [];
     public List<string> Dependencies { get; set; } = [];
 

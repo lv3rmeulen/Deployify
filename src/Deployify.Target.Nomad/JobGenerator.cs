@@ -73,6 +73,8 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
         var daprPorts = DaprSidecar.AssignPorts(manifest, config.Dapr, ports.Values);
         var daprFiles = daprPorts.Count > 0 ? DaprSidecar.Files(config.Dapr, config.StateDirectory) : DaprFiles.None;
 
+        var stopped = discoverable.Where(n => config.ServiceOverrides.GetValueOrDefault(n)?.Count == 0)
+            .Select(names.JobId).ToHashSet(StringComparer.Ordinal);
         var jobs = new List<NomadJob>();
 
         foreach (var (name, resource) in manifest.Resources)
@@ -106,6 +108,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             job.DiscoveredEnv = env.Plain.Where(kv => ServiceDiscovery.HasReference(kv.Value))
                 .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
             job.SecretEnv = env.Secrets;
+            job.StoppedServices = stopped;
 
             job.Entrypoint = ReadEntrypoint(resource);
             var argsHaveSecret = false;
@@ -486,9 +489,9 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             Templates = job.SecretEnv.Count > 0 || job.DiscoveredEnv.Count > 0
                 ?
                 [
-                    ServiceDiscovery.Template(job.JobId, job.DiscoveredEnv,
+                    ServiceDiscovery.Template(job.JobId, job.Name, job.DiscoveredEnv,
                         job.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.Ordinal),
-                        nc.ServiceProvider)
+                        nc.ServiceProvider, job.StoppedServices)
                 ]
                 : null,
             VolumeMounts = rawExec ? null : NomadVolumes.Mounts(job.Volumes),

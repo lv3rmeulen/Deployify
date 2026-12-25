@@ -43,7 +43,7 @@
             },
             "Templates": [
               {
-                "EmbeddedTmpl": "{{ $svc0 := \"\" }}{{ range service \"api\" }}{{ $svc0 = .Address }}{{ end -}}\nAPI_URL={{ print \"http://\" $svc0 \":8080\" | toJSON }}\n",
+                "EmbeddedTmpl": "{{ $svc0 := \"\" }}{{ range service \"api\" }}{{ $svc0 = .Address }}{{ end }}{{ if eq $svc0 \"\" }}{{ range service \"api|any\" }}{{ $svc0 = .Address }}{{ end }}{{ end }}{{ if eq $svc0 \"\" }}{{ with nomadVar \"nomad/jobs/worker/worker/worker\" }}{{ end }}{{ end -}}\nAPI_URL={{ print \"http://\" $svc0 \":8080\" | toJSON }}\n",
                 "DestPath": "secrets/deployify.env",
                 "Envvars": true,
                 "ChangeMode": "restart"

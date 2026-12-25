@@ -1,43 +1,39 @@
 job "worker" {
   namespace = "apps"
-  datacenters = ["dc1", "dc2"]
   type = "service"
-
+  datacenters = ["dc1", "dc2"]
   meta = {
     "deployify-managed" = "true"
   }
-
   group "worker" {
     count = 1
-
     update {
       min_healthy_time = "30s"
       healthy_deadline = "10m"
       progress_deadline = "15m"
       auto_revert = false
     }
-
     task "worker" {
       driver = "docker"
-
       config {
         image = "registry.example.com/myapp/worker:1"
-        network_mode = "host"
         args = ["--mode", "fast", "--api", "http://localhost:8080"]
         auth {
           username = "ci"
-          password = "__DEPLOYIFY_REGISTRY_PASSWORD__"
+          password = "$${secret.registry.password}"
           server_address = "https://registry.example.com"
         }
       }
-
       template {
-        data        = "{{ $svc0 := \"\" }}{{ range service \"api\" }}{{ $svc0 = .Address }}{{ end -}}\nAPI_URL=http://{{ $svc0 }}:8080\n"
+        data = "{{ $svc0 := \"\" }}{{ range service \"api\" }}{{ $svc0 = .Address }}{{ end }}{{ if eq $svc0 \"\" }}{{ range service \"api|any\" }}{{ $svc0 = .Address }}{{ end }}{{ end }}{{ if eq $svc0 \"\" }}{{ with nomadVar \"nomad/jobs/worker/worker/worker\" }}{{ end }}{{ end -}}\nAPI_URL={{ print \"http://\" $svc0 \":8080\" | toJSON }}\n"
         destination = "secrets/deployify.env"
-        env         = true
+        env = true
         change_mode = "restart"
       }
-
+      secret "registry" {
+        provider = "nomad"
+        path = "nomad/jobs/worker/worker"
+      }
       resources {
         cpu = 300
         memory = 512

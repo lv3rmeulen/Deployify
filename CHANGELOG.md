@@ -690,6 +690,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - On Nomad + Consul, `autoRevert` and the `update` timings apply to the ingress gateway's job too. It had no
   update block, so Nomad used its own timings and didn't revert a gateway deployment that failed. Adding
   the block doesn't restart a running gateway.
+- On Nomad, a service no longer restarts with an empty address for another service while that one is being
+  replaced or, with `serviceProvider: consul`, fails its health check. It keeps the address it has until there
+  is a new one. A service that starts while one it calls has no instance yet waits for it, unless that one's
+  `count` is 0. Services that call others are replaced once, on the next deploy.
 - On Nomad and Nomad + Consul, a service that takes longer than about 50 seconds to start, its image pull
   included, is no longer restarted by its own health check before it is up. Failed checks don't restart a
   task within the update block's `healthyDeadline` (10m by default) of its start, where that was 30 seconds.

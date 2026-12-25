@@ -73,7 +73,8 @@ public sealed class ServiceDiscoveryTests
         // The host and the host port come from the same registration: its address, and its port tag.
         data.ShouldContain("{{ range .Tags }}{{ if . | regexMatch \"^deployify-port-http=\" }}{{ $svc0_http = . | replaceAll \"deployify-port-http=\" \"\" }}{{ end }}{{ end }}");
         data.ShouldContain("services__api__http__0={{ print \"http://\" $svc0 \":\" $svc0_http | toJSON }}");
-        data.ShouldNotContain("nomadVar");
+        // Without an instance it reads a variable that doesn't exist, so Nomad doesn't render an empty address.
+        data.ShouldContain("{{ if eq $svc0 \"\" }}{{ with nomadVar \"nomad/jobs/web/web/web\" }}{{ end }}{{ end -}}\n");
         ((string?)template["ChangeMode"]).ShouldBe("restart");
     }
 
@@ -98,7 +99,33 @@ public sealed class ServiceDiscoveryTests
 
         var data = (string)file.Template()!["EmbeddedTmpl"]!;
         data.ShouldContain("range service \"api\"");
+        // An unhealthy instance is better than none, and lets two services that call each other start.
+        data.ShouldContain("{{ if eq $svc0 \"\" }}{{ range service \"api|any\" }}{{ $svc0 = .Address }}");
+        data.ShouldContain("{{ if eq $svc0 \"\" }}{{ with nomadVar \"nomad/jobs/web/web/web\" }}{{ end }}{{ end -}}\n");
         data.ShouldNotContain("nomadService");
+    }
+
+    [Fact]
+    public async Task AServiceSetToRunNoInstance_IsntWaitedFor()
+    {
+        var config = Config();
+        config.ServiceOverrides["api"] = new ServiceOverride { Count = 0 };
+
+        var (_, file) = await RenderAsync("web", config);
+
+        ((string)file.Template()!["EmbeddedTmpl"]!).ShouldNotContain("nomadVar");
+    }
+
+    [Fact]
+    public async Task TheVariableWaitedOn_IsOneTheTaskMayRead_WithAJobPrefix()
+    {
+        // Nomad lets a task read nomad/jobs/{job}/{group}/{task} without a policy.
+        var (_, file) = await RenderAsync("web", Config(new { datacenters = new[] { "dc1" }, jobPrefix = "pr-7" }));
+
+        ((string?)file.Job["ID"]).ShouldBe("pr-7-web");
+        ((string?)file.Group["Name"]).ShouldBe("web");
+        ((string?)file.Task()["Name"]).ShouldBe("web");
+        ((string)file.Template()!["EmbeddedTmpl"]!).ShouldContain("nomadVar \"nomad/jobs/pr-7-web/web/web\"");
     }
 
     [Fact]
@@ -125,7 +152,7 @@ public sealed class ServiceDiscoveryTests
     [Fact]
     public void TemplateData_QuotesLiteralTextAndOrdersOutput()
     {
-        var data = ServiceDiscovery.TemplateData("web",
+        var data = ServiceDiscovery.TemplateData("web", "web",
             new Dictionary<string, string>
             {
                 ["B"] = $"x{{{{y \"q\" #c\n{ServiceDiscovery.Token("b")}",
@@ -134,15 +161,17 @@ public sealed class ServiceDiscoveryTests
             new Dictionary<string, string>(), "nomad");
 
         data.ShouldBe(
-            "{{ $svc0 := \"\" }}{{ range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"a\" }}{{ $svc0 = .Address }}{{ end -}}\n" +
-            "{{ $svc1 := \"\" }}{{ range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"b\" }}{{ $svc1 = .Address }}{{ end -}}\n" +
+            "{{ $svc0 := \"\" }}{{ range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"a\" }}{{ $svc0 = .Address }}{{ end }}" +
+            "{{ if eq $svc0 \"\" }}{{ with nomadVar \"nomad/jobs/web/web/web\" }}{{ end }}{{ end -}}\n" +
+            "{{ $svc1 := \"\" }}{{ range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"b\" }}{{ $svc1 = .Address }}{{ end }}" +
+            "{{ if eq $svc1 \"\" }}{{ with nomadVar \"nomad/jobs/web/web/web\" }}{{ end }}{{ end -}}\n" +
             "A={{ print $svc0 \":1\" | toJSON }}\n" +
             "B={{ print \"x{{y \\\"q\\\" #c\\n\" $svc1 | toJSON }}\n");
     }
 
     [Fact]
     public void TemplateData_RefusesANameNomadCantReadFromAnEnvFile()
-        => Should.Throw<System.InvalidOperationException>(() => ServiceDiscovery.TemplateData("web",
+        => Should.Throw<System.InvalidOperationException>(() => ServiceDiscovery.TemplateData("web", "web",
                 new Dictionary<string, string> { ["api-url"] = ServiceDiscovery.Token("api") },
                 new Dictionary<string, string>(), "nomad"))
             .Message.ShouldContain("'api-url'");
@@ -222,7 +251,7 @@ public sealed class ServiceDiscoveryTests
         var value = $"{ServiceDiscovery.Token("mq", "tcp")}:{ServiceDiscovery.PortToken("mq", "tcp", 5672)}";
 
         ServiceDiscovery.HasReference(ServiceDiscovery.Token("mq", "tcp")).ShouldBeTrue();
-        ServiceDiscovery.TemplateData("web", new Dictionary<string, string>(), new Dictionary<string, string> { ["MQ"] = value }, "nomad")
+        ServiceDiscovery.TemplateData("web", "web", new Dictionary<string, string>(), new Dictionary<string, string> { ["MQ"] = value }, "nomad")
             .ShouldContain($" | replaceAll \"{ServiceDiscovery.Token("mq", "tcp")}\" $addr0_tcp");
         ServiceDiscovery.Replace(value, _ => "localhost").ShouldBe("localhost:5672");
         ServiceDiscovery.ForDisplay(value).ShouldBe("<mq via service discovery>:<mq tcp port via service discovery>");

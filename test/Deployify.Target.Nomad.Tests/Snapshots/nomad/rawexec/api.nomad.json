@@ -78,7 +78,7 @@
             },
             "Templates": [
               {
-                "EmbeddedTmpl": "{{ $svc0 := \"\" }}{{ range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"pg\" }}{{ $svc0 = .Address }}{{ end -}}\n{{ with nomadVar \"nomad/jobs/api\" -}}\nConnectionStrings__db={{ (index . \"@@deployify-secrets-rev@@__ConnectionStrings__db\").Value | replaceAll \"@@deployify-svc:pg@@\" $svc0 | toJSON }}\n{{- end }}\n",
+                "EmbeddedTmpl": "{{ $svc0 := \"\" }}{{ range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"pg\" }}{{ $svc0 = .Address }}{{ end }}{{ if eq $svc0 \"\" }}{{ with nomadVar \"nomad/jobs/api/api/api\" }}{{ end }}{{ end -}}\n{{ with nomadVar \"nomad/jobs/api\" -}}\nConnectionStrings__db={{ (index . \"@@deployify-secrets-rev@@__ConnectionStrings__db\").Value | replaceAll \"@@deployify-svc:pg@@\" $svc0 | toJSON }}\n{{- end }}\n",
                 "DestPath": "secrets/deployify.env",
                 "Envvars": true,
                 "ChangeMode": "restart"

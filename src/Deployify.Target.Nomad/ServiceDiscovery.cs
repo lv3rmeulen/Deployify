@@ -26,7 +26,9 @@ namespace Deployify.Target.Nomad;
 /// </para>
 /// <para>
 /// The template uses <c>change_mode = "restart"</c>, so when a dependency moves the task
-/// restarts with its new address.
+/// restarts with its new address. While no instance of a dependency is registered at all, such as
+/// between its old and its new one, nothing is rendered: a running task keeps the address it has, and a
+/// new one starts once there is one (see <see cref="AppendLookup"/>).
 /// </para>
 /// </remarks>
 public static partial class ServiceDiscovery
@@ -97,13 +99,17 @@ public static partial class ServiceDiscovery
     /// <summary>
     /// Builds the template text that writes the task's env file: discovered variables, then
     /// secrets from Nomad Variables (one revision of them, see <see cref="NomadSecretRevisions"/>),
-    /// whose values may also contain tokens.
+    /// whose values may also contain tokens. <paramref name="task"/> is the task the template is for, and
+    /// its group; <paramref name="stopped"/> are the services that run no instance on purpose, which
+    /// aren't waited for.
     /// </summary>
     public static string TemplateData(
         string jobName,
+        string task,
         IReadOnlyDictionary<string, string> discoveredEnv,
         IReadOnlyDictionary<string, string> secretEnv,
-        string provider)
+        string provider,
+        IReadOnlySet<string>? stopped = null)
     {
         var values = discoveredEnv.Values.Concat(secretEnv.Values).ToList();
         var services = values.SelectMany(References).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
@@ -118,7 +124,8 @@ public static partial class ServiceDiscovery
         var sb = new StringBuilder();
         foreach (var service in services)
         {
-            AppendLookup(sb, service, vars[service], Labels(service, "label"), Labels(service, "addr"), provider);
+            AppendLookup(sb, service, vars[service], Labels(service, "label"), Labels(service, "addr"), provider,
+                waitPath: stopped?.Contains(service) == true ? null : $"{NomadVariables.JobPath(jobName)}/{task}/{task}");
         }
 
         foreach (var (key, value) in discoveredEnv.OrderBy(kv => kv.Key, StringComparer.Ordinal))
@@ -156,12 +163,14 @@ public static partial class ServiceDiscovery
     /// <summary>The task's <c>template</c> that writes its env file and restarts it when an address changes.</summary>
     public static NomadTemplate Template(
         string jobName,
+        string task,
         IReadOnlyDictionary<string, string> discoveredEnv,
         IReadOnlyDictionary<string, string> secretEnv,
-        string provider)
+        string provider,
+        IReadOnlySet<string>? stopped = null)
         => new()
         {
-            EmbeddedTmpl = TemplateData(jobName, discoveredEnv, secretEnv, provider),
+            EmbeddedTmpl = TemplateData(jobName, task, discoveredEnv, secretEnv, provider, stopped),
             DestPath = TemplateDestination,
             Envvars = true,
             ChangeMode = "restart"
@@ -173,8 +182,15 @@ public static partial class ServiceDiscovery
     /// addresses its tags carry. A port without an address tag is at the instance's own address, as for
     /// one registered before it had such tags. The trailing <c>-}}</c> keeps the line out of the env file.
     /// </summary>
+    /// <remarks>
+    /// Without an instance, the template reads <paramref name="waitPath"/>, a variable that doesn't exist.
+    /// Nomad doesn't render a template that misses a variable, so the file keeps its last addresses, and the
+    /// task isn't restarted to run without them. It is a path the task may always read, and that Deployify
+    /// never writes. Consul only lists healthy instances unless asked for all; an unhealthy one is still
+    /// better than none, and two services that call each other would otherwise both wait forever.
+    /// </remarks>
     private static void AppendLookup(
-        StringBuilder sb, string service, string variable, IReadOnlyList<string> labels, IReadOnlyList<string> addressLabels, string provider)
+        StringBuilder sb, string service, string variable, IReadOnlyList<string> labels, IReadOnlyList<string> addressLabels, string provider, string? waitPath)
     {
         sb.Append("{{ ").Append(variable).Append(" := \"\" }}");
         foreach (var label in labels)
@@ -187,17 +203,35 @@ public static partial class ServiceDiscovery
             sb.Append("{{ ").Append(AddressVariable(variable, label)).Append(" := \"\" }}");
         }
 
+        var none = $"{{{{ if eq {variable} \"\" }}}}";
         if (string.Equals(provider, "consul", StringComparison.OrdinalIgnoreCase))
         {
-            sb.Append("{{ range service \"").Append(service).Append("\" }}");
+            AppendInstance(sb, $"service \"{service}\"", variable, labels, addressLabels);
+            sb.Append(none);
+            AppendInstance(sb, $"service \"{service}|any\"", variable, labels, addressLabels);
+            sb.Append("{{ end }}");
         }
         else
         {
             // Picks one instance per allocation by a stable hash, so callers spread over replicas.
-            sb.Append("{{ range nomadService 1 (env \"NOMAD_ALLOC_ID\") \"").Append(service).Append("\" }}");
+            AppendInstance(sb, $"nomadService 1 (env \"NOMAD_ALLOC_ID\") \"{service}\"", variable, labels, addressLabels);
         }
 
-        sb.Append("{{ ").Append(variable).Append(" = .Address }}");
+        if (waitPath is not null)
+        {
+            sb.Append(none).Append("{{ with nomadVar \"").Append(waitPath).Append("\" }}{{ end }}{{ end }}");
+        }
+
+        // Every line ends in an end; its last one trims the line break.
+        sb.Length -= "{{ end }}".Length;
+        sb.Append("{{ end -}}\n");
+    }
+
+    /// <summary>Sets the variables of <see cref="AppendLookup"/> from the instances <paramref name="query"/> finds, if any.</summary>
+    private static void AppendInstance(
+        StringBuilder sb, string query, string variable, IReadOnlyList<string> labels, IReadOnlyList<string> addressLabels)
+    {
+        sb.Append("{{ range ").Append(query).Append(" }}{{ ").Append(variable).Append(" = .Address }}");
         foreach (var label in addressLabels)
         {
             sb.Append("{{ ").Append(AddressVariable(variable, label)).Append(" = .Address }}");
@@ -219,7 +253,7 @@ public static partial class ServiceDiscovery
             sb.Append("{{ end }}");
         }
 
-        sb.Append("{{ end -}}\n");
+        sb.Append("{{ end }}");
     }
 
     /// <summary>

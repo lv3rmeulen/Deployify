@@ -9,11 +9,11 @@ using System.Threading.Tasks;
 namespace Deployify.Tests.Shared;
 
 /// <summary>
-/// Checks with a real Nomad agent that a JSON job file describes the same job as the HCL file it
-/// replaced: the HCL goes through Nomad's own parser and is registered, then the JSON job is
+/// Checks with a real Nomad agent that a JSON job file describes the same job as its HCL
+/// (<see cref="NomadHcl"/>): the HCL goes through Nomad's own parser and is registered, then the JSON job is
 /// planned against it, and Nomad must report no change. Runs only when
 /// <c>DEPLOYIFY_TEST_NOMAD_ADDR</c> is set (for example to a <c>nomad agent -dev</c>, or
-/// <c>-dev-connect</c> for Consul Connect jobs).
+/// <c>-dev-connect</c> for Consul Connect jobs). The jobs need Nomad 1.11 or later, for their <c>secret</c> blocks.
 /// </summary>
 internal static class NomadEquivalence
 {

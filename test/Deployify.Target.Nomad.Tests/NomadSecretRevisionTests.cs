@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using Shouldly;
 using Xunit;
 
@@ -110,6 +111,17 @@ public sealed class NomadSecretRevisionTests
             """;
 
         NomadSecretRevisions.ReferencedBy(job).ShouldBe([4]);
+    }
+
+    [Fact]
+    public void ReferencedBy_AJobThatOnlyLooksUpAnotherService_ReadsNone()
+    {
+        var data = ServiceDiscovery.TemplateData("web", "web",
+            new Dictionary<string, string> { ["API"] = ServiceDiscovery.Token("api") }, new Dictionary<string, string>(), "nomad");
+        var job = JsonSerializer.Serialize(new { TaskGroups = new[] { new { Tasks = new[] { new { Templates = new[] { new { EmbeddedTmpl = data } } } } } } });
+
+        data.ShouldContain("nomadVar");
+        NomadSecretRevisions.ReferencedBy(job).ShouldBeEmpty();
     }
 
     [Fact]

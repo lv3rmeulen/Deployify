@@ -30,14 +30,16 @@ public sealed class ConsulJobSnapshotTests
         }
 
         Snapshot.Verify($"nomadconsul/{scenario}", files);
+        Snapshot.Verify($"nomadconsul-hcl/{scenario}", NomadHcl.FromJsonFiles(files));
     }
+
     /// <summary>
-    /// The JSON job files describe the same jobs as the HCL files earlier versions wrote
-    /// (<c>Snapshots/nomadconsul-hcl</c>), according to a real Nomad agent. See <see cref="NomadEquivalence"/>.
+    /// The JSON job files describe the same jobs as their HCL (<c>Snapshots/nomadconsul-hcl</c>, by
+    /// <see cref="NomadHcl"/>), according to a real Nomad agent. See <see cref="NomadEquivalence"/>.
     /// </summary>
     [Theory]
     [MemberData(nameof(Scenarios))]
-    public async Task JobFiles_AreTheSameJobs_AsTheHclTheyReplace(string scenario)
+    public async Task JobFiles_AreTheSameJobs_AsTheirHcl(string scenario)
     {
         Assert.SkipWhen(NomadEquivalence.Address is null, $"Set {NomadEquivalence.AddressVariable} to a Nomad agent to run this.");
 

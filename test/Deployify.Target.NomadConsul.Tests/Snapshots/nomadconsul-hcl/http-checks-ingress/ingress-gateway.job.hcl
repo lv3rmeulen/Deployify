@@ -1,22 +1,18 @@
 job "ingress-gateway" {
   namespace = "mesh"
-  datacenters = ["dc1"]
   type = "service"
-
+  datacenters = ["dc1"]
   meta = {
     "deployify-managed" = "true"
   }
-
   group "ingress-gateway" {
     count = 1
-
     update {
       min_healthy_time = "30s"
       healthy_deadline = "10m"
       progress_deadline = "15m"
       auto_revert = false
     }
-
     network {
       mode = "bridge"
       port "inbound_api" {
@@ -28,15 +24,13 @@ job "ingress-gateway" {
         to = 3000
       }
     }
-
     service {
       name = "ingress-gateway"
       port = "8080"
-
       connect {
         gateway {
-          proxy {}
-
+          proxy {
+          }
           ingress {
             listener {
               port = 8080
