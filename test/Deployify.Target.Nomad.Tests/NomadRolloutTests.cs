@@ -126,6 +126,77 @@ public sealed class NomadRolloutTests
             .ShouldBeLessThan(nomad.Requests.FindIndex(r => r.Path == "/v1/job/api/revert"));
     }
 
+    /// <summary>
+    /// The deployments after version 5 failed and Nomad went back to version <paramref name="to"/>, as version 6,
+    /// which uses canaries: <paramref name="healthy"/> of its 2 are healthy.
+    /// </summary>
+    private static string RolledBackByNomad(int to, int healthy) => $$"""
+        [
+          { "ID": "d-6", "JobVersion": 6, "Status": "running", "StatusDescription": "Deployment is running but requires manual promotion", "CreateIndex": 60,
+            "TaskGroups": { "api": { "DesiredTotal": 4, "DesiredCanaries": 2, "HealthyAllocs": {{healthy}}, "Promoted": false } } },
+          { "ID": "d-5", "JobVersion": 5, "Status": "failed", "StatusDescription": "Failed due to unhealthy allocations - rolling back to job version {{to}}", "CreateIndex": 50,
+            "TaskGroups": { "api": { "DesiredTotal": 4, "DesiredCanaries": 1, "HealthyAllocs": 2, "UnhealthyAllocs": 1, "Promoted": true } } }
+        ]
+        """;
+
+    [Fact]
+    public async Task Restore_LeavesNomadsOwnRollbackToFinish_AndPromotesIt()
+    {
+        using var nomad = new FakeNomadApi { JobVersion = 4 };
+        using var client = Client(nomad);
+        var rollout = new NomadRollout(NullLogger.Instance);
+        var snapshot = await rollout.CaptureAsync(client, "default", "api", Ct);
+
+        // Version 5 was promoted, then failed; Nomad reverted it to version 4, as version 6.
+        nomad.JobVersion = 6;
+        nomad.Deployments = RolledBackByNomad(to: 4, healthy: 1);
+        var waitFor = await rollout.RestoreAsync(client, "default", snapshot, Ct);
+        await rollout.ObserveAsync(client, "default", "api", waitFor!, autoRevert: true, Ct);
+
+        waitFor.ShouldBe("6");
+        nomad.Requests.ShouldNotContain(r => r.Method == "POST"); // not failed, not reverted again, not promoted yet
+
+        nomad.Deployments = RolledBackByNomad(to: 4, healthy: 2);
+        await rollout.ObserveAsync(client, "default", "api", waitFor!, autoRevert: true, Ct);
+
+        nomad.Requests.Single(r => r.Method == "POST").Path.ShouldBe("/v1/deployment/promote/d-6");
+    }
+
+    [Fact]
+    public async Task Restore_StopsARollbackOfNomads_ToAnotherVersion()
+    {
+        using var nomad = new FakeNomadApi { JobVersion = 4 };
+        using var client = Client(nomad);
+        var rollout = new NomadRollout(NullLogger.Instance);
+        var snapshot = await rollout.CaptureAsync(client, "default", "api", Ct);
+
+        nomad.JobVersion = 6;
+        nomad.Deployments = RolledBackByNomad(to: 3, healthy: 1);
+        var waitFor = await rollout.RestoreAsync(client, "default", snapshot, Ct);
+
+        waitFor.ShouldBe("7");
+        nomad.Requests.Where(r => r.Method == "POST").Select(r => r.Path)
+            .ShouldBe(["/v1/deployment/fail/d-6", "/v1/job/api/revert"]);
+    }
+
+    [Theory]
+    [InlineData("Failed due to unhealthy allocations - rolling back to job version 4", true)]
+    [InlineData("Failed due to unhealthy allocations - no stable job version to auto revert to", false)] // version 6 is someone else's
+    public async Task Observe_PromotesTheVersionNomadWentBackTo_ButNoOtherOne(string why, bool promotes)
+    {
+        using var nomad = new FakeNomadApi { JobVersion = 6 };
+        using var client = Client(nomad);
+        var rollout = new NomadRollout(NullLogger.Instance);
+        nomad.Deployments = RolledBackByNomad(to: 4, healthy: 2)
+            .Replace("Failed due to unhealthy allocations - rolling back to job version 4", why);
+
+        var reverted = await rollout.ObserveAsync(client, "default", "api", "5", autoRevert: true, Ct);
+        await rollout.ObserveAsync(client, "default", "api", "6", autoRevert: true, Ct);
+
+        reverted.State.ShouldBe(HealthState.RevertedByPlatform);
+        nomad.Requests.Count(r => r.Path == "/v1/deployment/promote/d-6").ShouldBe(promotes ? 1 : 0);
+    }
+
     [Fact]
     public async Task Restore_UnchangedJob_DoesNotRevert_OrRewriteSecrets()
     {
@@ -544,6 +615,8 @@ public sealed class NomadRolloutTests
                     }
 
                     return (200, "{\"EvalID\":\"e1\"}");
+                case ("POST", _) when path.StartsWith("/v1/deployment/", StringComparison.Ordinal):
+                    return (200, "{}");
                 case ("GET", "/v1/job/api/deployments") when Deployments is not null:
                     return (200, Deployments);
                 case ("DELETE", "/v1/job/api"):

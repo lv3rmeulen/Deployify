@@ -139,7 +139,9 @@ unpromoted canaries register with that tag only. Canaries need free room next to
 allocations, and a service on fixed host ports or with a writable volume can't have them; see
 [canary and blue-green capacity](/Deployify/targets/nomad/#canary-and-blue-green-capacity).
 Rolling back fails the canary deployment, then reverts the job. If that version also uses
-canaries, Deployify promotes them as soon as they are healthy.
+canaries, Deployify promotes them as soon as they are healthy. The same goes for the version Nomad
+goes back to itself (`autoRevert`), but only while the rollout runs: with automatic rollback off, or
+without a health-gated rollout, promote it with `nomad deployment promote`.
 
 **Azure Container Apps.** Apps with a canary or blue-green strategy run in multiple-revision mode.
 The candidate is deployed with all traffic pinned to the running revision and labeled

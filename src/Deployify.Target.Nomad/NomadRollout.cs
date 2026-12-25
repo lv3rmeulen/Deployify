@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
@@ -15,7 +16,7 @@ namespace Deployify.Target.Nomad;
 /// A revision is a job version ("3"). Restoring reverts the job, which registers the old spec
 /// as a new version, so <see cref="RestoreAsync"/> reports the version to wait for.
 /// </summary>
-public sealed class NomadRollout(ILogger logger)
+public sealed partial class NomadRollout(ILogger logger)
 {
     /// <summary>
     /// Job secrets (Nomad Variables) as they were before the rollout, held in memory for a rollback
@@ -126,9 +127,24 @@ public sealed class NomadRollout(ILogger logger)
         NomadClient client, string @namespace, ServiceSnapshot snapshot, CancellationToken ct)
     {
         var job = snapshot.ServiceName;
+        var deployments = await client.GetDeploymentsAsync(job, ct);
+
+        // Nomad may already be going back to that version itself (auto_revert). Its rollback is left to
+        // finish: failing it would leave the job as it is, because reverting to the spec the job already
+        // has registers no new version, and Nomad replaces nothing more for a failed one.
+        if (snapshot is { Existed: true, Revision: { } wanted } &&
+            await client.GetJobAsync(job, ct) is { Stop: false } current &&
+            AutoRevertedTo(deployments, current.Version) == ParseVersion(wanted))
+        {
+            await RestoreVariablesAsync(client, @namespace, snapshot, ct);
+            logger.LogInformation("Nomad already reverted {Job} to version {Previous} (now version {Reverted}).",
+                job, wanted, current.Version);
+            PromoteWhenHealthy(@namespace, job, current.Version);
+            return current.Version.ToString(CultureInfo.InvariantCulture);
+        }
 
         // Canaries waiting for promotion are stopped first, so they take no more traffic.
-        foreach (var waiting in (await client.GetDeploymentsAsync(job, ct)).Where(d => d.AwaitingPromotion && d.Id is not null))
+        foreach (var waiting in deployments.Where(d => d.AwaitingPromotion && d.Id is not null))
         {
             await client.FailDeploymentAsync(waiting.Id!, ct);
             logger.LogInformation("Stopped the canaries of {Job} (version {Version}).", job, waiting.JobVersion);
@@ -167,16 +183,34 @@ public sealed class NomadRollout(ILogger logger)
 
         // A job that uses canaries rolls its revert out as canaries too; the old version is known
         // good, so it is promoted as soon as its canaries are healthy (see ObserveAsync).
-        _promoteWhenHealthy[$"{@namespace}/{job}"] = ParseVersion(reverted);
+        PromoteWhenHealthy(@namespace, job, ParseVersion(reverted));
         return reverted;
     }
 
     /// <summary>Restored versions to promote once their canaries are healthy, keyed by namespace/job.</summary>
     private readonly ConcurrentDictionary<string, long> _promoteWhenHealthy = new();
 
+    private void PromoteWhenHealthy(string @namespace, string job, long version)
+        => _promoteWhenHealthy[$"{@namespace}/{job}"] = version;
+
+    /// <summary>
+    /// The version that job version <paramref name="version"/> goes back to, when Nomad's auto_revert
+    /// registered it; null when someone submitted it. Nomad registers it as it fails the deployment of the
+    /// version before, and says so there.
+    /// </summary>
+    private static long? AutoRevertedTo(IReadOnlyList<NomadDeploymentInfo> deployments, long version)
+        => deployments.FirstOrDefault(d => d.JobVersion == version - 1 && d.Status == "failed") is { StatusDescription: { } why } &&
+           AutoRevertRegex().Match(why) is { Success: true } match
+            ? ParseVersion(match.Groups["to"].Value)
+            : null;
+
+    [GeneratedRegex(" - rolling back to job version (?<to>[0-9]+)$")]
+    private static partial Regex AutoRevertRegex();
+
     /// <summary>
     /// <see cref="ObserveAsync(NomadClient, string, string, bool, CancellationToken)"/>, and for a
-    /// version this rollout restored whose canaries wait for promotion: promotes it once they are healthy.
+    /// version this rollout, or Nomad's auto_revert, restored whose canaries wait for promotion: promotes
+    /// it once they are healthy.
     /// </summary>
     public async Task<HealthObservation> ObserveAsync(
         NomadClient client, string @namespace, string job, string revision, bool autoRevert, CancellationToken ct)
@@ -194,7 +228,15 @@ public sealed class NomadRollout(ILogger logger)
             }
         }
 
-        return await ObserveAsync(client, job, revision, autoRevert, ct);
+        var observation = await ObserveAsync(client, job, revision, autoRevert, ct);
+        if (observation is { State: HealthState.RevertedByPlatform, Revision: { } reverted } &&
+            AutoRevertedTo(await client.GetDeploymentsAsync(job, ct), ParseVersion(reverted)) is not null)
+        {
+            // Nomad doesn't promote its own rollback when the version it went back to uses canaries.
+            PromoteWhenHealthy(@namespace, job, ParseVersion(reverted));
+        }
+
+        return observation;
     }
 
     // ── Canary and blue-green ─────────────────────────────────────────────────
