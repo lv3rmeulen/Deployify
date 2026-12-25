@@ -59,7 +59,8 @@ public sealed class NomadRollout(ILogger logger)
                 job, ex.Message);
         }
 
-        return info is null || info.Stop
+        // A run-once job's last run isn't a version of the service to go back to; applying purges it.
+        return info is null || info.Stop || info.IsBatch
             ? new ServiceSnapshot { ServiceName = job, Existed = false, Data = data }
             : new ServiceSnapshot
             {
@@ -139,7 +140,8 @@ public sealed class NomadRollout(ILogger logger)
         var info = await client.GetJobAsync(job, ct);
         if (snapshot is not { Existed: true, Revision: { } revision })
         {
-            if (info is { Stop: false })
+            // A run-once job that apply didn't replace, because it still runs, is left to end.
+            if (info is { Stop: false, IsBatch: false })
             {
                 await client.StopJobAsync(job, purge: false, ct);
                 logger.LogInformation("Stopped new job {Job}.", job);

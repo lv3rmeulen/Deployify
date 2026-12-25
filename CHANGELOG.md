@@ -690,6 +690,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - On Nomad + Consul, `autoRevert` and the `update` timings apply to the ingress gateway's job too. It had no
   update block, so Nomad used its own timings and didn't revert a gateway deployment that failed. Adding
   the block doesn't restart a running gateway.
+- On Nomad and Nomad + Consul, a run-once job can become a normal service again. Nomad doesn't change a job's
+  type, so the apply failed until Nomad's garbage collector had removed the last run. Apply now removes that
+  run first, and fails with the reason while it is still going. If the new service fails its health gate,
+  it is stopped, as any new service is.
 - On Nomad with `internalHostNetwork`, a service with both external and internal endpoints is reachable on
   all of them. Callers got the address of its first HTTP port for every port, and nothing listens there on
   the ports of the other network. Such a service now registers each port's address as a

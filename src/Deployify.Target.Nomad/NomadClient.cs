@@ -215,7 +215,8 @@ public sealed class NomadClient : IDisposable
         return new NomadJobInfo(
             root.TryGetProperty("Version", out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 0,
             root.TryGetProperty("Status", out var st) ? st.GetString() ?? "" : "",
-            root.TryGetProperty("Stop", out var stop) && stop.ValueKind == JsonValueKind.True);
+            root.TryGetProperty("Stop", out var stop) && stop.ValueKind == JsonValueKind.True,
+            root.TryGetProperty("Type", out var type) ? type.GetString() : null);
     }
 
     /// <summary>All deployments of the job (GET /v1/job/:id/deployments), newest job version first.</summary>
@@ -765,7 +766,11 @@ public sealed class NomadClient : IDisposable
 }
 
 /// <summary>The parts of a Nomad job the rollout needs.</summary>
-public sealed record NomadJobInfo(long Version, string Status, bool Stop);
+public sealed record NomadJobInfo(long Version, string Status, bool Stop, string? Type = null)
+{
+    /// <summary>A run-once job's run (see <see cref="NomadJobRuns"/>), not a service.</summary>
+    public bool IsBatch => Type == "batch";
+}
 
 /// <summary>A dynamic host volume, as GET /v1/volumes?type=host lists it.</summary>
 public sealed record NomadHostVolume(string Id, string Name, string? State);

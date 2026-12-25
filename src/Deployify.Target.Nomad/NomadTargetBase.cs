@@ -304,6 +304,8 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
 
         try
         {
+            await NomadJobRuns.RemoveEndedRunAsync(client, job.JobId, logger, ct);
+
             // Volumes first: Nomad can only place the job on the node that has them.
             await EnsureVolumesAsync(client, cfg, job.Volumes, ct);
 

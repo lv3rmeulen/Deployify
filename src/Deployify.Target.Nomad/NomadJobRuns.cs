@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.Nomad;
 
@@ -73,6 +74,30 @@ public static class NomadJobRuns
         var result = await RunToEndAsync(client, jobPath, name, secrets, request, now, delay, ct);
         await DeleteSecretsAsync(client, name, request, ct);
         return result;
+    }
+
+    /// <summary>
+    /// Purges the last run of <paramref name="name"/>, so it can be registered as a service: Nomad won't
+    /// change a job's type. Does nothing when there is none. Throws while the run hasn't ended, because
+    /// purging it would stop it halfway, and for a job that isn't this environment's.
+    /// </summary>
+    public static async Task RemoveEndedRunAsync(NomadClient client, string name, ILogger logger, CancellationToken ct)
+    {
+        if (await client.GetJobAsync(name, ct) is not { IsBatch: true } run)
+        {
+            return;
+        }
+
+        await client.EnsureNotForeignAsync(name, ct);
+        if (run.Status == "running")
+        {
+            throw new InvalidOperationException(
+                $"Job '{name}' is still running as a run-once job, so it can't be deployed as a service yet. " +
+                $"Wait until it has ended, or stop it with 'nomad job stop {name}', and apply again.");
+        }
+
+        await client.StopJobAsync(name, purge: true, ct);
+        logger.LogInformation("Removed the batch job {Job} from when it was a run-once job.", name);
     }
 
     /// <summary>

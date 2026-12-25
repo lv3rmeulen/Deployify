@@ -99,3 +99,7 @@ yet: a deploy with jobs stops before anything changes, with an error naming the 
 A project that used to be deployed as a service is cleaned up the first time it runs as a job:
 Deployify removes the Deployment, ECS service, Container App, Cloud Run service, Nomad service job,
 host service or IIS site that ran it before.
+
+On Nomad, the other way around works too: when a run-once job becomes a service, `apply` first
+removes the batch job of its last run. While that run is still going, the apply fails instead of
+stopping it halfway.
