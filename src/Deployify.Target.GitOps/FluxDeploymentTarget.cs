@@ -81,6 +81,15 @@ public sealed class FluxDeploymentTarget : GitOpsDeploymentTarget
 
     protected override string? ControllerRevision(string? json) => FluxManifests.Revision(json);
 
+    protected override bool HasApplied(string? json, string commit) => FluxManifests.Applied(json, commit);
+
+    /// <summary>
+    /// <c>flux.timeout</c>: how long the Kustomization waits for its objects (<c>wait: true</c>) before it
+    /// reports HealthCheckFailed.
+    /// </summary>
+    protected override TimeSpan? ControllerTimeout(EnvironmentConfig config)
+        => Durations.TryParse(GetFluxConfig(config).Timeout, out var timeout) && timeout > TimeSpan.Zero ? timeout : null;
+
     /// <summary>
     /// A Kustomization with prune off leaves everything it applied in the cluster when it is
     /// deleted, so destroy and prune would report a service removed that is still running.

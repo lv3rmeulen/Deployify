@@ -90,7 +90,16 @@ merged, and with `register` on the Application or Kustomization of a new service
 missing until then. With `wait` on, apply returns once
 every service's object has applied the new commit, or a later one that includes it (another
 environment in the same repository may push meanwhile), and is healthy, and fails a service the
-controller reports as failed or degraded.
+controller reports as failed or degraded. `waitTimeoutSeconds` is how long it waits; on Flux it waits
+at least a minute longer than `flux.timeout`, since Flux reports a service whose objects aren't ready as
+failed only once that has passed. Neither controller says a service failed while its pods
+crash or can't pull their image, only once a deadline has passed (Flux's `timeout`, the Deployment's
+`progressDeadlineSeconds`, 10 minutes by default, on Argo CD). So once the controller has applied the
+commit, the wait and the rollouts' health gate also read the Deployment and its new pods with kubectl:
+a new pod in `CrashLoopBackOff`, `ImagePullBackOff` or with an invalid image name, or a Deployment past
+its progress deadline, fails the service at once, with that reason. Old pods, and reasons that can
+clear by themselves (one failed pull, a Secret the same sync is still creating), don't count, and a
+service with a canary or blue-green strategy is left to Argo Rollouts or Flagger.
 
 **Rollouts.** `apply`, `ci` and `aspire deploy` deploy one service at a time, as
 [health-gated rollouts](/Deployify/guides/rollouts/): each service is a commit of its own, pushed,

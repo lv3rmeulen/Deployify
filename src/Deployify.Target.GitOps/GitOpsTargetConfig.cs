@@ -45,7 +45,10 @@ public sealed class GitOpsTargetConfig
     /// <summary>After pushing, wait until the controller has applied the commit and the services are healthy.</summary>
     public bool Wait { get; set; }
 
-    /// <summary>How long <see cref="Wait"/> waits, in seconds.</summary>
+    /// <summary>
+    /// How long <see cref="Wait"/> waits, in seconds. On Flux it waits at least a minute longer than
+    /// <c>flux.timeout</c>, after which Flux reports a service that isn't ready as failed.
+    /// </summary>
     public int WaitTimeoutSeconds { get; set; } = 300;
 }
 

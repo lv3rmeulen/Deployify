@@ -59,6 +59,18 @@ public sealed class ControllerClient(KubernetesTargetConfig config, ILogger logg
         return string.IsNullOrWhiteSpace(result.Stdout) ? null : result.Stdout;
     }
 
+    /// <summary>The objects matching <paramref name="selector"/>, as a JSON list. Throws when the cluster can't be asked.</summary>
+    public async Task<string> ListJsonAsync(string resource, string namespaceName, string selector, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, "get", resource, "-n", namespaceName, "-l", selector, "-o", "json");
+        if (!result.Ok)
+        {
+            throw new InvalidOperationException($"kubectl could not list {resource} in {namespaceName}: {result.ErrorOrOutput.Trim()}");
+        }
+
+        return result.Stdout;
+    }
+
     /// <summary>Sets an annotation; returns false (without throwing) when it couldn't, for best-effort nudges.</summary>
     public async Task<bool> AnnotateAsync(
         string resource, string namespaceName, string name, string key, string value, CancellationToken ct = default)

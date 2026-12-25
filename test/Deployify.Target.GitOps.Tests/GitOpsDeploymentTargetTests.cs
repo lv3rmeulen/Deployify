@@ -418,8 +418,10 @@ public sealed class GitOpsDeploymentTargetTests
             .When(s => s.FileName == "git" && s.Args.Contains("merge-base"), _ => new ProcessResult(1, "", ""));
         using var dir = new TempDir();
         var config = Fixtures.Config(DeploymentTargetType.Flux, dir.File("checkout"),
-            gitops: new { repoUrl = Fixtures.RepoUrl, checkoutDirectory = dir.File("checkout"), wait = true, waitTimeoutSeconds = 1 });
+            gitops: new { repoUrl = Fixtures.RepoUrl, checkoutDirectory = dir.File("checkout"), wait = true, waitTimeoutSeconds = 1 },
+            controller: new { timeout = "1s" });
         var target = Fixtures.Flux(fake);
+        target.ControllerVerdictMargin = System.TimeSpan.Zero;
         await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
 
         var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.Path, Ct);
@@ -434,13 +436,104 @@ public sealed class GitOpsDeploymentTargetTests
             .When(s => s.Args.Contains("get") && s.Args.Contains("-o"), _ => new ProcessResult(0, Kustomization("main@sha1:fedcba9876543210", "True", "ReconciliationSucceeded"), ""));
         using var dir = new TempDir();
         var config = Fixtures.Config(DeploymentTargetType.Flux, dir.File("checkout"),
-            gitops: new { repoUrl = Fixtures.RepoUrl, checkoutDirectory = dir.File("checkout"), wait = true, waitTimeoutSeconds = 1 });
+            gitops: new { repoUrl = Fixtures.RepoUrl, checkoutDirectory = dir.File("checkout"), wait = true, waitTimeoutSeconds = 1 },
+            controller: new { timeout = "1s" });
         var target = Fixtures.Flux(fake);
+        target.ControllerVerdictMargin = System.TimeSpan.Zero;
         await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
 
         var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.Path, Ct);
 
         results.ShouldAllBe(r => !r.Success && r.Error!.Contains("did not finish") && r.Error.Contains("fedcba9"));
+    }
+
+    [Fact]
+    public async Task Wait_OnFlux_LastsPastFluxsTimeout_SoAFailureShowsAsFluxReportsIt()
+    {
+        // Flux reports HealthCheckFailed once flux.timeout has passed: a wait that gave up at the same time
+        // would report a timeout instead.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var fake = Fixtures.Tools()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("-o"), _ => new ProcessResult(0, clock.Elapsed < System.TimeSpan.FromSeconds(1.5)
+                ? Kustomization("main@sha1:fedcba9876543210", "Unknown", "Progressing")
+                : Kustomization("main@sha1:fedcba9876543210", "False", "HealthCheckFailed"), ""));
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.Flux, dir.File("checkout"),
+            gitops: new { repoUrl = Fixtures.RepoUrl, checkoutDirectory = dir.File("checkout"), wait = true, waitTimeoutSeconds = 1 },
+            controller: new { timeout = "2s" });
+        var target = Fixtures.Flux(fake);
+        target.PollInterval = System.TimeSpan.FromMilliseconds(100);
+        target.ControllerVerdictMargin = System.TimeSpan.Zero;
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+        clock.Restart();
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        results.ShouldAllBe(r => !r.Success && r.Error!.Contains("HealthCheckFailed"));
+    }
+
+    /// <summary>api's new pods crash; Argo CD still says Progressing, as it does until the Deployment's deadline.</summary>
+    private static FakeProcessRunner CrashingApi()
+        => Fixtures.Tools()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("-o"), _ => new ProcessResult(0, Application("Synced", "Progressing"), ""))
+            .When(s => s.Args.Contains("deployments.apps") && s.Args.Contains("test-api"), _ => new ProcessResult(0, NewPodsStatusTests.Deployment(), ""))
+            .When(s => s.Args.Contains("replicasets.apps") && s.Args.Contains("test-api"), _ => new ProcessResult(0, NewPodsStatusTests.ReplicaSets, ""))
+            .When(s => s.Args.Contains("pods") && s.Args.Contains("test-api"), _ => new ProcessResult(0, NewPodsStatusTests.Pods(
+                NewPodsStatusTests.Pod("api-old-1", "old"),
+                NewPodsStatusTests.Pod("api-new-1", "new", "CrashLoopBackOff", "back-off", exitCode: 1)), ""));
+
+    [Fact]
+    public async Task Wait_FailsAServiceWhoseNewPodsCrash_WithoutWaitingForArgoCdsDeadline()
+    {
+        var fake = CrashingApi();
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, dir.File("checkout"),
+            gitops: new { repoUrl = Fixtures.RepoUrl, checkoutDirectory = dir.File("checkout"), wait = true, waitTimeoutSeconds = 2 });
+        var target = Fixtures.Argo(fake);
+        target.PollInterval = System.TimeSpan.FromMilliseconds(50);
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        // The cluster says so, not Argo CD, which still reports Progressing.
+        results.Single(r => r.ServiceName == "api").Error.ShouldBe("pod api-new-1: container api is in CrashLoopBackOff (it exited with code 1, Error)");
+        // worker's pods are fine: it waits on, until the timeout here.
+        results.Single(r => r.ServiceName == "worker").Error!.ShouldContain("did not finish");
+    }
+
+    [Fact]
+    public async Task TheRolloutsHealthGate_SeesANewPodCrash_Too()
+    {
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, dir.File("checkout"));
+
+        var seen = await Fixtures.Argo(CrashingApi()).ObserveAsync(config, "api", Fixtures.Commit, Ct);
+
+        seen.State.ShouldBe(HealthState.Failed);
+        seen.Detail!.ShouldContain("CrashLoopBackOff");
+    }
+
+    [Fact]
+    public async Task ThePodsAreNotRead_BeforeArgoCdHasAppliedTheCommit()
+    {
+        // OutOfSync at the commit: the Deployment and its pods are still the old version's.
+        var fake = CrashingApi()
+            .When(s => s.Args.Contains(ArgoCdManifests.Resource), _ => new ProcessResult(0, $$"""
+                {
+                  "status": {
+                    "sync": { "status": "OutOfSync", "revision": "{{Fixtures.Commit}}" },
+                    "health": { "status": "Healthy" },
+                    "operationState": { "phase": "Succeeded", "syncResult": { "revision": "fedcba9876543210" } }
+                  }
+                }
+                """, ""));
+        using var dir = new TempDir();
+        var config = Fixtures.Config(DeploymentTargetType.ArgoCd, dir.File("checkout"));
+
+        var seen = await Fixtures.Argo(fake).ObserveAsync(config, "api", Fixtures.Commit, Ct);
+
+        seen.State.ShouldBe(HealthState.Progressing);
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("pods"));
     }
 
     // ── plan / diff ──────────────────────────────────────────────────────────
@@ -583,6 +676,7 @@ public sealed class GitOpsDeploymentTargetTests
     [InlineData("main@sha1:fedcba9876543210", "True", "ReconciliationSucceeded", HealthState.Progressing)]
     [InlineData("main@sha1:0123456789abcdef0123456789abcdef01234567", "Unknown", "Progressing", HealthState.Progressing)]
     [InlineData("main@sha1:fedcba9876543210", "False", "HealthCheckFailed", HealthState.Failed)]
+    [InlineData("main@sha1:0123456789abcdef0123456789abcdef01234567", "False", "PruneFailed", HealthState.Failed)]
     public void Flux_Status(string applied, string ready, string reason, HealthState expected)
         => FluxManifests.Evaluate(Kustomization(applied, ready, reason), Fixtures.Commit).State.ShouldBe(expected);
 

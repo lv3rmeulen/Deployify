@@ -19,7 +19,7 @@ public static class FluxManifests
 
     /// <summary>Failure reasons of a Kustomization's Ready condition, as opposed to "still progressing".</summary>
     private static readonly string[] s_failureReasons =
-        ["ReconciliationFailed", "HealthCheckFailed", "BuildFailed", "ArtifactFailed", "DependencyNotReady"];
+        ["ReconciliationFailed", "HealthCheckFailed", "BuildFailed", "ArtifactFailed", "PruneFailed", "DependencyNotReady"];
 
     public static string SourceName(FluxTargetConfig flux, KubernetesTargetConfig kubernetes)
         => string.IsNullOrWhiteSpace(flux.SourceName) ? kubernetes.NamespacePrefix : flux.SourceName;
@@ -138,6 +138,20 @@ public static class FluxManifests
         return ready == "True"
             ? HealthObservation.Healthy($"applied {ArgoCdManifests.Short(commit)}")
             : HealthObservation.Progressing(message ?? reason ?? "not ready yet");
+    }
+
+    /// <summary>True once Flux has taken up <paramref name="commit"/>: it is the revision it last tried or applied.</summary>
+    public static bool Applied(string? json, string commit)
+    {
+        if (json is null)
+        {
+            return false;
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        var status = doc.RootElement.TryGetProperty("status", out var s) ? s : default;
+        return ArgoCdManifests.SameCommit(Commit(ArgoCdManifests.Get(status, "lastAttemptedRevision")), commit) ||
+               ArgoCdManifests.SameCommit(Commit(ArgoCdManifests.Get(status, "lastAppliedRevision")), commit);
     }
 
     /// <summary>The commit from a Flux revision (<c>main@sha1:abc…</c>, or a bare commit from older versions).</summary>

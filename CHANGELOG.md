@@ -478,6 +478,20 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Argo CD and Flux deploys whose new pods crash or can't pull their image now fail with that reason,
+  instead of running until the wait or the rollout's health gate gives up. Neither controller reports
+  such a service failed before a deadline: Argo CD keeps an Application Progressing until the
+  Deployment's `progressDeadlineSeconds` (10 minutes by default, past `gitops.wait`'s 300 seconds), and
+  Flux until `flux.timeout`. Once the controller has applied the commit, the wait and the health gate
+  now also read the Deployment and its current pods: a new pod in `CrashLoopBackOff`,
+  `ImagePullBackOff` or with an invalid image name, or a passed progress deadline, fails the service.
+  Old pods, transient reasons and services with a canary or blue-green strategy are left out.
+- On Flux, `gitops.wait` reports a service that failed with Flux's reason rather than as a timeout.
+  Flux reports a Kustomization whose objects never become ready (HealthCheckFailed) only once
+  `flux.timeout` has passed, which by default (5m) was when the wait (`waitTimeoutSeconds`, 300) gave
+  up too. The wait now lasts at least a minute longer than `flux.timeout`. A Kustomization that failed
+  to prune (`PruneFailed`) also counts as failed now, rather than still progressing until the wait
+  ran out.
 - Argo CD and Flux start a new `gitops.branch` even when the repository has another branch whose name
   ends the same way. Deployify asked `git ls-remote` whether the branch existed, which matches the end
   of each branch's name: with only `release/deploy` in the repository, `deploy` counted as existing,

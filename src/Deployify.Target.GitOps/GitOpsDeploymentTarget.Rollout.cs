@@ -152,8 +152,10 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
     {
         var json = await Controller(config).GetJsonAsync(
             RegistrationResource, RegistrationNamespace(config), RegistrationName(config, service), ct);
-        var observation = Evaluate(json, await CommitToJudgeAsync(config, json, revision, later: null, ct));
+        var at = await CommitToJudgeAsync(config, json, revision, later: null, ct);
+        var observation = Evaluate(json, at);
         observation = observation with { Detail = observation.Detail is null ? null : $"{ControllerName}: {observation.Detail}" };
+        observation = await WithNewPodsAsync(config, service, json, at, observation, ct);
         return await WithProgressiveAsync(config, service, revision, observation, ct);
     }
 

@@ -132,6 +132,24 @@ public static class ArgoCdManifests
             : HealthObservation.Progressing($"{sync}, {health}");
     }
 
+    /// <summary>
+    /// True once Argo CD has applied <paramref name="commit"/>'s objects: a sync operation at that commit
+    /// is running or done, or the Application is Synced there.
+    /// </summary>
+    public static bool Applied(string? json, string commit)
+    {
+        if (json is null)
+        {
+            return false;
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        var status = doc.RootElement.TryGetProperty("status", out var s) ? s : default;
+        return (SameCommit(Get(status, "operationState", "syncResult", "revision"), commit) &&
+                Get(status, "operationState", "phase") is "Running" or "Succeeded") ||
+               (SameCommit(Get(status, "sync", "revision"), commit) && Get(status, "sync", "status") == "Synced");
+    }
+
     private static string Bool(bool value) => value ? "true" : "false";
 
     /// <summary>True when <paramref name="revision"/> names <paramref name="commit"/>, in full or abbreviated (7+ characters).</summary>

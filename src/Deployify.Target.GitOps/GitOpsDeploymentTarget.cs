@@ -45,6 +45,12 @@ public abstract partial class GitOpsDeploymentTarget
     /// <summary>How often <see cref="GitOpsTargetConfig.Wait"/> asks the controller; replaceable in tests.</summary>
     internal TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// How much longer than the controller's own timeout <see cref="GitOpsTargetConfig.Wait"/> waits at least, so
+    /// the controller's verdict (a failed health check) arrives before Deployify gives up; replaceable in tests.
+    /// </summary>
+    internal TimeSpan ControllerVerdictMargin { get; set; } = TimeSpan.FromMinutes(1);
+
     /// <summary>How long destroy waits for the controller to remove one service.</summary>
     private static readonly TimeSpan s_deleteTimeout = TimeSpan.FromMinutes(5);
 
@@ -99,6 +105,9 @@ public abstract partial class GitOpsDeploymentTarget
     /// <summary>The commit the controller last took up for a service, from its object's status, or null.</summary>
     protected abstract string? ControllerRevision(string? json);
 
+    /// <summary>True once the controller has applied <paramref name="commit"/>'s objects to the cluster, from its object's status.</summary>
+    protected abstract bool HasApplied(string? json, string commit);
+
     /// <summary>Why the controller's progressive delivery can't run <paramref name="strategy"/> for <paramref name="svc"/>, or null.</summary>
     protected abstract string? StrategyUnsupportedReason(KubernetesServiceManifest svc, RolloutStrategy strategy, EnvironmentConfig config);
 
@@ -139,6 +148,12 @@ public abstract partial class GitOpsDeploymentTarget
     /// (a rollout's health gate, <c>gitops.wait</c>) could finish; null when it will.
     /// </summary>
     protected virtual string? ControllerWontSyncReason(EnvironmentConfig config) => null;
+
+    /// <summary>
+    /// How long the controller waits for a service's objects to become ready before it reports them failed
+    /// (Flux's <c>timeout</c>), or null when it reports that by itself, without a deadline of its own.
+    /// </summary>
+    protected virtual TimeSpan? ControllerTimeout(EnvironmentConfig config) => null;
 
     /// <summary>
     /// Why deleting this per-service object (its JSON as the cluster has it) would leave what it
@@ -190,6 +205,44 @@ public abstract partial class GitOpsDeploymentTarget
            await ProgressiveStatusAsync(config, service, _expectations.GetValueOrDefault(ExpectationKey(service, commit)), ct) is { } verdict
             ? verdict
             : observed;
+
+    /// <summary>
+    /// A registration still progressing at <paramref name="commit"/> counts as failed as soon as the
+    /// service's new pods can't start (<see cref="NewPodsStatus"/>), rather than once the controller's
+    /// deadline has passed, which is all the controller's own status says. Not for a canary or
+    /// blue-green service: its pods belong to the progressive-delivery controller's workloads, which
+    /// report their outcome themselves.
+    /// </summary>
+    private async Task<HealthObservation> WithNewPodsAsync(
+        EnvironmentConfig config, string service, string? json, string commit, HealthObservation observed, CancellationToken ct)
+    {
+        if (observed.State != HealthState.Progressing || !HasApplied(json, commit) || RolloutStrategies.For(config, service).IsProgressive)
+        {
+            return observed;
+        }
+
+        try
+        {
+            var controller = Controller(config);
+            var ns = KubernetesManifestGenerator.NamespaceFor(KubernetesConfig(config), service);
+            if (await controller.GetJsonAsync("deployments.apps", ns, service, ct) is not { } deployment)
+            {
+                return observed;
+            }
+
+            var selector = $"app={service}";
+            var problem = NewPodsStatus.Problem(deployment,
+                await controller.ListJsonAsync("replicasets.apps", ns, selector, ct),
+                await controller.ListJsonAsync("pods", ns, selector, ct));
+            return problem is null ? observed : HealthObservation.Failed(problem);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Only a shortcut: the controller's own verdict still comes.
+            Logger.LogDebug("Could not read the pods of {Name} ({Message}).", service, ex.Message);
+            return observed;
+        }
+    }
 
     /// <summary>Files whose change makes Flagger analyse the service again (its Secret is applied out of band).</summary>
     private static bool ChangesWorkload(IEnumerable<string> changedFiles)
@@ -797,8 +850,18 @@ public abstract partial class GitOpsDeploymentTarget
     {
         var controller = Controller(config);
         var ns = RegistrationNamespace(config);
+        var configured = TimeSpan.FromSeconds(Math.Max(1, GetGitOpsConfig(config).WaitTimeoutSeconds));
+        // A controller with a deadline of its own reports a failure only once it has passed: wait past it, or
+        // a service that failed would show as a timeout instead of the controller's reason.
+        if (ControllerTimeout(config) is { } controllerTimeout && controllerTimeout + ControllerVerdictMargin > configured)
+        {
+            Logger.LogInformation("Waiting up to {Wait}s rather than {Configured}s: {Controller} reports a failure only after its own timeout of {Timeout}s.",
+                (int)(controllerTimeout + ControllerVerdictMargin).TotalSeconds, (int)configured.TotalSeconds, ControllerName, (int)controllerTimeout.TotalSeconds);
+            configured = controllerTimeout + ControllerVerdictMargin;
+        }
+
         // Canary pauses and blue-green delays run on top of the wait.
-        var timeout = TimeSpan.FromSeconds(Math.Max(1, GetGitOpsConfig(config).WaitTimeoutSeconds)) +
+        var timeout = configured +
                       services.Select(s => RolloutStrategies.For(config, s.ServiceName).WaitTime).DefaultIfEmpty(TimeSpan.Zero).Max();
         var clock = Stopwatch.StartNew();
         var done = new Dictionary<string, DeploymentResult>(StringComparer.Ordinal);
@@ -811,11 +874,15 @@ public abstract partial class GitOpsDeploymentTarget
             foreach (var svc in services.Where(s => !done.ContainsKey(s.ServiceName)))
             {
                 HealthObservation seen;
+                var fromPods = false;
                 try
                 {
                     var json = await controller.GetJsonAsync(RegistrationResource, ns, RegistrationName(config, svc.ServiceName), ct);
-                    seen = await WithProgressiveAsync(config, svc.ServiceName, commit,
-                        Evaluate(json, await CommitToJudgeAsync(config, json, commit, later, ct)), ct);
+                    var at = await CommitToJudgeAsync(config, json, commit, later, ct);
+                    var reported = Evaluate(json, at);
+                    var withPods = await WithNewPodsAsync(config, svc.ServiceName, json, at, reported, ct);
+                    fromPods = withPods != reported;
+                    seen = await WithProgressiveAsync(config, svc.ServiceName, commit, withPods, ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -835,7 +902,7 @@ public abstract partial class GitOpsDeploymentTarget
                 {
                     done[svc.ServiceName] = new DeploymentResult
                     {
-                        ServiceName = svc.ServiceName, Success = false, Error = $"{ControllerName}: {seen.Detail}"
+                        ServiceName = svc.ServiceName, Success = false, Error = fromPods ? seen.Detail : $"{ControllerName}: {seen.Detail}"
                     };
                 }
             }
