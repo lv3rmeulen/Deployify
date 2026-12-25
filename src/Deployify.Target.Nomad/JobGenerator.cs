@@ -102,6 +102,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
             job.SecretEnv = env.Secrets;
 
+            job.Entrypoint = ReadEntrypoint(resource);
             var argsHaveSecret = false;
             foreach (var arg in ReadArgs(resource))
             {
@@ -383,12 +384,14 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
     {
         var taskConfig = new Dictionary<string, object>(StringComparer.Ordinal);
         List<NomadSecret>? secrets = null;
+        var variables = job.Env.Keys.Concat(job.DiscoveredEnv.Keys).Concat(job.SecretEnv.Keys).ToHashSet(StringComparer.Ordinal);
         if (rawExec)
         {
             // The launcher deployify package puts in the artifact starts the app, whatever its
             // executable is called and whether or not the zip kept its executable bit.
             taskConfig["command"] = RawExecPackage.Shell;
-            taskConfig["args"] = new List<string> { RawExecPackage.ScriptPath }.Concat(job.Args).ToList();
+            taskConfig["args"] = new List<string> { RawExecPackage.ScriptPath }
+                .Concat(job.Args.Select(a => NomadInterpolation.Escape(a, variables, hostVariables: true))).ToList();
         }
         else
         {
@@ -398,9 +401,14 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 taskConfig["network_mode"] = "host";
             }
 
+            if (job.Entrypoint is not null)
+            {
+                taskConfig["entrypoint"] = new List<string> { NomadInterpolation.Escape(job.Entrypoint, variables) };
+            }
+
             if (job.Args.Count > 0)
             {
-                taskConfig["args"] = job.Args.ToList();
+                taskConfig["args"] = job.Args.Select(a => NomadInterpolation.Escape(a, variables)).ToList();
             }
 
             if (RegistryAuth(job.Image!, nc.RegistryUsername, nc.RegistryPassword, nc.RegistryServer, config.ContainerRegistry,
@@ -560,6 +568,17 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
     /// <summary>Nomad port labels may only contain letters, digits and underscores.</summary>
     private static string SanitizeLabel(string label)
         => new(label.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
+
+    /// <summary>
+    /// The entrypoint the AppHost gives a container (<c>WithEntrypoint</c>), or null for the image's. The
+    /// Docker and Podman drivers replace the image's ENTRYPOINT with it and pass it the task's
+    /// <c>args</c>, as Docker does.
+    /// </summary>
+    public static string? ReadEntrypoint(AspireResource resource)
+        => resource.ExtensionData is { } ext && ext.TryGetValue("entrypoint", out var entrypoint) &&
+           entrypoint.ValueKind == JsonValueKind.String && entrypoint.GetString() is { Length: > 0 } command
+            ? command
+            : null;
 
     private static IEnumerable<string> ReadArgs(AspireResource resource)
         => resource.ExtensionData is not null &&

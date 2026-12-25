@@ -668,6 +668,18 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
     with only the data, labeled `deployify/data-only`, and deploying the service again reattaches
     it. `destroy --volumes` deletes them, along with the data that earlier prunes kept. On Helm,
     the claims carry `helm.sh/resource-policy: keep`, so `helm uninstall` leaves them too.
+- Nomad and Nomad + Consul deploy a container's entrypoint from the AppHost (`WithEntrypoint`), as the
+  task's `entrypoint`. It was silently dropped, so the image's own entrypoint got the arguments meant for
+  the AppHost's: Aspire's Redis, which runs `/bin/sh -c "redis-server …"`, didn't start as intended.
+  The jobs of containers with an entrypoint roll out once.
+- On Nomad and Nomad + Consul, a service that mounts a volume read-only gets placed. Nomad only places it
+  where the volume allows readers, and `apply` created every host volume for writers alone, so the job
+  stayed pending. New volumes allow both. A volume that already exists for writers alone is asked for as
+  one, and the task still mounts it read-only, so nothing needs to be recreated.
+- On Nomad and Nomad + Consul, shell syntax in a container's entrypoint or args no longer fails the task.
+  Nomad reads them as templates, so `${PORT:-8080}`, a `${NAME}` the service doesn't set, or `%{http_code}`
+  in a curl format was an error; Deployify now escapes those. A `${NAME}` the service sets and Nomad's own
+  references, such as `${NOMAD_ALLOC_ID}` and `${node.datacenter}`, are still filled in by Nomad.
 - PR environments on Nomad and Nomad + Consul no longer replace and destroy their base's jobs. An
   environment added with `env add --extends`, the PR environments the GitHub Action adds included,
   inherited its base's Nomad namespace, and jobs were named after their service alone, so a pull

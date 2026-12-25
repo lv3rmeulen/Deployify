@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Deployify.Core.Models;
 using Deployify.Target.Nomad;
@@ -32,6 +33,65 @@ public sealed class ConsulJobFileContentTests
 
     private Task<NomadJobJson> SingleAsync(string service, NomadConsulTargetConfig? cfg = null, EnvironmentConfig? config = null)
         => JobAsync(Fixtures.SingleService(service), cfg: cfg, config: config);
+
+    /// <summary>Redis as Aspire writes it: a shell reads the password from the environment.</summary>
+    private const string RedisManifest = """
+        {
+          "resources": {
+            "cache-password": {
+              "type": "parameter.v0", "value": "{cache-password.inputs.value}",
+              "inputs": { "value": { "type": "string", "secret": true } }
+            },
+            "cache": {
+              "type": "container.v0", "image": "docker.io/library/redis:7.4", "entrypoint": "/bin/sh",
+              "args": ["-c", "redis-server --requirepass $REDIS_PASSWORD"],
+              "env": { "REDIS_PASSWORD": "{cache-password.value}" },
+              "bindings": { "tcp": { "scheme": "tcp", "protocol": "tcp", "transport": "tcp", "targetPort": 6379 } }
+            }
+          }
+        }
+        """;
+
+    [Theory]
+    [InlineData(ContainerRuntime.Docker)]
+    [InlineData(ContainerRuntime.Podman)]
+    public async Task AContainersEntrypoint_ReplacesTheImages_AndGetsTheArgs(ContainerRuntime runtime)
+    {
+        // Without it the image's own entrypoint got "-c", and Aspire's Redis didn't start.
+        var config = Fixtures.EnvConfig();
+        config.ContainerRuntime = runtime;
+        config.Parameters["cache-password"] = "hunter2";
+
+        var job = await JobAsync(JsonSerializer.Deserialize<AspireManifest>(RedisManifest)!, config: config);
+
+        NomadJobJson.Strings(job.Config()["entrypoint"]).ShouldBe(["/bin/sh"]);
+        NomadJobJson.Strings(job.Config()["args"]).ShouldBe(["-c", "redis-server --requirepass $REDIS_PASSWORD"]);
+        job.Text.ShouldNotContain("hunter2");
+    }
+
+    [Fact]
+    public async Task WithoutAnEntrypoint_TheImagesIsKept()
+        => (await SingleAsync("api")).Config().ContainsKey("entrypoint").ShouldBeFalse();
+
+    [Fact]
+    public async Task ShellSyntaxInArgs_ReachesTheShell_AndNomadFillsInWhatItKnows()
+    {
+        var manifest = JsonSerializer.Deserialize<AspireManifest>("""
+            {
+              "resources": {
+                "app": {
+                  "type": "container.v0", "image": "app:1", "entrypoint": "/bin/sh",
+                  "args": ["-c", "serve --port ${PORT:-8080} --name ${NAME}", "%{http_code}"],
+                  "env": { "NAME": "x" }
+                }
+              }
+            }
+            """)!;
+
+        var job = await JobAsync(manifest, config: Fixtures.EnvConfig());
+
+        NomadJobJson.Strings(job.Config()["args"]).ShouldBe(["-c", "serve --port $${PORT:-8080} --name ${NAME}", "%%{http_code}"]);
+    }
 
     // ── Structure ─────────────────────────────────────────────────────────────
 

@@ -31,6 +31,9 @@ public sealed class NomadJob : INomadJobModel
     public List<NomadPort> Ports { get; set; } = [];
     public List<string> Dependencies { get; set; } = [];
 
+    /// <summary>The AppHost's entrypoint (<c>WithEntrypoint</c>), or null for the image's.</summary>
+    public string? Entrypoint { get; set; }
+
     /// <summary>Container arguments from the manifest (placeholders already resolved).</summary>
     public List<string> Args { get; set; } = [];
 

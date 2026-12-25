@@ -106,6 +106,12 @@ Notes:
   file that Nomad reads with go-envparse. Deployify writes each value there as a quoted string,
   so `#`, quotes, backslashes and newlines arrive as they are. Their names must start with a letter
   or `_` and contain only letters, digits, `_`, `.` and `/`; `generate` refuses any other name.
+- **Entrypoint and args.** A container's entrypoint and args from the AppHost (`WithEntrypoint`,
+  `WithArgs`) become the task's `entrypoint` and `args`, replacing the image's `ENTRYPOINT` and `CMD` as
+  Docker does. Shell syntax such as `$PORT` or `${PORT:-8080}` reaches the container's shell as written.
+  Nomad fills in a `${NAME}` that the service's environment has and its own references, such as
+  `${NOMAD_ALLOC_ID}` or `${node.datacenter}`. In `raw_exec` mode it fills in every `${NAME}`, also from the
+  node's environment, and one that isn't set fails the task.
 - **Volumes.** Each volume in the AppHost becomes a Nomad host volume of the same name, which
   `apply` creates on Nomad 1.10 or later unless `createVolumes` is `false`; the service then always
   runs on that volume's node. See [Volumes](#volumes).
@@ -154,7 +160,8 @@ the job's namespace, on a node in `datacenters`, and waits until it is ready. It
 built-in `mkdir` plugin, which makes a directory in that node's `host_volumes_dir`. This needs
 Nomad 1.10 or later and a token with `host-volume-create` (or `host-volume-write`) in the namespace.
 A host volume that already exists with that name is used as it is, so you can create one yourself
-first.
+first. A new volume gets the capabilities `single-node-writer` and `single-node-reader-only`, for services
+that mount it writable and read-only.
 
 **File ownership.** `mkdir` creates the directory with mode `0700`, owned by the user the Nomad
 client runs as, usually root. An image that starts as root and hands its data folder to its own

@@ -63,7 +63,8 @@ gateway with a TCP listener for every HTTP endpoint marked external in the AppHo
 `healthCheckType` (`tcp` by default), the `update` timings and per-service `services` settings
 (`cpu`, `memory`, `memoryMax` and the sidecar's `dapr` block) work as for the
 [`Nomad` target](/Deployify/targets/nomad/). Secrets work as on the
-`Nomad` target too: one revision of them per job version, in the job's Nomad Variable. Volumes
+`Nomad` target too: one revision of them per job version, in the job's Nomad Variable. A
+container's entrypoint and args become the task's, as on the `Nomad` target. Volumes
 work as on the `Nomad` target as well: host volumes, created by `apply` unless `createVolumes` is
 `false` (see [Volumes](/Deployify/targets/nomad/#volumes)).
 

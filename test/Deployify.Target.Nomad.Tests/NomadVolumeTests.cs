@@ -138,9 +138,9 @@ public sealed class NomadVolumeTests : IDisposable
         ((string?)created["Namespace"]).ShouldBe("apps");
         // Nomad's built-in plugin, which makes a directory in the client's host_volumes_dir.
         ((string?)created["PluginID"]).ShouldBe("mkdir");
-        var capability = created["RequestedCapabilities"]!.AsArray().Single()!;
-        ((string?)capability["AccessMode"]).ShouldBe("single-node-writer");
-        ((string?)capability["AttachmentMode"]).ShouldBe("file-system");
+        // Nomad's scheduler wants the one for a group that writes to it, the other for a read-only one.
+        created["RequestedCapabilities"]!.AsArray().Select(c => ((string)c!["AccessMode"]!, (string)c["AttachmentMode"]!))
+            .ShouldBe([("single-node-writer", "file-system"), ("single-node-reader-only", "file-system")]);
         var constraint = created["Constraints"]!.AsArray().Single()!;
         ((string?)constraint["LTarget"]).ShouldBe("${node.datacenter}");
         ((string?)constraint["RTarget"]).ShouldBe("dc1,dc2");
@@ -183,6 +183,51 @@ public sealed class NomadVolumeTests : IDisposable
 
         ex.Message.ShouldContain("Nomad 1.10");
         ex.Message.ShouldContain("createVolumes");
+    }
+
+    // ── Read-only volumes ─────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("single-node-writer", false)] // one an earlier Deployify created: Nomad places no reader of it
+    [InlineData("single-node-writer single-node-reader-only", true)]
+    [InlineData("single-node-reader-only", true)]
+    [InlineData("", true)] // not a dynamic volume: one from the clients' configuration
+    public async Task AReadOnlyVolume_IsAskedForInAWayNomadCanPlace_AndStaysReadOnlyInTheTask(string accessModes, bool readOnly)
+    {
+        _nomad.Existing["app.apphost-0a1b2c3d4e-pg-data"] = "ready";
+        if (accessModes.Length > 0)
+        {
+            _nomad.Existing["seed"] = "ready";
+            _nomad.AccessModes["seed"] = accessModes.Split(' ');
+        }
+
+        using var dir = new TempDir();
+        using var client = Client();
+        var path = await WriteJobAsync("pg", dir.Path);
+
+        await client.PlanJobAsync(path, null, Ct);
+        await client.SubmitJobAsync(path, null, Ct);
+
+        _nomad.Submitted.Count.ShouldBe(2); // plan and apply send the same, so a deployed job shows no change
+        foreach (var job in _nomad.Submitted)
+        {
+            var group = job["TaskGroups"]![0]!;
+            ((bool)group["Volumes"]!["seed"]!["ReadOnly"]!).ShouldBe(readOnly);
+            var mounts = group["Tasks"]![0]!["VolumeMounts"]!.AsArray();
+            ((bool)mounts.Single(m => (string?)m!["Volume"] == "seed")!["ReadOnly"]!).ShouldBeTrue();
+        }
+    }
+
+    [Fact]
+    public async Task ATokenThatCantListHostVolumes_StillSubmitsTheJob()
+    {
+        _nomad.ListFails = true;
+        using var dir = new TempDir();
+        using var client = Client();
+
+        await client.SubmitJobAsync(await WriteJobAsync("pg", dir.Path), null, Ct);
+
+        ((bool)_nomad.Submitted.Single()["TaskGroups"]![0]!["Volumes"]!["seed"]!["ReadOnly"]!).ShouldBeTrue();
     }
 
     // ── Destroy ───────────────────────────────────────────────────────────────
@@ -231,6 +276,13 @@ public sealed class NomadVolumeTests : IDisposable
         return await NomadJobJson.ReadAsync(await generator.WriteJobAsync(job, config, dir.Path, Ct));
     }
 
+    private static async Task<string> WriteJobAsync(string service, string directory)
+    {
+        var generator = new JobGenerator(NullLogger<JobGenerator>.Instance);
+        var job = (await generator.GenerateAsync(Manifest(), Fixtures.NomadConfig(), Ct)).Single(j => j.Name == service);
+        return await generator.WriteJobAsync(job, Fixtures.NomadConfig(), directory, Ct);
+    }
+
     private static async Task<IReadOnlyList<NomadVolume>> VolumesAsync(string service)
         => (await new JobGenerator(NullLogger<JobGenerator>.Instance).GenerateAsync(Manifest(), Fixtures.NomadConfig(), Ct))
             .Single(j => j.Name == service).Volumes;
@@ -258,6 +310,14 @@ public sealed class NomadVolumeTests : IDisposable
         public int InUseDeletes { get; set; }
 
         public bool CreateFails { get; set; }
+
+        public bool ListFails { get; set; }
+
+        /// <summary>The access modes of existing volumes; a volume that isn't here has the writer's.</summary>
+        public Dictionary<string, string[]> AccessModes { get; } = [];
+
+        /// <summary>The jobs sent to be planned and registered.</summary>
+        public List<JsonObject> Submitted { get; } = [];
 
         /// <summary>GET /v1/job/pg; null when there's no job.</summary>
         public string? JobJson { get; set; }
@@ -313,6 +373,12 @@ public sealed class NomadVolumeTests : IDisposable
         {
             switch (method, path)
             {
+                case ("POST", "/v1/job/pg/plan"):
+                case ("POST", "/v1/jobs"):
+                    Submitted.Add(JsonNode.Parse(body)!["Job"]!.DeepClone().AsObject());
+                    return (200, "{}");
+                case ("GET", "/v1/volumes") when ListFails:
+                    return (403, "Permission denied");
                 case ("GET", "/v1/volumes"):
                     return (200, JsonSerializer.Serialize(Existing.Select(v => new { ID = Id(v.Key), Name = v.Key, State = v.Value })));
                 case ("PUT", "/v1/volume/host/create"):
@@ -363,7 +429,12 @@ public sealed class NomadVolumeTests : IDisposable
                     Existing[name] = "ready";
                 }
 
-                return (200, JsonSerializer.Serialize(new { ID = Id(name), Name = name, State = Existing[name] }));
+                return (200, JsonSerializer.Serialize(new
+                {
+                    ID = Id(name), Name = name, State = Existing[name],
+                    RequestedCapabilities = (AccessModes.GetValueOrDefault(name) ?? ["single-node-writer"])
+                        .Select(m => new { AccessMode = m, AttachmentMode = "file-system" })
+                }));
             }
 
             return (404, "not found");

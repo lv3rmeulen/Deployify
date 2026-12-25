@@ -159,6 +159,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 job.SecretEnv[k] = v;
             }
 
+            job.Entrypoint = JobGenerator.ReadEntrypoint(resource);
             var argsHaveSecret = false;
             foreach (var arg in ReadArgs(resource))
             {
@@ -377,9 +378,15 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         {
             ["image"] = ImageReference.Format(job.Image!, job.ImageTag)
         };
+        var variables = job.Env.Keys.Concat(job.SecretEnv.Keys).ToHashSet(StringComparer.Ordinal);
+        if (job.Entrypoint is not null)
+        {
+            taskConfig["entrypoint"] = new List<string> { NomadInterpolation.Escape(job.Entrypoint, variables) };
+        }
+
         if (job.Args.Count > 0)
         {
-            taskConfig["args"] = job.Args.ToList();
+            taskConfig["args"] = job.Args.Select(a => NomadInterpolation.Escape(a, variables)).ToList();
         }
 
         List<NomadSecret>? secrets = null;
