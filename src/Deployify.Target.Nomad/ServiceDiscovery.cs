@@ -20,7 +20,9 @@ namespace Deployify.Target.Nomad;
 /// the job's <c>template</c> block replaces them at runtime from the service catalog
 /// (<c>nomadService</c>, or <c>service</c> when the provider is Consul). Both come from the same
 /// registration: its address, and the host port of the binding from its
-/// <c>deployify-port-&lt;label&gt;=&lt;port&gt;</c> tag (see <see cref="PortTags"/>).
+/// <c>deployify-port-&lt;label&gt;=&lt;port&gt;</c> tag (see <see cref="PortTags"/>). A service with ports on
+/// more than one host network has an address for each port, in its
+/// <c>deployify-addr-&lt;label&gt;=&lt;address&gt;</c> tags (see <see cref="AddressTags"/>).
 /// </para>
 /// <para>
 /// The template uses <c>change_mode = "restart"</c>, so when a dependency moves the task
@@ -31,16 +33,26 @@ public static partial class ServiceDiscovery
 {
     private const string Prefix = "@@deployify-svc:";
     private const string PortPrefix = "@@deployify-port:";
+    private const string AddressPrefix = "@@deployify-addr:";
     private const string Suffix = "@@";
 
     /// <summary>Prefix of the service tags that carry a binding's host port.</summary>
     public const string PortTagPrefix = "deployify-port-";
+
+    /// <summary>Prefix of the service tags that carry the address a binding's host port listens on.</summary>
+    public const string AddressTagPrefix = "deployify-addr-";
 
     /// <summary>Destination of the task's env template, inside the task's private secrets dir.</summary>
     public const string TemplateDestination = "secrets/deployify.env";
 
     /// <summary>Stands in for the host of <paramref name="service"/> until the template runs.</summary>
     public static string Token(string service) => $"{Prefix}{service}{Suffix}";
+
+    /// <summary>
+    /// Stands in for the host of <paramref name="service"/>'s binding <paramref name="label"/> (a Nomad
+    /// port label) until the template runs, for a service whose ports have different addresses.
+    /// </summary>
+    public static string Token(string service, string label) => $"{AddressPrefix}{service}:{label}{Suffix}";
 
     /// <summary>
     /// Stands in for the host port of <paramref name="service"/>'s binding <paramref name="label"/>
@@ -54,9 +66,16 @@ public static partial class ServiceDiscovery
     public static List<string> PortTags(IEnumerable<string> labels)
         => [.. labels.Select(l => $"{PortTagPrefix}{l}=${{NOMAD_HOST_PORT_{l}}}")];
 
+    /// <summary>
+    /// The tags a service with ports on more than one host network registers their addresses under,
+    /// one per port label: <c>deployify-addr-http=${NOMAD_HOST_IP_http}</c>.
+    /// </summary>
+    public static List<string> AddressTags(IEnumerable<string> labels)
+        => [.. labels.Select(l => $"{AddressTagPrefix}{l}=${{NOMAD_HOST_IP_{l}}}")];
+
     /// <summary>True when <paramref name="value"/> refers to another service's address.</summary>
     public static bool HasReference(string? value)
-        => value is not null && (value.Contains(Prefix, StringComparison.Ordinal) || value.Contains(PortPrefix, StringComparison.Ordinal));
+        => value is not null && AnyTokenRegex().IsMatch(value);
 
     /// <summary>The services <paramref name="value"/> refers to, in order of first appearance.</summary>
     public static IEnumerable<string> References(string value)
@@ -89,20 +108,17 @@ public static partial class ServiceDiscovery
         var values = discoveredEnv.Values.Concat(secretEnv.Values).ToList();
         var services = values.SelectMany(References).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var vars = services.Select((s, i) => (s, i)).ToDictionary(x => x.s, x => $"$svc{x.i}", StringComparer.Ordinal);
-        var labels = services.ToDictionary(
-            s => s,
-            s => values.SelectMany(v => AnyTokenRegex().Matches(v))
-                .Where(m => m.Groups["label"].Success && m.Groups["svc"].Value == s)
-                .Select(m => m.Groups["label"].Value)
+        List<string> Labels(string service, string group)
+            => [.. values.SelectMany(v => AnyTokenRegex().Matches(v))
+                .Where(m => m.Groups[group].Success && m.Groups["svc"].Value == service)
+                .Select(m => m.Groups[group].Value)
                 .Distinct(StringComparer.Ordinal)
-                .Order(StringComparer.Ordinal)
-                .ToList(),
-            StringComparer.Ordinal);
+                .Order(StringComparer.Ordinal)];
 
         var sb = new StringBuilder();
         foreach (var service in services)
         {
-            AppendLookup(sb, service, vars[service], labels[service], provider);
+            AppendLookup(sb, service, vars[service], Labels(service, "label"), Labels(service, "addr"), provider);
         }
 
         foreach (var (key, value) in discoveredEnv.OrderBy(kv => kv.Key, StringComparer.Ordinal))
@@ -153,15 +169,22 @@ public static partial class ServiceDiscovery
 
     /// <summary>
     /// Declares <paramref name="variable"/> (and one variable per port label) and sets them from one
-    /// registered instance of <paramref name="service"/>: its address, and the host ports its tags
-    /// carry. The trailing <c>-}}</c> keeps the line out of the env file.
+    /// registered instance of <paramref name="service"/>: its address, and the host ports and
+    /// addresses its tags carry. A port without an address tag is at the instance's own address, as for
+    /// one registered before it had such tags. The trailing <c>-}}</c> keeps the line out of the env file.
     /// </summary>
-    private static void AppendLookup(StringBuilder sb, string service, string variable, IReadOnlyList<string> labels, string provider)
+    private static void AppendLookup(
+        StringBuilder sb, string service, string variable, IReadOnlyList<string> labels, IReadOnlyList<string> addressLabels, string provider)
     {
         sb.Append("{{ ").Append(variable).Append(" := \"\" }}");
         foreach (var label in labels)
         {
             sb.Append("{{ ").Append(variable).Append('_').Append(label).Append(" := \"\" }}");
+        }
+
+        foreach (var label in addressLabels)
+        {
+            sb.Append("{{ ").Append(AddressVariable(variable, label)).Append(" := \"\" }}");
         }
 
         if (string.Equals(provider, "consul", StringComparison.OrdinalIgnoreCase))
@@ -175,14 +198,21 @@ public static partial class ServiceDiscovery
         }
 
         sb.Append("{{ ").Append(variable).Append(" = .Address }}");
-        if (labels.Count > 0)
+        foreach (var label in addressLabels)
+        {
+            sb.Append("{{ ").Append(AddressVariable(variable, label)).Append(" = .Address }}");
+        }
+
+        var tags = labels.Select(l => (Tag: $"{PortTagPrefix}{l}=", Variable: $"{variable}_{l}"))
+            .Concat(addressLabels.Select(l => (Tag: $"{AddressTagPrefix}{l}=", Variable: AddressVariable(variable, l))))
+            .ToList();
+        if (tags.Count > 0)
         {
             sb.Append("{{ range .Tags }}");
-            foreach (var label in labels)
+            foreach (var (tag, target) in tags)
             {
-                var tag = $"{PortTagPrefix}{label}=";
                 sb.Append("{{ if . | regexMatch \"^").Append(tag).Append("\" }}{{ ")
-                    .Append(variable).Append('_').Append(label)
+                    .Append(target)
                     .Append(" = . | replaceAll \"").Append(tag).Append("\" \"\" }}{{ end }}");
             }
 
@@ -220,11 +250,18 @@ public static partial class ServiceDiscovery
         return sb.ToString();
     }
 
-    /// <summary>The template variable a token stands for: the address, or the port of one label.</summary>
+    /// <summary>The template variable a token stands for: the address, or the port or address of one label.</summary>
     private static string Variable(Match token, IReadOnlyDictionary<string, string> vars)
-        => token.Groups["label"].Success
-            ? $"{vars[token.Groups["svc"].Value]}_{token.Groups["label"].Value}"
-            : vars[token.Groups["svc"].Value];
+    {
+        var variable = vars[token.Groups["svc"].Value];
+        return token.Groups["label"].Success ? $"{variable}_{token.Groups["label"].Value}"
+            : token.Groups["addr"].Success ? AddressVariable(variable, token.Groups["addr"].Value)
+            : variable;
+    }
+
+    /// <summary>The variable for one label's address: <c>$addr0_http</c> for <c>$svc0</c>, which no port's variable is called.</summary>
+    private static string AddressVariable(string variable, string label)
+        => $"{variable.Replace("$svc", "$addr", StringComparison.Ordinal)}_{label}";
 
     /// <summary><paramref name="text"/> as a Go string literal, for use inside a template action.</summary>
     internal static string GoString(string text)
@@ -267,7 +304,10 @@ public static partial class ServiceDiscovery
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_./]*$")]
     private static partial Regex EnvFileKeyRegex();
 
-    /// <summary>A host token (<c>svc</c>) or a port token (<c>svc</c>, <c>label</c>, <c>port</c>).</summary>
-    [GeneratedRegex("@@deployify-svc:(?<svc>.+?)@@|@@deployify-port:(?<svc>[^:@]+):(?<label>[A-Za-z0-9_]+):(?<port>[0-9]+)@@")]
+    /// <summary>
+    /// A host token (<c>svc</c>), one binding's host token (<c>svc</c>, <c>addr</c>) or a port token
+    /// (<c>svc</c>, <c>label</c>, <c>port</c>).
+    /// </summary>
+    [GeneratedRegex("@@deployify-svc:(?<svc>.+?)@@|@@deployify-addr:(?<svc>[^:@]+):(?<addr>[A-Za-z0-9_]+)@@|@@deployify-port:(?<svc>[^:@]+):(?<label>[A-Za-z0-9_]+):(?<port>[0-9]+)@@")]
     private static partial Regex AnyTokenRegex();
 }

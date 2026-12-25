@@ -57,7 +57,10 @@ Notes:
 - **Exposure.** Without a service mesh, every host port is reachable at the node's address. Set
   `internalHostNetwork` to the name of a Nomad client `host_network` (such as a private network)
   to put the ports of bindings that the AppHost doesn't mark external there, so only external
-  ones listen on the default network. For mTLS and intentions between services use the
+  ones listen on the default network. A service with ports on both also registers each port's
+  address, as a `deployify-addr-<label>` tag, and callers use the address of the port they call; a
+  load balancer that reads the catalog should too, as the service's own address is that of its first
+  HTTP port. For mTLS and intentions between services use the
   `NomadConsul` target.
 - **Health checks.** `healthCheckType` is `tcp` (default), `http` (uses `healthCheckPath`,
   default `/health`) or `none`. Aspire's `MapDefaultEndpoints()` only maps `/health` in the

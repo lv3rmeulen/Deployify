@@ -147,6 +147,87 @@ public sealed class ServiceDiscoveryTests
                 new Dictionary<string, string>(), "nomad"))
             .Message.ShouldContain("'api-url'");
 
+    /// <summary>RabbitMQ with its management page external and AMQP internal, and a caller of both.</summary>
+    private static AspireManifest Broker(bool managementExternal = true) => JsonSerializer.Deserialize<AspireManifest>($$"""
+        {
+          "resources": {
+            "mq": {
+              "type": "container.v0",
+              "image": "rabbitmq:4-management",
+              "connectionString": "amqp://{mq.bindings.tcp.host}:{mq.bindings.tcp.port}",
+              "bindings": {
+                "tcp": { "scheme": "tcp", "protocol": "tcp", "transport": "tcp", "targetPort": 5672 },
+                "management": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 15672, "external": {{(managementExternal ? "true" : "false")}} }
+              }
+            },
+            "web": {
+              "type": "container.v0",
+              "image": "web:1",
+              "env": { "ConnectionStrings__mq": "{mq.connectionString}", "MQ_ADMIN": "{mq.bindings.management.url}" }
+            }
+          }
+        }
+        """)!;
+
+    private async Task<NomadJobJson> BrokerJobAsync(string name, object target, bool managementExternal = true, RolloutConfig? rollout = null)
+    {
+        using var dir = new TempDir();
+        var ct = TestContext.Current.CancellationToken;
+        var config = Config(target);
+        config.Rollout = rollout;
+        var job = (await _sut.GenerateAsync(Broker(managementExternal), config, ct)).Single(j => j.Name == name);
+        return await NomadJobJson.ReadAsync(await _sut.WriteJobAsync(job, config, dir.Path, ct));
+    }
+
+    [Theory]
+    [InlineData("nomad")]
+    [InlineData("consul")]
+    public async Task PortsOnTwoHostNetworks_AreCalledAtTheirOwnAddress(string provider)
+    {
+        var target = new { datacenters = new[] { "dc1" }, internalHostNetwork = "private", serviceProvider = provider };
+
+        NomadJobJson.Strings((await BrokerJobAsync("mq", target)).Service!["Tags"]).ShouldBe([
+            "deployify-port-tcp=${NOMAD_HOST_PORT_tcp}", "deployify-port-management=${NOMAD_HOST_PORT_management}",
+            "deployify-addr-tcp=${NOMAD_HOST_IP_tcp}", "deployify-addr-management=${NOMAD_HOST_IP_management}"
+        ]);
+        var data = (string)(await BrokerJobAsync("web", target)).Template()!["EmbeddedTmpl"]!;
+        data.ShouldContain("ConnectionStrings__mq={{ print \"amqp://\" $addr0_tcp \":\" $svc0_tcp | toJSON }}");
+        data.ShouldContain("MQ_ADMIN={{ print \"http://\" $addr0_management \":\" $svc0_management | toJSON }}");
+        data.ShouldContain("{{ if . | regexMatch \"^deployify-addr-tcp=\" }}{{ $addr0_tcp = . | replaceAll \"deployify-addr-tcp=\" \"\" }}{{ end }}");
+        // An instance from before the address tags still has its own address.
+        data.ShouldContain("{{ $addr0_tcp = .Address }}");
+    }
+
+    [Fact]
+    public async Task PortsOnTwoHostNetworks_AreOnTheCanarysTagsToo()
+        => NomadJobJson.Strings((await BrokerJobAsync("mq", new { datacenters = new[] { "dc1" }, internalHostNetwork = "private" },
+                rollout: new RolloutConfig { Strategy = RolloutStrategyKind.BlueGreen })).Service!["CanaryTags"])
+            .ShouldContain("deployify-addr-tcp=${NOMAD_HOST_IP_tcp}");
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("private", false)]
+    public async Task PortsOnOneHostNetwork_UseTheServicesAddress(string? network, bool managementExternal)
+    {
+        var target = new { datacenters = new[] { "dc1" }, internalHostNetwork = network };
+
+        NomadJobJson.Strings((await BrokerJobAsync("mq", target, managementExternal)).Service!["Tags"])
+            .ShouldAllBe(t => t.StartsWith("deployify-port-"));
+        ((string)(await BrokerJobAsync("web", target, managementExternal)).Template()!["EmbeddedTmpl"]!).ShouldNotContain("$addr");
+    }
+
+    [Fact]
+    public void ABindingsHostToken_WorksInSecretsArgsAndPlanOutput()
+    {
+        var value = $"{ServiceDiscovery.Token("mq", "tcp")}:{ServiceDiscovery.PortToken("mq", "tcp", 5672)}";
+
+        ServiceDiscovery.HasReference(ServiceDiscovery.Token("mq", "tcp")).ShouldBeTrue();
+        ServiceDiscovery.TemplateData("web", new Dictionary<string, string>(), new Dictionary<string, string> { ["MQ"] = value }, "nomad")
+            .ShouldContain($" | replaceAll \"{ServiceDiscovery.Token("mq", "tcp")}\" $addr0_tcp");
+        ServiceDiscovery.Replace(value, _ => "localhost").ShouldBe("localhost:5672");
+        ServiceDiscovery.ForDisplay(value).ShouldBe("<mq via service discovery>:<mq tcp port via service discovery>");
+    }
+
     [Fact]
     public void ForDisplay_ShowsServiceName()
     {

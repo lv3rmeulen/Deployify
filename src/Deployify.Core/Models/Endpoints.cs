@@ -121,6 +121,12 @@ public sealed class EndpointStrategy
     public Func<string, string> Host { get; init; } = name => name;
 
     /// <summary>
+    /// Optional host name used to reach <c>(resource, binding)</c>, for a target where a resource's
+    /// bindings can be at different addresses. Return null to use <see cref="Host"/>.
+    /// </summary>
+    public Func<string, string, string?>? BindingHost { get; init; }
+
+    /// <summary>
     /// Port used to reach <c>(resource, binding)</c> given its container port.
     /// Defaults to the container port.
     /// </summary>

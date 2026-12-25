@@ -690,6 +690,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - On Nomad + Consul, `autoRevert` and the `update` timings apply to the ingress gateway's job too. It had no
   update block, so Nomad used its own timings and didn't revert a gateway deployment that failed. Adding
   the block doesn't restart a running gateway.
+- On Nomad with `internalHostNetwork`, a service with both external and internal endpoints is reachable on
+  all of them. Callers got the address of its first HTTP port for every port, and nothing listens there on
+  the ports of the other network. Such a service now registers each port's address as a
+  `deployify-addr-<label>` tag. The services that call it restart once, on the next deploy.
 - On Nomad + Consul, `cpu`, `memory` and `memoryMax` under `services` work for the ingress gateway too, by
   its `ingressGatewayName`. They were ignored without a warning. A gateway that already has them set is
   replaced once, on the next deploy.

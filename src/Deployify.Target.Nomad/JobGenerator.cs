@@ -54,10 +54,15 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             : [];
         // Of those, the ones on dynamic host ports: their port is looked up too.
         var dynamic = discoverable.Where(n => UsesDynamicPorts(nc, manifest.Resources[n])).ToHashSet(StringComparer.Ordinal);
+        // And of those, the ones with ports on both host networks: each port has its own address.
+        var mixed = dynamic.Where(n => nc.InternalHostNetwork is not null
+                && manifest.Resources[n].Bindings!.Values.Select(b => b.IsExternal).Distinct().Count() > 1)
+            .ToHashSet(StringComparer.Ordinal);
         var resolver = new PlaceholderResolver(manifest, ports,
             new EndpointStrategy
             {
                 Host = n => discoverable.Contains(n) ? ServiceDiscovery.Token(names.JobId(n)) : "localhost",
+                BindingHost = (n, binding) => mixed.Contains(n) ? ServiceDiscovery.Token(names.JobId(n), SanitizeLabel(binding)) : null,
                 PortText = (n, binding, containerPort) => dynamic.Contains(n)
                     ? ServiceDiscovery.PortToken(names.JobId(n), SanitizeLabel(binding), containerPort)
                     : null
@@ -350,17 +355,22 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
     {
         var servicePort = job.Ports.FirstOrDefault(p => p.IsHttp) ?? job.Ports[0];
         var checkType = !servicePort.IsHttp ? "tcp" : HealthCheckTypes.Parse(nc.HealthCheckType);
+        // The host ports of a service on dynamic ports, for ServiceDiscovery, and their addresses when
+        // they are on different host networks: a service registers only the address of its PortLabel.
+        List<string> tags = job.DynamicPorts ? ServiceDiscovery.PortTags(job.Ports.Select(p => p.Label)) : [];
+        if (job.Ports.Select(p => p.HostNetwork).Distinct().Count() > 1)
+        {
+            tags.AddRange(ServiceDiscovery.AddressTags(job.Ports.Select(p => p.Label)));
+        }
+
         return new NomadService
         {
             Name = job.JobId,
             PortLabel = servicePort.Label,
             Provider = nc.ServiceProvider,
-            // The host ports of a service on dynamic ports, for ServiceDiscovery. Canary allocations
-            // register their canary tags instead of their tags, so those carry them too.
-            Tags = job.DynamicPorts ? ServiceDiscovery.PortTags(job.Ports.Select(p => p.Label)) : null,
-            CanaryTags = canaryTags
-                ? [CanaryTag, .. job.DynamicPorts ? ServiceDiscovery.PortTags(job.Ports.Select(p => p.Label)) : []]
-                : null,
+            Tags = tags.Count > 0 ? tags : null,
+            // Canary allocations register these instead of their tags, so they carry the ports too.
+            CanaryTags = canaryTags ? [CanaryTag, .. tags] : null,
             Checks = checkType == "none"
                 ? null
                 :
