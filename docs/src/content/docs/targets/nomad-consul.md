@@ -76,6 +76,9 @@ container's entrypoint and args become the task's, as on the `Nomad` target. Vol
 work as on the `Nomad` target as well: host volumes, created by `apply` unless `createVolumes` is
 `false` (see [Volumes](/Deployify/targets/nomad/#volumes)).
 
+Consul Connect only carries TCP, so other services can't reach a UDP endpoint through the mesh, and
+Deployify warns when a service has one.
+
 Canary and blue-green use Nomad's own canaries, as on the Nomad target; see [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
 Canaries need room next to the running allocations, including an Envoy sidecar for each Connect
 service; see [canary and blue-green capacity](/Deployify/targets/nomad/#canary-and-blue-green-capacity).

@@ -89,4 +89,7 @@ public sealed class NomadPort
 
     /// <summary>The binding carries HTTP traffic (decides the health check type).</summary>
     public bool IsHttp { get; set; }
+
+    /// <summary>The binding is a UDP port, which has no health check: Nomad and Consul can't check one.</summary>
+    public bool IsUdp { get; set; }
 }

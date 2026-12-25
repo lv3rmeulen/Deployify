@@ -23,4 +23,11 @@ public static class HealthCheckTypes
         None => None,
         _ => throw new FormatException($"healthCheckType must be tcp, http or none, not '{value}'.")
     };
+
+    /// <summary>
+    /// The check for one port: as <see cref="Parse"/> reads <paramref name="value"/>, except that a port that
+    /// doesn't speak HTTP gets a TCP check instead of an HTTP one.
+    /// </summary>
+    public static string ForPort(string? value, bool isHttp)
+        => Parse(value) is var type && type == Http && !isHttp ? Tcp : type;
 }

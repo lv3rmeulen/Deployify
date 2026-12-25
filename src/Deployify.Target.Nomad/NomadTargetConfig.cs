@@ -133,7 +133,7 @@ public sealed class NomadTargetConfig : INomadTargetSettings
     /// <see cref="HealthCheckPath"/>, "none" registers the service without a check.
     /// TCP is the default because Aspire's ServiceDefaults only map /health in the
     /// Development environment, so an HTTP check fails in a Production container.
-    /// Non-HTTP services (Redis, Postgres, …) always get a TCP check.
+    /// With "http", non-HTTP services (Redis, Postgres, …) get a TCP check.
     /// Any other value is an error.
     /// </summary>
     public string HealthCheckType { get; set; } = "tcp";

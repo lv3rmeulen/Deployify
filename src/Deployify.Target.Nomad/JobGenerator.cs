@@ -158,7 +158,8 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                         // A port nobody outside should reach goes on the private host network, when there is one.
                         HostNetwork = job.DynamicPorts && !binding.IsExternal ? nc.InternalHostNetwork : null,
                         IsExternal = binding.IsExternal,
-                        IsHttp = binding.IsHttp
+                        IsHttp = binding.IsHttp,
+                        IsUdp = binding.IsUdp
                     });
                 }
             }
@@ -353,8 +354,9 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
 
     private static NomadService Service(NomadJob job, NomadTargetConfig nc, bool canaryTags = false)
     {
-        var servicePort = job.Ports.FirstOrDefault(p => p.IsHttp) ?? job.Ports[0];
-        var checkType = !servicePort.IsHttp ? "tcp" : HealthCheckTypes.Parse(nc.HealthCheckType);
+        var servicePort = job.Ports.FirstOrDefault(p => p.IsHttp) ?? job.Ports.FirstOrDefault(p => !p.IsUdp) ?? job.Ports[0];
+        // Nothing accepts a TCP connection on a UDP port, and Nomad has no check for one.
+        var checkType = servicePort.IsUdp ? HealthCheckTypes.None : HealthCheckTypes.ForPort(nc.HealthCheckType, servicePort.IsHttp);
         // The host ports of a service on dynamic ports, for ServiceDiscovery, and their addresses when
         // they are on different host networks: a service registers only the address of its PortLabel.
         List<string> tags = job.DynamicPorts ? ServiceDiscovery.PortTags(job.Ports.Select(p => p.Label)) : [];

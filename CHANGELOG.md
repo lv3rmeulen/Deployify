@@ -690,6 +690,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - On Nomad + Consul, `autoRevert` and the `update` timings apply to the ingress gateway's job too. It had no
   update block, so Nomad used its own timings and didn't revert a gateway deployment that failed. Adding
   the block doesn't restart a running gateway.
+- On Nomad and Nomad + Consul, `healthCheckType: "none"` turns off the health check of every service, as on
+  Kubernetes. Services without an HTTP endpoint, such as Redis or Postgres, kept a TCP check. With `none`
+  set, they lose it on the next deploy.
+- On Nomad and Nomad + Consul, a service with only UDP ports no longer gets a TCP health check, which could
+  never pass, so its deployment failed. One with TCP ports as well is checked on the first of those, also
+  when a UDP port comes first. On Nomad + Consul, Deployify now warns that Connect doesn't carry UDP.
 - On Nomad and Nomad + Consul, a rollback that Nomad starts itself (`autoRevert`) is promoted when the version
   it goes back to uses canaries. When a canary or blue-green rollout failed after its promotion, Deployify
   canceled that rollback, which left the service running partly on the failed version.

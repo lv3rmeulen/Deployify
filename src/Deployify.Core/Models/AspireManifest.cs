@@ -317,6 +317,10 @@ public sealed class AspireBinding
             Transport is "http" or "http2" ||
             Protocol is "http" or "https";
 
+    /// <summary>True when the binding is a UDP port, which a TCP health check can't connect to.</summary>
+    [JsonIgnore]
+    public bool IsUdp => string.Equals(Protocol, "udp", System.StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The URL scheme to use when building addresses for this binding.</summary>
     [JsonIgnore]
     public string EffectiveScheme => Scheme ?? (IsHttp ? "http" : "tcp");

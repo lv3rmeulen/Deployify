@@ -7,7 +7,9 @@ using Deployify.Core.Models;
 using Deployify.Target.Nomad;
 using Deployify.Target.Nomad.Api;
 using Deployify.Tests.Shared;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Shouldly;
 using Xunit;
 
@@ -545,6 +547,47 @@ public sealed class ConsulJobFileContentTests
 
         ((int?)resources["CPU"]).ShouldBe(80);
         ((int?)resources["MemoryMB"]).ShouldBe(128);
+    }
+
+    /// <summary>A DNS server with the given endpoints, in order.</summary>
+    private static AspireManifest Dns(params string[] protocols) => JsonSerializer.Deserialize<AspireManifest>($$"""
+        { "resources": { "dns": { "type": "container.v0", "image": "coredns:1", "bindings": {
+          {{string.Join(",", protocols.Select(p => $$"""
+              "{{p}}": { "scheme": "{{p}}", "protocol": "{{p}}", "transport": "{{p}}", "targetPort": {{(p == "udp" ? 53 : 9153)}} }
+              """))}} } } } }
+        """)!;
+
+    [Theory]
+    [InlineData("udp", null)]
+    [InlineData("udp,tcp", "9153")]
+    public async Task AUdpPort_HasNoCheck_AndIsWarnedAbout(string protocols, string? checkedPort)
+    {
+        var log = Substitute.For<ILogger<ConsulJobGenerator>>();
+        log.IsEnabled(default).ReturnsForAnyArgs(true);
+        var cfg = Fixtures.DefaultConsulCfg();
+        using var dir = new Fixtures.TempDir();
+        var sut = new ConsulJobGenerator(log);
+        var job = (await sut.GenerateAsync(Dns(protocols.Split(',')), Fixtures.EnvConfig(), cfg, Ct)).ShouldHaveSingleItem();
+
+        var file = await NomadJobJson.ReadAsync(await sut.WriteJobAsync(job, Fixtures.EnvConfig(), cfg, dir.Path, Ct));
+
+        var service = file.Group["Services"]!.AsArray()[0]!;
+        ((string?)service["Name"]).ShouldBe("dns");
+        ((string?)service["Checks"]?[0]!["PortLabel"]).ShouldBe(checkedPort);
+        log.ReceivedCalls().Where(c => c.GetMethodInfo().Name == "Log" && (LogLevel)c.GetArguments()[0]! == LogLevel.Warning)
+            .Select(c => c.GetArguments()[2]!.ToString()!).ShouldContain(m => m.Contains("dns has a UDP endpoint (udp)"));
+    }
+
+    [Theory]
+    [InlineData("none", null)]
+    [InlineData("http", "tcp")] // it speaks no HTTP
+    [InlineData("tcp", "tcp")]
+    public async Task HealthCheckType_AppliesToAServiceWithoutAnHttpEndpoint(string type, string? expected)
+    {
+        var cfg = Fixtures.DefaultConsulCfg();
+        cfg.HealthCheckType = type;
+
+        ((string?)(await JobAsync(Dns("tcp"), cfg: cfg)).Service!["Checks"]?[0]!["Type"]).ShouldBe(expected);
     }
 
     [Fact]

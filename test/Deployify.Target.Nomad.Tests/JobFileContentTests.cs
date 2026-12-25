@@ -561,6 +561,44 @@ public sealed class JobFileContentTests
         => (await JobAsync(Fixtures.SingleService(), Fixtures.NomadConfig())).Task()["Resources"]!.AsObject()
             .ContainsKey("MemoryMaxMB").ShouldBeFalse();
 
+    /// <summary>A DNS server with the given endpoints, in order.</summary>
+    private static AspireManifest Dns(params string[] protocols) => JsonSerializer.Deserialize<AspireManifest>($$"""
+        { "resources": { "dns": { "type": "container.v0", "image": "coredns:1", "bindings": {
+          {{string.Join(",", protocols.Select(p => $$"""
+              "{{p}}": { "scheme": "{{p}}", "protocol": "{{p}}", "transport": "{{p}}", "targetPort": {{(p == "udp" ? 53 : 9153)}} }
+              """))}} } } } }
+        """)!;
+
+    [Fact]
+    public async Task AServiceWithOnlyUdpPorts_IsRegisteredWithoutACheck()
+    {
+        var service = (await JobAsync(Dns("udp"), Fixtures.NomadConfig())).Service!;
+
+        ((string?)service["PortLabel"]).ShouldBe("udp");
+        service.ContainsKey("Checks").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AServiceWithUdpAndTcpPorts_IsCheckedOnItsTcpPort()
+    {
+        var service = (await JobAsync(Dns("udp", "tcp"), Fixtures.NomadConfig())).Service!;
+
+        ((string?)service["PortLabel"]).ShouldBe("tcp");
+        ((string?)service["Checks"]!.AsArray().ShouldHaveSingleItem()!["Type"]).ShouldBe("tcp");
+    }
+
+    [Theory]
+    [InlineData("none", null)]
+    [InlineData("http", "tcp")] // it speaks no HTTP
+    [InlineData("tcp", "tcp")]
+    public async Task HealthCheckType_AppliesToAServiceWithoutAnHttpEndpoint(string type, string? expected)
+    {
+        var config = Fixtures.NomadConfig();
+        config.TargetConfig["nomad"] = JsonDocument.Parse($$"""{ "datacenters": ["dc1"], "healthCheckType": "{{type}}" }""").RootElement.Clone();
+
+        ((string?)(await JobAsync(Dns("tcp"), config)).Service!["Checks"]?[0]!["Type"]).ShouldBe(expected);
+    }
+
     [Fact]
     public async Task AMistypedHealthCheckType_IsAnError_EvenWithoutAnHttpService()
     {

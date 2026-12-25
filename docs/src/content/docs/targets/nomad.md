@@ -63,9 +63,11 @@ Notes:
   HTTP port. For mTLS and intentions between services use the
   `NomadConsul` target.
 - **Health checks.** `healthCheckType` is `tcp` (default), `http` (uses `healthCheckPath`,
-  default `/health`) or `none`. Aspire's `MapDefaultEndpoints()` only maps `/health` in the
+  default `/health`) or `none`, for every service. Aspire's `MapDefaultEndpoints()` only maps `/health` in the
   Development environment, so `http` checks fail in production unless you map it yourself. Any
-  other value is an error, so a typo can't deploy without the check you meant.
+  other value is an error, so a typo can't deploy without the check you meant. A service without an
+  HTTP endpoint gets a TCP check on its first TCP port, also with `http`, and one with only UDP ports
+  gets none. Without a check, a rollout only waits for the tasks to keep running for `minHealthyTime`.
 - **Update timings.** Every job's update block waits `minHealthyTime` (default `30s`) before a new
   allocation counts as healthy, gives it `healthyDeadline` (`10m`) to get there, and fails the
   deployment when no allocation has become healthy for `progressDeadline` (`15m`, `0` for no

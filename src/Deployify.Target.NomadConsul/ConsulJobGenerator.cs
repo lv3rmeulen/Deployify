@@ -103,8 +103,16 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                     ServiceName = names.JobId(mesh),
                     ContainerPort = ports[(name, label)],
                     Protocol = binding.IsHttp ? "http" : binding.Protocol ?? "tcp",
-                    IsHttp = binding.IsHttp
+                    IsHttp = binding.IsHttp,
+                    IsUdp = binding.IsUdp
                 });
+            }
+
+            if (job.Ports.Where(p => p.IsUdp).Select(p => p.Label).ToList() is { Count: > 0 } udp)
+            {
+                logger.LogWarning(
+                    "{Service} has a UDP endpoint ({Endpoints}). Consul Connect only carries TCP, so other services can't reach " +
+                    "it through the mesh, and it has no health check.", name, string.Join(", ", udp));
             }
 
             // Upstreams: one loopback listener per binding of each dependency, so a reference to
@@ -315,10 +323,11 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
     private static NomadService Service(ConsulJob job, NomadConsulTargetConfig cfg, bool canaryTags = false)
     {
         NomadServiceCheck? check = null;
-        if (cfg.RegisterServices && job.Ports.Count > 0)
+        // The service's own port (its HTTP one, or its first), unless that is a UDP port: nothing accepts a TCP
+        // connection there, and Consul can't tell whether it works. Another port of the task then stands in.
+        if (cfg.RegisterServices && job.Ports.FirstOrDefault(p => !p.IsUdp) is { } servicePort)
         {
-            var servicePort = job.Ports[0];
-            var checkType = !servicePort.IsHttp ? "tcp" : HealthCheckTypes.Parse(cfg.HealthCheckType);
+            var checkType = HealthCheckTypes.ForPort(cfg.HealthCheckType, servicePort.IsHttp);
             if (checkType != "none")
             {
                 var http = checkType == "http";

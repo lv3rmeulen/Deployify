@@ -104,6 +104,9 @@ public sealed class ConsulPort
 
     /// <summary>The binding carries HTTP traffic (decides the health check type).</summary>
     public bool IsHttp { get; set; }
+
+    /// <summary>The binding is a UDP port, which has no health check, and which Connect doesn't carry.</summary>
+    public bool IsUdp { get; set; }
 }
 
 /// <summary>One ingress gateway listener forwarding a host port to a mesh service.</summary>
