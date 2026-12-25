@@ -39,7 +39,7 @@ public sealed class NomadResourceSource : PollingResourceSource
 
     protected override async Task<IReadOnlyList<ResourceSnapshot>> GetResourcesAsync(CancellationToken ct)
     {
-        var jobs = NomadResourceMapper.ManagedJobs(await _client.GetJobListJsonAsync(ct));
+        var jobs = NomadResourceMapper.ManagedJobs(await _client.GetJobListJsonAsync(ct), _client.Names);
         var allocations = await _client.GetAllocationsJsonAsync(ct);
 
         // A job's spec only changes with its modify index: fetch it again only then.

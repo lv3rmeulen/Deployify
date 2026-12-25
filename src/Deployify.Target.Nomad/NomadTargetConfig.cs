@@ -57,6 +57,16 @@ public sealed class NomadTargetConfig : INomadTargetSettings
     public string? Token { get; set; }
 
     public string Namespace { get; set; } = "default";
+
+    /// <summary>
+    /// Put before the name of every job, with a '-' between (<c>pr-42</c> makes <c>pr-42-api</c>), and so
+    /// of its services, variables and host volumes, to keep environments that share a namespace apart
+    /// (see <see cref="NomadJobNames"/>). <c>env add --extends</c> sets it to the new environment's
+    /// name. Null (the default) names each job after its service.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? JobPrefix { get; set; }
+
     public List<string> Datacenters { get; set; } = ["dc1"];
     public NomadDeploymentMode DeploymentMode { get; set; } = NomadDeploymentMode.Docker;
 

@@ -13,9 +13,9 @@ using Xunit;
 namespace Deployify.Core.Tests.State;
 
 /// <summary>
-/// An environment created by extending another gets a Kubernetes namespace prefix of its own, so
+/// An environment created by extending another gets a Kubernetes namespace prefix and a Nomad job prefix of its own, so
 /// PR environments don't deploy over each other or over their base, and destroying one can't
-/// delete another's namespaces.
+/// delete another's namespaces or jobs.
 /// </summary>
 public sealed class EnvironmentScopedSettingsTests : IDisposable
 {
@@ -118,12 +118,28 @@ public sealed class EnvironmentScopedSettingsTests : IDisposable
     }
 
     [Fact]
-    public void Scope_LeavesAnEnvironmentWithoutKubernetesAlone()
+    public void Scope_LeavesAnEnvironmentOnAnotherTargetAlone()
     {
-        const string json = """{"TargetConfig":{"nomad":{"namespace":"default"}}}""";
+        const string json = """{"Target":"Compose","TargetConfig":{"compose":{"projectName":"shop"}}}""";
         var env = JsonNode.Parse(json)!.AsObject();
         EnvironmentScopedSettings.Scope(env, "pr-1");
         env.ToJsonString().ShouldBe(json);
+    }
+
+    [Theory]
+    [InlineData("""{"TargetConfig":{"nomad":{"namespace":"apps"}}}""", """{"TargetConfig":{"nomad":{"namespace":"apps","jobPrefix":"pr-42"}}}""")]
+    [InlineData("""{"TargetConfig":{"nomad":{"Namespace":"apps"}}}""", """{"TargetConfig":{"nomad":{"Namespace":"apps","JobPrefix":"pr-42"}}}""")]
+    [InlineData("""{"TargetConfig":{"nomad":{"jobPrefix":"shop"}}}""", """{"TargetConfig":{"nomad":{"jobPrefix":"pr-42-shop"}}}""")]
+    [InlineData("""{"TargetConfig":{"nomadconsul":{"datacenters":["dc1"]}}}""", """{"TargetConfig":{"nomadconsul":{"datacenters":["dc1"],"jobPrefix":"pr-42"}}}""")]
+    [InlineData("""{"Target":"Nomad"}""", """{"Target":"Nomad","TargetConfig":{"nomad":{"JobPrefix":"pr-42"}}}""")]
+    [InlineData("""{"Target":"NomadConsul","TargetConfig":{}}""", """{"Target":"NomadConsul","TargetConfig":{"nomadconsul":{"JobPrefix":"pr-42"}}}""")]
+    public void Scope_GivesNomadJobs_APrefixOfTheirOwn(string inherited, string expected)
+    {
+        // Jobs are named after their service: without a prefix, a PR environment replaces the base's
+        // jobs, and destroying it purges them.
+        var env = JsonNode.Parse(inherited)!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "PR_42");
+        env.ToJsonString().ShouldBe(expected);
     }
 
     [Theory]

@@ -10,15 +10,17 @@ namespace Deployify.Target.Nomad;
 
 /// <summary>
 /// Destroy and prune for Nomad, shared by the Nomad and Nomad + Consul targets. Ownership is
-/// the <see cref="NomadClient.ManagedMetaKey"/> job meta every generated job carries; deleting
+/// the job meta every generated job carries (<see cref="NomadJobNames.Meta"/>); deleting
 /// a service purges its job and, unless secrets are kept, its Nomad Variable and the rollback
 /// copies of it. Its host volumes hold data, so they are deleted only with <c>--volumes</c>.
 /// </summary>
 public static class NomadLifecycle
 {
+    /// <summary>The services whose jobs are this environment's.</summary>
     public static async Task<IReadOnlyList<ManagedService>> ListManagedAsync(NomadClient client, CancellationToken ct)
-        => [.. (await client.GetManagedJobNamesAsync(ct)).Select(n => new ManagedService(n))];
+        => [.. (await client.GetManagedJobNamesAsync(ct)).Select(n => new ManagedService(client.Names.Service(n)))];
 
+    /// <summary>Deletes the job with the ID <paramref name="job"/> and what belongs to it.</summary>
     public static async Task DeleteServiceAsync(
         NomadClient client, string job, DeleteOptions options, ILogger logger, CancellationToken ct,
         Func<TimeSpan, CancellationToken, Task>? delay = null)

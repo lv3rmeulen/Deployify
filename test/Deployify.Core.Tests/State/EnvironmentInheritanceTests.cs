@@ -201,7 +201,8 @@ public sealed class EnvironmentInheritanceTests : IDisposable
         await _sut.SaveFileAsync(file, _dir.Path, Ct);
 
         var saved = await SavedEnvAsync("qa");
-        saved.Select(p => p.Key).ShouldBe(["Extends", "ImageTag"], ignoreOrder: true);
+        saved.Select(p => p.Key).ShouldBe(["Extends", "ImageTag", "TargetConfig"], ignoreOrder: true);
+        saved["TargetConfig"]!.ToJsonString().ShouldBe("""{"nomad":{"jobPrefix":"qa"}}""");
         var reloaded = await _sut.LoadFileAsync(_dir.Path, Ct);
         ((string)Nomad(reloaded.Environments["qa"])["namespace"]!).ShouldBe("staging");
     }

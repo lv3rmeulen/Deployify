@@ -118,11 +118,8 @@ public static class NomadJobRuns
         {
             if (await client.GetJobJsonAsync(name, ct) is { } existing)
             {
-                // Another team's job of the same name is neither purged nor replaced.
-                if (!NomadClient.IsDeployifys(existing))
-                {
-                    throw new InvalidOperationException(NomadClient.ForeignJobMessage(name));
-                }
+                // Another team's or environment's job of the same name is neither purged nor replaced.
+                client.EnsureNotForeign(name, existing);
 
                 // Nomad won't change a job's type: a job that ran as a service is purged first.
                 if (TypeOf(existing) is { } type && type != "batch")

@@ -71,6 +71,15 @@ Canary and blue-green use Nomad's own canaries, as on the Nomad target; see [can
 Canaries need room next to the running allocations, including an Envoy sidecar for each Connect
 service; see [canary and blue-green capacity](/Deployify/targets/nomad/#canary-and-blue-green-capacity).
 
+`jobPrefix` keeps environments that share a Nomad namespace, or a Consul catalog, apart, and
+`env add --extends` gives each new environment its own; see
+[Sharing a namespace](/Deployify/targets/nomad/#sharing-a-namespace). Every Nomad namespace registers in
+the same Consul catalog, so here two environments need different prefixes even in different Nomad
+namespaces. The Connect services, upstreams and the ingress gateway carry the prefix, while the
+`NOMAD_UPSTREAM_ADDR_<SERVICE>` variables Deployify adds don't. Each environment's gateway takes the same host
+ports, so two of them can't share a node. Intentions name Connect services, so with deny-by-default
+each environment needs its own (`pr-42-web` → `pr-42-api`).
+
 `deployify dashboard` shows the jobs and their allocations as on the Nomad target, read from the Nomad
 in the `nomad` block; see [the resource server](/Deployify/guides/resource-server/).
 

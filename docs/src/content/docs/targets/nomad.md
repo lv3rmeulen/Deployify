@@ -116,6 +116,32 @@ Notes:
   that name doesn't run. Rename the service, stop and purge that job, or hand it to Deployify by
   adding `deployify-managed = "true"` to its meta.
 
+## Sharing a namespace
+
+A job is named after its service, so two environments in one Nomad namespace would replace each
+other's jobs. `jobPrefix` keeps them apart: with `"jobPrefix": "pr-42"`, the service `api` runs as the
+job `pr-42-api`. Its service registration, Nomad Variables (`nomad/jobs/pr-42-api`), rollback copies and
+host volumes carry the prefix too, and its services look each other up by those names. Commands,
+settings and the dashboard keep using the service's own name, `api`; `deployify explain` shows the job's.
+
+`env add --extends`, which the GitHub Action uses for PR environments, gives each new environment its
+own name as the prefix (`pr-42`, or `pr-42-shop` when the base has the prefix `shop`). Set it yourself in
+`targetConfig.nomad.jobPrefix` or with `deployify env set <name> --nomad-job-prefix`. It takes lowercase
+letters, digits and single `-`, and a prefixed name can have 63 characters. Changing the prefix of a
+deployed environment makes new jobs and new, empty volumes, and leaves the old ones: run `destroy` first.
+
+A prefixed job records its prefix in its meta as `deployify-job-prefix`. Only a job with exactly the
+environment's prefix is its own, so `plan`, `prune` and `destroy` leave other environments' jobs alone,
+and `apply` refuses to replace one.
+
+What the prefix doesn't separate:
+
+- **Fixed host ports.** Environments whose services take the same fixed port (a Dapr sidecar,
+  `fixedPorts`, `registerServices: false` or `raw_exec`) can't share a node, so each needs a node of its own.
+- **Host volumes from the clients' configuration.** With `"createVolumes": false`, each environment's
+  volumes must be configured under their prefixed names.
+- **Dapr app IDs.** They stay as the AppHost has them, because the apps call each other by them.
+
 ## Volumes
 
 Each volume a resource has in the AppHost (`WithVolume`, `WithDataVolume`) becomes a Nomad host

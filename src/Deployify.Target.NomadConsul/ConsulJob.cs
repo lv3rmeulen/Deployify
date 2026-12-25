@@ -17,8 +17,11 @@ namespace Deployify.Target.NomadConsul;
 /// </summary>
 public sealed class ConsulJob : INomadJobModel
 {
-    /// <summary>Job and service name (matches the Aspire resource name).</summary>
+    /// <summary>The service: the Aspire resource's name.</summary>
     public string Name { get; set; } = string.Empty;
+
+    /// <summary>The job's ID in Nomad, and the Consul service it registers (see <see cref="NomadJobNames"/>).</summary>
+    public string JobId { get => field ?? Name; set; }
 
     public string? Image { get; set; }
     public string? ImageTag { get; set; }
@@ -90,7 +93,7 @@ public sealed class ConsulPort
 {
     public string Label { get; set; } = string.Empty;
 
-    /// <summary>The Connect service the binding registers as: the job's name for its first, <c>{job}-{binding}</c> for the others.</summary>
+    /// <summary>The Connect service the binding registers as: the job's ID for its first, <c>{job}-{binding}</c> for the others.</summary>
     public string ServiceName { get; set; } = string.Empty;
 
     public int ContainerPort { get; set; }

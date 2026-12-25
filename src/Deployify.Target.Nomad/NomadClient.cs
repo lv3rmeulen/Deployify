@@ -27,9 +27,12 @@ public sealed class NomadClient : IDisposable
 
     /// <param name="handler">TLS settings and the region (see <see cref="ApiConnection.Handler"/>); none for plain HTTP.</param>
     /// <param name="region">The region jobs are registered in, when they don't name one.</param>
+    /// <param name="names">What the environment's jobs are called; without a prefix by default.</param>
     public NomadClient(string address, string? token, ILogger<NomadClient> logger,
-        string @namespace = "default", string? registryPassword = null, HttpMessageHandler? handler = null, string? region = null)
+        string @namespace = "default", string? registryPassword = null, HttpMessageHandler? handler = null, string? region = null,
+        NomadJobNames? names = null)
     {
+        Names = names ?? NomadJobNames.Unprefixed;
         _logger = logger;
         _registryPassword = registryPassword;
         _region = region;
@@ -41,6 +44,9 @@ public sealed class NomadClient : IDisposable
             _http.DefaultRequestHeaders.Add("X-Nomad-Token", token);
         }
     }
+
+    /// <summary>What the environment's jobs are called, which also tells them from other environments' jobs.</summary>
+    public NomadJobNames Names { get; }
 
     /// <summary>The namespace every call works in.</summary>
     private string NamespaceName { get; }
@@ -61,9 +67,10 @@ public sealed class NomadClient : IDisposable
     }
 
     /// <summary>
-    /// Names of jobs in the configured namespace that are not dead. When
-    /// <paramref name="managedOnly"/> is true only jobs Deployify created are returned,
-    /// so plan never proposes deleting another team's jobs.
+    /// IDs of jobs in the configured namespace that are not dead. When
+    /// <paramref name="managedOnly"/> is true only jobs Deployify created for this environment
+    /// (see <see cref="NomadJobNames"/>) are returned, so plan never proposes deleting another
+    /// team's or another environment's jobs.
     /// </summary>
     public async Task<IReadOnlyList<string>> GetRunningJobNamesAsync(
         bool managedOnly = false, CancellationToken ct = default)
@@ -73,13 +80,13 @@ public sealed class NomadClient : IDisposable
         [
             .. jobs
                 .Where(j => !string.Equals(j.Status, "dead", StringComparison.OrdinalIgnoreCase))
-                .Where(j => !managedOnly || (j.Meta is not null && j.Meta.ContainsKey(ManagedMetaKey)))
+                .Where(j => !managedOnly || IsManaged(j))
                 .Select(j => j.Id)
         ];
     }
 
     /// <summary>
-    /// Every job in the namespace that carries Deployify's meta key, stopped (dead) ones included,
+    /// Every job in the namespace that Deployify created for this environment, stopped (dead) ones included,
     /// so destroy also purges jobs a rollback took out of service. Throws when Nomad can't be reached.
     /// </summary>
     public async Task<IReadOnlyList<string>> GetManagedJobNamesAsync(CancellationToken ct = default)
@@ -87,8 +94,10 @@ public sealed class NomadClient : IDisposable
         var resp = await _http.GetAsync($"v1/jobs?{Ns}&meta=true", ct);
         await EnsureSuccessAsync(resp, "list jobs", ct);
         var jobs = await resp.Content.ReadFromJsonAsync<List<NomadJobStub>>(ct) ?? [];
-        return [.. jobs.Where(j => j.Meta is not null && j.Meta.ContainsKey(ManagedMetaKey)).Select(j => j.Id)];
+        return [.. jobs.Where(IsManaged).Select(j => j.Id)];
     }
+
+    private bool IsManaged(NomadJobStub job) => job.Meta is not null && job.Meta.ContainsKey(ManagedMetaKey) && Names.HasPrefix(job.Meta);
 
     /// <summary>
     /// Asks Nomad what submitting the job file at <paramref name="jobPath"/> would change, using
@@ -607,43 +616,47 @@ public sealed class NomadClient : IDisposable
     }
 
     /// <summary>
-    /// Refuses to replace a job Deployify didn't create: one with the same ID that carries neither
-    /// <see cref="ManagedMetaKey"/> nor a run-once job's <see cref="NomadJobRuns.JobMetaKey"/>. Submitting
-    /// would overwrite another team's job and mark it as Deployify's, for prune and destroy to delete.
+    /// Refuses to replace a job that isn't this environment's: one with the same ID that Deployify
+    /// didn't create, or that carries another environment's prefix (see <see cref="NomadJobNames"/>).
+    /// Submitting would overwrite it and mark it as this environment's, for prune and destroy to delete.
     /// </summary>
     public async Task EnsureNotForeignAsync(string jobId, CancellationToken ct = default)
     {
-        if (await GetJobJsonAsync(jobId, ct) is { } existing && !IsDeployifys(existing))
+        if (await GetJobJsonAsync(jobId, ct) is { } existing)
         {
-            throw new InvalidOperationException(ForeignJobMessage(jobId));
+            EnsureNotForeign(jobId, existing);
         }
     }
 
-    /// <summary>True for a job (GET /v1/job/:id) that Deployify created: a service job or a run-once job.</summary>
-    public static bool IsDeployifys(string jobJson)
+    /// <summary><see cref="EnsureNotForeignAsync"/> for a job already read (GET /v1/job/:id).</summary>
+    public void EnsureNotForeign(string jobId, string jobJson)
     {
         using var doc = JsonDocument.Parse(jobJson);
-        return doc.RootElement.TryGetProperty("Meta", out var meta) && meta.ValueKind == JsonValueKind.Object &&
-               (meta.TryGetProperty(ManagedMetaKey, out _) || meta.TryGetProperty(NomadJobRuns.JobMetaKey, out _));
+        if (Names.ForeignReason(jobId, NomadJobNames.ReadMeta(doc.RootElement)) is { } reason)
+        {
+            throw new InvalidOperationException(reason);
+        }
     }
 
-    /// <summary>Why Deployify won't replace the job <paramref name="jobId"/>, and what to do about it.</summary>
-    public static string ForeignJobMessage(string jobId)
-        => $"Nomad already has a job named '{jobId}' that Deployify didn't create (its meta has no {ManagedMetaKey}), " +
-           "so Deployify won't replace it. Rename the service, stop and purge that job, or let Deployify take it over by " +
-           $"adding meta {{ {ManagedMetaKey} = \"true\" }} to it.";
-
     /// <summary>
-    /// The jobs in the namespace, whatever their status, that Deployify didn't create (see
-    /// <see cref="IsDeployifys"/>). Throws when Nomad can't be reached.
+    /// The jobs in the namespace, whatever their status, that aren't this environment's, each with why
+    /// Deployify won't replace it. Throws when Nomad can't be reached.
     /// </summary>
-    public async Task<IReadOnlySet<string>> GetForeignJobNamesAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyDictionary<string, string>> GetForeignJobsAsync(CancellationToken ct = default)
     {
         var resp = await _http.GetAsync($"v1/jobs?{Ns}&meta=true", ct);
         await EnsureSuccessAsync(resp, "list jobs", ct);
         var jobs = await resp.Content.ReadFromJsonAsync<List<NomadJobStub>>(ct) ?? [];
-        return jobs.Where(j => j.Meta is null || (!j.Meta.ContainsKey(ManagedMetaKey) && !j.Meta.ContainsKey(NomadJobRuns.JobMetaKey)))
-            .Select(j => j.Id).ToHashSet(StringComparer.Ordinal);
+        var foreign = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var job in jobs)
+        {
+            if (Names.ForeignReason(job.Id, job.Meta) is { } reason)
+            {
+                foreign[job.Id] = reason;
+            }
+        }
+
+        return foreign;
     }
 
     /// <summary>

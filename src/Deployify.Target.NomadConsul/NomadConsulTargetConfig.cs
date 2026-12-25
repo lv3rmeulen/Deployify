@@ -22,6 +22,15 @@ public sealed class NomadConsulTargetConfig : IJsonOnDeserialized, INomadTargetS
     /// <summary>How to reach Consul: <c>"consul": { "address", "token", "datacenter", "namespace", "caCert", … }</c>.</summary>
     public ConsulConnection Consul { get; set; } = new();
 
+    /// <summary>
+    /// Put before the name of every job, with a '-' between (<c>pr-42</c> makes <c>pr-42-api</c>), and so
+    /// of its Consul services, variables and host volumes, to keep environments that share a Nomad
+    /// namespace or a Consul catalog apart (see <see cref="NomadJobNames"/>). <c>env add --extends</c>
+    /// sets it to the new environment's name. Null (the default) names each job after its service.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? JobPrefix { get; set; }
+
     /// <summary>Nomad datacenters.</summary>
     public List<string> Datacenters { get; set; } = ["dc1"];
 

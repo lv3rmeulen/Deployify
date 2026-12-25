@@ -9,5 +9,10 @@
     <PackageVersion Include="Aspire.Hosting.Redis" Version="17.0.2" />
     <PackageVersion Include="Aspire.Npgsql" Version="17.0.2" />
     <PackageVersion Include="Aspire.StackExchange.Redis" Version="17.0.2" />
+    <!--
+      Pinned: Aspire.Hosting 17.0.2 brings in 18.1.0, which has a high-severity advisory (GHSA-r5w3-c3gf-w53h).
+      Remove the pin, and the reference in the project, once Aspire brings in 18.1.2 or later.
+    -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 </Project>

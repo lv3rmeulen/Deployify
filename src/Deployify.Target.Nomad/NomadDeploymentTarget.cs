@@ -61,7 +61,7 @@ public sealed class NomadDeploymentTarget(
                     .ToDictionary(kv => kv.Key, kv => ServiceDiscovery.ForDisplay(kv.Value)),
                 Ports = [.. j.Ports.Select(p => p.To.HasValue ? $"{p.Label}:{p.To}" : p.Label)],
                 Dependencies = j.Dependencies,
-                AdditionalInfo = new Dictionary<string, string> { ["namespace"] = cfg.Namespace, ["datacenters"] = string.Join(", ", cfg.Datacenters), ["mode"] = cfg.DeploymentMode.ToString(), ["volumes"] = DescribeVolumes(j.Volumes) }
+                AdditionalInfo = new Dictionary<string, string> { ["job"] = j.JobId, ["namespace"] = cfg.Namespace, ["datacenters"] = string.Join(", ", cfg.Datacenters), ["mode"] = cfg.DeploymentMode.ToString(), ["volumes"] = DescribeVolumes(j.Volumes) }
             })
         ];
     }
@@ -85,6 +85,7 @@ public sealed class NomadDeploymentTarget(
             cfg.CaCert, cfg.CaPath, cfg.ClientCert, cfg.ClientKey, cfg.TlsServerName, cfg.TlsSkipVerify, cfg.StateDirectory);
         return new(cfg.EffectiveAddress, Secrets.Resolve(cfg.Token, "NOMAD_TOKEN"),
             loggerFactory.CreateLogger<NomadClient>(), cfg.Namespace,
-            Secrets.Resolve(cfg.RegistryPassword, "DEPLOYIFY_REGISTRY_PASSWORD"), ApiConnection.Handler(tls, region), region);
+            Secrets.Resolve(cfg.RegistryPassword, "DEPLOYIFY_REGISTRY_PASSWORD"), ApiConnection.Handler(tls, region), region,
+            new NomadJobNames(cfg.JobPrefix));
     }
 }

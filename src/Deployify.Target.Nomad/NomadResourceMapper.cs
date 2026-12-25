@@ -8,12 +8,12 @@ using Deployify.Core.ResourceSources;
 namespace Deployify.Target.Nomad;
 
 /// <summary>A Deployify job as listed by GET /v1/jobs.</summary>
-internal sealed record NomadJobListing(string Id, string Status, bool Stop, long JobModifyIndex, long? SubmitTime);
+internal sealed record NomadJobListing(string Id, string Service, string Status, bool Stop, long JobModifyIndex, long? SubmitTime);
 
 /// <summary>Where a dashboard resource lives in Nomad, for its logs and commands.</summary>
 /// <param name="JobId">The job.</param>
 /// <param name="AllocId">The allocation, for an allocation resource; null for the job itself.</param>
-/// <param name="Task">The task whose logs are shown (the job's main task, named like the job).</param>
+/// <param name="Task">The task whose logs are shown (the job's main task, named like the service).</param>
 /// <param name="ActiveAllocs">The job's allocations that should be running, for job-wide logs and restart.</param>
 internal sealed record NomadResourceLocation(string JobId, string? AllocId, string Task, IReadOnlyList<string> ActiveAllocs);
 
@@ -29,9 +29,10 @@ internal static class NomadResourceMapper
     /// <summary>Command that stops one allocation so the scheduler replaces it.</summary>
     public const string RescheduleCommand = "reschedule";
 
-    /// <summary>Deployify's jobs from GET /v1/jobs?meta=true (the ones with its meta key).</summary>
-    public static IReadOnlyList<NomadJobListing> ManagedJobs(string jobListJson)
+    /// <summary>The environment's jobs from GET /v1/jobs?meta=true: Deployify's, named by <paramref name="names"/>.</summary>
+    public static IReadOnlyList<NomadJobListing> ManagedJobs(string jobListJson, NomadJobNames? names = null)
     {
+        names ??= NomadJobNames.Unprefixed;
         using var doc = JsonDocument.Parse(jobListJson);
         if (doc.RootElement.ValueKind != JsonValueKind.Array)
         {
@@ -41,10 +42,11 @@ internal static class NomadResourceMapper
         return
         [
             .. doc.RootElement.EnumerateArray()
-                .Where(j => j.TryGetProperty("Meta", out var meta) && meta.ValueKind == JsonValueKind.Object &&
-                            meta.TryGetProperty(NomadClient.ManagedMetaKey, out _))
+                .Where(j => NomadJobNames.ReadMeta(j) is { } meta && meta.ContainsKey(NomadClient.ManagedMetaKey) &&
+                            names.HasPrefix(meta))
                 .Select(j => new NomadJobListing(
                     Str(j, "ID") ?? "",
+                    names.Service(Str(j, "ID") ?? ""),
                     Str(j, "Status") ?? "",
                     Bool(j, "Stop"),
                     Long(j, "JobModifyIndex") ?? 0,
@@ -83,25 +85,25 @@ internal static class NomadResourceMapper
                 .ThenBy(a => Str(a, "ID"), StringComparer.Ordinal)
                 .ToList();
             var activeIds = active.Select(a => Str(a, "ID")!).ToList();
-            var task = MainTask(detail, job.Id) is { } t ? Str(t, "Name") ?? job.Id : job.Id;
+            var task = MainTask(detail, job.Service) is { } t ? Str(t, "Name") ?? job.Service : job.Service;
 
-            locations[job.Id] = new NomadResourceLocation(job.Id, null, task, activeIds);
+            locations[job.Service] = new NomadResourceLocation(job.Id, null, task, activeIds);
             resources.Add(MapJob(job, detail, active, @namespace, options));
 
             foreach (var alloc in active)
             {
                 var id = Str(alloc, "ID")!;
-                var name = AllocationName(job.Id, id);
+                var name = AllocationName(job.Service, id);
                 locations[name] = new NomadResourceLocation(job.Id, id, task, [id]);
-                resources.Add(MapAllocation(name, job.Id, alloc));
+                resources.Add(MapAllocation(name, job.Service, alloc));
             }
         }
 
         return (resources, locations);
     }
 
-    /// <summary>"api-1a2b3c4d": the job and the start of the allocation id, like the Nomad UI shows it.</summary>
-    public static string AllocationName(string jobId, string allocId) => $"{jobId}-{allocId[..Math.Min(8, allocId.Length)]}";
+    /// <summary>"api-1a2b3c4d": the service and the start of the allocation id, like the Nomad UI shows it.</summary>
+    public static string AllocationName(string service, string allocId) => $"{service}-{allocId[..Math.Min(8, allocId.Length)]}";
 
     private static ResourceSnapshot MapJob(
         NomadJobListing job, JsonElement? detail, IReadOnlyList<JsonElement> active, string @namespace, ResourceSourceOptions options)
@@ -146,9 +148,10 @@ internal static class NomadResourceMapper
                 $"{healthy}/{count} allocations running and healthy"));
         }
 
-        var task = MainTask(detail, job.Id);
+        var task = MainTask(detail, job.Service);
         var properties = new List<ResourceProperty>
         {
+            new("nomad.job", job.Id, "Job"),
             new("nomad.namespace", @namespace, "Namespace"),
             new("nomad.version", detail is { } v ? Long(v, "Version")?.ToString(CultureInfo.InvariantCulture) : null, "Job version"),
             new("nomad.count", $"{running}/{count}", "Running allocations"),
@@ -175,8 +178,8 @@ internal static class NomadResourceMapper
 
         return new ResourceSnapshot
         {
-            Name = job.Id,
-            DisplayName = job.Id,
+            Name = job.Service,
+            DisplayName = job.Service,
             ResourceType = JobType,
             State = state,
             StateStyle = style,
@@ -196,7 +199,7 @@ internal static class NomadResourceMapper
         };
     }
 
-    private static ResourceSnapshot MapAllocation(string name, string jobId, JsonElement alloc)
+    private static ResourceSnapshot MapAllocation(string name, string service, JsonElement alloc)
     {
         var clientStatus = Str(alloc, "ClientStatus") ?? "unknown";
         var healthy = Has(alloc, "DeploymentStatus", "Healthy") ? Bool(alloc, "DeploymentStatus", "Healthy") : (bool?)null;
@@ -228,7 +231,7 @@ internal static class NomadResourceMapper
             Name = name,
             DisplayName = name,
             ResourceType = AllocationType,
-            Parent = jobId,
+            Parent = service,
             State = state,
             StateStyle = style,
             CreatedAt = Long(alloc, "CreateTime") is { } created ? FromUnixNanos(created) : null,
@@ -309,8 +312,8 @@ internal static class NomadResourceMapper
         ];
     }
 
-    /// <summary>The job's own task (named like the job), not a sidecar such as "{job}-dapr".</summary>
-    private static JsonElement? MainTask(JsonElement? detail, string jobId)
+    /// <summary>The job's own task (named like the service), not a sidecar such as "{job}-dapr".</summary>
+    private static JsonElement? MainTask(JsonElement? detail, string service)
     {
         if (detail is not { } d)
         {
@@ -318,7 +321,7 @@ internal static class NomadResourceMapper
         }
 
         var tasks = Arr(d, "TaskGroups").SelectMany(g => Arr(g, "Tasks")).ToList();
-        return tasks.FirstOrDefault(t => Str(t, "Name") == jobId) is { ValueKind: JsonValueKind.Object } named
+        return tasks.FirstOrDefault(t => Str(t, "Name") == service) is { ValueKind: JsonValueKind.Object } named
             ? named
             : tasks.Count > 0 ? tasks[0] : null;
     }

@@ -19,6 +19,12 @@ internal sealed class FakeNomadServer : IDisposable
     /// <summary>Jobs by name; the value says whether it carries Deployify's meta key.</summary>
     public Dictionary<string, bool> Jobs { get; } = [];
 
+    /// <summary>The meta of the jobs submitted here, as Nomad keeps it.</summary>
+    public Dictionary<string, Dictionary<string, string>> Meta { get; } = [];
+
+    private Dictionary<string, string>? MetaOf(string job)
+        => !Jobs[job] ? null : Meta.GetValueOrDefault(job) ?? new Dictionary<string, string> { [NomadClient.ManagedMetaKey] = "true" };
+
     public List<string> Purged { get; } = [];
 
     /// <summary>Jobs whose spec on the "cluster" differs from what a plan submits (changed by hand).</summary>
@@ -89,11 +95,13 @@ internal sealed class FakeNomadServer : IDisposable
                 {
                     ID = j.Key,
                     Status = "running",
-                    Meta = j.Value ? new Dictionary<string, string> { [NomadClient.ManagedMetaKey] = "true" } : null
+                    Meta = MetaOf(j.Key)
                 })));
             case ("POST", "/v1/jobs"):
             {
-                var id = JsonDocument.Parse(body).RootElement.GetProperty("Job").GetProperty("ID").GetString()!;
+                var job = JsonDocument.Parse(body).RootElement.GetProperty("Job");
+                var id = job.GetProperty("ID").GetString()!;
+                Meta[id] = job.GetProperty("Meta").Deserialize<Dictionary<string, string>>()!;
                 Jobs[id] = true;
                 Edited.Remove(id);
                 return (200, "{\"EvalID\":\"eval-1\"}");
@@ -135,7 +143,7 @@ internal sealed class FakeNomadServer : IDisposable
                 return (200, "{\"EvalID\":\"eval-2\"}");
             }
 
-            var meta = Jobs[rest] ? $",\"Meta\":{{\"{NomadClient.ManagedMetaKey}\":\"true\"}}" : "";
+            var meta = MetaOf(rest) is { } m ? $",\"Meta\":{JsonSerializer.Serialize(m)}" : "";
             return (200, $"{{\"ID\":\"{rest}\",\"Version\":1,\"Status\":\"running\",\"Stop\":false{meta}}}");
         }
 

@@ -43,6 +43,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
         var nc = ReadConfig(config);
         // Read up front, so a typo fails even when no service has an HTTP endpoint to check.
         HealthCheckTypes.Parse(nc.HealthCheckType);
+        var names = new NomadJobNames(nc.JobPrefix);
         var ports = ServicePorts.Assign(manifest, nc.BasePort);
         // Only services that get a service {} block can be looked up; anything else stays on localhost.
         var discoverable = nc.RegisterServices
@@ -56,9 +57,9 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
         var resolver = new PlaceholderResolver(manifest, ports,
             new EndpointStrategy
             {
-                Host = n => discoverable.Contains(n) ? ServiceDiscovery.Token(n) : "localhost",
+                Host = n => discoverable.Contains(n) ? ServiceDiscovery.Token(names.JobId(n)) : "localhost",
                 PortText = (n, binding, containerPort) => dynamic.Contains(n)
-                    ? ServiceDiscovery.PortToken(n, SanitizeLabel(binding), containerPort)
+                    ? ServiceDiscovery.PortToken(names.JobId(n), SanitizeLabel(binding), containerPort)
                     : null
             },
             ParameterResolution.For(config));
@@ -81,6 +82,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             var job = new NomadJob
             {
                 Name = name,
+                JobId = names.JobId(name),
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
                 Count = overrides?.Count ?? 1,
                 Dependencies = resource.References?.Select(r => r.Name).ToList() ?? [],
@@ -133,7 +135,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             }
             else
             {
-                job.Volumes = [.. volumes];
+                job.Volumes = [.. volumes.Select(v => v with { Source = names.Volume(v.Source) })];
                 NomadVolumes.WarnIfShared(name, volumes, job.Count, logger);
             }
 
@@ -253,11 +255,11 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
 
         return new NomadApiJob
         {
-            Id = job.Name,
-            Name = job.Name,
+            Id = job.JobId,
+            Name = job.JobId,
             Namespace = nc.Namespace,
             Datacenters = [.. nc.Datacenters],
-            Meta = new Dictionary<string, string>(StringComparer.Ordinal) { [NomadClient.ManagedMetaKey] = "true" },
+            Meta = new NomadJobNames(nc.JobPrefix).Meta(),
             TaskGroups =
             [
                 new NomadTaskGroup
@@ -349,7 +351,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
         var checkType = !servicePort.IsHttp ? "tcp" : HealthCheckTypes.Parse(nc.HealthCheckType);
         return new NomadService
         {
-            Name = job.Name,
+            Name = job.JobId,
             PortLabel = servicePort.Label,
             Provider = nc.ServiceProvider,
             // The host ports of a service on dynamic ports, for ServiceDiscovery. Canary allocations
@@ -405,7 +407,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                     nc.RegistryAuth) is { } auth)
             {
                 taskConfig["auth"] = auth;
-                secrets = nc.RegistryAuth == RegistryAuthMode.Secret ? [RegistryCredentials.Secret(job.Name, job.Name)] : null;
+                secrets = nc.RegistryAuth == RegistryAuthMode.Secret ? [RegistryCredentials.Secret(job.JobId, job.Name)] : null;
             }
 
             // With host networking the container shares the host's ports, so Docker port
@@ -441,7 +443,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             Templates = job.SecretEnv.Count > 0 || job.DiscoveredEnv.Count > 0
                 ?
                 [
-                    ServiceDiscovery.Template(job.Name, job.DiscoveredEnv,
+                    ServiceDiscovery.Template(job.JobId, job.DiscoveredEnv,
                         job.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.Ordinal),
                         nc.ServiceProvider)
                 ]

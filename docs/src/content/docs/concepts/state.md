@@ -109,7 +109,7 @@ Every resource Deployify creates carries an ownership marker:
 
 | Target | Marker |
 |---|---|
-| Nomad, Nomad + Consul | job meta `deployify-managed = "true"` |
+| Nomad, Nomad + Consul | job meta `deployify-managed = "true"`, and `deployify-job-prefix` holding exactly the environment's `jobPrefix` (no such key without one) |
 | Kubernetes | namespace label `app.kubernetes.io/managed-by=deployify` |
 | Compose | the Compose project (`com.docker.compose.project` label) |
 | AWS ECS | service tags `deployify-managed-by=deployify` and `deployify-env=<environment>` |

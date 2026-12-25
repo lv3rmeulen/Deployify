@@ -13,6 +13,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Nomad and Nomad + Consul take a `jobPrefix`, which goes before the name of every job (`pr-42` runs
+  `api` as `pr-42-api`), and `env set --nomad-job-prefix` changes it.
 - HTTPS for Ingresses on the Kubernetes targets: `ingressTls.clusterIssuer` has cert-manager get each
   host a certificate, and `ingressTls.secretName` uses a certificate Secret you provide.
   `ingressAnnotations` adds annotations to every Ingress, for what the ingress controller reads there.
@@ -666,6 +668,20 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
     with only the data, labeled `deployify/data-only`, and deploying the service again reattaches
     it. `destroy --volumes` deletes them, along with the data that earlier prunes kept. On Helm,
     the claims carry `helm.sh/resource-policy: keep`, so `helm uninstall` leaves them too.
+- PR environments on Nomad and Nomad + Consul no longer replace and destroy their base's jobs. An
+  environment added with `env add --extends`, the PR environments the GitHub Action adds included,
+  inherited its base's Nomad namespace, and jobs were named after their service alone, so a pull
+  request deployed over the base and over every other pull request, and `preview-cleanup` or
+  `env expire` purged the shared jobs, with their secrets and data volumes. On Nomad + Consul a
+  namespace of its own didn't help, since all Nomad namespaces share Consul's catalog. A new extending
+  environment now gets `jobPrefix: "{environment}"` (`{environment}-{basePrefix}` when the base has
+  one), which its jobs, service registrations, Connect upstreams, Nomad Variables and host volumes
+  carry. A prefixed job records its prefix in its meta (`deployify-job-prefix`), and plan, apply,
+  prune, destroy and the dashboard only count jobs with exactly the environment's prefix as its own.
+  Environments without a prefix, those already in the state file included, keep their job names, and
+  their jobs don't change. After upgrading, a PR environment deploys to new jobs: deploy the base
+  again if a pull request may have replaced its jobs, and purge the jobs of services that only a
+  pull request had.
 - PR environments on the Kubernetes targets (Kubernetes, Helm, Argo CD, Flux, OVHcloud and OpenShift)
   no longer share namespaces. An environment added with `env add --extends`, the PR environments
   the GitHub Action adds included, inherited its base's `namespacePrefix`, so every pull request

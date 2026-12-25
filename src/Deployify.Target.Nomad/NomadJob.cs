@@ -6,7 +6,11 @@ namespace Deployify.Target.Nomad;
 
 public sealed class NomadJob : INomadJobModel
 {
+    /// <summary>The service: the Aspire resource's name.</summary>
     public string Name { get; set; } = string.Empty;
+
+    /// <summary>The job's ID in Nomad, and the name it registers its service under (see <see cref="NomadJobNames"/>).</summary>
+    public string JobId { get => field ?? Name; set; }
     public string? Image { get; set; }
     public string? ImageTag { get; set; }
     public int Count { get; set; } = 1;

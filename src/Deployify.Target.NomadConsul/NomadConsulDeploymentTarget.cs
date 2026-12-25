@@ -88,18 +88,18 @@ public sealed class NomadConsulDeploymentTarget(
     /// when Consul can't be reached the gate keeps waiting and says why.
     /// </summary>
     protected override async Task<HealthObservation> GateHealthAsync(
-        NomadConsulTargetConfig cfg, NomadClient client, string service, string revision, HealthObservation nomad,
+        NomadConsulTargetConfig cfg, NomadClient client, string job, string revision, HealthObservation nomad,
         CancellationToken ct)
     {
         if (nomad.State != HealthState.Healthy ||
-            await client.GetJobJsonAsync(service, ct) is not { } jobJson ||
-            !ConsulHealthGate.RegistersCheck(jobJson, service))
+            await client.GetJobJsonAsync(job, ct) is not { } jobJson ||
+            !ConsulHealthGate.RegistersCheck(jobJson, job))
         {
             return nomad;
         }
 
         var allocations = ConsulHealthGate.RunningAllocations(
-            await client.GetJobAllocationsJsonAsync(service, ct), NomadRollout.ParseVersion(revision));
+            await client.GetJobAllocationsJsonAsync(job, ct), NomadRollout.ParseVersion(revision));
         if (allocations.Count == 0)
         {
             return nomad;
@@ -109,20 +109,20 @@ public sealed class NomadConsulDeploymentTarget(
         try
         {
             using var consul = BuildConsulClient(cfg);
-            instances = await consul.GetServiceInstancesAsync(service, cfg.ConsulNamespace, cfg.ConsulDatacenter, ct);
+            instances = await consul.GetServiceInstancesAsync(job, cfg.ConsulNamespace, cfg.ConsulDatacenter, ct);
         }
         catch (System.Net.Http.HttpRequestException ex)
             when (ex.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
         {
             return HealthObservation.Failed(
-                $"Consul won't show the health of {service} ({ex.Message}); the Consul token needs service:read and node:read");
+                $"Consul won't show the health of {job} ({ex.Message}); the Consul token needs service:read and node:read");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return HealthObservation.Progressing($"{nomad.Detail}; can't read {service}'s health from Consul: {ex.Message}");
+            return HealthObservation.Progressing($"{nomad.Detail}; can't read {job}'s health from Consul: {ex.Message}");
         }
 
-        return ConsulHealthGate.Evaluate(nomad, allocations, instances, service);
+        return ConsulHealthGate.Evaluate(nomad, allocations, instances, job);
     }
 
     // ── Lifecycle (destroy / prune) ───────────────────────────────────────────
@@ -149,6 +149,7 @@ public sealed class NomadConsulDeploymentTarget(
                 Dependencies = job.Dependencies,
                 AdditionalInfo = new Dictionary<string, string>
                 {
+                    ["job"] = job.JobId,
                     ["nomadNamespace"] = cfg.NomadNamespace,
                     ["datacenters"] = string.Join(", ", cfg.Datacenters),
                     ["consulAddress"] = cfg.EffectiveConsulAddress,
@@ -198,7 +199,8 @@ public sealed class NomadConsulDeploymentTarget(
             cfg.NomadTlsServerName, cfg.NomadTlsSkipVerify, cfg.StateDirectory);
         return new(cfg.EffectiveNomadAddress, Secrets.Resolve(cfg.NomadToken, "NOMAD_TOKEN"),
             loggerFactory.CreateLogger<NomadClient>(), cfg.NomadNamespace,
-            Secrets.Resolve(cfg.RegistryPassword, "DEPLOYIFY_REGISTRY_PASSWORD"), ApiConnection.Handler(tls, region), region);
+            Secrets.Resolve(cfg.RegistryPassword, "DEPLOYIFY_REGISTRY_PASSWORD"), ApiConnection.Handler(tls, region), region,
+            new NomadJobNames(cfg.JobPrefix));
     }
 
     private ConsulClient BuildConsulClient(NomadConsulTargetConfig cfg)

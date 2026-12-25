@@ -137,6 +137,9 @@ extending environment the namespace prefix `{environment}-{basePrefix}`, so `pr-
 another pull request's namespaces or the base's. Its Ingress hosts are its own too, `{service}-pr-42.{domain}`
 (the base's `*.{domain}` wildcard DNS covers them), and an explicit Key Vault or Secret Manager
 `secretPrefix` becomes `pr-42-{prefix}`, so it doesn't write the base's secrets.
+On Nomad and Nomad + Consul each PR environment gets a `jobPrefix` of its own, so `pr-42` runs
+`pr-42-{service}` next to the base's jobs, with its own secrets and host volumes. See
+[Sharing a namespace](/Deployify/targets/nomad/#sharing-a-namespace) for what it still shares.
 
 `preview` runs `deployify ci` against it and comments where the preview is. `preview-cleanup` runs
 `deployify destroy --auto-approve --volumes`, which takes the environment's data with it.

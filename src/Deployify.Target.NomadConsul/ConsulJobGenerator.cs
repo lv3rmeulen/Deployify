@@ -50,6 +50,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
     {
         // Read up front, so a typo fails even when no service has an HTTP endpoint to check.
         HealthCheckTypes.Parse(consulCfg.HealthCheckType);
+        var names = new NomadJobNames(consulCfg.JobPrefix);
         var ports = ServicePorts.Assign(manifest, consulCfg.BasePort);
         // Each group has its own network namespace here; distinct ports still keep a sidecar off its app's port.
         var daprPorts = DaprSidecar.AssignPorts(manifest, config.Dapr, ports.Values);
@@ -70,6 +71,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             var job = new ConsulJob
             {
                 Name = name,
+                JobId = names.JobId(name),
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
                 Count = overrides?.Count ?? 1,
                 Dependencies = resource.References?.Select(r => r.Name)
@@ -89,7 +91,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 job.Ports.Add(new ConsulPort
                 {
                     Label = SanitizeLabel(label),
-                    ServiceName = mesh,
+                    ServiceName = names.JobId(mesh),
                     ContainerPort = ports[(name, label)],
                     Protocol = binding.IsHttp ? "http" : binding.Protocol ?? "tcp",
                     IsHttp = binding.IsHttp
@@ -122,7 +124,8 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                         inDynamicRange.Add(name);
                     }
 
-                    job.Upstreams.Add(new ConsulUpstream { DestinationName = mesh, LocalBindPort = localPort });
+                    job.Upstreams.Add(new ConsulUpstream { DestinationName = names.JobId(mesh), LocalBindPort = localPort });
+                    // Named after the service, without a jobPrefix, so the app reads the same variable in every environment.
                     job.Env[$"NOMAD_UPSTREAM_ADDR_{mesh.ToUpperInvariant().Replace('-', '_')}"] = $"localhost:{localPort}";
                     upstreamPorts[(dep, label)] = localPort;
                     localPort++;
@@ -173,7 +176,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
 
             unresolved.UnionWith(resolver.Unresolved);
 
-            job.Volumes = [.. NomadVolumes.Read(name, resource, logger)];
+            job.Volumes = [.. NomadVolumes.Read(name, resource, logger).Select(v => v with { Source = names.Volume(v.Source) })];
             NomadVolumes.WarnIfShared(name, job.Volumes, job.Count, logger);
 
             if (resource.HasDaprSidecar)
@@ -201,15 +204,16 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         var exposed = jobs.Where(jj => jj is { ExposeViaIngressGateway: true, Ports.Count: > 0 }).ToList();
         if (exposed.Count > 0)
         {
+            var gateway = string.IsNullOrWhiteSpace(consulCfg.IngressGatewayName) ? IngressJobName : consulCfg.IngressGatewayName;
             jobs.Add(new ConsulJob
             {
-                Name = string.IsNullOrWhiteSpace(consulCfg.IngressGatewayName)
-                    ? IngressJobName : consulCfg.IngressGatewayName,
+                Name = gateway,
+                JobId = names.JobId(gateway),
                 IsIngressGateway = true,
                 IngressListeners =
                 [
                     .. exposed
-                        .Select(j => new IngressListener { ServiceName = j.Name, Port = j.Ports[0].ContainerPort })
+                        .Select(j => new IngressListener { ServiceName = j.JobId, Port = j.Ports[0].ContainerPort })
                 ]
             });
         }
@@ -256,11 +260,11 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         var driver = config.ContainerRuntime == ContainerRuntime.Podman ? "podman" : "docker";
         return new NomadApiJob
         {
-            Id = job.Name,
-            Name = job.Name,
+            Id = job.JobId,
+            Name = job.JobId,
             Namespace = cfg.NomadNamespace,
             Datacenters = [.. cfg.Datacenters],
-            Meta = new Dictionary<string, string>(StringComparer.Ordinal) { [NomadClient.ManagedMetaKey] = "true" },
+            Meta = new NomadJobNames(cfg.JobPrefix).Meta(),
             TaskGroups = [job.IsIngressGateway ? IngressGatewayGroup(job) : ServiceGroup(job, config, cfg, driver)]
         };
     }
@@ -331,7 +335,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
 
         return new NomadService
         {
-            Name = job.Name,
+            Name = job.JobId,
             // Connect proxies to the container port, so register the number itself.
             PortLabel = job.Ports.Count > 0 ? job.Ports[0].ContainerPort.ToString(CultureInfo.InvariantCulture) : null,
             Checks = check is null ? null : [check],
@@ -383,7 +387,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 config.ContainerRegistry, cfg.RegistryAuth) is { } auth)
         {
             taskConfig["auth"] = auth;
-            secrets = cfg.RegistryAuth == RegistryAuthMode.Secret ? [RegistryCredentials.Secret(job.Name, job.Name)] : null;
+            secrets = cfg.RegistryAuth == RegistryAuthMode.Secret ? [RegistryCredentials.Secret(job.JobId, job.Name)] : null;
         }
 
         return new NomadTask
@@ -393,7 +397,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             Secrets = secrets,
             Config = taskConfig,
             Env = job.Env.Count > 0 ? new Dictionary<string, string>(job.Env, StringComparer.Ordinal) : null,
-            Templates = job.SecretEnv.Count > 0 ? [NomadVariables.Template(job.Name, job.SecretEnv.Keys)] : null,
+            Templates = job.SecretEnv.Count > 0 ? [NomadVariables.Template(job.JobId, job.SecretEnv.Keys)] : null,
             VolumeMounts = NomadVolumes.Mounts(job.Volumes),
             Resources = NomadServiceSettings.Resources(job.Name, cfg.Services, cfg.DefaultCpu, cfg.DefaultMemory)
         };
@@ -425,7 +429,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         [
             new NomadService
             {
-                Name = job.Name,
+                Name = job.JobId,
                 PortLabel = job.IngressListeners[0].Port.ToString(CultureInfo.InvariantCulture),
                 Connect = new NomadConsulConnect
                 {

@@ -332,7 +332,7 @@ public static class EnvCommand
     /// Switches an extending environment to another target, adding default settings for it
     /// where the base has none. The base's sections for other targets stay inherited. A Kubernetes
     /// section added here gets the environment's own namespace prefix, as <c>init</c> gives it, rather
-    /// than the shared default.
+    /// than the shared default, and a Nomad one its own job prefix.
     /// </summary>
     private static void ChangeTarget(EnvironmentConfig config, DeploymentTargetType target, string name)
     {
@@ -343,7 +343,11 @@ public static class EnvCommand
 
         config.Target = target;
         foreach (var (key, section) in BuildTargetConfig(target,
-                     TargetSettings.Defaults with { KubernetesNamespacePrefix = EnvironmentScopedSettings.NamespaceLabel(name) }))
+                     TargetSettings.Defaults with
+                     {
+                         KubernetesNamespacePrefix = EnvironmentScopedSettings.NamespaceLabel(name),
+                         NomadJobPrefix = EnvironmentScopedSettings.NamespaceLabel(name)
+                     }))
         {
             config.TargetConfig.TryAdd(key, section);
         }
@@ -393,6 +397,13 @@ public static class EnvCommand
             }
         }
 
+        if (config.Extends is not null && JobPrefix(config) is { } jobPrefix)
+        {
+            // Not the base's: see EnvironmentScopedSettings.
+            AnsiConsole.MarkupLineInterpolated(
+                $"  Nomad jobs: [cyan]{jobPrefix}-<service>[/] (its own; change with [cyan]deployify env set {name} --nomad-job-prefix[/])");
+        }
+
         if (activated)
         {
             AnsiConsole.MarkupLineInterpolated($"  Now active: [bold cyan]{name}[/]");
@@ -415,6 +426,11 @@ public static class EnvCommand
         public readonly Option<string?> NomadAddress = new("--nomad-address") { Description = "Update Nomad address." };
         public readonly Option<string?> NomadToken = new("--nomad-token") { Description = "Update the Nomad token reference (env:NAME)." };
         public readonly Option<string?> NomadNamespace = new("--nomad-namespace") { Description = "Update Nomad namespace." };
+        public readonly Option<string?> NomadJobPrefix = new("--nomad-job-prefix")
+        {
+            Description = "Update what goes before the job names, on Nomad and Nomad + Consul: services run as {prefix}-{service}. Lowercase letters, digits and '-' (empty string to remove)."
+        };
+
         public readonly Option<string?> NomadDatacenter = new("--nomad-datacenter") { Description = "Update Nomad datacenter." };
         public readonly Option<string?> NomadRegistryUser = new("--nomad-registry-username") { Description = "Docker registry username (empty string to remove)." };
         public readonly Option<string?> NomadRegistryPassword = new("--nomad-registry-password") { Description = "Docker registry password or token as env:NAME (empty string to remove)." };
@@ -451,7 +467,7 @@ public static class EnvCommand
         public Option[] All =>
         [
             GlobalOptions.ProjectPath, Registry, ImageTag, ContainerOs, ContainerArch,
-            NomadAddress, NomadToken, NomadNamespace, NomadDatacenter,
+            NomadAddress, NomadToken, NomadNamespace, NomadJobPrefix, NomadDatacenter,
             NomadRegistryUser, NomadRegistryPassword,
             NomadRegisterServices, NomadServiceProvider, NomadHealthCheckPath,
             KubernetesPrefix,
@@ -541,11 +557,19 @@ public static class EnvCommand
             return 1;
         }
 
+        if (pr.GetValue(o.NomadJobPrefix) is { Length: > 0 } jobPrefix && EnvironmentScopedSettings.NamespaceLabel(jobPrefix) != jobPrefix)
+        {
+            AnsiConsole.MarkupLineInterpolated(
+                $"[red]✗[/] --nomad-job-prefix '{jobPrefix}' can't start a job name: use lowercase letters, digits and single '-', such as '{EnvironmentScopedSettings.NamespaceLabel(jobPrefix)}'.");
+            return 1;
+        }
+
         var changes = new Changes(pr);
         SetImageSettings(changes, o, config);
         SetDapr(changes, o, config);
         SetDashboard(changes, o, config);
         SetNomad(changes, o, config);
+        SetNomadConsul(changes, o, config);
         SetKubernetes(changes, o, config);
 
         if (changes.Names.Count == 0)
@@ -601,6 +625,7 @@ public static class EnvCommand
         changes.Set(o.NomadAddress, v => nomad.Address = v);
         changes.Set(o.NomadToken, v => nomad.Token = v);
         changes.Set(o.NomadNamespace, v => nomad.Namespace = v);
+        changes.SetOrClear(o.NomadJobPrefix, v => nomad.JobPrefix = v);
         changes.Set(o.NomadDatacenter, v => nomad.Datacenters = [v]);
         changes.SetOrClear(o.NomadRegistryUser, v => nomad.RegistryUsername = v);
         changes.SetOrClear(o.NomadRegistryPassword, v => nomad.RegistryPassword = v);
@@ -613,6 +638,32 @@ public static class EnvCommand
             config.TargetConfig["nomad"] = JsonSerializer.SerializeToElement(nomad, TargetConfigJsonOptions.Default);
         }
     }
+
+    /// <summary>Applies the job prefix, the one Nomad option it shares, to a Nomad + Consul environment.</summary>
+    private static void SetNomadConsul(Changes changes, SetOptions o, EnvironmentConfig config)
+    {
+        if (config.Target != DeploymentTargetType.NomadConsul ||
+            !config.TargetConfig.TryGetValue("nomadconsul", out var raw) || raw is not JsonElement element)
+        {
+            return;
+        }
+
+        var nomad = element.Deserialize<NomadConsulTargetConfig>(TargetConfigJsonOptions.Default)!;
+        var before = changes.Names.Count;
+        changes.SetOrClear(o.NomadJobPrefix, v => nomad.JobPrefix = v);
+        if (changes.Names.Count > before)
+        {
+            config.TargetConfig["nomadconsul"] = JsonSerializer.SerializeToElement(nomad, TargetConfigJsonOptions.Default);
+        }
+    }
+
+    /// <summary>The job prefix of an environment on Nomad or Nomad + Consul; null for none, or on another target.</summary>
+    private static string? JobPrefix(EnvironmentConfig config)
+        => config.Target == DeploymentTargetType.Nomad && config.TargetConfig.TryGetValue("nomad", out var n) && n is JsonElement nomad
+            ? nomad.Deserialize<NomadTargetConfig>(TargetConfigJsonOptions.Default)?.JobPrefix
+            : config.Target == DeploymentTargetType.NomadConsul && config.TargetConfig.TryGetValue("nomadconsul", out var c) && c is JsonElement consul
+                ? consul.Deserialize<NomadConsulTargetConfig>(TargetConfigJsonOptions.Default)?.JobPrefix
+                : null;
 
     /// <summary>
     /// Applies the Kubernetes options to <c>targetConfig.kubernetes</c>, which the Kubernetes, Helm, Argo CD,
@@ -710,6 +761,7 @@ public static class EnvCommand
         string? NomadToken = null,
         string? NomadNamespace = null,
         string? NomadDatacenter = null,
+        string? NomadJobPrefix = null,
         string? KubernetesContext = null,
         string? KubernetesNamespacePrefix = null,
         string? KubernetesIngressDomain = null,
@@ -727,7 +779,7 @@ public static class EnvCommand
             DeploymentTargetType.Names.Compose => Sections(("compose", ComposeSettings(settings))),
             DeploymentTargetType.Names.AwsEcs => Sections(("ecs", new EcsTargetConfig())),
             DeploymentTargetType.Names.AzureContainerApps => Sections(("aca", new AcaTargetConfig())),
-            DeploymentTargetType.Names.NomadConsul => Sections(("nomadconsul", new NomadConsulTargetConfig())),
+            DeploymentTargetType.Names.NomadConsul => Sections(("nomadconsul", new NomadConsulTargetConfig { JobPrefix = settings.NomadJobPrefix })),
             // Helm deploys the Kubernetes target's manifests, so it reads the same settings.
             DeploymentTargetType.Names.Helm => Sections(
                 ("kubernetes", KubernetesSettings(settings)), ("helm", new HelmTargetConfig())),
@@ -760,6 +812,7 @@ public static class EnvCommand
         Address = NullIfBlank(s.NomadAddress),
         Token = NullIfBlank(s.NomadToken),
         Namespace = s.NomadNamespace ?? "default",
+        JobPrefix = s.NomadJobPrefix,
         Datacenters = [s.NomadDatacenter ?? "dc1"]
     };
 

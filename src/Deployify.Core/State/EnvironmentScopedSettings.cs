@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text;
 using System.Text.Json.Nodes;
 using Deployify.Core.Models;
@@ -11,13 +12,14 @@ namespace Deployify.Core.State;
 /// environment must not inherit them unchanged from the one it extends. With the base's values, PR
 /// environments would deploy over each other and over the base: the Kubernetes targets' namespaces
 /// (<c>{namespacePrefix}-{service}</c>, and destroying one would delete the others'), their Ingress and
-/// Route hosts, secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, and the
+/// Route hosts, the jobs of the Nomad targets (named after their service in one Nomad namespace, and in
+/// Consul's catalog), secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, and the
 /// folder an explicit <c>gitops.path</c> gives the Argo CD and Flux targets in their config repository.
 /// </summary>
 /// <remarks>
 /// Applied only when an extending environment is created (<see cref="Services.StateManager.CreateExtending"/>),
-/// never when one is loaded: an environment already in the state file keeps the namespaces it
-/// deployed to. Its own layer holds the new value, so <c>deployify env set</c> can still change it.
+/// never when one is loaded: an environment already in the state file keeps the namespaces
+/// and job names it deployed to. Its own layer holds the new value, so <c>deployify env set</c> can still change it.
 /// </remarks>
 public static class EnvironmentScopedSettings
 {
@@ -32,6 +34,8 @@ public static class EnvironmentScopedSettings
     {
         ScopeSecretPrefixes(inherited, NamespaceLabel(environment));
         ScopeGitOpsPath(inherited, NamespaceLabel(environment));
+        ScopeNomadJobPrefix(inherited, "nomad", DeploymentTargetType.Names.Nomad, NamespaceLabel(environment));
+        ScopeNomadJobPrefix(inherited, "nomadconsul", DeploymentTargetType.Names.NomadConsul, NamespaceLabel(environment));
         if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig)) is not { } targetKey ||
             inherited[targetKey] is not JsonObject targetConfig ||
             EnvironmentInheritance.FindKey(targetConfig, "kubernetes") is not { } kubernetesKey ||
@@ -74,6 +78,45 @@ public static class EnvironmentScopedSettings
         {
             gitops[pathKey] = $"{path.Trim().Replace('\\', '/').TrimEnd('/')}-{label}";
         }
+    }
+
+    /// <summary>
+    /// The Nomad targets' <c>jobPrefix</c> becomes <c>{label}</c>, or <c>{label}-{prefix}</c> when the base has one:
+    /// <c>pr-42</c> runs <c>pr-42-api</c> next to the base's <c>api</c>. A prefix and not a Nomad namespace,
+    /// because creating a namespace takes a management token, and Consul's catalog isn't divided by it.
+    /// An environment on <paramref name="target"/> without a <paramref name="section"/> gets one for it.
+    /// </summary>
+    private static void ScopeNomadJobPrefix(JsonObject inherited, string section, string target, string label)
+    {
+        var targetKey = EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig));
+        var targetConfig = targetKey is null ? null : inherited[targetKey] as JsonObject;
+        var sectionKey = targetConfig is null ? null : EnvironmentInheritance.FindKey(targetConfig, section);
+        if (sectionKey is null || targetConfig![sectionKey] is not JsonObject nomad)
+        {
+            if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.Target)) is not { } nameKey ||
+                inherited[nameKey] is not JsonValue name || !name.TryGetValue<string>(out var current) ||
+                !string.Equals(current, target, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (targetConfig is null)
+            {
+                inherited[targetKey ?? nameof(EnvironmentConfig.TargetConfig)] = targetConfig = [];
+            }
+
+            targetConfig[sectionKey ?? section] = nomad = [];
+        }
+
+        var prefixKey = EnvironmentInheritance.FindKey(nomad, "jobPrefix");
+        var prefix = prefixKey is not null && nomad[prefixKey] is JsonValue value &&
+                     value.TryGetValue<string>(out var configured) && !string.IsNullOrWhiteSpace(configured)
+            ? $"{label}-{configured.Trim()}"
+            : label;
+
+        // Spelled like the section's other keys (the state file is camelCase; older ones aren't).
+        var camel = nomad.Any(p => p.Key is [var first, ..] && char.IsLower(first));
+        nomad[prefixKey ?? (camel ? "jobPrefix" : "JobPrefix")] = prefix;
     }
 
     /// <summary>

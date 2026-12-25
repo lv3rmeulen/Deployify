@@ -115,6 +115,7 @@ deployify env set <name> [options]
 | `--nomad-address` | Update Nomad address. |  |
 | `--nomad-token` | Update the Nomad token reference (env:NAME). |  |
 | `--nomad-namespace` | Update Nomad namespace. |  |
+| `--nomad-job-prefix` | Update what goes before the job names, on Nomad and Nomad + Consul: services run as {prefix}-{service}. Lowercase letters, digits and '-' (empty string to remove). |  |
 | `--nomad-datacenter` | Update Nomad datacenter. |  |
 | `--nomad-registry-username` | Docker registry username (empty string to remove). |  |
 | `--nomad-registry-password` | Docker registry password or token as env:NAME (empty string to remove). |  |

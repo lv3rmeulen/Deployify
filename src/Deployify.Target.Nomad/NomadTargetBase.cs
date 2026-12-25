@@ -17,7 +17,11 @@ namespace Deployify.Target.Nomad;
 /// <summary>What the shared Nomad target code reads from a generated job (<see cref="NomadJob"/>, or Nomad + Consul's).</summary>
 public interface INomadJobModel
 {
+    /// <summary>The service: the Aspire resource's name.</summary>
     string Name { get; }
+
+    /// <summary>The job's ID in Nomad (see <see cref="NomadJobNames"/>).</summary>
+    string JobId { get; }
 
     /// <summary>Secret env vars, kept in the job's Nomad Variable.</summary>
     Dictionary<string, ResolvedValue> SecretEnv { get; }
@@ -37,6 +41,9 @@ public interface INomadTargetSettings
 
     /// <summary>The Nomad namespace of the jobs.</summary>
     string JobNamespace { get; }
+
+    /// <summary>What goes before the name of every job (see <see cref="NomadJobNames"/>); null for nothing.</summary>
+    string? JobPrefix { get; }
 
     List<string> Datacenters { get; }
 
@@ -96,10 +103,11 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
 
     /// <summary>
     /// The health of a version Nomad has reported on (<paramref name="nomad"/>); a target can hold a
-    /// healthy version back on more than Nomad knows. Nomad's view by default.
+    /// healthy version back on more than Nomad knows. <paramref name="job"/> is the job's ID, which its
+    /// service is registered as. Nomad's view by default.
     /// </summary>
     protected virtual Task<HealthObservation> GateHealthAsync(
-        TConfig cfg, NomadClient client, string service, string revision, HealthObservation nomad, CancellationToken ct)
+        TConfig cfg, NomadClient client, string job, string revision, HealthObservation nomad, CancellationToken ct)
         => Task.FromResult(nomad);
 
     /// <summary>Why <paramref name="job"/> can't have a canary or blue-green rollout, or null. Never with a volume.</summary>
@@ -144,7 +152,7 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
             return JobRunResult.Failed(ex.Message, job.Name);
         }
 
-        return await NomadJobRuns.RunAsync(client, path, job.Name, SecretValues(job), request, Clock(), JobPollDelay, ct);
+        return await NomadJobRuns.RunAsync(client, path, job.JobId, SecretValues(job), request, Clock(), JobPollDelay, ct);
     }
 
     // ── Generate, validate, plan, apply ───────────────────────────────────────
@@ -192,12 +200,12 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
 
         using var client = BuildClient(cfg);
         HashSet<string> running, managed;
-        IReadOnlySet<string> foreign;
+        IReadOnlyDictionary<string, string> foreign;
         try
         {
             running = [.. await client.GetRunningJobNamesAsync(ct: ct)];
             managed = [.. await client.GetRunningJobNamesAsync(managedOnly: true, ct)];
-            foreign = await client.GetForeignJobNamesAsync(ct);
+            foreign = await client.GetForeignJobsAsync(ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -211,20 +219,20 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
         var entries = new List<DiffEntry>();
         foreach (var job in jobs)
         {
-            // Another team's job of the same name: apply refuses to replace it.
-            if (foreign.Contains(job.Name))
+            // Another team's or environment's job of the same name: apply refuses to replace it.
+            if (foreign.TryGetValue(job.JobId, out var notOurs))
             {
-                entries.Add(new DiffEntry { ServiceName = job.Name, Kind = DiffKind.Unknown, Reason = NomadClient.ForeignJobMessage(job.Name) });
+                entries.Add(new DiffEntry { ServiceName = job.Name, Kind = DiffKind.Unknown, Reason = notOurs });
                 continue;
             }
 
-            if (!running.Contains(job.Name))
+            if (!running.Contains(job.JobId))
             {
                 entries.Add(new DiffEntry { ServiceName = job.Name, Kind = DiffKind.Added });
                 continue;
             }
 
-            var (diffType, error) = await TryPlanAsync(client, job.Name, paths[job.Name], SecretValues(job), ct);
+            var (diffType, error) = await TryPlanAsync(client, job.JobId, paths[job.Name], SecretValues(job), ct);
             entries.Add(diffType switch
             {
                 null => new DiffEntry { ServiceName = job.Name, Kind = DiffKind.Unknown, Reason = error },
@@ -233,10 +241,10 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
             });
         }
 
-        // Only jobs Deployify created are candidates for deletion.
-        foreach (var name in managed.Except(jobs.Select(j => j.Name)))
+        // Only jobs Deployify created for this environment are candidates for deletion.
+        foreach (var name in managed.Except(jobs.Select(j => j.JobId)))
         {
-            entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Removed });
+            entries.Add(new DiffEntry { ServiceName = client.Names.Service(name), Kind = DiffKind.Removed });
         }
 
         return entries;
@@ -247,11 +255,11 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
     /// A job whose secrets changed is planned with the new revision of them, so it shows as changed.
     /// </summary>
     private async Task<(string? DiffType, string? Error)> TryPlanAsync(
-        NomadClient client, string jobName, string jobPath, IReadOnlyDictionary<string, string> secrets, CancellationToken ct)
+        NomadClient client, string jobId, string jobPath, IReadOnlyDictionary<string, string> secrets, CancellationToken ct)
     {
         try
         {
-            var revision = secrets.Count > 0 ? await NomadSecretRevisions.PeekAsync(client, jobName, secrets, ct) : null;
+            var revision = secrets.Count > 0 ? await NomadSecretRevisions.PeekAsync(client, jobId, secrets, ct) : null;
             return (await client.PlanJobAsync(jobPath, revision, ct), null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -284,7 +292,7 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
         NomadClient client, TConfig cfg, TJob job, string outputDirectory, CancellationToken ct)
     {
         // Read the file plan already wrote — do not regenerate
-        var jobPath = Path.Combine(outputDirectory, NomadJobFile.FileName(job.Name));
+        var jobPath = Path.Combine(outputDirectory, NomadJobFile.FileName(job.JobId));
         if (!File.Exists(jobPath))
         {
             return new DeploymentResult
@@ -302,7 +310,7 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
             // Secrets first: the new job version's template reads them when its tasks start. The
             // running version keeps reading its own revision, so it doesn't restart.
             var secrets = SecretValues(job);
-            var revision = secrets.Count > 0 ? await NomadSecretRevisions.StageAsync(client, job.Name, secrets, ct) : null;
+            var revision = secrets.Count > 0 ? await NomadSecretRevisions.StageAsync(client, job.JobId, secrets, ct) : null;
             var evalId = await client.SubmitJobAsync(jobPath, revision, ct);
             OnSubmitted(job, evalId);
             return new DeploymentResult { ServiceName = job.Name, DeploymentId = evalId, Success = true };
@@ -321,7 +329,7 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
     {
         var cfg = GetConfig(config);
         using var client = BuildClient(cfg);
-        return await _rollout.CaptureAsync(client, cfg.JobNamespace, service, ct);
+        return Renamed(await _rollout.CaptureAsync(client, cfg.JobNamespace, client.Names.JobId(service), ct), service);
     }
 
     public async Task<AppliedRevision> ApplyServiceAsync(
@@ -346,7 +354,7 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
         {
             ServiceName = service,
             Success = true,
-            Revision = await NomadRollout.CurrentVersionAsync(client, service, ct)
+            Revision = await NomadRollout.CurrentVersionAsync(client, job.JobId, ct)
         };
     }
 
@@ -355,15 +363,17 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
     {
         var cfg = GetConfig(config);
         using var client = BuildClient(cfg);
-        var nomad = await _rollout.ObserveAsync(client, cfg.JobNamespace, service, revision, cfg.AutoRevert, ct);
-        return await GateHealthAsync(cfg, client, service, revision, nomad, ct);
+        var job = client.Names.JobId(service);
+        var nomad = await _rollout.ObserveAsync(client, cfg.JobNamespace, job, revision, cfg.AutoRevert, ct);
+        return await GateHealthAsync(cfg, client, job, revision, nomad, ct);
     }
 
     public async Task<string?> RestoreAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
         using var client = BuildClient(cfg);
-        return await _rollout.RestoreAsync(client, cfg.JobNamespace, snapshot, ct);
+        return await _rollout.RestoreAsync(
+            client, cfg.JobNamespace, Renamed(snapshot, client.Names.JobId(snapshot.ServiceName)), ct);
     }
 
     public Task<bool> HasNativeRollbackAsync(EnvironmentConfig config, CancellationToken ct = default)
@@ -393,9 +403,10 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
     {
         var cfg = GetConfig(config);
         using var client = BuildClient(cfg);
-        var nomad = await NomadRollout.ObserveCanariesAsync(client, service, candidate, cfg.AutoRevert, ct);
+        var job = client.Names.JobId(service);
+        var nomad = await NomadRollout.ObserveCanariesAsync(client, job, candidate, cfg.AutoRevert, ct);
         // The canaries are the running allocations of the candidate version.
-        return await GateHealthAsync(cfg, client, service, candidate, nomad, ct);
+        return await GateHealthAsync(cfg, client, job, candidate, nomad, ct);
     }
 
     /// <summary>Changes nothing: Nomad's canary count is fixed. Returns the canaries' share of the allocations.</summary>
@@ -403,7 +414,7 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
         EnvironmentConfig config, string service, string candidate, int percent, CancellationToken ct = default)
     {
         using var client = BuildClient(GetConfig(config));
-        return await NomadRollout.CanaryShareAsync(client, service, candidate, ct);
+        return await NomadRollout.CanaryShareAsync(client, client.Names.JobId(service), candidate, ct);
     }
 
     public async Task<string?> PromoteAsync(
@@ -411,7 +422,7 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
         CancellationToken ct = default)
     {
         using var client = BuildClient(GetConfig(config));
-        await _rollout.PromoteAsync(client, service, candidate, ct);
+        await _rollout.PromoteAsync(client, client.Names.JobId(service), candidate, ct);
         return candidate;
     }
 
@@ -427,7 +438,7 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
         using var client = BuildClient(GetConfig(config));
-        await foreach (var line in NomadLogs.ReadAsync(client, query.Service, query, ct))
+        await foreach (var line in NomadLogs.ReadAsync(client, client.Names.JobId(query.Service), query, ct))
         {
             yield return line;
         }
@@ -442,7 +453,7 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
     public async Task DeleteServiceAsync(EnvironmentConfig config, string service, DeleteOptions options, CancellationToken ct = default)
     {
         using var client = BuildClient(GetConfig(config));
-        await NomadLifecycle.DeleteServiceAsync(client, service, options, logger, ct);
+        await NomadLifecycle.DeleteServiceAsync(client, client.Names.JobId(service), options, logger, ct);
     }
 
     public Task<IReadOnlyList<string>> DescribeKeptAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
@@ -467,6 +478,13 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// <paramref name="snapshot"/> under another name. The rollout knows a job by its ID; the engine and
+    /// the journal know it by its service.
+    /// </summary>
+    private static ServiceSnapshot Renamed(ServiceSnapshot snapshot, string name)
+        => new() { ServiceName = name, Existed = snapshot.Existed, Revision = snapshot.Revision, Data = snapshot.Data };
 
     /// <summary>For explain: each volume and where it is mounted.</summary>
     protected static string DescribeVolumes(IReadOnlyList<NomadVolume> volumes)

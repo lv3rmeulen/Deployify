@@ -10,7 +10,7 @@ using Deployify.Core.ServiceLogs;
 namespace Deployify.Target.Nomad;
 
 /// <summary>
-/// A service's logs on Nomad: the stdout and stderr of the job's main task (named like the job),
+/// A service's logs on Nomad: the stdout and stderr of the job's main task (named like the service),
 /// in each of its running allocations, read through the client filesystem API. Shared by the
 /// Nomad and Nomad + Consul targets.
 /// </summary>
@@ -40,7 +40,7 @@ public static class NomadLogs
             throw new ServiceLogsException($"Nomad has no job '{jobId}' in this namespace. Is it deployed to this environment?");
         }
 
-        var allocations = PickAllocations(await client.GetJobAllocationsJsonAsync(jobId, ct), jobId);
+        var allocations = PickAllocations(await client.GetJobAllocationsJsonAsync(jobId, ct), query.Service);
         if (allocations.Count == 0)
         {
             yield break;
@@ -114,7 +114,7 @@ public static class NomadLogs
     /// The allocations that are running or about to; when there are none, the newest one, so the
     /// output of a job that keeps crashing can still be read. Oldest first.
     /// </summary>
-    internal static IReadOnlyList<NomadAllocation> PickAllocations(string allocationsJson, string jobId)
+    internal static IReadOnlyList<NomadAllocation> PickAllocations(string allocationsJson, string service)
     {
         using var doc = JsonDocument.Parse(allocationsJson);
         if (doc.RootElement.ValueKind != JsonValueKind.Array)
@@ -127,7 +127,7 @@ public static class NomadLogs
                 Id: Str(a, "ID"),
                 Status: Str(a, "ClientStatus"),
                 Created: a.TryGetProperty("CreateTime", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt64() : 0,
-                Task: MainTask(a, jobId)))
+                Task: MainTask(a, service)))
             .Where(a => !string.IsNullOrEmpty(a.Id))
             .OrderBy(a => a.Created)
             .ToList();
@@ -136,18 +136,18 @@ public static class NomadLogs
         return [.. picked.Select(a => new NomadAllocation(a.Id!, a.Task))];
     }
 
-    /// <summary>The task named like the job; otherwise the first that isn't a sidecar such as "{job}-dapr".</summary>
-    private static string MainTask(JsonElement alloc, string jobId)
+    /// <summary>The task named like the service; otherwise the first that isn't a sidecar such as "{job}-dapr".</summary>
+    private static string MainTask(JsonElement alloc, string service)
     {
         if (!alloc.TryGetProperty("TaskStates", out var states) || states.ValueKind != JsonValueKind.Object)
         {
-            return jobId;
+            return service;
         }
 
         var names = states.EnumerateObject().Select(p => p.Name).ToList();
-        return names.Contains(jobId, StringComparer.Ordinal)
-            ? jobId
-            : names.FirstOrDefault(n => !n.EndsWith("-dapr", StringComparison.Ordinal)) ?? jobId;
+        return names.Contains(service, StringComparer.Ordinal)
+            ? service
+            : names.FirstOrDefault(n => !n.EndsWith("-dapr", StringComparison.Ordinal)) ?? service;
     }
 
     private static string? Str(JsonElement e, string name)

@@ -227,7 +227,7 @@ public sealed class StateManager(SecretRegistry? secrets = null) : IStateManager
     /// <summary>
     /// A new environment <paramref name="name"/> that extends <paramref name="baseName"/>: its settings
     /// start as the base's, except the ones <see cref="EnvironmentScopedSettings"/> gives it of its own
-    /// (a Kubernetes namespace prefix), and saving writes only what differs from the base.
+    /// (such as a Kubernetes namespace prefix or a Nomad job prefix), and saving writes only what differs from the base.
     /// </summary>
     public static EnvironmentConfig CreateExtending(EnvironmentConfig baseConfig, string baseName, string name)
     {

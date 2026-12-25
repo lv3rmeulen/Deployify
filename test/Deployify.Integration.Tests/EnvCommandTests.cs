@@ -277,7 +277,8 @@ public sealed class EnvCommandTests
 
         var saved = System.Text.Json.Nodes.JsonNode.Parse(
             await System.IO.File.ReadAllTextAsync(System.IO.Path.Combine(dir.Path, "deployify-state.json"), TestContext.Current.CancellationToken))!;
-        saved["Environments"]!["canary"]!.AsObject().Count.ShouldBe(2); // Extends and ImageTag
+        saved["Environments"]!["canary"]!.AsObject().Count.ShouldBe(3); // Extends, ImageTag and TargetConfig
+        saved["Environments"]!["canary"]!["TargetConfig"]!.ToJsonString().ShouldBe("""{"nomad":{"JobPrefix":"canary"}}"""); // a job prefix of its own
     }
 
     [Fact]
@@ -353,6 +354,54 @@ public sealed class EnvCommandTests
 
         (await Root().InvokeAsync(new[] { "env", "set", "pr-42", "--project-path", dir.Path, "--kubernetes-ingress-host-suffix", "" }, ct)).ShouldBe(0);
         (await Kubernetes(dir.Path, "pr-42", ct)).IngressHostSuffix.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("Nomad", "nomad")]
+    [InlineData("NomadConsul", "nomadconsul")]
+    public async Task EnvSet_ChangesOrRemovesTheNomadJobPrefix_AndRefusesOneThatCantStartAName(string target, string section)
+    {
+        using var dir = new TempDir();
+        var ct = TestContext.Current.CancellationToken;
+        await Harness.WriteMultiEnvStateAsync(dir.Path, ct);
+        (await Root().InvokeAsync($"env add preview --project-path {dir.Path} --target {target} --non-interactive", ct)).ShouldBe(0);
+        (await JobPrefix("preview")).ShouldBeNull();
+        (await Root().InvokeAsync($"env add pr-42 --project-path {dir.Path} --extends preview", ct)).ShouldBe(0);
+        (await JobPrefix("pr-42")).ShouldBe("pr-42");
+
+        (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --nomad-job-prefix review-42", ct)).ShouldBe(0);
+        (await JobPrefix("pr-42")).ShouldBe("review-42");
+
+        (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --nomad-job-prefix Review_42", ct)).ShouldNotBe(0);
+        (await JobPrefix("pr-42")).ShouldBe("review-42");
+
+        (await Root().InvokeAsync(new[] { "env", "set", "pr-42", "--project-path", dir.Path, "--nomad-job-prefix", "" }, ct)).ShouldBe(0);
+        (await JobPrefix("pr-42")).ShouldBeNull();
+
+        async Task<string?> JobPrefix(string environment)
+        {
+            var config = (JsonElement)(await new StateManager().LoadFileAsync(dir.Path, ct)).Environments[environment].TargetConfig[section]!;
+            return System.Linq.Enumerable.FirstOrDefault(config.EnumerateObject(),
+                p => p.Name.Equals("jobPrefix", System.StringComparison.OrdinalIgnoreCase)) is { Value.ValueKind: JsonValueKind.String } p
+                ? p.Value.GetString()
+                : null;
+        }
+    }
+
+    [Theory]
+    [InlineData("Nomad", "nomad")]
+    [InlineData("NomadConsul", "nomadconsul")]
+    public async Task EnvAdd_WithExtends_AndAnotherTarget_GivesItAJobPrefix(string target, string section)
+    {
+        using var dir = new TempDir();
+        var ct = TestContext.Current.CancellationToken;
+        await Harness.WriteMultiEnvStateAsync(dir.Path, ct);
+        await Root().InvokeAsync($"env add preview --project-path {dir.Path} --target Compose --non-interactive", ct);
+
+        (await Root().InvokeAsync($"env add pr-42 --project-path {dir.Path} --extends preview --target {target}", ct)).ShouldBe(0);
+
+        var sf = await new StateManager().LoadFileAsync(dir.Path, ct);
+        ((JsonElement)sf.Environments["pr-42"].TargetConfig[section]!).GetProperty("JobPrefix").GetString().ShouldBe("pr-42");
     }
 
     private static async Task<Deployify.Target.Kubernetes.KubernetesTargetConfig> Kubernetes(string dir, string environment, System.Threading.CancellationToken ct)
