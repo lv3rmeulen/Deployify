@@ -478,6 +478,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Argo CD and Flux start a new `gitops.branch` even when the repository has another branch whose name
+  ends the same way. Deployify asked `git ls-remote` whether the branch existed, which matches the end
+  of each branch's name: with only `release/deploy` in the repository, `deploy` counted as existing,
+  and the first apply failed checking out `origin/deploy`.
 - A rollback on Argo CD or Flux puts the service's manifests back even when its secrets can't be.
   Restoring the out-of-band Secret, or the Vault or Key Vault versions, came first, and when kubectl or
   the vault failed there, the rollback stopped before reverting the commit: the service kept the

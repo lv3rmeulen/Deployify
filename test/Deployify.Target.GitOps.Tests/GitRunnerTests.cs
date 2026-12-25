@@ -215,6 +215,22 @@ public sealed class GitRunnerTests : IDisposable
         System.IO.File.Exists(git.UnpushedFile).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task ANewBranch_IsStarted_EvenWhenAnotherBranchEndsInItsName()
+    {
+        // git ls-remote "deploy" also lists release/deploy: that isn't the branch, which doesn't exist yet.
+        var (remote, git) = await RemoteWithACommitAsync();
+        RunGit(git.CheckoutDirectory, "push", "--quiet", "origin", "HEAD:refs/heads/release/deploy");
+
+        (await git.SyncAsync(remote, "deploy", Ct)).ShouldBeFalse();
+
+        await WriteAsync(git, "deployify/prod/api/deployment.yaml", "image: app:v1\n");
+        var commit = await git.CommitAsync("deployify/prod", "first on deploy", "t", "t@example.com", Ct);
+        await git.PushAsync("deploy", Ct);
+        RunGit(_dir.Path, "--git-dir", remote, "rev-parse", "deploy").Trim().ShouldBe(commit);
+        (await git.SyncAsync(remote, "deploy", Ct)).ShouldBeTrue();
+    }
+
     private static string RunGit(string directory, params string[] args)
     {
         var psi = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };

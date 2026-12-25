@@ -233,9 +233,11 @@ public sealed class GitRunner(string checkoutDirectory, ILogger logger, IProcess
         (await RunAsync(["fetch", "--prune", "origin"], ct)).EnsureSuccess($"git fetch {repoUrl}");
         await KeepUnpushedAsync(repoUrl, ct);
 
-        var heads = await RunAsync(["ls-remote", "--heads", "origin", branch], ct);
+        // ls-remote matches a pattern against the end of each ref: "deploy" also lists release/deploy. Only
+        // the branch itself counts.
+        var heads = await RunAsync(["ls-remote", "--heads", "origin", $"refs/heads/{branch}"], ct);
         heads.EnsureSuccess($"git ls-remote {repoUrl}");
-        var exists = !string.IsNullOrWhiteSpace(heads.Stdout);
+        var exists = heads.Stdout.Split('\n').Any(line => line.Split('\t') is [_, var name] && name.Trim() == $"refs/heads/{branch}");
         if (exists)
         {
             (await RunAsync(["checkout", "--force", "-B", branch, $"origin/{branch}"], ct)).EnsureSuccess($"git checkout {branch}");
