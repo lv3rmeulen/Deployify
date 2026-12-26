@@ -10,8 +10,9 @@ dashboard only shows telemetry.
 
 `deployify dashboard` fills that gap. It runs a standalone resource service for a deployed
 environment, reads what is actually running on the target, and serves it to the dashboard in the
-format the dashboard expects. It currently supports **Kubernetes**, **Nomad** and **Nomad + Consul**
-(whose Nomad jobs it shows as for the Nomad target).
+format the dashboard expects. It currently supports **Kubernetes**, **Helm** (whose releases it shows
+as for the Kubernetes target), **Nomad** and **Nomad + Consul** (whose Nomad jobs it shows as for the
+Nomad target).
 
 ## Quick start
 
@@ -52,7 +53,11 @@ For each resource the dashboard shows:
 Only Deployify's resources are shown. On Kubernetes that means namespaces labelled
 `app.kubernetes.io/managed-by=deployify` under the environment's `namespacePrefix`. Pods are listed by
 that label too, which Deployify puts on every pod template, so a poll doesn't fetch the cluster's other
-pods; a Deployment applied by an earlier version shows its pods after its next `apply`. On Nomad it means
+pods; a Deployment applied by an earlier version shows its pods after its next `apply`. On Helm, Helm
+labels what it installs `app.kubernetes.io/managed-by=Helm` instead, so objects with either label are
+read, and only those in the environment's own namespaces are shown; on a busy cluster the poll also
+fetches other Helm releases' objects, which it then drops. **Stop** lasts until the next deploy, which
+puts the chart's replica count back. On Nomad it means
 jobs carrying the `deployify-managed` meta key in the environment's namespace.
 
 :::caution[Secrets]

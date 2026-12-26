@@ -11,6 +11,7 @@ using Deployify.Core.Interfaces;
 using Deployify.Core.ServiceLogs;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
+using Deployify.Core.ResourceSources;
 using Deployify.Core.SecretBackends;
 using Deployify.Target.Kubernetes;
 using Microsoft.Extensions.Logging;
@@ -24,7 +25,7 @@ namespace Deployify.Target.Helm;
 /// targetConfig["kubernetes"]; secrets are synced exactly as the Kubernetes target does.
 /// </summary>
 public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IJobTarget,
-    IServiceLogSource
+    IServiceLogSource, IResourceSourceProvider
 {
     private readonly IPublisher _publisher;
     private readonly ILogger _logger;
@@ -100,6 +101,20 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     /// <summary>The release's pods are the Kubernetes target's: same labels, same namespace.</summary>
     public IAsyncEnumerable<ServiceLogLine> ReadLogsAsync(EnvironmentConfig config, ServiceLogQuery query, CancellationToken ct = default)
         => Kubernetes.ReadLogsAsync(config, query, ct);
+
+    /// <summary>
+    /// The environment's Deployments and pods, for <c>deployify dashboard</c>, as on the Kubernetes target.
+    /// Helm labels what it installs <c>managed-by: Helm</c>, so the objects are selected by either label;
+    /// only those in the environment's own namespaces, which stay Deployify's, are shown. Stopping a service
+    /// scales its Deployment to zero until it is started or the next deploy.
+    /// </summary>
+    public IResourceSource CreateResourceSource(EnvironmentConfig config, ResourceSourceOptions options, ILoggerFactory loggers)
+    {
+        var logger = loggers.CreateLogger<KubernetesResourceSource>();
+        var cfg = KubernetesDeploymentTarget.GetConfig(config);
+        return new KubernetesResourceSource(cfg, new KubectlRunner(cfg, logger, _processes), options, logger,
+            platform: "Helm", objectSelector: KubectlRunner.ManagedByDeployifyOrHelmSelector);
+    }
 
     // ── Configuration and tools ──────────────────────────────────────────────
 

@@ -19,22 +19,32 @@ public sealed class KubernetesResourceSource : PollingResourceSource
 {
     private readonly KubernetesTargetConfig _config;
     private readonly KubectlRunner _kubectl;
+    private readonly string _platform;
+    private readonly string? _objectSelector;
     private IReadOnlyDictionary<string, KubernetesResourceLocation> _locations =
         new Dictionary<string, KubernetesResourceLocation>(StringComparer.Ordinal);
 
+    /// <param name="platform">What <see cref="DisplayName"/> calls the cluster's deployments: Kubernetes, or Helm.</param>
+    /// <param name="objectSelector">
+    /// The label selector for the objects, in place of Deployify's own label: the Helm target's objects
+    /// carry Helm's (<see cref="KubectlRunner.ManagedByDeployifyOrHelmSelector"/>).
+    /// </param>
     internal KubernetesResourceSource(
-        KubernetesTargetConfig config, KubectlRunner kubectl, ResourceSourceOptions options, ILogger logger)
+        KubernetesTargetConfig config, KubectlRunner kubectl, ResourceSourceOptions options, ILogger logger,
+        string platform = "Kubernetes", string? objectSelector = null)
         : base(options, logger)
     {
         _config = config;
         _kubectl = kubectl;
+        _platform = platform;
+        _objectSelector = objectSelector;
     }
 
-    public override string DisplayName => $"Kubernetes ({_config.Context ?? "current context"}, {_config.NamespacePrefix}-*)";
+    public override string DisplayName => $"{_platform} ({_config.Context ?? "current context"}, {_config.NamespacePrefix}-*)";
 
     protected override async Task<IReadOnlyList<ResourceSnapshot>> GetResourcesAsync(CancellationToken ct)
     {
-        var managed = await _kubectl.GetManagedObjectsJsonAsync(ct);
+        var managed = await _kubectl.GetManagedObjectsJsonAsync(ct, _objectSelector);
         var pods = await _kubectl.GetManagedPodsJsonAsync(ct);
         var (resources, locations) = KubernetesResourceMapper.Map(managed, pods, _config, Options);
         _locations = locations;

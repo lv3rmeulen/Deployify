@@ -487,6 +487,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- `deployify dashboard` works on Helm, showing each release's Deployment with its pods, as on
+  Kubernetes. The Helm target had no dashboard, and reusing the Kubernetes one wasn't enough: Helm
+  labels what it installs `app.kubernetes.io/managed-by: Helm`, so a source selecting Deployify's label
+  found the namespaces and pods but no Deployments.
 - Helm stops generation when a service's name is longer than the 53 characters Helm allows in a
   release name, listing every such name. Such a name passed generate, validate and plan, and only
   `helm upgrade --install` refused it, at apply.

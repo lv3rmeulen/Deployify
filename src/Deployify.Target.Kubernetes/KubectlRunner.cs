@@ -569,18 +569,26 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     // ── Resource server ───────────────────────────────────────────────────────
 
     /// <summary>
+    /// What a Helm release's objects carry instead of <see cref="ManagedBySelector"/>: Helm sets
+    /// <c>app.kubernetes.io/managed-by: Helm</c> on every object it installs, upgrades or rolls back. The
+    /// namespaces stay Deployify's (they aren't in the chart), as do the pods (Helm leaves pod templates alone).
+    /// </summary>
+    public const string ManagedByDeployifyOrHelmSelector = "app.kubernetes.io/managed-by in (deployify,Helm)";
+
+    /// <summary>
     /// Every namespace, Deployment, Service, Ingress (or Route) and ConfigMap Deployify manages, across all
     /// namespaces, as one <c>List</c> (each item carries its <c>kind</c>). Throws when kubectl
-    /// can't ask the cluster.
+    /// can't ask the cluster. <paramref name="selector"/> replaces <see cref="ManagedBySelector"/>, for the
+    /// Helm target; the caller keeps what is in the environment's own namespaces.
     /// </summary>
-    public async Task<string> GetManagedObjectsJsonAsync(CancellationToken ct = default)
+    public async Task<string> GetManagedObjectsJsonAsync(CancellationToken ct = default, string? selector = null)
     {
         // Routes only exist on OpenShift: asking another cluster for them fails the whole get.
         var kinds = config.Routes is { Enabled: true }
             ? "namespaces,deployments,services,ingresses,routes,configmaps"
             : "namespaces,deployments,services,ingresses,configmaps";
         var result = await RunAsync(ct, "get", kinds,
-            "--all-namespaces", "-l", ManagedBySelector, "-o", "json");
+            "--all-namespaces", "-l", selector ?? ManagedBySelector, "-o", "json");
         if (!result.Ok)
         {
             throw new InvalidOperationException($"kubectl could not list Deployify's resources: {result.Stderr.Trim()}");
