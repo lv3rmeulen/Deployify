@@ -243,6 +243,126 @@ public sealed class OpenShiftDeploymentTargetTests
     }
 
     [Fact]
+    public async Task EnvironmentsOnOneServer_WithDifferentTokens_EachRunWithTheirOwn()
+    {
+        // A server of this run's own, so the default kubeconfig files it writes are no one else's.
+        var server = $"https://api.{Guid.NewGuid():N}.example.com:6443";
+        var staging = Fixtures.Config(new { server, token = "staging-token" }, new { namespacePrefix = "staging" });
+        var prod = Fixtures.Config(new { server, token = "prod-token" }, new { namespacePrefix = "prod" });
+        using var target = Target(new FakeProcessRunner());
+
+        // As drift or env expire would, one environment after another in one process.
+        var stagingPath = KubeconfigOf(await target.ConnectAsync(staging, Ct));
+        var prodPath = KubeconfigOf(await target.ConnectAsync(prod, Ct));
+        var stagingAgain = KubeconfigOf(await target.ConnectAsync(staging, Ct));
+
+        prodPath.ShouldNotBe(stagingPath);
+        stagingAgain.ShouldBe(stagingPath);
+        File.ReadAllText(stagingPath).ShouldContain("token: \"staging-token\"");
+        File.ReadAllText(prodPath).ShouldContain("token: \"prod-token\"");
+    }
+
+    [Fact]
+    public async Task WhenTheRunEnds_ItsKubeconfigIsDeleted_ButNotOneAtAKubeconfigPath()
+    {
+        using var dir = new TempDir();
+        var server = $"https://api.{Guid.NewGuid():N}.example.com:6443";
+        var target = Target(new FakeProcessRunner());
+        var ownPath = KubeconfigOf(await target.ConnectAsync(Fixtures.Config(new { server, token = "t" }), Ct));
+        var userPath = KubeconfigOf(await target.ConnectAsync(Fixtures.TokenConfig(dir.File("mine.kubeconfig")), Ct));
+        File.Exists(ownPath).ShouldBeTrue();
+
+        target.Dispose();
+
+        File.Exists(ownPath).ShouldBeFalse();
+        File.Exists(userPath).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task AKubeconfigTwoTargetsUse_IsDeletedWhenTheLastIsDone()
+    {
+        var config = Fixtures.Config(new { server = $"https://api.{Guid.NewGuid():N}.example.com:6443", token = "t" });
+        var first = Target(new FakeProcessRunner());
+        var second = Target(new FakeProcessRunner());
+        var path = KubeconfigOf(await first.ConnectAsync(config, Ct));
+        KubeconfigOf(await second.ConnectAsync(config, Ct)).ShouldBe(path);
+
+        first.Dispose();
+        File.Exists(path).ShouldBeTrue();
+        second.Dispose();
+
+        File.Exists(path).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AfterDispose_ConnectingAgain_WritesTheKubeconfigAgain()
+    {
+        var config = Fixtures.Config(new { server = $"https://api.{Guid.NewGuid():N}.example.com:6443", token = "t" });
+        using var target = Target(new FakeProcessRunner());
+        await target.ConnectAsync(config, Ct);
+        target.Dispose();
+
+        var path = KubeconfigOf(await target.ConnectAsync(config, Ct));
+
+        File.Exists(path).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void TheSweep_DeletesWhatEndedRunsLeft_AndKeepsWhatRunningOnesUse()
+    {
+        using var dir = new TempDir();
+        var now = new DateTime(2026, 12, 26, 12, 0, 0, DateTimeKind.Utc);
+        string Write(string name, TimeSpan age)
+        {
+            var path = dir.File(name);
+            File.WriteAllText(path, "token: x");
+            File.SetLastWriteTimeUtc(path, now - age);
+            return path;
+        }
+
+        var ended = Write("api.a_6443-0123456789abcdef-111.kubeconfig", TimeSpan.FromMinutes(5));
+        var running = Write("api.a_6443-0123456789abcdef-222.kubeconfig", TimeSpan.FromMinutes(5));
+        var reusedId = Write("api.a_6443-0123456789abcdef-333.kubeconfig", TimeSpan.FromMinutes(5));
+        var mine = Write($"api.a_6443-0123456789abcdef-{Environment.ProcessId}.kubeconfig", TimeSpan.FromDays(3));
+        var oldUnowned = Write("api.a_6443.kubeconfig", TimeSpan.FromDays(2));
+        var newUnowned = Write("api.b_6443-0123456789abcdef.kubeconfig", TimeSpan.FromHours(1));
+        var oldTemp = Write(".api.a_6443.kubeconfig.0f0f.tmp", TimeSpan.FromHours(2));
+        var newTemp = Write(".api.a_6443.kubeconfig.1e1e.tmp", TimeSpan.FromMinutes(1));
+        var other = Write("notes.txt", TimeSpan.FromDays(30));
+
+        var deleted = OpenShiftKubeconfigFiles.Sweep(dir.Path, now, pid => pid switch
+        {
+            222 => now - TimeSpan.FromHours(1),
+            333 => now - TimeSpan.FromMinutes(1),
+            _ => null
+        });
+
+        deleted.ShouldBe([ended, reusedId, oldUnowned, oldTemp], ignoreOrder: true);
+        new[] { running, mine, newUnowned, newTemp, other }.ShouldAllBe(f => File.Exists(f));
+    }
+
+    [Fact]
+    public async Task EnvironmentsWithDifferentTokens_CantShareAKubeconfigPath()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("shared.kubeconfig");
+        var staging = Fixtures.Config(new { server = "https://api.ocp.example.com:6443", token = "staging-token", kubeconfigPath = path });
+        var prod = Fixtures.Config(new { server = "https://api.ocp.example.com:6443", token = "prod-token", kubeconfigPath = path });
+        var target = Target(new FakeProcessRunner());
+        await target.ConnectAsync(staging, Ct);
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => target.ConnectAsync(prod, Ct));
+
+        ex.Message.ShouldContain("kubeconfigPath");
+        ex.Message.ShouldNotContain("prod-token");
+        File.ReadAllText(path).ShouldContain("token: \"staging-token\"");
+        KubeconfigOf(await target.ConnectAsync(staging, Ct)).ShouldBe(path);
+    }
+
+    private static string KubeconfigOf(EnvironmentConfig connected)
+        => Kubernetes.KubernetesDeploymentTarget.GetConfig(connected).KubeConfigPath!;
+
+    [Fact]
     public async Task AServerWithoutAToken_FailsEveryService_WithWhatToSet()
     {
         using var dir = new TempDir();
@@ -293,12 +413,19 @@ public sealed class OpenShiftDeploymentTargetTests
     }
 
     [Fact]
-    public void TheDefaultKubeconfigPath_IsPerServer_AndSafeAsAFileName()
+    public void TheDefaultKubeconfigPath_IsPerServerAndToken_AndSafeAsAFileName()
     {
-        var path = OpenShiftKubeconfig.DefaultPath("https://api.ocp.example.com:6443/");
+        const string server = "https://api.ocp.example.com:6443/";
+        var tokenA = OpenShiftKubeconfig.Render(server, "token-a", null, false);
+        var tokenB = OpenShiftKubeconfig.Render(server, "token-b", null, false);
 
-        Path.GetFileName(path).ShouldBe("api.ocp.example.com_6443.kubeconfig");
+        var path = OpenShiftKubeconfig.DefaultPath(server, tokenA);
+
+        Path.GetFileName(path).ShouldBe($"api.ocp.example.com_6443-{OpenShiftKubeconfig.Fingerprint(tokenA)}-{Environment.ProcessId}.kubeconfig");
         path.ShouldContain(Path.Combine("deployify", "openshift"));
+        OpenShiftKubeconfig.DefaultPath(server, tokenA).ShouldBe(path);
+        OpenShiftKubeconfig.DefaultPath(server, tokenB).ShouldNotBe(path);
+        OpenShiftKubeconfig.DefaultPath(server, OpenShiftKubeconfig.Render(server, "token-a", null, true)).ShouldNotBe(path);
     }
 
     [Fact]

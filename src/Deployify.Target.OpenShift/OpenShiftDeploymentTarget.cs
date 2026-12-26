@@ -32,7 +32,7 @@ namespace Deployify.Target.OpenShift;
 /// </summary>
 public sealed class OpenShiftDeploymentTarget
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle,
-        IResourceSourceProvider, IServiceLogSource, IJobTarget
+        IResourceSourceProvider, IServiceLogSource, IJobTarget, IDisposable
 {
     /// <summary>API server URL used when openshift.server is unset.</summary>
     public const string ServerVariable = "OPENSHIFT_SERVER";
@@ -45,8 +45,12 @@ public sealed class OpenShiftDeploymentTarget
 
     private readonly ILogger _logger;
 
-    /// <summary>Kubeconfig files already written in this process.</summary>
-    private readonly HashSet<string> _written = new(StringComparer.Ordinal);
+    /// <summary>Kubeconfig files already written in this process, with the fingerprint of what each holds.</summary>
+    private readonly Dictionary<string, string> _written =
+        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+    /// <summary>Kubeconfigs of Deployify's own (no openshift.kubeconfigPath) this target wrote, deleted on dispose.</summary>
+    private readonly List<string> _owned = [];
 
     /// <summary>Clusters (kubeconfig and context) already found to serve Routes in this process.</summary>
     private readonly HashSet<string> _checked = new(StringComparer.Ordinal);
@@ -124,13 +128,33 @@ public sealed class OpenShiftDeploymentTarget
                                 $"The OpenShift target logs in to {server} with a token: set {TokenVariable}, or " +
                                 "targetConfig.openshift.token to an \"env:NAME\" reference. To use the kubeconfig " +
                                 $"'oc login' wrote instead, leave openshift.server and {ServerVariable} unset.");
-                var path = openshift.KubeconfigPath is { Length: > 0 } custom
-                    ? Path.GetFullPath(custom)
-                    : OpenShiftKubeconfig.DefaultPath(server);
-                if (_written.Add(path))
+                var content = OpenShiftKubeconfig.Render(server, token, openshift.CertificateAuthority, openshift.InsecureSkipTlsVerify);
+                var fingerprint = OpenShiftKubeconfig.Fingerprint(content);
+                var own = openshift.KubeconfigPath is not { Length: > 0 };
+                var path = own
+                    ? OpenShiftKubeconfig.DefaultPath(server, content)
+                    : Path.GetFullPath(openshift.KubeconfigPath!);
+                if (!_written.TryGetValue(path, out var written))
                 {
-                    await OpenShiftKubeconfig.WriteAsync(path,
-                        OpenShiftKubeconfig.Render(server, token, openshift.CertificateAuthority, openshift.InsecureSkipTlsVerify), ct);
+                    if (own)
+                    {
+                        // Clear out the kubeconfigs, and their tokens, that killed or crashed runs left.
+                        OpenShiftKubeconfigFiles.SweepOnce(OpenShiftKubeconfig.DefaultDirectory());
+                        OpenShiftKubeconfigFiles.Acquire(path);
+                        _owned.Add(path);
+                    }
+
+                    await OpenShiftKubeconfig.WriteAsync(path, content, ct);
+                    _written[path] = fingerprint;
+                }
+                else if (written != fingerprint)
+                {
+                    // Rewriting it would make kubectl run every later command of the other
+                    // environment with this one's token (or TLS settings).
+                    throw new InvalidOperationException(
+                        $"Two environments log in to OpenShift with different tokens or TLS settings but share " +
+                        $"openshift.kubeconfigPath '{path}', so one would run as the other. Give each environment " +
+                        "its own kubeconfigPath, or leave it unset.");
                 }
 
                 // Another kubeconfig or context would point at another cluster.
@@ -403,4 +427,31 @@ public sealed class OpenShiftDeploymentTarget
 
     public Task<IReadOnlyList<string>> DescribeKeptAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
         => Kubernetes.DescribeKeptAsync(Prepare(config), options, ct);
+
+    // ── Cleanup ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Deletes the kubeconfigs this target wrote, which hold the token. The CLI doesn't dispose its
+    /// targets, so they are deleted when the process exits too; aspire deploy disposes them when it
+    /// is done.
+    /// </summary>
+    public void Dispose()
+    {
+        _connectLock.Wait();
+        try
+        {
+            foreach (var path in _owned)
+            {
+                OpenShiftKubeconfigFiles.Release(path);
+                _written.Remove(path);
+                _checked.RemoveWhere(key => key.StartsWith(path + "|", StringComparison.Ordinal));
+            }
+
+            _owned.Clear();
+        }
+        finally
+        {
+            _connectLock.Release();
+        }
+    }
 }

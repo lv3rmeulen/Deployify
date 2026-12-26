@@ -49,8 +49,14 @@ client download includes it next to `oc`.
   `kubernetes.context` (or the current context), as `oc login` left them.
 - `token`: the bearer token for `server`. Prefer `"env:NAME"`; falls back to `OPENSHIFT_TOKEN`.
   Deployify writes it, with the server, to a kubeconfig of its own, owner-only on Linux and
-  macOS, at `{LocalApplicationData}/deployify/openshift/{server}.kubeconfig` (or `kubeconfigPath`).
-  Your `~/.kube/config` is left alone.
+  macOS, at `{LocalApplicationData}/deployify/openshift/{server}-{fingerprint}-{process}.kubeconfig`.
+  The fingerprint comes from the server, token and TLS settings, so environments that log in to
+  the same cluster with different tokens (staging and production, say) never share a file. Each
+  run gets a file of its own and deletes it when it ends, so the token doesn't stay on disk. If a
+  run is killed before it can, the next run deletes the file. Your `~/.kube/config` is left alone.
+- `kubeconfigPath`: write that kubeconfig somewhere else. Deployify doesn't delete it, because it's
+  yours, so it keeps the token after the run. The path must be the environment's own: if two
+  environments with different tokens share it, Deployify stops rather than run one as the other.
 - `certificateAuthority`: a PEM file with the CA that signed the API server's certificate, for
   clusters with a private CA. `insecureSkipTlsVerify: true` skips the check (test clusters only).
 - `routes.enabled`: `true` by default. Set it to `false` to generate Ingresses from the

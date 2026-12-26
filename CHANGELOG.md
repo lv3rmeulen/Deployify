@@ -1073,6 +1073,18 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- On OpenShift, environments that log in to the same server with different tokens shared one
+  kubeconfig (`{server}.kubeconfig`), so one could deploy, read or destroy as the other: in one
+  run that covers several environments (`drift`, `env expire`), only the first environment's token
+  was written, and two runs at once on one machine overwrote each other's. The kubeconfig is now
+  named after the server and a fingerprint of its token and TLS settings. Two environments with
+  different tokens that set the same `openshift.kubeconfigPath` now stop with an error instead.
+- On OpenShift, the kubeconfig Deployify writes to log in with `openshift.server` and a token
+  stayed on disk after the run, token included. Each run now writes a file of its own,
+  `{server}-{fingerprint}-{process}.kubeconfig`, and deletes it when it ends. The next run deletes
+  files left by runs that were killed or crashed, and, once they're a day old, the
+  `{server}.kubeconfig` files earlier versions wrote. A kubeconfig at `openshift.kubeconfigPath` is
+  left alone.
 - The Kubernetes target's API fallback no longer logs the API's error responses, which can echo
   the object sent, an inline Secret's values included. An error now carries the API's own message,
   and for a Secret only the HTTP status.

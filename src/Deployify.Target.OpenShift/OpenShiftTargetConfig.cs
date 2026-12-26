@@ -34,7 +34,10 @@ public sealed class OpenShiftTargetConfig
 
     /// <summary>
     /// Where the kubeconfig for <see cref="Server"/> and <see cref="Token"/> is written. Default:
-    /// <c>{LocalApplicationData}/deployify/openshift/{server}.kubeconfig</c>.
+    /// <c>{LocalApplicationData}/deployify/openshift/{server}-{fingerprint}-{process}.kubeconfig</c>, one
+    /// file per server, token and TLS settings and per run, deleted when the run ends. A path set here
+    /// is never deleted, so it keeps the token, and must be the environment's own: two environments
+    /// with different tokens can't share one.
     /// </summary>
     public string? KubeconfigPath { get; set; }
 
