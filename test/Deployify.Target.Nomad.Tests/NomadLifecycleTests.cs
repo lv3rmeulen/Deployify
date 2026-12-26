@@ -140,7 +140,11 @@ public sealed class NomadLifecycleTests : IDisposable
 
                 var bytes = Encoding.UTF8.GetBytes(body);
                 ctx.Response.StatusCode = status;
-                await ctx.Response.OutputStream.WriteAsync(bytes);
+                if (bytes.Length > 0) // an empty write ends the response twice, which garbles the next one
+                {
+                    await ctx.Response.OutputStream.WriteAsync(bytes);
+                }
+
                 ctx.Response.Close();
             }
         }

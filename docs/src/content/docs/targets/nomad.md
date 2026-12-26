@@ -172,8 +172,10 @@ the job's namespace, on a node in `datacenters`, and waits until it is ready. It
 built-in `mkdir` plugin, which makes a directory in that node's `host_volumes_dir`. This needs
 Nomad 1.10 or later and a token with `host-volume-create` (or `host-volume-write`) in the namespace.
 A host volume that already exists with that name is used as it is, so you can create one yourself
-first. A new volume gets the capabilities `single-node-writer` and `single-node-reader-only`, for services
-that mount it writable and read-only.
+first, with any `single-node` access mode (`single-node-reader-only` only for services that mount it
+read-only). With `single-node-single-writer`, Nomad places nothing else that mounts the volume next to
+an instance that writes to it. A new volume gets the capabilities `single-node-writer` and
+`single-node-reader-only`, for services that mount it writable and read-only.
 
 **File ownership.** `mkdir` creates the directory with mode `0700`, owned by the user the Nomad
 client runs as, usually root. An image that starts as root and hands its data folder to its own
@@ -199,7 +201,8 @@ capability {
 ```
 
 **Configuring them on the clients instead.** With `"createVolumes": false`, Deployify creates
-nothing, and each host volume must be in a Nomad client's configuration, under the same name:
+nothing, and each host volume must exist, either created by you as above, with a token that has
+`host-volume-read` for Deployify, or in a Nomad client's configuration, under the same name:
 
 ```hcl
 client {

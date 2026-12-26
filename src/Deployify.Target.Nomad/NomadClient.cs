@@ -110,11 +110,8 @@ public sealed class NomadClient : IDisposable
         var (jobId, job) = await ReadJobAsync(jobPath, secretsRevision, ct);
         EnsureSecretsRevision(jobId, job);
         await EnsureRegistrySecretAsync(job, write: false, ct);
-        await RequestReadOnlyVolumesAsync(job, ct);
-        var resp = await _http.PostAsync($"v1/job/{Uri.EscapeDataString(jobId)}/plan?{Ns}",
-            JsonBody(new JsonObject { ["Job"] = InRegion(job), ["Diff"] = true }), ct);
-        await EnsureSuccessAsync(resp, "plan", ct);
-        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        await RequestVolumeAccessAsync(job, ct);
+        using var doc = await PlanAsync(job, ct);
         return doc.RootElement.TryGetProperty("Diff", out var diff) &&
                diff.ValueKind == JsonValueKind.Object &&
                diff.TryGetProperty("Type", out var type)
@@ -133,7 +130,11 @@ public sealed class NomadClient : IDisposable
         EnsureSecretsRevision(job["ID"]?.GetValue<string>() ?? "", job);
         await EnsureNotForeignAsync(job["ID"]?.GetValue<string>() ?? "", ct);
         await EnsureRegistrySecretAsync(job, write: true, ct);
-        await RequestReadOnlyVolumesAsync(job, ct);
+        if (!await RequestVolumeAccessAsync(job, ct))
+        {
+            await WarnAboutUnplaceableVolumesAsync(job, ct);
+        }
+
         var submitResp = await _http.PostAsync($"v1/jobs?{Ns}", JsonBody(new JsonObject { ["Job"] = InRegion(job) }), ct);
         await EnsureSuccessAsync(submitResp, "submit", ct);
         using var doc = JsonDocument.Parse(await submitResp.Content.ReadAsStringAsync(ct));
@@ -418,23 +419,27 @@ public sealed class NomadClient : IDisposable
     /// <summary>The access mode it looks for when a group asks for one read-only.</summary>
     private const string ReaderAccess = "single-node-reader-only";
 
+    /// <summary>Access modes it only looks for when a group names them: any number of writers, or one.</summary>
+    private const string MultiWriterAccess = "single-node-multi-writer";
+    private const string SingleWriterAccess = "single-node-single-writer";
+
     /// <summary>
-    /// Lets <paramref name="job"/> be placed when it mounts, read-only, a host volume that only has the
-    /// writer capability: one an earlier Deployify created, or one created by hand. Nomad never places a
-    /// group that asks for such a volume read-only, and doesn't change the capabilities of a volume in
-    /// use, so the group asks for it as a writer instead. The task still mounts it read-only.
+    /// Lets <paramref name="job"/> be placed with the host volumes it mounts, whatever single-node access
+    /// they allow. Without an access mode, Nomad only places a group where the volume has the default one
+    /// for reading or for writing, so a volume without that is asked for in a mode it does have. The task's
+    /// own mount stays read-only where the AppHost says so. Returns false when that isn't known to work: a
+    /// volume isn't a dynamic one, the token can't see it (Nomad then leaves it out of the list, without an
+    /// error), or it doesn't allow what the job needs.
     /// </summary>
-    private async Task RequestReadOnlyVolumesAsync(JsonObject job, CancellationToken ct)
+    private async Task<bool> RequestVolumeAccessAsync(JsonObject job, CancellationToken ct)
     {
-        var requests = (job["TaskGroups"] as JsonArray ?? []).OfType<JsonObject>()
-            .SelectMany(g => (g["Volumes"] as JsonObject ?? []).Select(v => v.Value).OfType<JsonObject>())
-            .Where(v => (string?)v["Type"] == "host" && (bool?)v["ReadOnly"] == true)
-            .ToList();
+        var requests = HostVolumeRequests(job);
         if (requests.Count == 0)
         {
-            return;
+            return true;
         }
 
+        var known = true;
         try
         {
             var existing = await ListHostVolumesAsync(ct);
@@ -446,18 +451,89 @@ public sealed class NomadClient : IDisposable
                     modes.UnionWith(await GetHostVolumeAccessModesAsync(volume.Id, ct));
                 }
 
-                if (modes.Contains(WriterAccess) && !modes.Contains(ReaderAccess))
-                {
-                    request["ReadOnly"] = false;
-                }
+                known &= SetAccess(request, modes);
             }
         }
         catch (HttpRequestException ex)
         {
-            // Volumes in the clients' configuration have no capabilities: with createVolumes off, the
-            // token needn't read dynamic ones, and Nomad may be too old to have them.
-            _logger.LogDebug(ex, "Could not read the capabilities of the host volumes that {Job} mounts read-only.", (string?)job["ID"]);
+            // Nomad before 1.10 has no dynamic host volumes, only those in the clients' configuration.
+            _logger.LogDebug(ex, "Could not read the access modes of the host volumes of {Job}.", (string?)job["ID"]);
+            return false;
         }
+
+        return known;
+    }
+
+    private static bool SetAccess(JsonObject request, HashSet<string> modes)
+    {
+        var readOnly = (bool?)request["ReadOnly"] == true;
+        string[] usable = readOnly
+            ? [ReaderAccess, WriterAccess, MultiWriterAccess, SingleWriterAccess]
+            : [WriterAccess, MultiWriterAccess, SingleWriterAccess];
+        switch (usable.FirstOrDefault(modes.Contains))
+        {
+            case null:
+                return false;
+            case WriterAccess when readOnly:
+                // Nomad never gives this mode to a group that asks for it read-only.
+                request["ReadOnly"] = false;
+                break;
+            case MultiWriterAccess:
+                request["AccessMode"] = MultiWriterAccess;
+                break;
+            case SingleWriterAccess:
+                request["AccessMode"] = SingleWriterAccess;
+                break;
+        }
+
+        return true;
+    }
+
+    private static List<JsonObject> HostVolumeRequests(JsonObject job)
+        => [.. (job["TaskGroups"] as JsonArray ?? []).OfType<JsonObject>()
+            .SelectMany(g => (g["Volumes"] as JsonObject ?? []).Select(v => v.Value).OfType<JsonObject>())
+            .Where(v => (string?)v["Type"] == "host")];
+
+    /// <summary>
+    /// Asks Nomad whether the volumes of <paramref name="job"/>, about to be registered, keep it from being
+    /// placed, and warns when they do: otherwise that only shows as a job that stays pending.
+    /// </summary>
+    private async Task WarnAboutUnplaceableVolumesAsync(JsonObject job, CancellationToken ct)
+    {
+        try
+        {
+            using var plan = await PlanAsync(job, ct);
+            if (!plan.RootElement.TryGetProperty("FailedTGAllocs", out var failed) || failed.ValueKind != JsonValueKind.Object ||
+                !failed.EnumerateObject().Any(g => LacksVolumes(g.Value)))
+            {
+                return;
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogDebug(ex, "Could not check whether {Job} can be placed with its volumes.", (string?)job["ID"]);
+            return;
+        }
+
+        _logger.LogWarning(
+            "Nomad can't place {Job}: no node that suits it has its host volumes ({Volumes}) with the access it needs. Check that " +
+            "they exist and are ready. If they do, the token may not be allowed to see them (host-volume-read in the namespace), " +
+            "so Deployify can't ask for the access mode they have.",
+            (string?)job["ID"], string.Join(", ", HostVolumeRequests(job).Select(v => (string?)v["Source"]).Distinct()));
+
+        // With a node out of resources, one does have the volumes.
+        static bool LacksVolumes(JsonElement group)
+            => group.TryGetProperty("ConstraintFiltered", out var filtered) && filtered.ValueKind == JsonValueKind.Object &&
+               filtered.TryGetProperty("missing compatible host volumes", out _) &&
+               !(group.TryGetProperty("NodesExhausted", out var exhausted) && exhausted.GetInt32() > 0);
+    }
+
+    private async Task<JsonDocument> PlanAsync(JsonObject job, CancellationToken ct)
+    {
+        var resp = await _http.PostAsync($"v1/job/{Uri.EscapeDataString((string?)job["ID"] ?? "")}/plan?{Ns}",
+            JsonBody(new JsonObject { ["Job"] = InRegion(job).DeepClone(), ["Diff"] = true }), ct);
+        await EnsureSuccessAsync(resp, "plan", ct);
+        return JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
     }
 
     /// <summary>The access modes of a host volume's capabilities; none when Nomad doesn't know the volume.</summary>
@@ -472,6 +548,7 @@ public sealed class NomadClient : IDisposable
         await EnsureSuccessAsync(resp, $"read host volume {id}", ct);
         var volume = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct)) as JsonObject;
         return [.. (volume?["RequestedCapabilities"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(c => (string?)c["AttachmentMode"] is null or "" or "file-system") // what the scheduler looks for
             .Select(c => (string?)c["AccessMode"]).OfType<string>()];
     }
 

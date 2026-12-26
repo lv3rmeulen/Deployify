@@ -690,6 +690,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - On Nomad + Consul, `autoRevert` and the `update` timings apply to the ingress gateway's job too. It had no
   update block, so Nomad used its own timings and didn't revert a gateway deployment that failed. Adding
   the block doesn't restart a running gateway.
+- On Nomad and Nomad + Consul, a service is placed with a host volume you created with only the access mode
+  `single-node-multi-writer` or `single-node-single-writer`; its job stayed pending. When a job can't be placed
+  because of a volume Deployify doesn't know or can't use, `apply` now warns and names it.
 - On Nomad, a service no longer restarts with an empty address for another service while that one is being
   replaced or, with `serviceProvider: consul`, fails its health check. It keeps the address it has until there
   is a new one. A service that starts while one it calls has no instance yet waits for it, unless that one's

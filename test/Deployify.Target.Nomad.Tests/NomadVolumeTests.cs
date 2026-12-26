@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Tests.Shared;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -188,11 +189,14 @@ public sealed class NomadVolumeTests : IDisposable
     // ── Read-only volumes ─────────────────────────────────────────────────────
 
     [Theory]
+    [InlineData("single-node-multi-writer", true, "single-node-multi-writer")]
+    [InlineData("single-node-single-writer", true, "single-node-single-writer")]
     [InlineData("single-node-writer", false)] // one an earlier Deployify created: Nomad places no reader of it
     [InlineData("single-node-writer single-node-reader-only", true)]
     [InlineData("single-node-reader-only", true)]
     [InlineData("", true)] // not a dynamic volume: one from the clients' configuration
-    public async Task AReadOnlyVolume_IsAskedForInAWayNomadCanPlace_AndStaysReadOnlyInTheTask(string accessModes, bool readOnly)
+    public async Task AReadOnlyVolume_IsAskedForInAWayNomadCanPlace_AndStaysReadOnlyInTheTask(
+        string accessModes, bool readOnly, string? asked = null)
     {
         _nomad.Existing["app.apphost-0a1b2c3d4e-pg-data"] = "ready";
         if (accessModes.Length > 0)
@@ -208,11 +212,13 @@ public sealed class NomadVolumeTests : IDisposable
         await client.PlanJobAsync(path, null, Ct);
         await client.SubmitJobAsync(path, null, Ct);
 
-        _nomad.Submitted.Count.ShouldBe(2); // plan and apply send the same, so a deployed job shows no change
+        // Plan and apply send the same, so a deployed job shows no change.
+        _nomad.Submitted.Count.ShouldBeGreaterThanOrEqualTo(2);
         foreach (var job in _nomad.Submitted)
         {
             var group = job["TaskGroups"]![0]!;
             ((bool)group["Volumes"]!["seed"]!["ReadOnly"]!).ShouldBe(readOnly);
+            ((string?)group["Volumes"]!["seed"]!["AccessMode"]).ShouldBe(asked);
             var mounts = group["Tasks"]![0]!["VolumeMounts"]!.AsArray();
             ((bool)mounts.Single(m => (string?)m!["Volume"] == "seed")!["ReadOnly"]!).ShouldBeTrue();
         }
@@ -227,8 +233,54 @@ public sealed class NomadVolumeTests : IDisposable
 
         await client.SubmitJobAsync(await WriteJobAsync("pg", dir.Path), null, Ct);
 
-        ((bool)_nomad.Submitted.Single()["TaskGroups"]![0]!["Volumes"]!["seed"]!["ReadOnly"]!).ShouldBeTrue();
+        ((bool)_nomad.Submitted[^1]["TaskGroups"]![0]!["Volumes"]!["seed"]!["ReadOnly"]!).ShouldBeTrue();
     }
+
+    [Theory]
+    [InlineData("single-node-writer single-node-reader-only", null)] // one Deployify created
+    [InlineData("single-node-single-writer single-node-writer", null)]
+    [InlineData("single-node-multi-writer", "single-node-multi-writer")]
+    [InlineData("single-node-single-writer", "single-node-single-writer")]
+    public async Task AWritableVolume_IsAskedForInAModeItAllows(string accessModes, string? asked)
+    {
+        const string Name = "app.apphost-0a1b2c3d4e-pg-data";
+        _nomad.Existing[Name] = "ready";
+        _nomad.AccessModes[Name] = accessModes.Split(' ');
+        using var dir = new TempDir();
+        using var client = Client();
+
+        await client.SubmitJobAsync(await WriteJobAsync("pg", dir.Path), null, Ct);
+
+        var request = _nomad.Submitted[^1]["TaskGroups"]![0]!["Volumes"]!.AsObject().Single(v => (string?)v.Value!["Source"] == Name).Value!;
+        ((string?)request["AccessMode"]).ShouldBe(asked);
+        ((bool?)request["ReadOnly"] ?? false).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("""{"missing compatible host volumes":1}""", 0, true)]
+    [InlineData("""{"missing compatible host volumes":1}""", 1, false)] // the volume's node is full
+    [InlineData("""{"missing drivers":1}""", 0, false)]
+    public async Task AJobItsVolumesKeepFromBeingPlaced_IsWarnedAbout_AndStillSubmitted(string filtered, int exhausted, bool warns)
+    {
+        // Nomad leaves volumes that a token can't read out of the list, without an error.
+        _nomad.PlanResponse = $$"""{ "FailedTGAllocs": { "pg": { "ConstraintFiltered": {{filtered}}, "NodesExhausted": {{exhausted}} } } }""";
+        var log = Substitute.For<ILogger<NomadClient>>();
+        using var dir = new TempDir();
+        using var client = new NomadClient(_nomad.Address, null, log);
+        var path = await WriteJobAsync("pg", dir.Path);
+
+        await client.PlanJobAsync(path, null, Ct); // apply may still create the volumes: no warning yet
+        Warnings(log).ShouldBeEmpty();
+        await client.SubmitJobAsync(path, null, Ct);
+
+        Warnings(log).Count.ShouldBe(warns ? 1 : 0);
+        Warnings(log).ShouldAllBe(w => w.Contains("app.apphost-0a1b2c3d4e-pg-data") && w.Contains("host-volume-read"));
+        _nomad.Requests.ShouldContain(r => r.Method == "POST" && r.Path == "/v1/jobs");
+    }
+
+    private static List<string> Warnings(ILogger log)
+        => [.. log.ReceivedCalls().Where(c => c.GetMethodInfo().Name == "Log" && (LogLevel)c.GetArguments()[0]! == LogLevel.Warning)
+            .Select(c => c.GetArguments()[2]!.ToString()!)];
 
     // ── Destroy ───────────────────────────────────────────────────────────────
 
@@ -313,6 +365,8 @@ public sealed class NomadVolumeTests : IDisposable
 
         public bool ListFails { get; set; }
 
+        public string PlanResponse { get; set; } = "{}";
+
         /// <summary>The access modes of existing volumes; a volume that isn't here has the writer's.</summary>
         public Dictionary<string, string[]> AccessModes { get; } = [];
 
@@ -376,7 +430,7 @@ public sealed class NomadVolumeTests : IDisposable
                 case ("POST", "/v1/job/pg/plan"):
                 case ("POST", "/v1/jobs"):
                     Submitted.Add(JsonNode.Parse(body)!["Job"]!.DeepClone().AsObject());
-                    return (200, "{}");
+                    return (200, path.EndsWith("/plan") ? PlanResponse : "{}");
                 case ("GET", "/v1/volumes") when ListFails:
                     return (403, "Permission denied");
                 case ("GET", "/v1/volumes"):

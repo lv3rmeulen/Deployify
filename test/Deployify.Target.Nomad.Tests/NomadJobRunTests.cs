@@ -361,7 +361,11 @@ public sealed class NomadJobRunTests
                 var bytes = Encoding.UTF8.GetBytes(response);
                 ctx.Response.StatusCode = status;
                 ctx.Response.ContentType = "application/json";
-                await ctx.Response.OutputStream.WriteAsync(bytes);
+                if (bytes.Length > 0) // an empty write ends the response twice, which garbles the next one
+                {
+                    await ctx.Response.OutputStream.WriteAsync(bytes);
+                }
+
                 ctx.Response.Close();
             }
         }
