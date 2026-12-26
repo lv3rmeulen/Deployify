@@ -331,10 +331,13 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             await KubernetesDeploymentTarget.EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
             await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
 
+            // Before anything is written: a release that can't be upgraded yet stops here.
+            await RecoverInterruptedReleaseAsync(config, svc.ServiceName, svc.Namespace, ct);
             var secretsChanged = await Kubernetes.SyncSecretsAsync(svc, config, kubectl, ct);
             // An inline Secret is part of the chart: a new version after the upgrade means new values.
             var inlineBefore = await KubernetesDeploymentTarget.InlineSecretVersionAsync(svc, kubectl, ct);
-            var result = await Helm(config).UpgradeInstallAsync(svc.ServiceName, chart, svc.Namespace, ct);
+            var result = await TrackAsync($"{svc.Namespace}/{svc.ServiceName}",
+                () => Helm(config).UpgradeInstallAsync(svc.ServiceName, chart, svc.Namespace, ct));
             if (!result.Ok)
             {
                 return result.ErrorOrOutput.Trim();
@@ -391,6 +394,109 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     private const string NamespaceKey = "namespace";
     private const string ReleaseStatusKey = "releaseStatus";
 
+    // ── Interrupted helm operations ───────────────────────────────────────────
+
+    /// <summary>The time a pending revision's age is measured from. Replaced in tests.</summary>
+    internal Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
+
+    /// <summary>
+    /// Releases ({namespace}/{service}) whose helm operation this process started and then killed (a
+    /// cancelled run, or a rollback that ran out of time): no helm is still at work on them.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, bool> _interrupted = new();
+
+    /// <summary>Runs a helm operation that changes the release, remembering the release when it's cancelled.</summary>
+    private async Task<T> TrackAsync<T>(string release, Func<Task<T>> operation)
+    {
+        try
+        {
+            return await operation();
+        }
+        catch (OperationCanceledException)
+        {
+            // ProcessRunner killed helm, which leaves the release pending-*.
+            _interrupted[release] = true;
+            throw;
+        }
+    }
+
+    private Task TrackAsync(string release, Func<Task> operation)
+        => TrackAsync(release, async () =>
+        {
+            await operation();
+            return true;
+        });
+
+    /// <summary>
+    /// Ends an install, upgrade or rollback that never finished, so Helm lets the release change
+    /// again. A killed helm leaves the release pending-*, and Helm then refuses every upgrade with
+    /// "another operation (install/upgrade/rollback) is in progress" until someone rolls it back by
+    /// hand. Runs only within a deploy, under the environment's lock, so no other Deployify run is at
+    /// work on the release. One this process interrupted itself is ended at once; any other only once
+    /// it has been pending longer than one helm operation can run, so a helm a killed CI job left
+    /// running, or one started by hand, is never cut short. An upgrade or rollback goes back to the
+    /// last revision that finished; a first install that never finished is uninstalled (its volumes
+    /// stay: their claims carry <c>helm.sh/resource-policy: keep</c>).
+    /// </summary>
+    private async Task RecoverInterruptedReleaseAsync(EnvironmentConfig config, string service, string ns, CancellationToken ct)
+    {
+        var helm = Helm(config);
+        if (await helm.StatusAsync(service, ns, ct) is not { IsPending: true } release)
+        {
+            return;
+        }
+
+        var key = $"{ns}/{service}";
+        var history = await helm.HistoryAsync(service, ns, ct);
+        var back = history.LastOrDefault(r => r.Revision < release.Revision && r.Status == "deployed")
+                   ?? history.LastOrDefault(r => r.Revision < release.Revision && r.Status == "superseded");
+        var install = back is null && release.Status == "pending-install";
+        var fix = back is not null ? $"helm rollback {service} {back.Revision} --namespace {ns}"
+            : install ? $"helm uninstall {service} --namespace {ns}"
+            : null;
+
+        if (!_interrupted.ContainsKey(key))
+        {
+            var limit = GetHelmConfig(config).OperationTimeout;
+            var started = history.LastOrDefault(r => r.Revision == release.Revision)?.Updated;
+            var age = started is { } at ? Clock() - at : (TimeSpan?)null;
+            if (age is not { } pendingFor || pendingFor < limit)
+            {
+                throw new InvalidOperationException(
+                    $"Release {key} is {release.Status} (revision {release.Revision}" +
+                    (age is { } a ? $", started {Describe(a)} ago" : "") +
+                    "), so another helm operation may still be running. Deployify ends it once it has been pending " +
+                    $"for {Describe(limit)} (helm.timeout with helm.wait, else Helm's default); deploy again then" +
+                    (fix is null ? ", or look at 'helm history' to end it now." : $", or end it now with '{fix}'."));
+            }
+        }
+
+        if (back is not null)
+        {
+            await TrackAsync(key, () => helm.RollbackAsync(service, ns, back.Revision, ct));
+            _logger.LogWarning("Release {Release} was left {Status} by an interrupted helm; rolled it back to revision {Revision}.",
+                key, release.Status, back.Revision);
+        }
+        else if (install)
+        {
+            await TrackAsync(key, () => helm.UninstallAsync(service, ns, ct));
+            _logger.LogWarning("Release {Release} was left pending-install by an interrupted helm; uninstalled it, keeping its volumes.", key);
+        }
+        else
+        {
+            throw new InvalidOperationException(
+                $"Release {key} is {release.Status} (revision {release.Revision}) and has no finished revision to go back to " +
+                $"(helm.historyMax may have dropped it). Look at 'helm history {service} --namespace {ns}' and end it by hand.");
+        }
+
+        _interrupted.TryRemove(key, out _);
+
+        static string Describe(TimeSpan t)
+            => t.TotalMinutes >= 1
+                ? $"{(int)t.TotalMinutes} min" + (t.Seconds > 0 ? $" {t.Seconds} s" : "")
+                : $"{Math.Max(0, (int)t.TotalSeconds)} s";
+    }
+
     public async Task<string?> GetUnavailableReasonAsync(EnvironmentConfig config, CancellationToken ct = default)
         => await MissingToolsAsync(ct);
 
@@ -423,6 +529,8 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             }
         }
 
+        // A revision left pending isn't one to go back to: end it first, so the snapshot is one that finished.
+        await RecoverInterruptedReleaseAsync(config, service, svc.Namespace, ct);
         var release = await Helm(config).StatusAsync(service, svc.Namespace, ct);
         var data = new Dictionary<string, string> { [NamespaceKey] = svc.Namespace };
         if (release is null)
@@ -502,19 +610,24 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
         secretsRestored |= await Kubernetes.RestoreSecretVersionsAsync(config, KubernetesDeploymentTarget.GetConfig(config), snapshot, ct);
 
+        // Cancelling the run kills the upgrade it was in, and the rollback comes straight after.
+        var key = $"{ns}/{service}";
         if (snapshot is not { Existed: true, Revision: { } raw } ||
             !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var revision))
         {
-            await helm.UninstallAsync(service, ns, ct);
+            // helm uninstall takes a release in any state, a pending one included.
+            await TrackAsync(key, () => helm.UninstallAsync(service, ns, ct));
+            _interrupted.TryRemove(key, out _);
             _logger.LogInformation("Uninstalled new release {Namespace}/{Name}.", ns, service);
             return null;
         }
 
+        await RecoverInterruptedReleaseAsync(config, service, ns, ct);
         var current = await helm.StatusAsync(service, ns, ct)
                       ?? throw new InvalidOperationException($"Release {ns}/{service} no longer exists, so it can't be rolled back.");
         if (current.Revision != revision)
         {
-            await helm.RollbackAsync(service, ns, revision, ct);
+            await TrackAsync(key, () => helm.RollbackAsync(service, ns, revision, ct));
             _logger.LogInformation("Rolled release {Namespace}/{Name} back to revision {Revision}.", ns, service, revision);
         }
 

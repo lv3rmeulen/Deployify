@@ -1,3 +1,6 @@
+using System;
+using System.Linq;
+
 namespace Deployify.Target.Helm;
 
 /// <summary>
@@ -21,4 +24,57 @@ public sealed class HelmTargetConfig
 
     /// <summary>How long Helm waits for one operation (<c>--timeout</c>), e.g. "5m".</summary>
     public string Timeout { get; set; } = "5m";
+
+    /// <summary>Helm's own <c>--timeout</c> when none is passed.</summary>
+    internal static readonly TimeSpan HelmDefaultTimeout = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// The longest one of Deployify's helm operations can run: <see cref="Timeout"/> with
+    /// <see cref="Wait"/> (the only time Deployify passes <c>--timeout</c>), otherwise Helm's default
+    /// of five minutes. A pending revision older than this can't belong to a helm still at work.
+    /// </summary>
+    internal TimeSpan OperationTimeout
+        => Wait && TryParseDuration(Timeout, out var timeout) ? timeout : HelmDefaultTimeout;
+
+    /// <summary>
+    /// Reads a Go duration as Helm takes it, such as <c>5m</c>, <c>90s</c> or <c>1h30m</c>: numbers
+    /// (decimals allowed), each with one of the units h, m, s, ms, us (or µs) and ns.
+    /// </summary>
+    internal static bool TryParseDuration(string? text, out TimeSpan duration)
+    {
+        duration = TimeSpan.Zero;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        if (text == "0")
+        {
+            return true;
+        }
+
+        var parts = System.Text.RegularExpressions.Regex.Matches(text, @"(\d+(?:\.\d+)?)(ns|us|µs|ms|h|m|s)");
+        if (parts.Sum(p => p.Length) != text.Length || parts.Count == 0)
+        {
+            return false;
+        }
+
+        var ticks = 0.0;
+        foreach (System.Text.RegularExpressions.Match part in parts)
+        {
+            var value = double.Parse(part.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            ticks += value * part.Groups[2].Value switch
+            {
+                "h" => TimeSpan.TicksPerHour,
+                "m" => TimeSpan.TicksPerMinute,
+                "s" => TimeSpan.TicksPerSecond,
+                "ms" => TimeSpan.TicksPerMillisecond,
+                "us" or "µs" => TimeSpan.TicksPerMicrosecond,
+                _ => TimeSpan.TicksPerMicrosecond / 1000.0
+            };
+        }
+
+        duration = TimeSpan.FromTicks((long)ticks);
+        return true;
+    }
 }

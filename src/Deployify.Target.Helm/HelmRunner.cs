@@ -116,6 +116,57 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
         }
     }
 
+    /// <summary>The release's revisions, oldest first; empty when there is no such release.</summary>
+    public async Task<IReadOnlyList<HelmRevision>> HistoryAsync(string release, string namespaceName, CancellationToken ct = default)
+    {
+        // Descriptions can carry a failed upgrade's error, which can quote an inline Secret.
+        var result = await RunAsync(["history", release, "--namespace", namespaceName, "--output", "json"], ct, sensitive: true);
+        if (!result.Ok)
+        {
+            if (IsNotFound(result.Stderr))
+            {
+                return [];
+            }
+
+            throw new InvalidOperationException($"helm could not read the history of {namespaceName}/{release}: {result.ErrorOrOutput.Trim()}");
+        }
+
+        return ParseHistory(result.Stdout);
+    }
+
+    internal static IReadOnlyList<HelmRevision> ParseHistory(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return
+        [
+            .. doc.RootElement.EnumerateArray()
+                .Select(r => new HelmRevision(
+                    r.TryGetProperty("revision", out var v) && v.TryGetInt32(out var revision) ? revision : 0,
+                    r.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()! : "unknown",
+                    r.TryGetProperty("updated", out var u) && u.ValueKind == JsonValueKind.String ? ParseTime(u.GetString()!) : null))
+                .OrderBy(r => r.Revision)
+        ];
+    }
+
+    /// <summary>
+    /// Helm writes Go's RFC 3339 with up to nine fractional digits; .NET reads at most seven.
+    /// </summary>
+    internal static DateTimeOffset? ParseTime(string text)
+    {
+        var trimmed = System.Text.RegularExpressions.Regex.Replace(text, @"(\.\d{7})\d+", "$1");
+        return DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null;
+    }
+
     /// <summary>Uninstalls the release. A release that isn't there is not an error.</summary>
     public async Task UninstallAsync(string release, string namespaceName, CancellationToken ct = default)
     {
@@ -215,4 +266,20 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
 }
 
 /// <summary>A Helm release: its latest revision and that revision's status (deployed, failed, …).</summary>
-public sealed record HelmRelease(string Name, string Namespace, int Revision, string Status);
+public sealed record HelmRelease(string Name, string Namespace, int Revision, string Status)
+{
+    /// <summary>
+    /// An install, upgrade or rollback started and hasn't finished: <c>pending-install</c>,
+    /// <c>pending-upgrade</c> or <c>pending-rollback</c>. Helm refuses every other operation on the
+    /// release until it ends, and one that was killed never ends.
+    /// </summary>
+    public bool IsPending => HelmRevision.IsPendingStatus(Status);
+}
+
+/// <summary>One entry of <c>helm history</c>: a revision, its status and when it was last changed.</summary>
+public sealed record HelmRevision(int Revision, string Status, DateTimeOffset? Updated)
+{
+    public bool IsPending => IsPendingStatus(Status);
+
+    internal static bool IsPendingStatus(string status) => status.StartsWith("pending-", StringComparison.OrdinalIgnoreCase);
+}

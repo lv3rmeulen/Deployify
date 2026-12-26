@@ -492,6 +492,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   by hand never showed: plan called the service unchanged while `helm upgrade` put it back, and drift
   checks never fired. Deployify now runs `helm diff --three-way-merge`, which needs helm-diff 3.3.0
   or later; with an older plugin a service is listed under *Could not be checked*, with how to update it.
+- Helm recovers a release that an interrupted run left `pending-install`, `pending-upgrade` or
+  `pending-rollback`. Helm refused every later upgrade with *another operation is in progress* until
+  someone ran `helm rollback` by hand. A deploy now goes back to the last revision that finished, or
+  uninstalls a first install that never finished (keeping its volumes): at once when it stopped that
+  helm itself, such as when a health-gated deploy is cancelled, otherwise once the release has been
+  pending longer than one helm operation can take, so a helm that is still running is never cut short.
+  A health-gated deploy's snapshot is now always a revision that finished.
 - Argo CD and Flux count only the folders they committed as services. Any folder with a
   `kustomization.yaml` under `gitops.path` was one, so with a path shared with folders of your own
   (`clusters/prod`, say), plan listed those for removal, the root `kustomization.yaml` listed them,

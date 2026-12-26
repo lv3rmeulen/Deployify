@@ -30,9 +30,18 @@ public sealed class HelmDeploymentTargetTests
     private static string Status(int revision, string status = "deployed")
         => "{\"name\":\"api\",\"namespace\":\"test-api\",\"version\":" + revision + ",\"info\":{\"status\":\"" + status + "\"}}";
 
+    private static ProcessResult NotFound() => new(1, "", "Error: release: not found");
+
+    /// <summary>
+    /// A helm with no release unless a test says otherwise: an apply looks at the release first, for
+    /// one an interrupted run left pending.
+    /// </summary>
+    private static FakeProcessRunner Helm()
+        => new FakeProcessRunner().When(c => c.FileName == "helm" && c.Args.Contains("status"), _ => NotFound());
+
     /// <summary>A cluster with the given releases (name, namespace) and Deployify's namespaces.</summary>
     private static FakeProcessRunner Cluster(params (string Name, string Namespace)[] releases)
-        => new FakeProcessRunner()
+        => Helm()
             .When(["list", "--all-namespaces"], Ok("[" + string.Join(",", releases.Select(r =>
                 $$"""{"name":"{{r.Name}}","namespace":"{{r.Namespace}}","revision":"3","status":"deployed"}""")) + "]"))
             .When(["get", "namespaces", "-l", "app.kubernetes.io/managed-by=deployify"],
@@ -46,7 +55,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Apply_CreatesTheNamespace_ThenUpgradesOrInstallsTheRelease()
     {
-        var fake = new FakeProcessRunner();
+        var fake = Helm();
         using var dir = new TempDir();
         var target = Target(fake);
         var config = Fixtures.Config();
@@ -68,7 +77,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Apply_PassesTheContext_AndWaitWhenConfigured()
     {
-        var fake = new FakeProcessRunner();
+        var fake = Helm();
         using var dir = new TempDir();
         var target = Target(fake);
         var config = Fixtures.Config(context: "prod", helm: new { wait = true, timeout = "2m", historyMax = 3 });
@@ -88,7 +97,7 @@ public sealed class HelmDeploymentTargetTests
     {
         using var dir = new TempDir();
 
-        var results = await Target(new FakeProcessRunner()).ApplyAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
+        var results = await Target(Helm()).ApplyAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
 
         results.ShouldAllBe(r => !r.Success && r.Error!.Contains("deployify plan"));
     }
@@ -96,7 +105,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Apply_WithoutHelm_FailsEveryService_WithTheReason()
     {
-        var fake = new FakeProcessRunner();
+        var fake = Helm();
         fake.Missing.Add("helm");
         using var dir = new TempDir();
 
@@ -109,7 +118,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task AFailedUpgrade_IsReported_WithHelmsError()
     {
-        var fake = new FakeProcessRunner().When(["upgrade", "--install"], new ProcessResult(1, "", "Error: UPGRADE FAILED: boom"));
+        var fake = Helm().When(["upgrade", "--install"], new ProcessResult(1, "", "Error: UPGRADE FAILED: boom"));
         using var dir = new TempDir();
         var target = Target(fake);
         await target.GenerateAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
@@ -122,7 +131,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task HelmOutput_IsNeverLogged_ForCallsThatCanCarrySecrets()
     {
-        var fake = new FakeProcessRunner();
+        var fake = Helm();
         using var dir = new TempDir();
         var target = Target(fake);
         await target.GenerateAsync(Fixtures.ManifestWithSecret(), Fixtures.Config(), dir.Path, Ct);
@@ -136,7 +145,7 @@ public sealed class HelmDeploymentTargetTests
     public async Task Apply_RemovesKeysTheChartNoLongerHas_AfterTheUpgrade()
     {
         // An earlier chart held the values as stringData, which Helm's merge never removes from data.
-        var fake = new FakeProcessRunner()
+        var fake = Helm()
             .When(["get", "secret", "pg-secrets", "-n", "test-pg", "-o", "json"],
                 Ok("""{"metadata":{},"data":{"POSTGRES_PASSWORD":"eA==","OLD_KEY":"eQ=="}}"""));
         using var dir = new TempDir();
@@ -158,7 +167,7 @@ public sealed class HelmDeploymentTargetTests
     {
         // The inline Secret is part of the chart, so only its version tells whether the upgrade changed it.
         var version = "7";
-        var fake = new FakeProcessRunner()
+        var fake = Helm()
             .When(c => c.Args.Contains("jsonpath={.metadata.resourceVersion}") && c.Args.Contains("pg-secrets"), _ => Ok(version))
             .When(c => c.FileName == "helm" && c.Args.Contains("upgrade") && c.Args.Contains("pg"), _ => { version = after; return Ok(); });
         using var dir = new TempDir();
@@ -235,7 +244,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Diff_OfAnUnreachableCluster_IsUnknown_NotAFirstDeploy()
     {
-        var fake = new FakeProcessRunner()
+        var fake = Helm()
             .When(["list", "--all-namespaces"], new ProcessResult(1, "", "Error: Kubernetes cluster unreachable"));
         using var dir = new TempDir();
 
@@ -274,7 +283,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Plan_WithoutHelm_IsUnknown_RatherThanGuessed()
     {
-        var fake = new FakeProcessRunner();
+        var fake = Helm();
         fake.Missing.Add("helm");
         using var dir = new TempDir();
 
@@ -289,7 +298,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Capture_RecordsTheReleaseRevision()
     {
-        var fake = new FakeProcessRunner().When(["status", "api"], Ok(Status(3)));
+        var fake = Helm().When(["status", "api"], Ok(Status(3)));
 
         var snapshot = await Target(fake).CaptureAsync(Fixtures.Manifest(), Fixtures.Config(), "api", Ct);
 
@@ -301,7 +310,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Capture_OfANewService_HasNothingToGoBackTo()
     {
-        var fake = new FakeProcessRunner().When(["status", "api"], new ProcessResult(1, "", "Error: release: not found"));
+        var fake = Helm().When(["status", "api"], new ProcessResult(1, "", "Error: release: not found"));
 
         var snapshot = await Target(fake).CaptureAsync(Fixtures.Manifest(), Fixtures.Config(), "api", Ct);
 
@@ -311,7 +320,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Capture_Throws_WhenHelmCantAskTheCluster()
     {
-        var fake = new FakeProcessRunner().When(["status", "api"], new ProcessResult(1, "", "Error: Kubernetes cluster unreachable"));
+        var fake = Helm().When(["status", "api"], new ProcessResult(1, "", "Error: Kubernetes cluster unreachable"));
 
         await Should.ThrowAsync<InvalidOperationException>(
             () => Target(fake).CaptureAsync(Fixtures.Manifest(), Fixtures.Config(), "api", Ct));
@@ -320,7 +329,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task ApplyService_ReturnsTheDeploymentGeneration_ForTheHealthGate()
     {
-        var fake = new FakeProcessRunner().When(["get", "deployment", "api"], Ok(Deployment(7)));
+        var fake = Helm().When(["get", "deployment", "api"], Ok(Deployment(7)));
         using var dir = new TempDir();
         var target = Target(fake);
         await target.GenerateAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
@@ -334,7 +343,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Restore_RollsTheReleaseBack_AndWaitsOnTheNewGeneration()
     {
-        var fake = new FakeProcessRunner()
+        var fake = Helm()
             .When(["status", "api"], Ok(Status(4)))
             .When(["get", "deployment", "api"], Ok(Deployment(9)));
         var snapshot = new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "3", Data = { ["namespace"] = "test-api" } };
@@ -352,7 +361,7 @@ public sealed class HelmDeploymentTargetTests
         var config = Fixtures.Config();
         config.Secrets.Backend = SecretBackendType.KubernetesSecret;
         config.Parameters["pg-password"] = "New-pw";
-        var fake = new FakeProcessRunner()
+        var fake = Helm()
             .When(["status", "pg"], Ok(Status(3)))
             .When(["get", "deployment", "pg"], Ok(Deployment(9)))
             .When(["get", "secret", "pg-secrets", "-n", "test-pg", "-o", "json"],
@@ -376,7 +385,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Restore_IsANoOp_WhenTheReleaseIsAlreadyAtTheRevision()
     {
-        var fake = new FakeProcessRunner()
+        var fake = Helm()
             .When(["status", "api"], Ok(Status(3)))
             .When(["get", "deployment", "api"], Ok(Deployment(5)));
         var snapshot = new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "3", Data = { ["namespace"] = "test-api" } };
@@ -389,7 +398,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Restore_OfAServiceThisRolloutCreated_UninstallsIt()
     {
-        var fake = new FakeProcessRunner();
+        var fake = Helm();
         var snapshot = new ServiceSnapshot { ServiceName = "api", Existed = false, Data = { ["namespace"] = "test-api" } };
 
         var revision = await Target(fake).RestoreAsync(Fixtures.Config(), snapshot, Ct);
@@ -400,12 +409,12 @@ public sealed class HelmDeploymentTargetTests
 
     [Fact]
     public async Task TheHealthGate_RollsBackItself_RatherThanWaitingForHelm()
-        => (await Target(new FakeProcessRunner()).HasNativeRollbackAsync(Fixtures.Config(), TestContext.Current.CancellationToken)).ShouldBeFalse();
+        => (await Target(Helm()).HasNativeRollbackAsync(Fixtures.Config(), TestContext.Current.CancellationToken)).ShouldBeFalse();
 
     [Fact]
     public async Task Rollouts_AreUnavailable_WithoutKubectl()
     {
-        var fake = new FakeProcessRunner();
+        var fake = Helm();
         fake.Missing.Add("kubectl");
 
         (await Target(fake).GetUnavailableReasonAsync(Fixtures.Config(), Ct))!.ShouldContain("kubectl");
@@ -461,7 +470,7 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public async Task Explain_NamesTheReleaseAndChart()
     {
-        var api = (await Target(new FakeProcessRunner()).ExplainAsync(Fixtures.Manifest(), Fixtures.Config(), TestContext.Current.CancellationToken)).Single(e => e.Name == "api");
+        var api = (await Target(Helm()).ExplainAsync(Fixtures.Manifest(), Fixtures.Config(), TestContext.Current.CancellationToken)).Single(e => e.Name == "api");
 
         api.AdditionalInfo["release"].ShouldBe("test-api/api");
         api.AdditionalInfo["chart"].ShouldBe("helm/api");
@@ -469,7 +478,7 @@ public sealed class HelmDeploymentTargetTests
 
     [Fact]
     public void SecretBackends_AreTheKubernetesTargets()
-        => Target(new FakeProcessRunner()).SupportedSecretBackends
+        => Target(Helm()).SupportedSecretBackends
             .ShouldBe([SecretBackendType.KubernetesSecret, SecretBackendType.Vault, SecretBackendType.KeyVault]);
 
     [Fact]
@@ -482,5 +491,5 @@ public sealed class HelmDeploymentTargetTests
 
     [Fact]
     public void TheTarget_IsHelm()
-        => Target(new FakeProcessRunner()).TargetType.ShouldBe(DeploymentTargetType.Helm);
+        => Target(Helm()).TargetType.ShouldBe(DeploymentTargetType.Helm);
 }

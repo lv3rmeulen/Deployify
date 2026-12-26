@@ -72,4 +72,16 @@ the chart were restored, the pods are restarted after the rollback.
 A release the rollout created is uninstalled. **Destroy** and `apply --prune` run `helm uninstall`,
 then delete the labeled namespace.
 
+**Interrupted runs.** A helm that is stopped part-way (a cancelled run, a CI job that times out)
+leaves its release `pending-install`, `pending-upgrade` or `pending-rollback`, and Helm then refuses
+every upgrade with *another operation (install/upgrade/rollback) is in progress*. Deployify ends such
+an operation before it changes the release: an upgrade or rollback goes back to the last revision
+that finished (`helm rollback`), and a first install that never finished is uninstalled (volumes are
+kept). When Deployify stopped that helm itself, in the same run, this happens at once, so cancelling
+a health-gated deploy still rolls back. Otherwise the release must have been pending for longer
+than one helm operation can take (`timeout` with `wait`, else Helm's default of five minutes), so a
+helm still running from a killed job, or one started by hand, is never cut short; until then the
+service fails with the command that ends it by hand. With no finished revision left to go back to,
+it is left to you, with `helm history`.
+
 Canary works as on the Kubernetes target, with promotion as a normal `helm upgrade`. Blue-green isn't offered on Helm; see [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
