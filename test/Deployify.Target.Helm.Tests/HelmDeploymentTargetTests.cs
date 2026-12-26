@@ -200,7 +200,7 @@ public sealed class HelmDeploymentTargetTests
         entries.Single(e => e.ServiceName == "old").Kind.ShouldBe(DiffKind.Removed);
         // A release outside Deployify's layout is never ours to remove.
         entries.ShouldNotContain(e => e.ServiceName == "someone-else");
-        HelmCall(fake, "diff").Args.ShouldContain("--detailed-exitcode");
+        fake.Single("diff", "upgrade").Args.ShouldContain("--detailed-exitcode");
     }
 
     [Fact]
@@ -212,7 +212,7 @@ public sealed class HelmDeploymentTargetTests
 
         await Target(fake).DiffAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
 
-        HelmCall(fake, "diff").Args.ShouldContain("--three-way-merge");
+        fake.Single("diff", "upgrade").Args.ShouldContain("--three-way-merge");
     }
 
     [Fact]
@@ -258,7 +258,7 @@ public sealed class HelmDeploymentTargetTests
         entries.ShouldNotBeEmpty();
         entries.ShouldAllBe(e => e.Kind == DiffKind.Unknown);
         entries.ShouldAllBe(e => e.Reason!.StartsWith("could not reach the cluster: kubectl could not list namespaces"));
-        fake.Calls.ShouldNotContain(c => c.Args.Contains("diff"));
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("diff") && c.Args.Contains("upgrade"));
     }
 
     [Fact]

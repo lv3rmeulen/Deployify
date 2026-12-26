@@ -8,7 +8,10 @@ Target ID: `Helm`
 Deploys the Kubernetes target's manifests as Helm releases: each service becomes a chart, installed
 as release `{service}` in namespace `{namespacePrefix}-{service}` with `helm upgrade --install`.
 Cluster, namespace and resource settings are the Kubernetes target's (`targetConfig.kubernetes`).
-Needs `helm` and `kubectl` on `PATH`. Helm won't take over objects `kubectl apply` created, so to move
+Needs `helm` and `kubectl` on `PATH`, and the [helm-diff](https://github.com/databus23/helm-diff)
+plugin, 3.3.0 or later (`helm plugin install https://github.com/databus23/helm-diff`): without it,
+ping, plan, diff and apply stop at the start with that command. Rollback, destroy and prune's
+removals work without it, so a failed deploy can always be undone. Helm won't take over objects `kubectl apply` created, so to move
 an environment that's already deployed with the Kubernetes target, `deployify destroy` it first (or
 let Helm adopt the objects by giving them its `meta.helm.sh/*` annotations and
 `app.kubernetes.io/managed-by=Helm` label).
@@ -54,10 +57,8 @@ earlier chart held under `stringData`. With an external backend, no value is in 
 `{service}-secrets` Secret is applied out of band before the release, and the pods are restarted
 when only those values changed.
 
-**Plan and diff** compare each chart with its release using the
-[helm-diff](https://github.com/databus23/helm-diff) plugin, version 3.3.0 or later
-(`helm plugin install https://github.com/databus23/helm-diff`). Without it, an installed service is
-listed under *Could not be checked*. The comparison is with the release's objects as they are in the
+**Plan and diff** compare each chart with its release using the helm-diff plugin (see above). The
+comparison is with the release's objects as they are in the
 cluster (`helm diff --three-way-merge`), not with the manifest Helm stored for the release, so a
 `kubectl edit`, `kubectl scale` or an object deleted by hand shows as a change, which the next
 `helm upgrade` puts back, and drift checks report it. What the cluster adds by itself, such as

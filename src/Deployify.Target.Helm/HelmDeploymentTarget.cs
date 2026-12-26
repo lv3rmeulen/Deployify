@@ -92,7 +92,14 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     private Task<bool> KubectlAvailableAsync(CancellationToken ct) => KubectlRunner.IsAvailableAsync(_processes, ct);
 
     /// <summary>Why helm and kubectl can't be used right now, or null when both are on PATH.</summary>
-    private async Task<string?> MissingToolsAsync(CancellationToken ct)
+    /// <summary>
+    /// Why the tools can't be used right now, or null when they can: helm and kubectl on PATH and,
+    /// with <paramref name="diff"/>, the helm-diff plugin. Ping, plan, diff and deploying need the plugin:
+    /// without it no installed service can be compared, so plan, drift checks and prune would never
+    /// work, and a deploy couldn't be checked first. Rolling back and removing don't, so a failed deploy
+    /// can always be undone.
+    /// </summary>
+    private async Task<string?> MissingToolsAsync(CancellationToken ct, bool diff = false)
     {
         var missing = new List<string>();
         if (!await HelmAvailableAsync(ct))
@@ -105,14 +112,19 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             missing.Add("kubectl");
         }
 
-        return missing.Count == 0
-            ? null
-            : $"The Helm target needs {string.Join(" and ", missing)} on PATH.";
+        if (missing.Count > 0)
+        {
+            return $"The Helm target needs {string.Join(" and ", missing)} on PATH.";
+        }
+
+        return diff && await HelmRunner.DiffPluginProblemAsync(_processes, ct) is { } plugin
+            ? $"The Helm target needs {plugin}"
+            : null;
     }
 
-    private async Task RequireToolsAsync(CancellationToken ct)
+    private async Task RequireToolsAsync(CancellationToken ct, bool diff = false)
     {
-        if (await MissingToolsAsync(ct) is { } reason)
+        if (await MissingToolsAsync(ct, diff) is { } reason)
         {
             throw new InvalidOperationException(reason);
         }
@@ -151,7 +163,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
     public async Task<(bool Ok, string? Error)> PingAsync(EnvironmentConfig config, CancellationToken ct = default)
     {
-        if (await MissingToolsAsync(ct) is { } reason)
+        if (await MissingToolsAsync(ct, diff: true) is { } reason)
         {
             return (false, reason);
         }
@@ -221,7 +233,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         IReadOnlyList<KubernetesServiceManifest> services, EnvironmentConfig config, string outputDirectory, CancellationToken ct)
     {
         var entries = new List<DiffEntry>();
-        if (await MissingToolsAsync(ct) is { } missing)
+        if (await MissingToolsAsync(ct, diff: true) is { } missing)
         {
             entries.AddRange(services.Select(s => new DiffEntry
             {
@@ -319,7 +331,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
         var services = await GenerateServicesAsync(manifest, config, ct);
-        if (await MissingToolsAsync(ct) is { } reason)
+        if (await MissingToolsAsync(ct, diff: true) is { } reason)
         {
             return [.. services.Select(s => new DeploymentResult { ServiceName = s.ServiceName, Success = false, Error = reason })];
         }
@@ -538,7 +550,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct = default)
     {
         var svc = await FindServiceAsync(manifest, config, service, ct);
-        await RequireToolsAsync(ct);
+        await RequireToolsAsync(ct, diff: true);
 
         IReadOnlyDictionary<string, SensitiveValue>? secret = null;
         if (svc.UsesSecretRefs && !svc.UsesKeyVaultCsi)
@@ -593,7 +605,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, string service, CancellationToken ct = default)
     {
         var svc = await FindServiceAsync(manifest, config, service, ct);
-        await RequireToolsAsync(ct);
+        await RequireToolsAsync(ct, diff: true);
 
         if (await InstallAsync(svc, config, outputDirectory, ct) is { } error)
         {
@@ -746,7 +758,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         ServiceSnapshot before, CancellationToken ct = default)
     {
         var svc = await FindServiceAsync(manifest, config, service, ct);
-        await RequireToolsAsync(ct);
+        await RequireToolsAsync(ct, diff: true);
         var kubectl = Kubectl(config);
         try
         {

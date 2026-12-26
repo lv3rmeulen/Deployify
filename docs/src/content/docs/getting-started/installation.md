@@ -7,7 +7,7 @@ description: "Install the deployify .NET tool."
 
 - .NET 10 SDK
 - A running deployment target (Nomad agent, Kubernetes cluster, Docker daemon, AWS CLI, etc.)
-- For the Helm target: `helm` 3 and `kubectl`; the helm-diff plugin for `plan` and `diff`
+- For the Helm target: `helm` 3, `kubectl` and the helm-diff plugin, 3.3.0 or later (`helm plugin install https://github.com/databus23/helm-diff`)
 - For the Argo CD and Flux targets: `git` with access to the config repository, `kubectl`, and the controller installed in the cluster
 
 ## Install

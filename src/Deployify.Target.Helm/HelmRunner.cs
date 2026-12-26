@@ -21,6 +21,40 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
     public static Task<bool> IsAvailableAsync(IProcessRunner runner, CancellationToken ct = default)
         => runner.IsAvailableAsync("helm", ["version", "--short"], ct: ct);
 
+    /// <summary>The oldest helm-diff with <c>--three-way-merge</c>, which plan, diff and drift checks use.</summary>
+    internal static readonly Version MinimumDiffPlugin = new(3, 3, 0);
+
+    internal const string DiffPluginInstall = "helm plugin install https://github.com/databus23/helm-diff";
+
+    /// <summary>
+    /// Why the helm-diff plugin can't be used, or null when it can: not installed, or older than
+    /// <see cref="MinimumDiffPlugin"/>. A version it doesn't print in a form this reads is taken as fine;
+    /// <c>helm diff</c> itself says so if it isn't. Asks helm only, never the cluster.
+    /// </summary>
+    public static async Task<string?> DiffPluginProblemAsync(IProcessRunner runner, CancellationToken ct = default)
+    {
+        var result = await runner.RunAsync(new ProcessSpec("helm", ["diff", "version"]) { LogTag = "helm" }, ct);
+        if (!result.Ok)
+        {
+            return $"the helm-diff plugin ({MinimumDiffPlugin} or later), to compare charts with the cluster: {DiffPluginInstall}";
+        }
+
+        return ParsePluginVersion(result.Stdout) is { } version && version < MinimumDiffPlugin
+            ? $"helm-diff {MinimumDiffPlugin} or later, for --three-way-merge (this is {version}): helm plugin update diff"
+            : null;
+    }
+
+    /// <summary>Reads <c>3.9.4</c> or <c>v3.9.4</c> from <c>helm diff version</c>; null when it isn't there.</summary>
+    internal static Version? ParsePluginVersion(string output)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(output, @"\bv?(\d+)\.(\d+)\.(\d+)");
+        return match.Success
+            ? new Version(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
+                int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture),
+                int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture))
+            : null;
+    }
+
     /// <summary>
     /// Installs the chart as <paramref name="release"/>, or upgrades the release when it exists.
     /// Output isn't logged: an inline-secret chart's errors can quote the Secret.

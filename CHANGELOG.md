@@ -422,6 +422,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- The Helm target needs the helm-diff plugin, 3.3.0 or later, as it needs helm and kubectl. Without
+  it no installed service could be compared, so plan listed every one under *Could not be checked*,
+  drift checks never reported anything, and prune always refused, saying only that plan couldn't
+  check them. Now ping, plan, diff and apply (with or without the health gate) stop at the start,
+  before anything changes, with the command that installs the plugin, or updates an older one.
+  Rollback, destroy and prune's removals don't need it, so a failed deploy can always be undone.
+  Install the plugin where Deployify runs: `helm plugin install https://github.com/databus23/helm-diff`.
 - Nomad, Nomad + Consul and Kubernetes (with Argo CD and Flux, which use its manifests) turn down a
   `healthCheckType` other than `tcp`, `http` or `none` (in any case) with an error, where they used to
   give such a service a TCP probe or check without a word, so a typo such as `htpp` quietly lost the
