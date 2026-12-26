@@ -100,13 +100,40 @@ public sealed class ConsulHealthGateTests
         consul.LastRequest.ShouldBe("/v1/health/service/api");
     }
 
-    /// <summary>Answers every request with one status and body, and remembers the last path and query.</summary>
+    [Theory]
+    [InlineData(null, 0, "", null)]
+    [InlineData("good", 200, "{}", null)]
+    [InlineData("any", 401, "ACL support disabled", null)]
+    [InlineData("bad", 403, "ACL not found", "doesn't know the token")]
+    [InlineData("bad", 404, "Supplied token does not exist", "doesn't know the token")]
+    public async Task Ping_NeedsNoAgentRead_ButATokenConsulKnows(string? token, int status, string body, string? error)
+    {
+        using var consul = new FakeConsul(403, "Permission denied") // for everything else, /v1/agent/self included
+        {
+            Routes = { ["/v1/status/leader"] = (200, "\"10.0.0.1:8300\""), ["/v1/acl/token/self"] = (status, body) }
+        };
+        using var client = new ConsulClient(consul.Address, token, NullLogger.Instance);
+
+        var answer = await client.PingAsync(TestContext.Current.CancellationToken);
+
+        if (error is null)
+        {
+            answer.ShouldBeNull();
+        }
+        else
+        {
+            answer.ShouldNotBeNull().ShouldContain(error);
+        }
+    }
+
+    /// <summary>Answers every request with one status and body, except those in <see cref="Routes"/>, and remembers the last path and query.</summary>
     private sealed class FakeConsul : IDisposable
     {
         private readonly HttpListener _listener = new();
 
         public string Address { get; }
         public string? LastRequest { get; private set; }
+        public System.Collections.Generic.Dictionary<string, (int Status, string Body)> Routes { get; } = [];
 
         public FakeConsul(int status, string body)
         {
@@ -133,8 +160,9 @@ public sealed class ConsulHealthGateTests
                     }
 
                     LastRequest = ctx.Request.Url!.PathAndQuery;
-                    var bytes = Encoding.UTF8.GetBytes(body);
-                    ctx.Response.StatusCode = status;
+                    var (code, text) = Routes.TryGetValue(ctx.Request.Url.AbsolutePath, out var route) ? route : (status, body);
+                    var bytes = Encoding.UTF8.GetBytes(text);
+                    ctx.Response.StatusCode = code;
                     ctx.Response.ContentType = "application/json";
                     await ctx.Response.OutputStream.WriteAsync(bytes);
                     ctx.Response.Close();

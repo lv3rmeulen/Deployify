@@ -298,5 +298,31 @@ Paths in the file are relative to the folder that holds it:
 }
 ```
 
+**Permissions.** With ACLs on, the token needs `write` on the namespace, and access to the variables
+that hold the jobs' secrets and their rollback copies:
+
+```hcl
+namespace "default" {
+  policy = "write"
+
+  variables {
+    path "nomad/jobs/*" {
+      capabilities = ["read", "write", "list", "destroy"]
+    }
+    path "deployify/rollback/*" {
+      capabilities = ["read", "write", "list", "destroy"]
+    }
+  }
+}
+
+# Only when services have volumes: lets their jobs mount them.
+host_volume "*" {
+  policy = "write"
+}
+```
+
+`destroy --volumes` also takes `capabilities = ["host-volume-delete"]` next to `policy`. No command
+needs `agent`, `node` or `operator` permissions.
+
 `deployify init` only writes an address you give it. Files written by earlier versions of `init`
 set `"address": "http://localhost:4646"`; remove it to use `NOMAD_ADDR`.

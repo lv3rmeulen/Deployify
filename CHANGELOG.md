@@ -677,6 +677,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   service as new each time, and the dashboard no longer offers to start it. Scaling to or from 0 skips the
   pauses of a canary or blue-green strategy, and when scaling up from 0 fails, `autoRevert` goes back to 0
   instead of to the last version that ran.
+- On Nomad and Nomad + Consul, tokens no longer need `agent:read`. Without it, drift checks and the dashboard
+  said that Nomad or Consul couldn't be reached, and every deploy with a registry password in the default
+  `registryAuth` mode failed. When a token is turned down, the message now says so.
 - On Nomad and Nomad + Consul, a service that mounts a volume read-only gets placed. Nomad only places it
   where the volume allows readers, and `apply` created every host volume for writers alone, so the job
   stayed pending. New volumes allow both. A volume that already exists for writers alone is asked for as

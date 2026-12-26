@@ -171,6 +171,9 @@ which may leave out the scheme: then `CONSUL_HTTP_SSL=true` means https; else
 }
 ```
 
+The Nomad token needs what it does for the [Nomad target](/Deployify/targets/nomad/#connecting-to-nomad),
+and the Consul token `service:read` and `node:read`. Neither needs `agent:read`.
+
 State files written by earlier versions set these as flat keys (`nomadAddress`, `consulToken`,
 `nomadCaCert` and so on). Those are still read, with a warning naming the block setting that
 replaces each; a setting in the block wins over its flat key.

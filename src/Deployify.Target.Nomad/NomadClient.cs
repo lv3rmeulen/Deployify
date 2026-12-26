@@ -53,16 +53,35 @@ public sealed class NomadClient : IDisposable
 
     private string Ns => $"namespace={Uri.EscapeDataString(field)}";
 
-    public async Task<bool> PingAsync(CancellationToken ct = default)
+    /// <summary>
+    /// Why Nomad can't be used, or null when it can. Lists the namespace's jobs, which every command needs,
+    /// rather than reading the agent, which takes agent:read: a permission nothing else here uses.
+    /// </summary>
+    public async Task<string?> PingAsync(CancellationToken ct = default)
     {
+        var address = _http.BaseAddress!.ToString().TrimEnd('/');
         try
         {
-            return (await _http.GetAsync("v1/agent/self", ct)).IsSuccessStatusCode;
+            var resp = await _http.GetAsync($"v1/jobs?{Ns}&per_page=1", ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var body = (await resp.Content.ReadAsStringAsync(ct)).Trim();
+            if (resp.StatusCode is not (System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized))
+            {
+                return $"Nomad at {address} answered {(int)resp.StatusCode}: {body}";
+            }
+
+            return _http.DefaultRequestHeaders.Contains("X-Nomad-Token")
+                ? $"Nomad at {address} turned the token down ({body}). It needs access to namespace '{NamespaceName}', list-jobs at least."
+                : $"Nomad at {address} needs an ACL token ({body}). Set token, or NOMAD_TOKEN.";
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Nomad ping failed.");
-            return false;
+            return $"Cannot reach Nomad at {address}. Is it running?";
         }
     }
 
@@ -821,12 +840,11 @@ public sealed class NomadClient : IDisposable
             return;
         }
 
-        if (await GetVersionAsync(ct) is { } version && version < RegistryCredentials.SecretBlockVersion)
+        if (!await KnowsSecretBlockAsync(ct))
         {
             throw new InvalidOperationException(
-                $"Nomad {version} can't read the registry password from a secret block, which needs Nomad " +
-                $"{RegistryCredentials.SecretBlockVersion.ToString(2)} or later. Set registryAuth to \"Client\" (credentials in the " +
-                "Nomad clients' Docker or Podman plugin configuration) or \"JobSpec\" (the password in the job, where anyone " +
+                "This Nomad can't read the registry password from a secret block, which needs Nomad 1.11 or later. " +
+                "Set registryAuth to \"Client\" (credentials in the Nomad clients' Docker or Podman plugin configuration) or \"JobSpec\" (the password in the job, where anyone " +
                 "who can read the job sees it).");
         }
 
@@ -848,28 +866,47 @@ public sealed class NomadClient : IDisposable
         }
     }
 
-    private Version? _version;
-    private bool _versionRead;
 
-    /// <summary>The version of the Nomad agent at the address, or null when it doesn't say.</summary>
-    public async Task<Version?> GetVersionAsync(CancellationToken ct = default)
+    /// <summary>
+    /// Whether Nomad knows a task's <c>secret</c> block (1.11 or later), asked by having it parse one
+    /// (POST /v1/jobs/parse). That takes no more than the submit-job a deploy needs anyway; reading the
+    /// agent's version takes agent:read.
+    /// </summary>
+    private async Task<bool> KnowsSecretBlockAsync(CancellationToken ct)
     {
-        if (_versionRead)
+        if (_knowsSecretBlock is { } known)
         {
-            return _version;
+            return known;
         }
 
-        var resp = await _http.GetAsync("v1/agent/self", ct);
-        await EnsureSuccessAsync(resp, "read the agent", ct);
-        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
-        _version = doc.RootElement.TryGetProperty("config", out var config) &&
-                   config.TryGetProperty("Version", out var info) && info.ValueKind == JsonValueKind.Object &&
-                   info.TryGetProperty("Version", out var text) && Version.TryParse(text.GetString(), out var parsed)
-            ? parsed
-            : null;
-        _versionRead = true;
-        return _version;
+        var resp = await _http.PostAsync($"v1/jobs/parse?{Ns}", JsonBody(new JsonObject { ["JobHCL"] = SecretBlockJob }), ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.BadRequest &&
+            (await resp.Content.ReadAsStringAsync(ct)).Contains("Blocks of type \"secret\"", StringComparison.Ordinal))
+        {
+            _knowsSecretBlock = false;
+            return false;
+        }
+
+        await EnsureSuccessAsync(resp, "parse a job", ct);
+        _knowsSecretBlock = true;
+        return true;
     }
+
+    private bool? _knowsSecretBlock;
+
+    private const string SecretBlockJob = """
+        job "check" {
+          group "check" {
+            task "check" {
+              driver = "docker"
+              secret "check" {
+                provider = "nomad"
+                path     = "nomad/jobs/check"
+              }
+            }
+          }
+        }
+        """;
 
     /// <summary>
     /// Refuses to replace a job that isn't this environment's: one with the same ID that Deployify

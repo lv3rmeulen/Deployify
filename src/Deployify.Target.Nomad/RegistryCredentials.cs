@@ -39,9 +39,6 @@ public static class RegistryCredentials
     /// <summary>What the job's <c>auth</c> block says for the password in <see cref="RegistryAuthMode.Secret"/> mode.</summary>
     public const string PasswordReference = "${secret." + SecretName + "." + PasswordKey + "}";
 
-    /// <summary>The first Nomad version with the task <c>secret</c> block.</summary>
-    public static readonly Version SecretBlockVersion = new(1, 11, 0);
-
     /// <summary>
     /// The variable the password is kept in: the job's group path, which the task's workload identity
     /// may read without an ACL policy. It is apart from the job's other secrets

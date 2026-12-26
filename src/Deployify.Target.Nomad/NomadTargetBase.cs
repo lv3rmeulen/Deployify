@@ -129,7 +129,7 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
     {
         var cfg = GetConfig(config);
         using var client = BuildClient(cfg);
-        return await client.PingAsync(ct) ? (true, null) : (false, $"Cannot reach Nomad at {cfg.NomadApiAddress}. Is it running?");
+        return await client.PingAsync(ct) is { } error ? (false, error) : (true, null);
     }
 
     // ── Run-once jobs ─────────────────────────────────────────────────────────

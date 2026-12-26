@@ -24,6 +24,37 @@ public sealed class NomadLifecycleTests : IDisposable
 
     private NomadClient Client() => new(_nomad.Address, null, NullLogger<NomadClient>.Instance);
 
+    [Theory]
+    [InlineData(false, null, null)] // the fake, like Nomad for a deploy token, has no /v1/agent/self to offer
+    [InlineData(true, "a-token", "turned the token down (Permission denied)")]
+    [InlineData(true, null, "needs an ACL token")]
+    public async Task Ping_NeedsNoAgentRead_AndSaysWhyNomadRefuses(bool refuses, string? token, string? error)
+    {
+        _nomad.FailListing = refuses;
+        using var client = new NomadClient(_nomad.Address, token, NullLogger<NomadClient>.Instance);
+
+        var answer = await client.PingAsync(Ct);
+
+        if (error is null)
+        {
+            answer.ShouldBeNull();
+        }
+        else
+        {
+            answer.ShouldNotBeNull().ShouldContain(error);
+        }
+    }
+
+    [Fact]
+    public async Task Ping_WhenNothingAnswers_SaysSo()
+    {
+        var address = _nomad.Address;
+        _nomad.Dispose();
+        using var client = new NomadClient(address, "a-token", NullLogger<NomadClient>.Instance);
+
+        (await client.PingAsync(Ct)).ShouldBe($"Cannot reach Nomad at {address}. Is it running?");
+    }
+
     [Fact]
     public async Task ListManaged_IncludesStoppedJobs_ButOnlyDeployifys()
     {

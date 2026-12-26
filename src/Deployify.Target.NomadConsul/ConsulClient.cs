@@ -32,19 +32,41 @@ public sealed class ConsulClient : IDisposable
     }
 
     /// <summary>
-    /// Returns true when the Consul agent responds to /v1/agent/self.
+    /// Why Consul can't be used, or null when it can. Neither call it makes takes a permission, unlike
+    /// reading the agent (agent:read): who the leader is, and with a token, whether Consul knows it.
     /// </summary>
-    public async Task<bool> PingAsync(CancellationToken ct = default)
+    public async Task<string?> PingAsync(CancellationToken ct = default)
     {
+        var address = _http.BaseAddress!.ToString().TrimEnd('/');
         try
         {
-            var resp = await _http.GetAsync("v1/agent/self", ct);
-            return resp.IsSuccessStatusCode;
+            var resp = await _http.GetAsync("v1/status/leader", ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                return $"Consul at {address} answered {(int)resp.StatusCode}: {(await resp.Content.ReadAsStringAsync(ct)).Trim()}";
+            }
+
+            if (_http.DefaultRequestHeaders.Contains("X-Consul-Token"))
+            {
+                // 403 or 404, by version, for a token it doesn't know; 401 when its ACLs are off.
+                var self = await _http.GetAsync("v1/acl/token/self", ct);
+                if (self.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound)
+                {
+                    var body = (await self.Content.ReadAsStringAsync(ct)).Trim();
+                    if (body.Contains("ACL not found", StringComparison.OrdinalIgnoreCase) ||
+                        body.Contains("token does not exist", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return $"Consul at {address} doesn't know the token ({body}).";
+                    }
+                }
+            }
+
+            return null;
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Consul ping failed.");
-            return false;
+            return $"Cannot reach Consul at {address}. Is it running?";
         }
     }
 

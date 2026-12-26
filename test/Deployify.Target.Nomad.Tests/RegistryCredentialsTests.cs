@@ -78,7 +78,7 @@ public sealed class RegistryCredentialsTests
     }
 
     [Fact]
-    public async Task Planning_ChecksTheVersion_ButWritesNothing()
+    public async Task Planning_ChecksForTheSecretBlock_ButWritesNothing()
     {
         using var nomad = new FakeNomad("1.11.0");
         using var client = Client(nomad, "s3cr3t-pw");
@@ -88,7 +88,8 @@ public sealed class RegistryCredentialsTests
 
         (await client.PlanJobAsync(path, null, TestContext.Current.CancellationToken)).ShouldBe("Added");
 
-        nomad.Requests.ShouldContain("GET /v1/agent/self");
+        nomad.Requests.ShouldContain("POST /v1/jobs/parse");
+        nomad.Requests.ShouldNotContain("GET /v1/agent/self"); // takes agent:read
         nomad.Requests.ShouldNotContain(r => r.StartsWith("PUT /v1/var", StringComparison.Ordinal));
     }
 
@@ -101,7 +102,7 @@ public sealed class RegistryCredentialsTests
 
         var ex = await Should.ThrowAsync<InvalidOperationException>(() => client.SubmitJobAsync(Job(), TestContext.Current.CancellationToken));
 
-        ex.Message.ShouldContain("Nomad 1.10.5");
+        ex.Message.ShouldContain("Nomad 1.11 or later");
         ex.Message.ShouldContain("registryAuth");
         nomad.Requests.ShouldNotContain("POST /v1/jobs");
         nomad.Vars.ShouldBeEmpty();
@@ -125,7 +126,7 @@ public sealed class RegistryCredentialsTests
     }
 
     [Fact]
-    public async Task AJobWithoutTheSecretBlock_DoesntAskForTheVersion()
+    public async Task AJobWithoutTheSecretBlock_DoesntCheckForIt()
     {
         using var nomad = new FakeNomad("1.5.0");
         using var client = Client(nomad, null);
@@ -134,7 +135,7 @@ public sealed class RegistryCredentialsTests
 
         await client.SubmitJobAsync(job, TestContext.Current.CancellationToken);
 
-        nomad.Requests.ShouldNotContain("GET /v1/agent/self");
+        nomad.Requests.ShouldNotContain("POST /v1/jobs/parse");
     }
 
     [Theory]
@@ -250,7 +251,10 @@ public sealed class RegistryCredentialsTests
 
             return (method, path) switch
             {
-                ("GET", "/v1/agent/self") => (200, $"{{\"config\":{{\"Version\":{{\"Version\":\"{_version}\",\"VersionPrerelease\":\"\"}}}}}}"),
+                ("GET", "/v1/agent/self") => (403, "Permission denied"), // like for a token without agent:read
+                ("POST", "/v1/jobs/parse") => Version.Parse(_version) >= new Version(1, 11)
+                    ? (200, "{\"ID\":\"check\"}")
+                    : (400, "Failed to parse job: input.hcl:5,7-13: Unsupported block type; Blocks of type \"secret\" are not expected here."),
                 ("GET", "/v1/job/api") => ExistingJob is null ? (404, "job not found") : (200, ExistingJob),
                 ("POST", "/v1/jobs") => (200, "{\"EvalID\":\"e1\"}"),
                 ("POST", "/v1/job/api/plan") => (200, "{\"Diff\":{\"Type\":\"Added\"}}"),

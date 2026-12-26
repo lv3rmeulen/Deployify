@@ -63,16 +63,16 @@ public sealed class NomadConsulDeploymentTarget(
 
         // Check Nomad
         using var nomadClient = BuildClient(cfg);
-        if (!await nomadClient.PingAsync(ct))
+        if (await nomadClient.PingAsync(ct) is { } nomadError)
         {
-            return (false, $"Cannot reach Nomad at {cfg.EffectiveNomadAddress}.");
+            return (false, nomadError);
         }
 
         // Check Consul
         using var consulClient = BuildConsulClient(cfg);
-        if (!await consulClient.PingAsync(ct))
+        if (await consulClient.PingAsync(ct) is { } consulError)
         {
-            return (false, $"Cannot reach Consul at {cfg.EffectiveConsulAddress}.");
+            return (false, consulError);
         }
 
         return (true, null);
