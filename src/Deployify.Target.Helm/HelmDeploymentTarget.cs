@@ -205,39 +205,65 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     }
 
     /// <summary>
-    /// A service without a release is Added; one with a release is compared with helm-diff
-    /// (Unchanged or Changed), or Unknown when that isn't possible. Releases of Deployify's
-    /// layout (release {service} in {prefix}-{service}) that the manifest no longer has are
-    /// Removed. An unreachable cluster is treated as empty, with a warning, as the other targets do.
+    /// Compares with the cluster as the Kubernetes target does, reading only Deployify's own namespaces:
+    /// a service whose namespace isn't there, or that has no release in it, is Added; one with a release
+    /// is compared with helm-diff (Unchanged or Changed), or Unknown when that isn't possible. Every
+    /// Deployify namespace of a service the manifest no longer has is Removed, which is what prune
+    /// deletes. When the namespaces can't be listed (an unreachable cluster), every service is Unknown.
     /// </summary>
+    /// <remarks>
+    /// Releases are listed one namespace at a time. Helm keeps them as Secrets, so
+    /// <c>helm list --all-namespaces</c> needs the right to list Secrets across the whole cluster, which
+    /// a deployer scoped to its own namespaces doesn't have; it would fail, and every service would look
+    /// unreachable.
+    /// </remarks>
     private async Task<List<DiffEntry>> CompareWithClusterAsync(
         IReadOnlyList<KubernetesServiceManifest> services, EnvironmentConfig config, string outputDirectory, CancellationToken ct)
     {
         var entries = new List<DiffEntry>();
-        if (!await HelmAvailableAsync(ct))
+        if (await MissingToolsAsync(ct) is { } missing)
         {
             entries.AddRange(services.Select(s => new DiffEntry
             {
-                ServiceName = s.ServiceName, Kind = DiffKind.Unknown, Reason = "helm is not installed"
+                ServiceName = s.ServiceName, Kind = DiffKind.Unknown, Reason = missing
             }));
             return entries;
         }
 
         var helm = Helm(config);
-        IReadOnlyList<HelmRelease> releases;
+        var cfg = KubernetesDeploymentTarget.GetConfig(config);
+        IReadOnlyList<string> owned;
         try
         {
-            releases = await helm.ListAsync(ct);
+            owned = await Kubectl(config).GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return KubernetesDeploymentTarget.Unreachable(services, ex);
         }
 
-        var installed = releases.Select(r => (r.Namespace, r.Name)).ToHashSet();
+        var ownedSet = owned.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var svc in services)
         {
-            if (!installed.Contains((svc.Namespace, svc.ServiceName)))
+            if (!ownedSet.Contains(svc.Namespace))
+            {
+                entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Added });
+                continue;
+            }
+
+            IReadOnlyList<HelmRelease> releases;
+            try
+            {
+                releases = await helm.ListAsync(svc.Namespace, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unknown, Reason = ex.Message });
+                continue;
+            }
+
+            // The namespace is there, but no release yet (an apply that stopped before helm ran).
+            if (!releases.Any(r => r.Name == svc.ServiceName))
             {
                 entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Added });
                 continue;
@@ -275,14 +301,15 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
                 });
         }
 
-        var prefix = KubernetesDeploymentTarget.GetConfig(config).NamespacePrefix + "-";
-        var desired = services.Select(s => s.ServiceName).ToHashSet(StringComparer.Ordinal);
-        foreach (var release in releases)
+        var desiredNs = services.Select(s => s.Namespace).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var prefix = cfg.NamespacePrefix + "-";
+        foreach (var ns in owned.Where(ns => !desiredNs.Contains(ns)))
         {
-            if (release.Namespace == prefix + release.Name && !desired.Contains(release.Name))
+            entries.Add(new DiffEntry
             {
-                entries.Add(new DiffEntry { ServiceName = release.Name, Kind = DiffKind.Removed });
-            }
+                ServiceName = ns.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? ns[prefix.Length..] : ns,
+                Kind = DiffKind.Removed
+            });
         }
 
         return entries;

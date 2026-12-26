@@ -42,8 +42,13 @@ public sealed class HelmDeploymentTargetTests
     /// <summary>A cluster with the given releases (name, namespace) and Deployify's namespaces.</summary>
     private static FakeProcessRunner Cluster(params (string Name, string Namespace)[] releases)
         => Helm()
-            .When(["list", "--all-namespaces"], Ok("[" + string.Join(",", releases.Select(r =>
-                $$"""{"name":"{{r.Name}}","namespace":"{{r.Namespace}}","revision":"3","status":"deployed"}""")) + "]"))
+            // helm list answers for the one namespace it is asked about, as RBAC scoped to namespaces allows.
+            .When(c => c.FileName == "helm" && c.Args.Contains("list") && !c.Args.Contains("--all-namespaces"), c =>
+            {
+                var ns = c.Args[c.Args.ToList().IndexOf("--namespace") + 1];
+                return Ok("[" + string.Join(",", releases.Where(r => r.Namespace == ns).Select(r =>
+                    $$"""{"name":"{{r.Name}}","namespace":"{{r.Namespace}}","revision":"3","status":"deployed"}""")) + "]");
+            })
             .When(["get", "namespaces", "-l", "app.kubernetes.io/managed-by=deployify"],
                 Ok(KubernetesNamespaceList.Of("test", [.. releases.Select(r => r.Namespace)])));
 
@@ -245,15 +250,65 @@ public sealed class HelmDeploymentTargetTests
     public async Task Diff_OfAnUnreachableCluster_IsUnknown_NotAFirstDeploy()
     {
         var fake = Helm()
-            .When(["list", "--all-namespaces"], new ProcessResult(1, "", "Error: Kubernetes cluster unreachable"));
+            .When(["get", "namespaces"], new ProcessResult(1, "", "Unable to connect to the server: dial tcp: i/o timeout"));
         using var dir = new TempDir();
 
         var entries = await Target(fake).DiffAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
 
         entries.ShouldNotBeEmpty();
         entries.ShouldAllBe(e => e.Kind == DiffKind.Unknown);
-        entries.ShouldAllBe(e => e.Reason!.StartsWith("could not reach the cluster: helm could not list releases"));
+        entries.ShouldAllBe(e => e.Reason!.StartsWith("could not reach the cluster: kubectl could not list namespaces"));
         fake.Calls.ShouldNotContain(c => c.Args.Contains("diff"));
+    }
+
+    [Fact]
+    public async Task Diff_ReadsReleasesOnlyInDeployifysNamespaces_NeverAcrossTheCluster()
+    {
+        // Helm keeps releases as Secrets: --all-namespaces needs the right to list every Secret in the cluster.
+        var fake = Cluster(("api", "test-api"), ("old", "test-old")).When(["diff", "upgrade"], Ok());
+        using var dir = new TempDir();
+
+        await Target(fake).DiffAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
+
+        var lists = fake.Calls.Where(c => c.FileName == "helm" && c.Args.Contains("list")).ToList();
+        lists.ShouldNotContain(c => c.Args.Contains("--all-namespaces") || c.Args.Contains("-A"));
+        // Only a service's own namespace, and only one that exists: worker and redis have none yet.
+        lists.Select(c => c.Args[c.Args.ToList().IndexOf("--namespace") + 1]).ShouldBe(["test-api"]);
+    }
+
+    [Fact]
+    public async Task Diff_WhenOneNamespacesReleasesCantBeListed_OnlyThatServiceIsUnknown()
+    {
+        var fake = Cluster(("api", "test-api"), ("worker", "test-worker"))
+            .When(c => c.FileName == "helm" && c.Args.Contains("list") && c.Args.Contains("test-worker"),
+                _ => new ProcessResult(1, "", "Error: list: failed to list: secrets is forbidden: User \"ci\" cannot list resource \"secrets\" in the namespace \"test-worker\""))
+            .When(["diff", "upgrade"], Ok());
+        using var dir = new TempDir();
+
+        var entries = await Target(fake).DiffAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
+
+        var worker = entries.Single(e => e.ServiceName == "worker");
+        worker.Kind.ShouldBe(DiffKind.Unknown);
+        worker.Reason!.ShouldContain("could not list the releases in test-worker");
+        worker.Reason!.ShouldContain("forbidden");
+        entries.Single(e => e.ServiceName == "api").Kind.ShouldBe(DiffKind.Unchanged);
+    }
+
+    [Fact]
+    public async Task Diff_ANamespaceWithoutARelease_IsAdded_AndOneOfAServiceThatLeft_IsRemoved_AsPruneSeesIt()
+    {
+        // test-worker is there, but the apply stopped before helm ran; test-gone's release was uninstalled
+        // by hand, and prune would still delete the namespace.
+        var fake = Helm()
+            .When(c => c.FileName == "helm" && c.Args.Contains("list"), _ => Ok("[]"))
+            .When(["get", "namespaces", "-l", "app.kubernetes.io/managed-by=deployify"],
+                Ok(KubernetesNamespaceList.Of("test", "test-worker", "test-gone")));
+        using var dir = new TempDir();
+
+        var entries = await Target(fake).DiffAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
+
+        entries.Single(e => e.ServiceName == "worker").Kind.ShouldBe(DiffKind.Added);
+        entries.Single(e => e.ServiceName == "gone").Kind.ShouldBe(DiffKind.Removed);
     }
 
     [Fact]

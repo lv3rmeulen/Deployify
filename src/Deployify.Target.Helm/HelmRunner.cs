@@ -63,13 +63,17 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
             status ?? "unknown");
     }
 
-    /// <summary>Every release in every namespace, in any state. Throws when helm can't reach the cluster.</summary>
-    public async Task<IReadOnlyList<HelmRelease>> ListAsync(CancellationToken ct = default)
+    /// <summary>
+    /// Every release in <paramref name="namespaceName"/>, in any state. Throws when helm can't list them.
+    /// One namespace at a time: Helm keeps releases as Secrets, so listing every namespace's would need
+    /// the right to list Secrets across the whole cluster.
+    /// </summary>
+    public async Task<IReadOnlyList<HelmRelease>> ListAsync(string namespaceName, CancellationToken ct = default)
     {
-        var result = await RunAsync(["list", "--all-namespaces", "--all", "--output", "json"], ct);
+        var result = await RunAsync(["list", "--namespace", namespaceName, "--all", "--output", "json"], ct);
         if (!result.Ok)
         {
-            throw new InvalidOperationException($"helm could not list releases: {result.ErrorOrOutput.Trim()}");
+            throw new InvalidOperationException($"helm could not list the releases in {namespaceName}: {result.ErrorOrOutput.Trim()}");
         }
 
         return ParseList(result.Stdout);

@@ -505,6 +505,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   doesn't remove. When a rollback that restores secrets also changes the pod template, the pods are
   no longer restarted after it: the rollback replaces them already, and a restart only replaced them
   a second time.
+- Helm's plan, diff and drift checks no longer need the right to list Secrets across the whole
+  cluster. They ran `helm list --all-namespaces`, which reads every namespace's release Secrets, so a
+  deployer scoped to its own namespaces saw every service as *could not be checked*. Releases are now
+  listed one Deployify namespace at a time, found as the Kubernetes target finds them; a namespace
+  that can't be listed makes only its service *could not be checked*. Removals now follow Deployify's
+  namespaces, as prune does, so plan also lists a namespace whose release was uninstalled by hand.
+  Plan now needs kubectl, as apply already did.
 - On Helm, Argo CD and Flux, a rollback in a later run (one resumed after a crash or a lost lock, or
   `deployify rollback`) restores an out-of-band Secret (the `KubernetesSecret` backend, and containers
   under Vault). Its values were kept in memory only, so such a rollback put the old release or commit

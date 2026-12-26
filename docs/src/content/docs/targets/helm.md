@@ -61,8 +61,14 @@ listed under *Could not be checked*. The comparison is with the release's object
 cluster (`helm diff --three-way-merge`), not with the manifest Helm stored for the release, so a
 `kubectl edit`, `kubectl scale` or an object deleted by hand shows as a change, which the next
 `helm upgrade` puts back, and drift checks report it. What the cluster adds by itself, such as
-defaults and Helm's own labels, isn't a change. A service without a release is new; a release in
-`{prefix}-{name}` named `{name}` that the AppHost no longer has is listed for removal.
+defaults and Helm's own labels, isn't a change. A service without a release is new; a Deployify
+namespace of a service the AppHost no longer has is listed for removal, as prune would delete it.
+
+Plan reads releases only in Deployify's own namespaces, one at a time (`helm list --namespace`):
+Helm keeps releases as Secrets, and listing them across the cluster would need the right to list
+every Secret in it. So a deployer needs what the Kubernetes target's does: to list namespaces, and
+in each service namespace the rights it deploys with, which include reading Helm's release Secrets.
+A namespace whose releases can't be listed makes only its service *could not be checked*.
 
 **Rollouts** are health-gated like on Kubernetes (the Deployment's generation is watched). The
 snapshot is the release revision, and a rollback is `helm rollback` to it, which also restores the
