@@ -65,10 +65,37 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
     /// <summary>
     /// Jobs run as plain Kubernetes Jobs (kubectl), not as Helm releases: a run is a one-off with
-    /// nothing to upgrade or roll back, and a release per run would only pile up history.
+    /// nothing to upgrade or roll back, and a release per run would only pile up history. A job that
+    /// used to run as a service first has that service's release uninstalled: the Kubernetes target's
+    /// job run deletes the old Deployment and what carries Deployify's label, but Helm relabels what
+    /// it installs, so the Service, an Ingress (the service stayed public) and the release record
+    /// would stay. Its volumes are kept (<c>helm.sh/resource-policy: keep</c>).
     /// </summary>
-    public Task<JobRunResult> RunJobAsync(JobRunRequest request, CancellationToken ct = default)
-        => Kubernetes.RunJobAsync(request, ct);
+    public async Task<JobRunResult> RunJobAsync(JobRunRequest request, CancellationToken ct = default)
+    {
+        if (await MissingToolsAsync(ct) is { } missing)
+        {
+            return JobRunResult.Failed(missing);
+        }
+
+        var ns = KubernetesManifestGenerator.NamespaceFor(KubernetesDeploymentTarget.GetConfig(request.Config), request.Job);
+        try
+        {
+            var helm = Helm(request.Config);
+            if (await helm.StatusAsync(request.Job, ns, ct) is not null)
+            {
+                // helm uninstall takes a release in any state, a pending one included.
+                await TrackAsync($"{ns}/{request.Job}", () => helm.UninstallAsync(request.Job, ns, ct));
+                request.OnProgress?.Invoke($"uninstalled release {ns}/{request.Job} from when it ran as a service");
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return JobRunResult.Failed(ex.Message);
+        }
+
+        return await Kubernetes.RunJobAsync(request, ct);
+    }
 
     /// <summary>The release's pods are the Kubernetes target's: same labels, same namespace.</summary>
     public IAsyncEnumerable<ServiceLogLine> ReadLogsAsync(EnvironmentConfig config, ServiceLogQuery query, CancellationToken ct = default)
@@ -213,7 +240,8 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     {
         var services = await GenerateServicesAsync(manifest, config, ct);
         await WriteChartsAsync(services, config, outputDirectory, ct);
-        return await CompareWithClusterAsync(services, config, outputDirectory, ct);
+        return await CompareWithClusterAsync(services,
+            KubernetesDeploymentTarget.JobNamespaces(manifest, KubernetesDeploymentTarget.GetConfig(config)), config, outputDirectory, ct);
     }
 
     /// <summary>
@@ -230,7 +258,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     /// unreachable.
     /// </remarks>
     private async Task<List<DiffEntry>> CompareWithClusterAsync(
-        IReadOnlyList<KubernetesServiceManifest> services, EnvironmentConfig config, string outputDirectory, CancellationToken ct)
+        IReadOnlyList<KubernetesServiceManifest> services, IReadOnlyCollection<string> jobNamespaces, EnvironmentConfig config, string outputDirectory, CancellationToken ct)
     {
         var entries = new List<DiffEntry>();
         if (await MissingToolsAsync(ct, diff: true) is { } missing)
@@ -313,7 +341,8 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
                 });
         }
 
-        var desiredNs = services.Select(s => s.Namespace).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A run-once job runs in a namespace of its own too: it is wanted, not a service that left.
+        var desiredNs = services.Select(s => s.Namespace).Concat(jobNamespaces).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var prefix = cfg.NamespacePrefix + "-";
         foreach (var ns in owned.Where(ns => !desiredNs.Contains(ns)))
         {

@@ -129,6 +129,26 @@ public sealed class KubernetesJobTests
     }
 
     [Fact]
+    public async Task Plan_DoesntListAJobsNamespaceAsRemoved()
+    {
+        // The job's namespace carries a service namespace's labels, but the job is wanted: not a service that left.
+        var config = Fixtures.KubernetesConfig();
+        config.ServiceOverrides["migrations"] = new ServiceOverride { RunOnce = true };
+        var manifest = Fixtures.SimpleManifest();
+        manifest.Resources["migrations"] = new AspireResource { Type = "project.v0", Path = "Migrations/Migrations.csproj" };
+        manifest = manifest.WithInferredReferences().WithJobs(config);
+        using var dir = new TempDir();
+        var fake = new FakeProcessRunner()
+            .When(["get", "namespaces"], new ProcessResult(0,
+                KubernetesNamespaceList.Of("test", "test-api", "test-migrations", "test-old"), ""))
+            .When(["diff"], new ProcessResult(0, "", ""));
+
+        var plan = await Target(fake).PlanAsync(manifest, config, dir.Path, Ct);
+
+        plan.ToDelete.ShouldBe(["old"]);
+    }
+
+    [Fact]
     public async Task TheDeploymentFromWhenItRanAsAService_IsRemoved()
     {
         var (config, manifest) = Setup();

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Deployify.Core.Models;
 using Deployify.Core.Rollouts;
 using Deployify.Core.State;
@@ -95,8 +96,12 @@ public static class Pruner
         RemovalPlan removal;
         try
         {
+            // A run-once job is wanted too, though not as a service. Its name can still be in the inventory
+            // (from when it ran as one) and on the platform (on Kubernetes, the namespace it runs in), and
+            // every target's job run removes the service of that name itself; pruning it would delete
+            // what the job uses.
             var desired = (await target.ExplainAsync(request.Manifest, request.Config, ct))
-                .Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
+                .Select(e => e.Name).Concat(request.Manifest.JobNames()).ToHashSet(StringComparer.Ordinal);
             var inventory = await request.State.Inventory.LoadAsync(ct);
             var managed = await lifecycle.ListManagedAsync(request.Config, ct);
             var candidates = inventory.Services.Select(s => s.Name).Concat(managed.Select(m => m.Name))

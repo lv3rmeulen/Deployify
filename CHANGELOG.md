@@ -487,6 +487,16 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- When a service becomes a run-once job, Helm uninstalls the service's release before the job runs
+  (keeping its volumes). The job run deleted only the Deployment, so the Service, an Ingress (the
+  service stayed public) and the release record stayed.
+- Prune never removes a run-once job's name. After a service became a job its name stayed in the
+  inventory, so prune took it for a service that left: on the Kubernetes targets it deleted the
+  namespace the job runs in, after every deploy. Every target's job run already removes the service
+  of that name itself.
+- Plan on Kubernetes, Helm, OpenShift and OVHcloud no longer lists a run-once job's namespace for
+  removal. It carries a service namespace's labels, so every job showed as a service that left, in
+  plan, `--output json`, PR comments and drift checks.
 - On the Kubernetes targets (Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux), a change to
   a service's plain configuration now reaches its pods. The pods read the ConfigMap through
   `envFrom`, and a new ConfigMap left the pod template as it was, so nothing rolled: the old values

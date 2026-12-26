@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Expressions;
 using Deployify.Core.Interfaces;
+using Deployify.Core.Jobs;
 using Deployify.Core.ServiceLogs;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
@@ -315,7 +316,7 @@ public sealed partial class KubernetesDeploymentTarget(
             await _generator.WriteYamlAsync(svc, outputDirectory, ct);
         }
 
-        return PlanResult.FromDiff(await CompareWithClusterAsync(services, kubernetesConfig, config, outputDirectory, ct));
+        return PlanResult.FromDiff(await CompareWithClusterAsync(services, JobNamespaces(manifest, kubernetesConfig), kubernetesConfig, config, outputDirectory, ct));
     }
 
     public async Task<IReadOnlyList<DeploymentResult>> ApplyAsync(
@@ -461,8 +462,15 @@ public sealed partial class KubernetesDeploymentTarget(
             await _generator.WriteYamlAsync(svc, outputDirectory, ct);
         }
 
-        return await CompareWithClusterAsync(services, kubernetesConfig, config, outputDirectory, ct);
+        return await CompareWithClusterAsync(services, JobNamespaces(manifest, kubernetesConfig), kubernetesConfig, config, outputDirectory, ct);
     }
+
+    /// <summary>
+    /// The namespaces the manifest's run-once jobs run in. They carry the labels of a service's, so plan
+    /// must not take them for services the AppHost no longer has.
+    /// </summary>
+    internal static IReadOnlyCollection<string> JobNamespaces(AspireManifest manifest, KubernetesTargetConfig cfg)
+        => [.. manifest.JobNames().Select(job => KubernetesManifestGenerator.NamespaceFor(cfg, job))];
 
     /// <summary>Every service as Unknown, because the cluster couldn't be asked about any of them.</summary>
     internal static List<DiffEntry> Unreachable(IEnumerable<KubernetesServiceManifest> services, Exception ex)
@@ -481,7 +489,7 @@ public sealed partial class KubernetesDeploymentTarget(
     /// and in PR comments, and would hide that nothing was compared.
     /// </summary>
     private async Task<List<DiffEntry>> CompareWithClusterAsync(
-        IReadOnlyList<KubernetesServiceManifest> services, KubernetesTargetConfig kubernetesConfig,
+        IReadOnlyList<KubernetesServiceManifest> services, IReadOnlyCollection<string> jobNamespaces, KubernetesTargetConfig kubernetesConfig,
         EnvironmentConfig config, string outputDirectory, CancellationToken ct)
     {
         var kubectl = await KubectlAvailableAsync(ct) ? Kubectl(kubernetesConfig) : null;
@@ -582,7 +590,8 @@ public sealed partial class KubernetesDeploymentTarget(
             });
         }
 
-        var desiredNs = services.Select(s => s.Namespace).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A run-once job runs in a namespace of its own too: it is wanted, not a service that left.
+        var desiredNs = services.Select(s => s.Namespace).Concat(jobNamespaces).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var prefix = kubernetesConfig.NamespacePrefix + "-";
         foreach (var ns in existingNs.Where(ns => !desiredNs.Contains(ns)))
         {

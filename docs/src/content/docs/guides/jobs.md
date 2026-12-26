@@ -33,8 +33,10 @@ the output shows the end of the job's output. With a [health-gated
 rollout](/Deployify/guides/rollouts/), the services deployed before the job are rolled back.
 
 A job's image is built, pushed, pinned by digest, signed and promoted like a service's. Jobs never
-appear as services, so `plan` doesn't list them under create or update, and `prune` and `destroy`
-don't look for them.
+appear as services, so `plan` doesn't list them under create, update or removal (also on the
+Kubernetes targets, where a job runs in a namespace of its own), and `destroy` doesn't look for them.
+When a service becomes a job, the job's first run removes that service (on Helm, by uninstalling its
+release, which keeps its volumes), and `prune` leaves the job's name alone.
 
 ## Telling Deployify which projects are jobs
 
