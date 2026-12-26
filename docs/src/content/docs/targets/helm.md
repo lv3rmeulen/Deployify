@@ -55,9 +55,13 @@ earlier chart held under `stringData`. With an external backend, no value is in 
 when only those values changed.
 
 **Plan and diff** compare each chart with its release using the
-[helm-diff](https://github.com/databus23/helm-diff) plugin
+[helm-diff](https://github.com/databus23/helm-diff) plugin, version 3.3.0 or later
 (`helm plugin install https://github.com/databus23/helm-diff`). Without it, an installed service is
-listed under *Could not be checked*. A service without a release is new; a release in
+listed under *Could not be checked*. The comparison is with the release's objects as they are in the
+cluster (`helm diff --three-way-merge`), not with the manifest Helm stored for the release, so a
+`kubectl edit`, `kubectl scale` or an object deleted by hand shows as a change, which the next
+`helm upgrade` puts back, and drift checks report it. What the cluster adds by itself, such as
+defaults and Helm's own labels, isn't a change. A service without a release is new; a release in
 `{prefix}-{name}` named `{name}` that the AppHost no longer has is listed for removal.
 
 **Rollouts** are health-gated like on Kubernetes (the Deployment's generation is watched). The

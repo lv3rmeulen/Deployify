@@ -487,6 +487,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   ConfigMap's hash as `deployify/config-hash`, so new values roll the pods, and a rollback brings back
   pods with the earlier values. The first deploy after upgrading rolls every service that has a
   ConfigMap once.
+- Helm's plan, diff and drift checks compare with the cluster. `helm diff` compared each chart with
+  the manifest Helm stored for its release, so a `kubectl edit`, `kubectl scale` or an object deleted
+  by hand never showed: plan called the service unchanged while `helm upgrade` put it back, and drift
+  checks never fired. Deployify now runs `helm diff --three-way-merge`, which needs helm-diff 3.3.0
+  or later; with an older plugin a service is listed under *Could not be checked*, with how to update it.
 - Argo CD and Flux count only the folders they committed as services. Any folder with a
   `kustomization.yaml` under `gitops.path` was one, so with a path shared with folders of your own
   (`clusters/prod`, say), plan listed those for removal, the root `kustomization.yaml` listed them,

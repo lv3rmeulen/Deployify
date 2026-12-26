@@ -190,6 +190,31 @@ public sealed class HelmDeploymentTargetTests
     }
 
     [Fact]
+    public async Task Diff_ComparesWithTheLiveObjects_NotHelmsStoredManifest()
+    {
+        // Otherwise a kubectl edit or scale, which the next upgrade reverts, never shows in plan or drift.
+        var fake = Cluster(("api", "test-api")).When(["diff", "upgrade"], Ok());
+        using var dir = new TempDir();
+
+        await Target(fake).DiffAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
+
+        HelmCall(fake, "diff").Args.ShouldContain("--three-way-merge");
+    }
+
+    [Fact]
+    public async Task Diff_WithAHelmDiffTooOldForThreeWayMerge_IsUnknown_AndSaysToUpdateIt()
+    {
+        var fake = Cluster(("api", "test-api"))
+            .When(["diff", "upgrade"], new ProcessResult(1, "", "Error: unknown flag: --three-way-merge"));
+        using var dir = new TempDir();
+
+        var api = (await Target(fake).DiffAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct)).Single(e => e.ServiceName == "api");
+
+        api.Kind.ShouldBe(DiffKind.Unknown);
+        api.Reason!.ShouldContain("helm plugin update diff");
+    }
+
+    [Fact]
     public async Task Diff_ReportsASecretOutsideTheChart_ThatWouldChange()
     {
         // helm diff finds the release identical; the out-of-band Secret apply writes has an old value.

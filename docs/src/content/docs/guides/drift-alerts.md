@@ -48,7 +48,8 @@ the AppHost or `deployify-state.json` that hasn't been deployed yet is not drift
 | `? unknown` | The target couldn't compare this service; the reason is shown. |
 
 Each target compares what it can, exactly as `diff` does: Kubernetes and Helm show a rendered
-`kubectl diff` or `helm diff`, Nomad uses Nomad's job plan, and the cloud targets compare the
+`kubectl diff` or `helm diff` against the live objects (Helm's with `--three-way-merge`, so edits
+made with kubectl show up), Nomad uses Nomad's job plan, and the cloud targets compare the
 fields their APIs return. For Argo CD and Flux, Deployify compares the Git repository the
 controller deploys from; drift in the cluster itself is the controller's to report.
 

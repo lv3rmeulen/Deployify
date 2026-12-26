@@ -127,15 +127,23 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
     }
 
     /// <summary>
-    /// Compares the chart with the installed release using the helm-diff plugin. Without the
-    /// plugin the result is Failed, with how to install it. helm-diff hides Secret values.
+    /// Compares the chart with the release's objects in the cluster using the helm-diff plugin.
+    /// Without the plugin the result is Failed, with how to install it. helm-diff hides Secret values.
     /// </summary>
+    /// <remarks>
+    /// <c>--three-way-merge</c> compares with the live objects, as <c>helm upgrade</c> will patch
+    /// them, not with the manifest Helm stored for the release. Without it a <c>kubectl edit</c>,
+    /// <c>scale</c> or <c>set image</c>, or an object deleted by hand, would never show: plan would
+    /// call the service unchanged while the upgrade puts it back, and drift checks would never fire.
+    /// What the server adds by itself (defaults, Helm's own labels, a <c>kubectl rollout restart</c>
+    /// annotation) is left alone by the upgrade, so it isn't a difference either.
+    /// </remarks>
     public async Task<KubectlDiff> DiffAsync(string release, string chartDirectory, string namespaceName, CancellationToken ct = default)
     {
         var result = await RunAsync(
         [
             "diff", "upgrade", release, chartDirectory, "--namespace", namespaceName,
-            "--allow-unreleased", "--detailed-exitcode", "--no-color"
+            "--allow-unreleased", "--three-way-merge", "--detailed-exitcode", "--no-color"
         ], ct, sensitive: true);
         return result.ExitCode switch
         {
@@ -151,6 +159,12 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
         if (message.Contains("unknown command \"diff\"", StringComparison.OrdinalIgnoreCase))
         {
             return "comparing needs the helm-diff plugin: helm plugin install https://github.com/databus23/helm-diff";
+        }
+
+        // --three-way-merge came with helm-diff 3.3.0.
+        if (message.Contains("unknown flag: --three-way-merge", StringComparison.OrdinalIgnoreCase))
+        {
+            return "comparing with the cluster needs helm-diff 3.3.0 or later: helm plugin update diff";
         }
 
         return message.Length == 0 ? "helm diff failed without an error message." : message.Split('\n')[0].Trim();
