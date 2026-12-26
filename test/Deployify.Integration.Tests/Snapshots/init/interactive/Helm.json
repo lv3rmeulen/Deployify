@@ -65,6 +65,7 @@
         },
         "helm": {
           "ChartVersion": "0.1.0",
+          "ChartVersionFromContent": false,
           "HistoryMax": 10,
           "Wait": false,
           "Timeout": "5m"

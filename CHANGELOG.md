@@ -13,6 +13,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- `helm.chartVersionFromContent` adds a hash of each chart's files to its version as build metadata
+  (`0.1.0+3f2a9c1d04be`), so a chart's version changes exactly when the chart does. Off by default;
+  the Secret isn't part of the hash.
 - Nomad and Nomad + Consul take a `jobPrefix`, which goes before the name of every job (`pr-42` runs
   `api` as `pr-42-api`), and `env set --nomad-job-prefix` changes it.
 - HTTPS for Ingresses on the Kubernetes targets: `ingressTls.clusterIssuer` has cert-manager get each
@@ -487,6 +490,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- A Helm chart's `appVersion` names the image pinned by digest: the tag with the digest's first 12
+  hex digits (`v1.2@sha256:0123456789ab`), or the digest alone. It was `latest` for any digest
+  reference, so `helm history` and `helm list` showed every revision of a pinned image the same.
 - The Helm charts Deployify writes put every object in the release's namespace
   (`{{ .Release.Namespace }}`) instead of naming `{namespacePrefix}-{service}`, so `helm install -n`
   puts a chart where it's asked. Deployify installs into that same namespace, so its deploys don't

@@ -214,11 +214,11 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     private async Task<List<string>> WriteChartsAsync(
         IReadOnlyList<KubernetesServiceManifest> services, EnvironmentConfig config, string outputDirectory, CancellationToken ct)
     {
-        var chartVersion = GetHelmConfig(config).ChartVersion;
+        var helm = GetHelmConfig(config);
         var paths = new List<string>();
         foreach (var svc in services)
         {
-            paths.AddRange(await _charts.WriteChartAsync(svc, outputDirectory, chartVersion, ct));
+            paths.AddRange(await _charts.WriteChartAsync(svc, outputDirectory, helm.ChartVersion, ct, helm.ChartVersionFromContent));
         }
 
         return paths;

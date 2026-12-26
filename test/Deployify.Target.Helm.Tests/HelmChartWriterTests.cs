@@ -85,6 +85,64 @@ public sealed class HelmChartWriterTests
         chart.ShouldContain("appVersion: \"v1.0.0\"");
     }
 
+    private static string ChartVersionOf(TempDir dir, string service)
+        => System.Text.RegularExpressions.Regex.Match(dir.Read("helm", service, "Chart.yaml"), "(?m)^version: \"(.*)\"").Groups[1].Value;
+
+    private static EnvironmentConfig FromContent(string chartVersion = "1.2.3")
+        => Fixtures.Config(helm: new { chartVersion, chartVersionFromContent = true });
+
+    [Fact]
+    public async Task ChartVersionFromContent_AddsAHashOfTheChart_AsBuildMetadata()
+    {
+        using var dir = await GenerateAsync(FromContent());
+        using var again = await GenerateAsync(FromContent());
+
+        ChartVersionOf(dir, "api").ShouldMatch("^1\\.2\\.3\\+[0-9a-f]{12}$");
+        ChartVersionOf(again, "api").ShouldBe(ChartVersionOf(dir, "api"));
+        ChartVersionOf(dir, "redis").ShouldNotBe(ChartVersionOf(dir, "api"));
+    }
+
+    [Fact]
+    public async Task ChartVersionFromContent_ChangesWithTheChart()
+    {
+        using var before = await GenerateAsync(FromContent());
+        var manifest = Fixtures.Manifest();
+        manifest.Resources["api"].Env!["ASPNETCORE_ENVIRONMENT"] = "Staging";
+        using var after = await GenerateAsync(FromContent(), manifest);
+
+        ChartVersionOf(after, "api").ShouldNotBe(ChartVersionOf(before, "api"));
+        ChartVersionOf(after, "redis").ShouldBe(ChartVersionOf(before, "redis"));
+    }
+
+    [Fact]
+    public async Task ChartVersionFromContent_KeepsBuildMetadataThatIsThere()
+    {
+        using var dir = await GenerateAsync(FromContent("1.2.3+ci"));
+
+        ChartVersionOf(dir, "api").ShouldMatch("^1\\.2\\.3\\+ci\\.[0-9a-f]{12}$");
+    }
+
+    [Fact]
+    public async Task ChartVersionFromContent_IsNotAHashOfTheSecret()
+    {
+        // helm list shows the version to anyone who can list releases.
+        using var before = await GenerateAsync(FromContent(), Fixtures.ManifestWithSecret());
+        var config = FromContent();
+        config.Parameters["pg-password"] = "another-pw";
+        using var after = await GenerateAsync(config, Fixtures.ManifestWithSecret());
+
+        after.Read("helm", "pg", "templates", "secret.yaml").ShouldNotBe(before.Read("helm", "pg", "templates", "secret.yaml"));
+        ChartVersionOf(after, "pg").ShouldBe(ChartVersionOf(before, "pg"));
+    }
+
+    [Fact]
+    public async Task ByDefault_TheChartVersionIsChartVersion_Alone()
+    {
+        using var dir = await GenerateAsync(Fixtures.Config(helm: new { chartVersion = "1.2.3" }));
+
+        ChartVersionOf(dir, "api").ShouldBe("1.2.3");
+    }
+
     [Fact]
     public async Task Values_HoldTheImageReplicasAndResources()
     {
@@ -205,6 +263,32 @@ public sealed class HelmChartWriterTests
     [InlineData("redis", "redis", "")]
     public void SplitImage_SplitsAtTheTagOnly(string image, string repository, string tag)
         => HelmChartWriter.SplitImage(image).ShouldBe((repository, tag));
+
+    private const string Digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    [Theory]
+    [InlineData("registry.example.com/myapp/api:v1", "v1")]
+    [InlineData("registry.example.com/myapp/api@" + Digest, "sha256:0123456789ab")]
+    [InlineData("registry.example.com/myapp/api:v1@" + Digest, "v1@sha256:0123456789ab")]
+    [InlineData("localhost:5000/api:2.0@sha256:abc", "2.0@sha256:abc")]
+    [InlineData("localhost:5000/api", "latest")]
+    [InlineData("redis", "latest")]
+    public void AppVersion_IsTheTag_AndTheDigestOfAPinnedImage(string image, string appVersion)
+        => HelmChartWriter.AppVersion(image).ShouldBe(appVersion);
+
+    [Fact]
+    public async Task AnImagePinnedByDigest_GivesTheChartAnAppVersionPerImage_NotLatest()
+    {
+        // helm history shows the app version of each revision: with "latest" every digest looked the same.
+        var manifest = Fixtures.Manifest();
+        manifest.Resources["redis"].Image = "docker.io/library/redis:7@" + Digest;
+        using var dir = await GenerateAsync(manifest: manifest);
+
+        var chart = dir.Read("helm", "redis", "Chart.yaml");
+        chart.ShouldContain("appVersion: \"7@sha256:0123456789ab\"");
+        // The image itself is still pulled by its full digest.
+        dir.Read("helm", "redis", "values.yaml").ShouldContain($"repository: \"docker.io/library/redis:7@{Digest}\"");
+    }
 
     [Fact]
     public async Task Ingress_TakesHostAndClassFromValues()

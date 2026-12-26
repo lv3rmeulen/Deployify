@@ -13,6 +13,12 @@ public sealed class HelmTargetConfig
     /// <summary>Version written to each chart's Chart.yaml.</summary>
     public string ChartVersion { get; set; } = Kubernetes.HelmChartWriter.DefaultChartVersion;
 
+    /// <summary>
+    /// Add a hash of each chart's contents to its version as semver build metadata
+    /// (<c>0.1.0+3f2a9c1d04be</c>), so <c>helm history</c> tells apart revisions whose chart changed.
+    /// </summary>
+    public bool ChartVersionFromContent { get; set; }
+
     /// <summary>Release revisions Helm keeps per service (<c>--history-max</c>); 0 keeps all.</summary>
     public int HistoryMax { get; set; } = 10;
 
