@@ -697,8 +697,20 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
         // Cancelling the run kills the upgrade it was in, and the rollback comes straight after.
         var key = $"{ns}/{service}";
-        if (snapshot is not { Existed: true, Revision: { } raw } ||
-            !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var revision))
+        int revision;
+        if (snapshot.Existed)
+        {
+            // A release that existed goes back to its revision; uninstalling it instead would take the
+            // service down. A revision that can't be read is a damaged journal, not a new release.
+            if (snapshot.Revision is not { } raw ||
+                !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out revision) || revision <= 0)
+            {
+                throw new InvalidOperationException(
+                    $"The snapshot of {service} has no release revision to go back to ('{snapshot.Revision}'), so it " +
+                    $"isn't rolled back. Look at 'helm history {service} --namespace {ns}' and roll it back by hand.");
+            }
+        }
+        else
         {
             // helm uninstall takes a release in any state, a pending one included.
             await TrackAsync(key, () => helm.UninstallAsync(service, ns, ct));

@@ -487,6 +487,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Helm takes a release for missing only when helm says `release: not found`. Any error with "not found"
+  in it counted, such as a kubeconfig whose login plugin isn't installed (`gke-gcloud-auth-plugin`,
+  `kubelogin`: "executable file not found"), so a health-gated deploy could snapshot an existing
+  release as new, and its rollback would then uninstall it. Such an error now fails the step instead.
+  A rollback whose snapshot says the release existed but has no revision to go back to fails too,
+  rather than uninstall the release.
 - When a service becomes a run-once job, Helm uninstalls the service's release before the job runs
   (keeping its volumes). The job run deleted only the Deployment, so the Service, an Ingress (the
   service stayed public) and the release record stayed.

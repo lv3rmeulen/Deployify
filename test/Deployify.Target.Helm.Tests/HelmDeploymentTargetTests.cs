@@ -372,6 +372,58 @@ public sealed class HelmDeploymentTargetTests
         snapshot.Existed.ShouldBeFalse();
     }
 
+    private const string LoginPluginMissing =
+        "Error: Kubernetes cluster unreachable: Get \"https://10.0.0.1/version\": getting credentials: exec: executable " +
+        "gke-gcloud-auth-plugin not found\n\nIt looks like you are trying to use a client-go credential plugin that is not installed.";
+
+    [Theory]
+    [InlineData("Error: release: not found", true)]
+    [InlineData("Error: uninstall: Release not loaded: api: release: not found", true)]
+    [InlineData("Error: exec: \"kubelogin\": executable file not found in $PATH", false)]
+    [InlineData(LoginPluginMissing, false)]
+    [InlineData("Error: context \"prod\" not found", false)]
+    public void OnlyHelmsOwnNotFound_MeansNoRelease(string stderr, bool noRelease)
+        => HelmRunner.IsNotFound(stderr).ShouldBe(noRelease);
+
+    [Fact]
+    public async Task Capture_WhenTheClusterLoginFails_Throws_RatherThanTakeTheReleaseForNew()
+    {
+        // Taken for a new service, a failed rollout would uninstall a release that is there.
+        var fake = Helm().When(["status", "api"], new ProcessResult(1, "", LoginPluginMissing));
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(
+            () => Target(fake).CaptureAsync(Fixtures.Manifest(), Fixtures.Config(), "api", Ct));
+
+        error.Message.ShouldContain("gke-gcloud-auth-plugin");
+    }
+
+    [Fact]
+    public async Task Uninstall_WhenTheClusterLoginFails_Throws_RatherThanReportItGone()
+    {
+        var fake = Helm().When(["uninstall", "api"], new ProcessResult(1, "", LoginPluginMissing));
+        var runner = new HelmRunner(new Kubernetes.KubernetesTargetConfig(), new HelmTargetConfig(), NullLogger.Instance, fake);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => runner.UninstallAsync("api", "test-api", Ct));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("three")]
+    [InlineData("0")]
+    public async Task Restore_OfAReleaseThatExisted_WithoutARevisionToGoBackTo_Throws_AndUninstallsNothing(string? revision)
+    {
+        var fake = Helm()
+            .When(["status", "api"], Ok(Status(4)))
+            .When(["get", "deployment", "api"], Ok(Deployment(9)));
+        var snapshot = new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = revision, Data = { ["namespace"] = "test-api" } };
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => Target(fake).RestoreAsync(Fixtures.Config(), snapshot, Ct));
+
+        error.Message.ShouldContain("no release revision to go back to");
+        fake.Calls.ShouldNotContain(c => c.FileName == "helm" && (c.Args.Contains("uninstall") || c.Args.Contains("rollback")));
+    }
+
     [Fact]
     public async Task Capture_Throws_WhenHelmCantAskTheCluster()
     {

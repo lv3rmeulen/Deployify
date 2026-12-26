@@ -275,8 +275,14 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
         return errors.Count > 0 ? errors : [result.ErrorOrOutput.Trim()];
     }
 
-    private static bool IsNotFound(string stderr)
-        => stderr.Contains("not found", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// True when helm said the release doesn't exist: Helm's <c>release: not found</c>, which status, history
+    /// and uninstall all end with. Not any "not found": a kubeconfig whose login plugin isn't installed fails
+    /// with <c>executable file not found in $PATH</c>, and reading that as "no release" would make a rollback
+    /// uninstall a release that is there.
+    /// </summary>
+    internal static bool IsNotFound(string stderr)
+        => stderr.Contains("release: not found", StringComparison.OrdinalIgnoreCase);
 
     private Task<ProcessResult> RunAsync(IReadOnlyList<string> args, CancellationToken ct, bool sensitive = false)
         => _runner.RunAsync(new ProcessSpec("helm", [.. _contextArgs, .. args])
