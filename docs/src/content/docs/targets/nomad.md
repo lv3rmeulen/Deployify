@@ -225,6 +225,16 @@ volumes: back up the directory on the node.
 **Removing them.** `prune` always leaves host volumes in place; `destroy` and `env expire` delete
 them only with `--volumes`.
 
+## Scaling to zero
+
+With `"count": 0` for a service, its job stays registered but runs nothing, and `apply` counts it as
+healthy right away. Nomad itself shows such a job as `dead`. Scaling to 0, and back up from 0, skips a
+canary or blue-green strategy and its pauses: there is no old or no new version to compare with.
+
+When scaling back up fails, the service goes back to 0. For Nomad's own `auto_revert`, Deployify marks
+the version with a count of 0 as stable before it deploys the next one; Nomad would otherwise start the
+last version that ran.
+
 ## Canary and blue-green capacity
 
 Nomad starts canaries next to the allocations that are running, and the old allocations keep

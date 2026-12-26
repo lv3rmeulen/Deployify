@@ -140,7 +140,10 @@ public sealed class RolloutEngine
                     if (strategy.IsProgressive)
                     {
                         svc.Strategy = strategy.Describe();
-                        if (shifter is not null && svc.Snapshot.Existed)
+                        var direct = shifter is null ? null
+                            : !svc.Snapshot.Existed ? "new service"
+                            : await shifter.GetDirectDeployReasonAsync(manifest, config, name, ct);
+                        if (shifter is not null && direct is null)
                         {
                             // Run after this wave's other services are healthy, one at a time.
                             progressive.Add((svc, strategy));
@@ -149,7 +152,7 @@ public sealed class RolloutEngine
 
                         if (shifter is not null)
                         {
-                            var note = $"new service: deployed directly, {RolloutStrategyCheck.Name(strategy.Kind)} applies from its next deploy";
+                            var note = $"{direct}: deployed directly, {RolloutStrategyCheck.Name(strategy.Kind)} applies from its next deploy";
                             await journal.LogAsync(name, note);
                             Report(RolloutProgressKind.Info, name, note);
                         }

@@ -94,6 +94,93 @@ public sealed class NomadRolloutTests
     public void JobWithoutDeployments_RunningAtThatVersion_IsHealthy()
         => NomadRollout.Evaluate(Running(5), [], 5, autoRevert: true).State.ShouldBe(HealthState.Healthy);
 
+    [Theory]
+    [InlineData("dead")] // nothing runs
+    [InlineData("running")] // the old allocations are still stopping
+    [InlineData("pending")]
+    public void CountZero_IsHealthy_WithoutADeployment(string status)
+    {
+        var job = new NomadJobInfo(5, status, Stop: false) { Count = 0 };
+
+        NomadRollout.Evaluate(job, [], 5, autoRevert: true).State.ShouldBe(HealthState.Healthy);
+        NomadRollout.Evaluate(job, [Deployment(4, "successful")], 5, autoRevert: true).State.ShouldBe(HealthState.Healthy);
+        NomadRollout.EvaluateCanaries(job, [Deployment(4, "successful")], 5, autoRevert: true).State.ShouldBe(HealthState.Healthy);
+
+        NomadRollout.Evaluate(job, [], 6, autoRevert: true).State.ShouldBe(HealthState.Progressing); // not registered yet
+        NomadRollout.Evaluate(job with { Stop = true }, [], 5, autoRevert: true).State.ShouldBe(HealthState.Failed);
+    }
+
+    [Fact]
+    public async Task CountZero_IsReadFromTheJob()
+    {
+        using var nomad = new FakeNomadApi { JobExists = true, JobVersion = 5 };
+        nomad.SubmittedJob = """{"ID":"api","TaskGroups":[{"Name":"api","Count":0}]}""";
+        using var client = Client(nomad);
+
+        (await NomadRollout.ObserveAsync(client, "api", "5", autoRevert: true, Ct)).State.ShouldBe(HealthState.Healthy);
+    }
+
+    [Theory]
+    [InlineData(0, false, true, true)]
+    [InlineData(0, true, true, false)] // already is
+    [InlineData(0, false, false, false)] // Nomad won't revert
+    [InlineData(1, false, true, false)] // only Nomad knows whether it was healthy
+    public async Task ReplacingAVersionScaledToZero_MarksItStable_SoNomadRevertsToIt(int count, bool stable, bool autoRevert, bool marks)
+    {
+        using var nomad = new FakeNomadApi { JobExists = true, JobVersion = 5 };
+        nomad.SubmittedJob = $$"""
+            { "ID": "api", "Stable": {{(stable ? "true" : "false")}}, "Meta": { "{{NomadClient.ManagedMetaKey}}": "true" },
+              "TaskGroups": [ { "Name": "api", "Count": {{count}} } ] }
+            """;
+        using var client = Client(nomad);
+        var next = System.Text.Json.Nodes.JsonNode.Parse(
+            $$"""{ "ID": "api", "TaskGroups": [ { "Name": "api", "Count": 2, "Update": { "AutoRevert": {{(autoRevert ? "true" : "false")}} } } ] }""")!;
+
+        await client.SubmitJobAsync(next.AsObject(), Ct); // the fake answers 404 to the mark, which must not stop the deploy
+
+        var posts = nomad.Requests.Where(r => r.Method == "POST").ToList();
+        posts.Select(p => p.Path).ShouldBe(marks ? ["/v1/job/api/stable", "/v1/jobs"] : ["/v1/jobs"]);
+        if (marks)
+        {
+            var body = JsonDocument.Parse(posts[0].Body).RootElement;
+            Prop(body, "JobID").GetString().ShouldBe("api");
+            Prop(body, "JobVersion").GetInt64().ShouldBe(5);
+            Prop(body, "Stable").GetBoolean().ShouldBeTrue();
+        }
+    }
+
+    [Fact]
+    public void Failed_AndRevertedByNomadToCountZero_IsReverted_WithoutADeployment()
+    {
+        var failed = new NomadDeploymentInfo(5, "failed", "Failed due to progress deadline - rolling back to job version 4", 2, 0, 1, 50);
+        var job = new NomadJobInfo(6, "dead", Stop: false) { Count = 0 };
+
+        var obs = NomadRollout.Evaluate(job, [failed], 5, autoRevert: true);
+
+        obs.State.ShouldBe(HealthState.RevertedByPlatform);
+        obs.Revision.ShouldBe("6");
+        NomadRollout.Evaluate(job, [failed], 6, autoRevert: true).State.ShouldBe(HealthState.Healthy);
+        // Someone else scaled it to 0 after the failure.
+        NomadRollout.Evaluate(job, [failed with { StatusDescription = "Failed due to progress deadline" }], 5, autoRevert: true)
+            .State.ShouldBe(HealthState.Failed);
+    }
+
+    [Theory]
+    [InlineData(0, 2, "scaled to 0")]
+    [InlineData(2, 0, "scaled up from 0")]
+    [InlineData(2, 1, null)]
+    public async Task AServiceScaledToOrFromZero_HasNoUseForCanaries(int count, int running, string? reason)
+    {
+        using var nomad = new FakeNomadApi { JobExists = true, JobVersion = 5 };
+        nomad.SubmittedJob = $$"""{ "ID": "api", "TaskGroups": [ { "Name": "api", "Count": {{running}} } ] }""";
+        var target = new NomadDeploymentTarget(new JobGenerator(NullLogger<JobGenerator>.Instance),
+            NSubstitute.Substitute.For<IPublisher>(), NullLogger<NomadDeploymentTarget>.Instance, NullLoggerFactory.Instance);
+        var config = Fixtures.NomadConfig(nomad.Address);
+        config.ServiceOverrides["api"] = new Deployify.Core.Models.ServiceOverride { Count = count };
+
+        (await target.GetDirectDeployReasonAsync(Fixtures.SingleService("api"), config, "api", Ct)).ShouldBe(reason);
+    }
+
     [Fact]
     public void StoppedOrMissingJob_IsFailed()
     {

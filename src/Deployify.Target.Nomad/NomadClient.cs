@@ -67,7 +67,7 @@ public sealed class NomadClient : IDisposable
     }
 
     /// <summary>
-    /// IDs of jobs in the configured namespace that are not dead. When
+    /// IDs of jobs in the configured namespace that are not dead, or only because their count is 0. When
     /// <paramref name="managedOnly"/> is true only jobs Deployify created for this environment
     /// (see <see cref="NomadJobNames"/>) are returned, so plan never proposes deleting another
     /// team's or another environment's jobs.
@@ -76,13 +76,18 @@ public sealed class NomadClient : IDisposable
         bool managedOnly = false, CancellationToken ct = default)
     {
         var jobs = await _http.GetFromJsonAsync<List<NomadJobStub>>($"v1/jobs?{Ns}&meta=true", ct) ?? [];
-        return
-        [
-            .. jobs
-                .Where(j => !string.Equals(j.Status, "dead", StringComparison.OrdinalIgnoreCase))
-                .Where(j => !managedOnly || IsManaged(j))
-                .Select(j => j.Id)
-        ];
+        var names = new List<string>();
+        foreach (var job in jobs.Where(j => !managedOnly || IsManaged(j)))
+        {
+            // Nomad calls a job dead when nothing of it runs, so also one that asks for no allocations.
+            if (!string.Equals(job.Status, "dead", StringComparison.OrdinalIgnoreCase) ||
+                (!job.Stop && IsManaged(job) && await GetJobAsync(job.Id, ct) is { IsBatch: false, Count: 0 }))
+            {
+                names.Add(job.Id);
+            }
+        }
+
+        return names;
     }
 
     /// <summary>
@@ -128,17 +133,59 @@ public sealed class NomadClient : IDisposable
     public async Task<string> SubmitJobAsync(JsonObject job, CancellationToken ct = default)
     {
         EnsureSecretsRevision(job["ID"]?.GetValue<string>() ?? "", job);
-        await EnsureNotForeignAsync(job["ID"]?.GetValue<string>() ?? "", ct);
+        var id = job["ID"]?.GetValue<string>() ?? "";
+        var existing = await GetJobJsonAsync(id, ct);
+        if (existing is not null)
+        {
+            EnsureNotForeign(id, existing);
+        }
+
         await EnsureRegistrySecretAsync(job, write: true, ct);
         if (!await RequestVolumeAccessAsync(job, ct))
         {
             await WarnAboutUnplaceableVolumesAsync(job, ct);
         }
 
+        if (existing is not null)
+        {
+            await KeepScaledToZeroAsync(id, existing, job, ct);
+        }
+
         var submitResp = await _http.PostAsync($"v1/jobs?{Ns}", JsonBody(new JsonObject { ["Job"] = InRegion(job) }), ct);
         await EnsureSuccessAsync(submitResp, "submit", ct);
         using var doc = JsonDocument.Parse(await submitResp.Content.ReadAsStringAsync(ct));
-        return doc.RootElement.TryGetProperty("EvalID", out var id) ? id.GetString() ?? string.Empty : string.Empty;
+        return doc.RootElement.TryGetProperty("EvalID", out var eval) ? eval.GetString() ?? string.Empty : string.Empty;
+    }
+
+    /// <summary>
+    /// Marks the current version of a job as stable (POST /v1/job/:id/stable) when its count is 0 and
+    /// <paramref name="next"/>, about to replace it, has auto_revert. Nomad reverts to the last stable version, and
+    /// only marks one itself after a successful deployment, which a version with a count of 0 never has:
+    /// it would go back further, and start an old version of a service that was scaled to zero.
+    /// </summary>
+    private async Task KeepScaledToZeroAsync(string jobId, string existing, JsonObject next, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(existing);
+        var current = JobInfo(doc.RootElement);
+        var autoRevert = (next["TaskGroups"] as JsonArray ?? []).OfType<JsonObject>()
+            .Any(g => (bool?)(g["Update"] as JsonObject)?["AutoRevert"] == true);
+        if (!autoRevert || current is not { Count: 0, Stop: false, IsBatch: false } ||
+            (doc.RootElement.TryGetProperty("Stable", out var stable) && stable.ValueKind == JsonValueKind.True))
+        {
+            return;
+        }
+
+        try
+        {
+            var resp = await _http.PostAsJsonAsync($"v1/job/{Uri.EscapeDataString(jobId)}/stable?{Ns}",
+                new { JobID = jobId, JobVersion = current.Version, Stable = true }, ct);
+            await EnsureSuccessAsync(resp, $"mark {jobId} version {current.Version} as stable", ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning("Could not mark version {Version} of {Job}, with a count of 0, as stable ({Message}). If this " +
+                               "deploy fails, Nomad may start an older version.", current.Version, jobId, ex.Message);
+        }
     }
 
     /// <summary>
@@ -212,13 +259,20 @@ public sealed class NomadClient : IDisposable
 
         await EnsureSuccessAsync(resp, $"read job {jobId}", ct);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
-        var root = doc.RootElement;
-        return new NomadJobInfo(
+        return JobInfo(doc.RootElement);
+    }
+
+    private static NomadJobInfo JobInfo(JsonElement root)
+        => new(
             root.TryGetProperty("Version", out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 0,
             root.TryGetProperty("Status", out var st) ? st.GetString() ?? "" : "",
             root.TryGetProperty("Stop", out var stop) && stop.ValueKind == JsonValueKind.True,
-            root.TryGetProperty("Type", out var type) ? type.GetString() : null);
-    }
+            root.TryGetProperty("Type", out var type) ? type.GetString() : null)
+        {
+            Count = root.TryGetProperty("TaskGroups", out var groups) && groups.ValueKind == JsonValueKind.Array
+                ? groups.EnumerateArray().Sum(g => g.TryGetProperty("Count", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt32() : 1)
+                : null
+        };
 
     /// <summary>All deployments of the job (GET /v1/job/:id/deployments), newest job version first.</summary>
     public async Task<IReadOnlyList<NomadDeploymentInfo>> GetDeploymentsAsync(string jobId, CancellationToken ct = default)
@@ -895,6 +949,7 @@ public sealed class NomadClient : IDisposable
     {
         [JsonPropertyName("ID")] public string Id { get; init; } = string.Empty;
         [JsonPropertyName("Status")] public string? Status { get; init; }
+        [JsonPropertyName("Stop")] public bool Stop { get; init; }
         [JsonPropertyName("Meta")] public Dictionary<string, string>? Meta { get; init; }
     }
 }
@@ -904,6 +959,12 @@ public sealed record NomadJobInfo(long Version, string Status, bool Stop, string
 {
     /// <summary>A run-once job's run (see <see cref="NomadJobRuns"/>), not a service.</summary>
     public bool IsBatch => Type == "batch";
+
+    /// <summary>
+    /// The allocations its groups ask for, or null when Nomad didn't say. With 0, Nomad creates no
+    /// deployment and calls the job dead, although it isn't stopped.
+    /// </summary>
+    public int? Count { get; init; }
 }
 
 /// <summary>A dynamic host volume, as GET /v1/volumes?type=host lists it.</summary>

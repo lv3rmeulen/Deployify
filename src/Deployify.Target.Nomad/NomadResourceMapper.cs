@@ -110,7 +110,9 @@ internal static class NomadResourceMapper
     {
         var group = detail is { } d ? Arr(d, "TaskGroups").FirstOrDefault() : default;
         var count = group.ValueKind == JsonValueKind.Object ? Int(group, "Count") ?? active.Count : active.Count;
-        var stopped = job.Stop || job.Status == "dead";
+        // A job with a count of 0 is dead to Nomad too, but starting it would change nothing.
+        var scaledToZero = group.ValueKind == JsonValueKind.Object && count == 0;
+        var stopped = job.Stop || (job.Status == "dead" && !scaledToZero);
         var running = active.Count(a => Str(a, "ClientStatus") == "running");
         var unhealthy = active.Count(a => Bool(a, "DeploymentStatus", "Healthy") is false && Has(a, "DeploymentStatus", "Healthy"));
         var pending = active.Count(a => Str(a, "ClientStatus") == "pending");

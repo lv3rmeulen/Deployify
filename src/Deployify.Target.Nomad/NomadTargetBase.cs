@@ -23,6 +23,9 @@ public interface INomadJobModel
     /// <summary>The job's ID in Nomad (see <see cref="NomadJobNames"/>).</summary>
     string JobId { get; }
 
+    /// <summary>The number of allocations to run.</summary>
+    int Count { get; }
+
     /// <summary>Secret env vars, kept in the job's Nomad Variable.</summary>
     Dictionary<string, ResolvedValue> SecretEnv { get; }
 
@@ -393,6 +396,25 @@ public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher 
         => (await GenerateJobsAsync(manifest, config, GetConfig(config), ct)).FirstOrDefault(j => j.Name == service) is { } job
             ? StrategyUnsupportedReason(job)
             : null;
+
+    /// <summary>Nomad only starts canaries next to allocations that they are to replace.</summary>
+    public async Task<string?> GetDirectDeployReasonAsync(
+        AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct = default)
+    {
+        var cfg = GetConfig(config);
+        if ((await GenerateJobsAsync(manifest, config, cfg, ct)).FirstOrDefault(j => j.Name == service) is not { } job)
+        {
+            return null;
+        }
+
+        if (job.Count == 0)
+        {
+            return "scaled to 0";
+        }
+
+        using var client = BuildClient(cfg);
+        return await client.GetJobAsync(job.JobId, ct) is { Count: 0 } ? "scaled up from 0" : null;
+    }
 
     /// <summary>Submits the job, whose update block asks for canaries; Nomad starts them next to the running allocations.</summary>
     public Task<AppliedRevision> StartCandidateAsync(

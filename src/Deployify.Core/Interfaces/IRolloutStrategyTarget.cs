@@ -67,6 +67,15 @@ public interface ITrafficShiftingTarget : IRolloutStrategyTarget, IRolloutTarget
     TrafficPrecision Precision { get; }
 
     /// <summary>
+    /// Why this deploy of the existing <paramref name="service"/> has no use for its strategy, such as
+    /// "scaled to 0", or null (the default) when it does. The engine then deploys it with a plain apply,
+    /// as it does a new service. Must not change anything; may read the platform.
+    /// </summary>
+    Task<string?> GetDirectDeployReasonAsync(
+        AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct = default)
+        => Task.FromResult<string?>(null);
+
+    /// <summary>
     /// Starts the new version of <paramref name="service"/> next to the running one, with no
     /// traffic where the platform allows it (<see cref="TrafficPrecision.Fixed"/> targets start it
     /// with its fixed share). Returns the candidate revision, which <see cref="ObserveCandidateAsync"/>

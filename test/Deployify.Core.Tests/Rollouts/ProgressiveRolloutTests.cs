@@ -23,6 +23,7 @@ internal sealed class FakeShiftingTarget(FakeRolloutTarget inner, TrafficPrecisi
     public List<string> Calls => Inner.Calls;
     public string? Unsupported { get; set; }
     public string? PreviewUrl { get; set; }
+    public string? DirectReason { get; set; }
     public RolloutStrategyMode StrategyMode { get; set; } = RolloutStrategyMode.Driven;
     public TrafficPrecision Precision { get; } = precision;
 
@@ -32,6 +33,10 @@ internal sealed class FakeShiftingTarget(FakeRolloutTarget inner, TrafficPrecisi
     public Task<string?> GetStrategyUnsupportedReasonAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, RolloutStrategy strategy, CancellationToken ct = default)
         => Task.FromResult(Unsupported);
+
+    public Task<string?> GetDirectDeployReasonAsync(
+        AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct = default)
+        => Task.FromResult(DirectReason);
 
     public Task<AppliedRevision> StartCandidateAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, string service, RolloutStrategy strategy,
@@ -246,6 +251,19 @@ public sealed class ProgressiveRolloutTests
         var fake = new FakeShiftingTarget(inner);
 
         var result = await RunAsync(dir, fake, Canary((10, "0")));
+
+        result.Outcome.ShouldBe(RolloutOutcome.Succeeded);
+        fake.Calls.ShouldContain("apply api");
+        fake.Calls.ShouldNotContain("start api");
+    }
+
+    [Fact]
+    public async Task ServiceWithNoUseForItsStrategy_IsDeployedDirectly_WithoutThePauses()
+    {
+        using var dir = new TempDir();
+        var fake = new FakeShiftingTarget(new FakeRolloutTarget()) { DirectReason = "scaled to 0" };
+
+        var result = await RunAsync(dir, fake, Canary((10, "10m"))).WaitAsync(TimeSpan.FromSeconds(30), Ct);
 
         result.Outcome.ShouldBe(RolloutOutcome.Succeeded);
         fake.Calls.ShouldContain("apply api");

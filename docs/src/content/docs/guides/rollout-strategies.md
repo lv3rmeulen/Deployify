@@ -51,7 +51,7 @@ so CI catches it before anything is published. A strategy that can't run never f
 rolling update silently.
 
 A service deployed for the first time is created directly; its strategy applies from its next
-deploy.
+deploy. On Nomad, so is one that is scaled to 0 or back up from 0.
 
 ## What each target does
 

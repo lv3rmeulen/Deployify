@@ -144,6 +144,20 @@ public sealed class NomadResourceSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task AJobScaledToZero_IsExited_AndHasNothingToStart()
+    {
+        _nomad.Routes["GET /v1/jobs"] = """[ { "ID": "worker", "Status": "dead", "Stop": false, "JobModifyIndex": 7, "Meta": { "deployify-managed": "true" } } ]""";
+        _nomad.Routes["GET /v1/job/worker"] = """{ "ID": "worker", "Version": 2, "TaskGroups": [ { "Count": 0, "Tasks": [ { "Name": "worker", "Driver": "docker" } ] } ] }""";
+        await using var source = Source();
+
+        var worker = (await FirstSetAsync(source)).Single(r => r.Name == "worker");
+
+        worker.State.ShouldBe(ResourceStates.Exited);
+        worker.HealthReports.ShouldBeEmpty();
+        worker.Commands.Select(c => (c.Name, c.Enabled)).ShouldBe([("start", false), ("stop", true), ("restart", false)]);
+    }
+
+    [Fact]
     public async Task Allocations_ShowTheirOwnStateAndNode()
     {
         await using var source = Source();

@@ -379,6 +379,11 @@ public sealed partial class NomadRollout(ILogger logger)
                 return HealthObservation.Failed($"version {newer.JobVersion} replaced version {version}");
             }
 
+            if (job.Version == version && job.Count == 0)
+            {
+                return HealthObservation.Healthy("count is 0, nothing to run");
+            }
+
             // A job without an update block (or one Nomad didn't need to redeploy) has no deployment.
             if (deployments.Count == 0 && job.Version == version && job.Status == "running")
             {
@@ -402,6 +407,14 @@ public sealed partial class NomadRollout(ILogger logger)
                     return HealthObservation.Reverted(
                         $"Nomad rolled back to an earlier version (now version {newer.JobVersion}): {why ?? "deployment failed"}",
                         newer.JobVersion.ToString(CultureInfo.InvariantCulture));
+                }
+
+                if (autoRevert && job.Version > version && job.Count == 0 && AutoRevertedTo(deployments, job.Version) is not null)
+                {
+                    // Back to a count of 0, for which Nomad creates no deployment.
+                    return HealthObservation.Reverted(
+                        $"Nomad rolled back to a version with a count of 0 (now version {job.Version}): {why}",
+                        job.Version.ToString(CultureInfo.InvariantCulture));
                 }
 
                 if (autoRevert && why is not null && why.Contains("rolling back", StringComparison.OrdinalIgnoreCase))

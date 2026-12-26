@@ -672,6 +672,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   task's `entrypoint`. It was silently dropped, so the image's own entrypoint got the arguments meant for
   the AppHost's: Aspire's Redis, which runs `/bin/sh -c "redis-server …"`, didn't start as intended.
   The jobs of containers with an entrypoint roll out once.
+- On Nomad and Nomad + Consul, a service with `count` 0 deploys. Nomad creates no deployment for it, which
+  `apply` waited for until the health timeout, so the rollout failed. `plan` also no longer shows such a
+  service as new each time, and the dashboard no longer offers to start it. Scaling to or from 0 skips the
+  pauses of a canary or blue-green strategy, and when scaling up from 0 fails, `autoRevert` goes back to 0
+  instead of to the last version that ran.
 - On Nomad and Nomad + Consul, a service that mounts a volume read-only gets placed. Nomad only places it
   where the volume allows readers, and `apply` created every host volume for writers alone, so the job
   stayed pending. New volumes allow both. A volume that already exists for writers alone is asked for as

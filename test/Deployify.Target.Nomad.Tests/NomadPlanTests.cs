@@ -40,6 +40,23 @@ public sealed class NomadPlanTests
         nomad.LastPlanBody.ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData(0, false, "service", true)]
+    [InlineData(1, false, "service", false)] // everything it ran has failed
+    [InlineData(0, true, "service", false)]
+    [InlineData(0, false, "batch", false)] // a run-once job that ended
+    public async Task Plan_ADeadJob_ExistsWhenItsCountIsZero(int count, bool stop, string type, bool exists)
+    {
+        using var nomad = new FakeNomad(jobStatus: "dead", jobDetail:
+            $$"""{ "ID": "api", "Type": "{{type}}", "Status": "dead", "TaskGroups": [ { "Name": "api", "Count": {{count}} } ] }""", stop: stop);
+        using var dir = new TempDir();
+
+        var plan = await Target().PlanAsync(Fixtures.SingleService("api"), Fixtures.NomadConfig(nomad.Address), dir.Path, Ct);
+
+        plan.Unchanged.ShouldBe(exists ? ["api"] : []);
+        plan.ToCreate.ShouldBe(exists ? [] : ["api"]);
+    }
+
     [Fact]
     public async Task Plan_JobWhosePlanCallFails_IsUnknownWithReason_NotUpdate()
     {
@@ -125,7 +142,8 @@ public sealed class NomadPlanTests
         private readonly CancellationTokenSource _stop = new();
 
         public FakeNomad(string runningJob = "api", int planStatus = 200, string planBody = "{\"Diff\":{\"Type\":\"None\"}}",
-            string meta = "{\"deployify-managed\":\"true\"}", string jobStatus = "running")
+            string meta = "{\"deployify-managed\":\"true\"}", string jobStatus = "running",
+            string? jobDetail = null, bool stop = false)
         {
             var port = FreePort();
             Address = $"http://127.0.0.1:{port}";
@@ -155,8 +173,9 @@ public sealed class NomadPlanTests
                     var (status, body) = path switch
                     {
                         "/v1/jobs" when ctx.Request.HttpMethod == "GET" =>
-                            (200, $"[{{\"ID\":\"{runningJob}\",\"Status\":\"{jobStatus}\",\"Meta\":{meta}}}]"),
+                            (200, $"[{{\"ID\":\"{runningJob}\",\"Status\":\"{jobStatus}\",\"Stop\":{(stop ? "true" : "false")},\"Meta\":{meta}}}]"),
                         "/v1/job/api/plan" => (planStatus, planBody),
+                        "/v1/job/api" when jobDetail is not null => (200, jobDetail),
                         _ => (404, "not found")
                     };
                     var bytes = Encoding.UTF8.GetBytes(body);
