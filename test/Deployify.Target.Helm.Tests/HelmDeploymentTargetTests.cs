@@ -382,6 +382,84 @@ public sealed class HelmDeploymentTargetTests
         restart.ShouldBeGreaterThan(rollback);
     }
 
+    [Theory]
+    [InlineData("9", true)]
+    [InlineData("7", false)]
+    public async Task Restore_RestartsThePods_WhenTheRollbackPutTheInlineSecretBack(string versionAfter, bool restarts)
+    {
+        // The Inline Secret is in the chart, so helm rollback restores it; but the pod template can be the
+        // same in both revisions, with the restartedAt annotation the apply added kept, so no pod restarts.
+        var rolledBack = false;
+        var fake = Helm()
+            .When(["status", "api"], Ok(Status(4)))
+            .When(["get", "deployment", "api"], Ok(Deployment(9)))
+            .When(c => c.FileName == "helm" && c.Args.Contains("rollback"), _ =>
+            {
+                rolledBack = true;
+                return Ok();
+            })
+            .When(c => c.Args.Contains("api-secrets") && c.Args.Contains("jsonpath={.metadata.resourceVersion}"),
+                _ => Ok(rolledBack ? versionAfter : "7"));
+        var snapshot = new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "3", Data = { ["namespace"] = "test-api" } };
+
+        await Target(fake).RestoreAsync(Fixtures.Config(), snapshot, Ct);
+
+        var rollback = fake.Calls.FindIndex(c => c.FileName == "helm" && c.Args.Contains("rollback"));
+        var restart = fake.Calls.FindIndex(c => c.Args.SequenceEqual(new[] { "rollout", "restart", "deployment/api", "-n", "test-api" }));
+        rollback.ShouldBeGreaterThanOrEqualTo(0);
+        if (restarts)
+        {
+            restart.ShouldBeGreaterThan(rollback);
+        }
+        else
+        {
+            restart.ShouldBe(-1);
+        }
+    }
+
+    [Theory]
+    [InlineData("api:v2", "api:v1", false)] // the rollback replaces the pods: they read the restored Secret
+    [InlineData("api:v1", "api:v1", true)]  // same template: only a restart brings the restored values
+    public async Task Restore_RestartsThePodsOnce_NotWhenTheRollbackReplacesThemAlready(
+        string imageBefore, string imageAfter, bool restarts)
+    {
+        var rolledBack = false;
+        var fake = Helm()
+            .When(["status", "api"], Ok(Status(4)))
+            .When(c => c.FileName == "helm" && c.Args.Contains("rollback"), _ =>
+            {
+                rolledBack = true;
+                return Ok();
+            })
+            .When(c => c.Args.Contains("deployment") && c.Args.Contains("api"),
+                _ => Ok(WithTemplate(rolledBack ? imageAfter : imageBefore, rolledBack ? 10 : 9)))
+            .When(c => c.Args.Contains("api-secrets") && c.Args.Contains("jsonpath={.metadata.resourceVersion}"),
+                _ => Ok(rolledBack ? "9" : "7"));
+        var snapshot = new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "3", Data = { ["namespace"] = "test-api" } };
+
+        var generation = await Target(fake).RestoreAsync(Fixtures.Config(), snapshot, Ct);
+
+        fake.Calls.Any(c => c.Args.Contains("restart")).ShouldBe(restarts);
+        generation.ShouldBe("10");
+
+        static string WithTemplate(string image, long generation)
+            => "{\"metadata\":{\"name\":\"api\",\"generation\":" + generation + "},\"spec\":{\"replicas\":1,\"template\":{\"spec\":" +
+               "{\"containers\":[{\"name\":\"api\",\"image\":\"" + image + "\"}]}}},\"status\":{}}";
+    }
+
+    [Fact]
+    public async Task Restore_WithoutASecret_RestartsNothing()
+    {
+        var fake = Helm()
+            .When(["status", "api"], Ok(Status(4)))
+            .When(["get", "deployment", "api"], Ok(Deployment(9)));
+        var snapshot = new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "3", Data = { ["namespace"] = "test-api" } };
+
+        await Target(fake).RestoreAsync(Fixtures.Config(), snapshot, Ct);
+
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("restart"));
+    }
+
     [Fact]
     public async Task Restore_IsANoOp_WhenTheReleaseIsAlreadyAtTheRevision()
     {

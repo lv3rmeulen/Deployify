@@ -68,7 +68,10 @@ defaults and Helm's own labels, isn't a change. A service without a release is n
 snapshot is the release revision, and a rollback is `helm rollback` to it, which also restores the
 ConfigMap and an inline Secret; an out-of-band Secret is restored from memory within the same run,
 and Vault and Key Vault values from their recorded versions, as on Kubernetes. When secrets outside
-the chart were restored, the pods are restarted after the rollback.
+the chart were restored, or the rollback changed the inline Secret, the pods must read the restored
+values. When the rollback changes the pod template, it replaces the pods itself, and the new ones
+read them. When both revisions have the same pod template, `helm rollback` alone would leave the pods
+running with the newer values, so they are restarted after it.
 A release the rollout created is uninstalled. **Destroy** and `apply --prune` run `helm uninstall`,
 then delete the labeled namespace.
 

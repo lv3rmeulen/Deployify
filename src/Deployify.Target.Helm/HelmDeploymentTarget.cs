@@ -622,6 +622,13 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             return null;
         }
 
+        // An inline Secret is part of the chart, so the rollback itself puts its values back. Nothing else
+        // writes it in between, and Helm leaves it alone when its data is the same: a new version means
+        // new values. (An out-of-band Secret was restored above, before this is read.)
+        var secretName = $"{service}-secrets";
+        var secretBefore = await Kubectl(config).GetResourceVersionAsync("secret", ns, secretName, ct);
+        var templateBefore = await PodTemplateAsync(config, ns, service, ct);
+
         await RecoverInterruptedReleaseAsync(config, service, ns, ct);
         var current = await helm.StatusAsync(service, ns, ct)
                       ?? throw new InvalidOperationException($"Release {ns}/{service} no longer exists, so it can't be rolled back.");
@@ -631,14 +638,47 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             _logger.LogInformation("Rolled release {Namespace}/{Name} back to revision {Revision}.", ns, service, revision);
         }
 
-        // helm rollback keeps the restartedAt annotation the apply added with kubectl, so the pods may
-        // stay as they are: restart them to read the restored values.
-        if (secretsRestored && !await Kubectl(config).RolloutRestartAsync(service, ns, ct))
+        secretsRestored |= secretBefore is not null &&
+                           await Kubectl(config).GetResourceVersionAsync("secret", ns, secretName, ct) != secretBefore;
+
+        // helm rollback keeps the restartedAt annotation the apply added with kubectl, so when the two
+        // revisions have the same pod template the pods stay as they are: restart them to read the
+        // restored values. When the rollback changed the template, it is replacing the pods already,
+        // and the new ones read the restored values (secrets are back before the Deployment changes):
+        // a restart would only replace them a second time. (The ConfigMap needs neither: its hash is
+        // in the pod template.)
+        if (secretsRestored)
         {
-            _logger.LogWarning("The secrets of {Name} were restored but its pods could not be restarted.", service);
+            if (templateBefore is not null && await PodTemplateAsync(config, ns, service, ct) is { } templateAfter &&
+                templateAfter != templateBefore)
+            {
+                _logger.LogInformation("The rollback of {Name} replaces its pods, which read the restored secrets.", service);
+            }
+            else if (!await Kubectl(config).RolloutRestartAsync(service, ns, ct))
+            {
+                _logger.LogWarning("The secrets of {Name} were restored but its pods could not be restarted.", service);
+            }
         }
 
         return await GenerationAsync(config, ns, service, ct);
+    }
+
+    /// <summary>
+    /// The Deployment's pod template as the cluster returns it (<c>spec.template</c>), or null when
+    /// there is no Deployment. A different template means new pods; the generation alone can't tell,
+    /// since a change to the replica count bumps it too.
+    /// </summary>
+    private async Task<string?> PodTemplateAsync(EnvironmentConfig config, string ns, string service, CancellationToken ct)
+    {
+        if (await Kubectl(config).GetDeploymentJsonAsync(service, ns, ct) is not { } json)
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.TryGetProperty("spec", out var spec) && spec.TryGetProperty("template", out var template)
+            ? template.GetRawText()
+            : "";
     }
 
     // ── Canary ────────────────────────────────────────────────────────────────

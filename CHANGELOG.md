@@ -499,6 +499,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   helm itself, such as when a health-gated deploy is cancelled, otherwise once the release has been
   pending longer than one helm operation can take, so a helm that is still running is never cut short.
   A health-gated deploy's snapshot is now always a revision that finished.
+- A Helm rollback restarts the pods when it changed the `Inline` Secret. `helm rollback` put the old
+  values back, but when both revisions had the same pod template the pods kept running with the
+  values that failed the health gate, since the apply's restart left an annotation the rollback
+  doesn't remove. When a rollback that restores secrets also changes the pod template, the pods are
+  no longer restarted after it: the rollback replaces them already, and a restart only replaced them
+  a second time.
 - Argo CD and Flux count only the folders they committed as services. Any folder with a
   `kustomization.yaml` under `gitops.path` was one, so with a path shared with folders of your own
   (`clusters/prod`, say), plan listed those for removal, the root `kustomization.yaml` listed them,
