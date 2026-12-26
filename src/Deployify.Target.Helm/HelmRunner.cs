@@ -57,7 +57,9 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
 
     /// <summary>
     /// Installs the chart as <paramref name="release"/>, or upgrades the release when it exists.
-    /// Output isn't logged: an inline-secret chart's errors can quote the Secret.
+    /// Output isn't logged, as an inline-secret chart's errors can quote the Secret. That keeps it out of
+    /// the log only: a failure's output is returned as helm printed it, and the deploy puts it in its
+    /// result, which goes to history, <c>--output json</c> and PR comments.
     /// </summary>
     public async Task<ProcessResult> UpgradeInstallAsync(string release, string chartDirectory, string namespaceName, CancellationToken ct = default)
     {
