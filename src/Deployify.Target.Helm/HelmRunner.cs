@@ -226,13 +226,18 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
     /// call the service unchanged while the upgrade puts it back, and drift checks would never fire.
     /// What the server adds by itself (defaults, Helm's own labels, a <c>kubectl rollout restart</c>
     /// annotation) is left alone by the upgrade, so it isn't a difference either.
+    /// <para>
+    /// Only called for a release <c>helm list</c> found, so there is no <c>--allow-unreleased</c>: with it,
+    /// a release uninstalled in the meantime would be diffed as a new install, and the service called
+    /// changed, every object added. Without it helm-diff fails, and the service is unknown.
+    /// </para>
     /// </remarks>
     public async Task<KubectlDiff> DiffAsync(string release, string chartDirectory, string namespaceName, CancellationToken ct = default)
     {
         var result = await RunAsync(
         [
             "diff", "upgrade", release, chartDirectory, "--namespace", namespaceName,
-            "--allow-unreleased", "--three-way-merge", "--detailed-exitcode", "--no-color"
+            "--three-way-merge", "--detailed-exitcode", "--no-color"
         ], ct, sensitive: true);
         return result.ExitCode switch
         {
@@ -248,6 +253,12 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
         if (message.Contains("unknown command \"diff\"", StringComparison.OrdinalIgnoreCase))
         {
             return "comparing needs the helm-diff plugin: helm plugin install https://github.com/databus23/helm-diff";
+        }
+
+        // The release went between helm list and helm diff (helm-diff first prints a banner about --allow-unreleased).
+        if (message.Contains("release: not found", StringComparison.OrdinalIgnoreCase))
+        {
+            return "its release was removed while comparing; compare again";
         }
 
         // --three-way-merge came with helm-diff 3.3.0.

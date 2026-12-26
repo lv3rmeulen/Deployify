@@ -216,6 +216,22 @@ public sealed class HelmDeploymentTargetTests
     }
 
     [Fact]
+    public async Task Diff_OfAReleaseRemovedWhileComparing_IsUnknown_NotEverythingAdded()
+    {
+        // helm list found the release; by the time helm diff ran it was uninstalled. With
+        // --allow-unreleased helm-diff would diff a new install and the service would look changed.
+        var fake = Cluster(("api", "test-api")).When(["diff", "upgrade"], new ProcessResult(1, "",
+            "********************\n\n\tRelease was not present in Helm.  Include the `--allow-unreleased` to perform diff without exiting in error.\n\n********************\nError: release: not found"));
+        using var dir = new TempDir();
+
+        var api = (await Target(fake).DiffAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct)).Single(e => e.ServiceName == "api");
+
+        fake.Single("diff", "upgrade").Args.ShouldNotContain("--allow-unreleased");
+        api.Kind.ShouldBe(DiffKind.Unknown);
+        api.Reason.ShouldBe("its release was removed while comparing; compare again");
+    }
+
+    [Fact]
     public async Task Diff_WithAHelmDiffTooOldForThreeWayMerge_IsUnknown_AndSaysToUpdateIt()
     {
         var fake = Cluster(("api", "test-api"))

@@ -490,6 +490,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Helm: a release uninstalled between `helm list` and `helm diff` makes its service Unknown ("its
+  release was removed while comparing"). `helm diff` ran with `--allow-unreleased`, so it compared
+  with an empty release and called the service changed, every object added.
 - A Helm chart's `appVersion` names the image pinned by digest: the tag with the digest's first 12
   hex digits (`v1.2@sha256:0123456789ab`), or the digest alone. It was `latest` for any digest
   reference, so `helm history` and `helm list` showed every revision of a pinned image the same.
