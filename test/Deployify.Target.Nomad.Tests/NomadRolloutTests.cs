@@ -80,6 +80,17 @@ public sealed class NomadRolloutTests
         obs.State.ShouldBe(HealthState.Progressing);
     }
 
+    [Theory]
+    [InlineData("Failed due to unhealthy allocations - not rolling back to stable job version 4 as current job has same specification")]
+    [InlineData("Failed due to progress deadline - no stable job version to auto revert to")]
+    public void Failed_AndNomadDoesntRevert_IsFailed_NotWaitedFor(string why)
+    {
+        var obs = NomadRollout.Evaluate(Running(5), [Deployment(5, "failed", why)], 5, autoRevert: true);
+
+        obs.State.ShouldBe(HealthState.Failed);
+        obs.Detail.ShouldBe(why);
+    }
+
     [Fact]
     public void NoDeploymentForTheVersion_WaitsForIt()
         => NomadRollout.Evaluate(Running(5), [Deployment(4, "successful")], 5, autoRevert: true)

@@ -680,6 +680,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - On Nomad and Nomad + Consul, tokens no longer need `agent:read`. Without it, drift checks and the dashboard
   said that Nomad or Consul couldn't be reached, and every deploy with a registry password in the default
   `registryAuth` mode failed. When a token is turned down, the message now says so.
+- On Nomad and Nomad + Consul, a failed deployment that Nomad says it is "not rolling back" counts as failed
+  right away. `apply` took it for a rollback in progress and waited for it until the health timeout.
 - On Nomad and Nomad + Consul, a service that mounts a volume read-only gets placed. Nomad only places it
   where the volume allows readers, and `apply` created every host volume for writers alone, so the job
   stayed pending. New volumes allow both. A volume that already exists for writers alone is asked for as

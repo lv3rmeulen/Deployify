@@ -417,7 +417,8 @@ public sealed partial class NomadRollout(ILogger logger)
                         job.Version.ToString(CultureInfo.InvariantCulture));
                 }
 
-                if (autoRevert && why is not null && why.Contains("rolling back", StringComparison.OrdinalIgnoreCase))
+                // Nomad also says when it is "not rolling back": the failed version is the one it would go back to.
+                if (autoRevert && why is not null && AutoRevertRegex().IsMatch(why))
                 {
                     return HealthObservation.Progressing($"Nomad is rolling back: {why}");
                 }
