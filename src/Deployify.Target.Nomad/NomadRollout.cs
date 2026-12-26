@@ -87,14 +87,12 @@ public sealed partial class NomadRollout(ILogger logger)
         {
             await client.PutVariableAsync(path, items, ct);
 
-            var backups = await client.ListVariablePathsAsync(prefix, ct);
-            foreach (var old in backups
-                         .Select(p => (Path: p, Version: long.TryParse(p[prefix.Length..].TrimStart('v'),
-                             NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : -1))
-                         .OrderByDescending(b => b.Version)
-                         .Skip(BackupsKept))
+            // By when they were written, not by version: a job that was purged and created again starts at
+            // version 0, below the copies of the old one.
+            var others = (await client.ListVariablePathsAsync(prefix, ct)).Where(p => p != path);
+            foreach (var old in others.Skip(BackupsKept - 1))
             {
-                await client.DeleteVariableAsync(old.Path, ct);
+                await client.DeleteVariableAsync(old, ct);
             }
 
             return path;

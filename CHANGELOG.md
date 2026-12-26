@@ -682,6 +682,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `registryAuth` mode failed. When a token is turned down, the message now says so.
 - On Nomad and Nomad + Consul, a failed deployment that Nomad says it is "not rolling back" counts as failed
   right away. `apply` took it for a rollback in progress and waited for it until the health timeout.
+- On Nomad and Nomad + Consul, a later `deployify rollback` finds the secrets of a job that was purged and
+  created again. Its versions start at 0 again, so its copies of the secrets were taken for the oldest and
+  deleted as soon as they were made.
 - On Nomad and Nomad + Consul, a service that mounts a volume read-only gets placed. Nomad only places it
   where the volume allows readers, and `apply` created every host volume for writers alone, so the job
   stayed pending. New volumes allow both. A volume that already exists for writers alone is asked for as

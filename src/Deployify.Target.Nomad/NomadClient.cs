@@ -405,25 +405,28 @@ public sealed class NomadClient : IDisposable
         return items;
     }
 
-    /// <summary>Paths of the variables under <paramref name="prefix"/> (GET /v1/vars?prefix=…). No values.</summary>
+    /// <summary>
+    /// Paths of the variables under <paramref name="prefix"/> (GET /v1/vars?prefix=…), the last written first.
+    /// No values.
+    /// </summary>
     public async Task<IReadOnlyList<string>> ListVariablePathsAsync(string prefix, CancellationToken ct = default)
     {
         var resp = await _http.GetAsync($"v1/vars?prefix={Uri.EscapeDataString(prefix)}&{Ns}", ct);
         await EnsureSuccessAsync(resp, $"list variables under {prefix}", ct);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
-        var paths = new List<string>();
+        var variables = new List<(string Path, long ModifyIndex)>();
         if (doc.RootElement.ValueKind == JsonValueKind.Array)
         {
             foreach (var v in doc.RootElement.EnumerateArray())
             {
                 if (v.TryGetProperty("Path", out var p) && p.GetString() is { } path)
                 {
-                    paths.Add(path);
+                    variables.Add((path, v.TryGetProperty("ModifyIndex", out var index) && index.ValueKind == JsonValueKind.Number ? index.GetInt64() : 0));
                 }
             }
         }
 
-        return paths;
+        return [.. variables.OrderByDescending(v => v.ModifyIndex).Select(v => v.Path)];
     }
 
     public async Task DeleteVariableAsync(string path, CancellationToken ct = default)

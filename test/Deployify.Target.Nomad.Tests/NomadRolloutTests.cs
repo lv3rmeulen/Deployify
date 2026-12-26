@@ -336,6 +336,7 @@ public sealed class NomadRolloutTests
         for (var v = 1; v <= 6; v++)
         {
             nomad.Vars[$"deployify/rollback/api/v{v}"] = new() { ["DB"] = $"v{v}" };
+            nomad.ModifyIndex[$"deployify/rollback/api/v{v}"] = v;
         }
 
         using var client = Client(nomad);
@@ -344,6 +345,29 @@ public sealed class NomadRolloutTests
         nomad.Vars.Keys.Where(k => k.StartsWith("deployify/rollback/api/")).Order().ToList()
             .ShouldBe(["deployify/rollback/api/v3", "deployify/rollback/api/v4", "deployify/rollback/api/v5",
                 "deployify/rollback/api/v6", "deployify/rollback/api/v7"]);
+    }
+
+    [Fact]
+    public async Task Capture_OfAJobThatWasCreatedAgain_KeepsItsCopies_NotTheOldJobs()
+    {
+        // The job was purged and created again: Nomad counts its versions from 0, and the old job's copies are still there.
+        using var nomad = new FakeNomadApi { JobVersion = 0, Variable = new() { ["DB"] = "x" } };
+        for (var v = 7; v <= 11; v++)
+        {
+            nomad.Vars[$"deployify/rollback/api/v{v}"] = new() { ["DB"] = $"v{v}" };
+            nomad.ModifyIndex[$"deployify/rollback/api/v{v}"] = v;
+        }
+
+        using var client = Client(nomad);
+        for (; nomad.JobVersion <= 2; nomad.JobVersion++)
+        {
+            var snapshot = await new NomadRollout(NullLogger.Instance).CaptureAsync(client, "default", "api", Ct);
+            nomad.Vars.Keys.ShouldContain(snapshot.Data["secretsBackup"]);
+        }
+
+        nomad.Vars.Keys.Where(k => k.StartsWith("deployify/rollback/api/")).Order(StringComparer.Ordinal).ToList()
+            .ShouldBe(["deployify/rollback/api/v0", "deployify/rollback/api/v1", "deployify/rollback/api/v10",
+                "deployify/rollback/api/v11", "deployify/rollback/api/v2"]);
     }
 
     [Fact]
@@ -580,6 +604,10 @@ public sealed class NomadRolloutTests
         /// <summary>Every Nomad Variable, by path.</summary>
         public Dictionary<string, Dictionary<string, string>> Vars { get; } = [];
 
+        /// <summary>When each variable was last written; writes through the API count on from 1000.</summary>
+        public Dictionary<string, long> ModifyIndex { get; } = [];
+        private long _index = 1000;
+
         /// <summary>The job's own secrets variable.</summary>
         public Dictionary<string, string>? Variable
         {
@@ -666,7 +694,7 @@ public sealed class NomadRolloutTests
             {
                 return (200, JsonSerializer.Serialize(
                     Vars.Keys.Where(k => prefix is null || k.StartsWith(prefix, StringComparison.Ordinal))
-                        .Select(k => new { Path = k })));
+                        .Select(k => new { Path = k, ModifyIndex = ModifyIndex.GetValueOrDefault(k) })));
             }
 
             if (path.StartsWith("/v1/var/", StringComparison.Ordinal))
@@ -679,6 +707,7 @@ public sealed class NomadRolloutTests
                             ? (200, JsonSerializer.Serialize(new { Path = varPath, Items = items }))
                             : (404, "variable not found");
                     case "PUT":
+                        ModifyIndex[varPath] = ++_index;
                         Vars[varPath] = Prop(JsonDocument.Parse(body).RootElement, "Items").EnumerateObject()
                             .ToDictionary(p => p.Name, p => p.Value.GetString() ?? "");
                         return (200, body);
