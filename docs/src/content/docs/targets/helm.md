@@ -49,7 +49,10 @@ helm upgrade --install api deployify-output/helm/api -n myapp-api --create-names
 
 The Namespace is not part of the chart, because Helm keeps its release record in that namespace.
 Deployify creates it before installing, with its usual label; install by hand with
-`--create-namespace`. Regenerating rewrites `templates/` from scratch. Literal `{{ }}` in the
+`--create-namespace`. Every object goes in the release's namespace (`{{ .Release.Namespace }}`), so
+a chart installs in any namespace you name. What the service connects to still assumes Deployify's
+layout, though: its peers' addresses name their `{namespacePrefix}-{service}` namespaces, and a Vault
+role is bound to the service's own. Regenerating rewrites `templates/` from scratch. Literal `{{ }}` in the
 manifests (the Vault agent's template, values that contain braces) is escaped so Helm prints it.
 
 **Secrets** work as on the Kubernetes target. With the `Inline` backend, values are in the chart's

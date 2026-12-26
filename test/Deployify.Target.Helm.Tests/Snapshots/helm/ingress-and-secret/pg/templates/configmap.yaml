@@ -2,7 +2,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: pg-config
-  namespace: test-pg
+  namespace: {{ .Release.Namespace }}
   labels:
     app: pg
     app.kubernetes.io/managed-by: deployify

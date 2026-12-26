@@ -487,6 +487,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- The Helm charts Deployify writes put every object in the release's namespace
+  (`{{ .Release.Namespace }}`) instead of naming `{namespacePrefix}-{service}`, so `helm install -n`
+  puts a chart where it's asked. Deployify installs into that same namespace, so its deploys don't
+  change.
 - `deployify dashboard` works on Helm, showing each release's Deployment with its pods, as on
   Kubernetes. The Helm target had no dashboard, and reusing the Kubernetes one wasn't enough: Helm
   labels what it installs `app.kubernetes.io/managed-by: Helm`, so a source selecting Deployify's label

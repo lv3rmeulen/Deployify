@@ -174,23 +174,33 @@ ingress:
     /// text, and each must exist, so a change to the models can't silently leave a value
     /// hard-coded.
     /// </summary>
-    internal static string Templatize(object model) => model switch
+    internal static string Templatize(object model) => YamlWriter.CamelCase.SerializeWithReplacements(model, model switch
     {
-        DeploymentManifest deployment => YamlWriter.CamelCase.SerializeWithReplacements(deployment,
+        DeploymentManifest =>
         [
+            ReleaseNamespace,
             ("spec.replicas", _ => "{{ .Values.replicaCount }}"),
             ("spec.template.spec.containers[0].image", _ => $"\"{ImageExpression}\""),
             // nindent puts the values one level below the resources key.
             ("spec.template.spec.containers[0].resources",
                 column => $"\n{new string(' ', column + 2)}{{{{- toYaml .Values.resources | nindent {column + 2} }}}}")
-        ], EscapeTemplateActions),
-        IngressManifest ingress => YamlWriter.CamelCase.SerializeWithReplacements(ingress,
+        ],
+        IngressManifest =>
         [
+            ReleaseNamespace,
             ("spec.ingressClassName", _ => "{{ .Values.ingress.className | quote }}"),
             ("spec.rules[0].host", _ => "{{ .Values.ingress.host | quote }}")
-        ], EscapeTemplateActions),
-        _ => EscapeTemplateActions(KubernetesManifestBuilder.ToText(model))
-    };
+        ],
+        _ => [ReleaseNamespace]
+    }, EscapeTemplateActions);
+
+    /// <summary>
+    /// Every object goes in the release's namespace, <c>helm install --namespace</c>'s, rather than
+    /// the one Deployify generated it for, so the chart installs in any namespace by hand. Deployify
+    /// installs into that same namespace, so what it deploys doesn't change.
+    /// </summary>
+    private static readonly (string Path, Func<int, string> Replacement) ReleaseNamespace =
+        ("metadata.namespace", _ => "{{ .Release.Namespace }}");
 
     /// <summary>
     /// Makes literal <c>{{</c> and <c>}}</c> print as themselves under Helm. One pass, so the

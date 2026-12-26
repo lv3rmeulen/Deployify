@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: api
-  namespace: test-api
+  namespace: {{ .Release.Namespace }}
   labels:
     app: api
     app.kubernetes.io/managed-by: deployify

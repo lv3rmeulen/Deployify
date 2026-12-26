@@ -110,9 +110,35 @@ public sealed class HelmChartWriterTests
         // Nothing hard-coded is left behind next to the templated fields.
         deployment.ShouldNotContain("registry.example.com/myapp/api");
         deployment.ShouldNotContain("cpu: 100m");
-        // The rest is the Kubernetes target's manifest, unchanged.
-        deployment.ShouldContain("namespace: test-api");
+        // The rest is the Kubernetes target's manifest, in the release's namespace.
+        deployment.ShouldContain("namespace: {{ .Release.Namespace }}");
         deployment.ShouldContain("app.kubernetes.io/managed-by: deployify");
+    }
+
+    [Fact]
+    public async Task EveryObject_GoesInTheReleasesNamespace_NotAHardCodedOne()
+    {
+        // So `helm install -n anything` puts every object where the release is; Deployify installs
+        // into the service's own namespace, so what it deploys is the same.
+        // Every chart of an app with a secret and an ingress (a domain gives the external service one).
+        var manifest = Fixtures.ManifestWithSecret();
+        foreach (var (name, resource) in Fixtures.Manifest().Resources)
+        {
+            manifest.Resources.TryAdd(name, resource);
+        }
+
+        using var dir = await GenerateAsync(Fixtures.Config(domain: "example.com"), manifest);
+
+        var templates = Directory.GetFiles(dir.File("helm"), "*.yaml", SearchOption.AllDirectories)
+            .Where(f => Path.GetFileName(Path.GetDirectoryName(f)) == "templates").ToArray();
+        templates.Select(Path.GetFileName).ShouldContain("ingress.yaml");
+        templates.Select(Path.GetFileName).ShouldContain("secret.yaml");
+        foreach (var file in templates)
+        {
+            var namespaces = File.ReadAllLines(file).Where(l => l.TrimStart().StartsWith("namespace:", System.StringComparison.Ordinal)).ToList();
+            namespaces.ShouldNotBeEmpty(Path.GetFileName(file));
+            namespaces.ShouldAllBe(l => l.Trim() == "namespace: {{ .Release.Namespace }}", Path.GetFileName(file));
+        }
     }
 
     [Fact]

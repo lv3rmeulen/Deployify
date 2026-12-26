@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: worker
-  namespace: test-worker
+  namespace: {{ .Release.Namespace }}
   labels:
     app: worker
     app.kubernetes.io/managed-by: deployify

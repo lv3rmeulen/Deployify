@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: pg
-  namespace: test-pg
+  namespace: {{ .Release.Namespace }}
   labels:
     app: pg
     app.kubernetes.io/managed-by: deployify
