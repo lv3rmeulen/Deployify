@@ -16,6 +16,8 @@ spec:
       labels:
         app: api
         app.kubernetes.io/managed-by: deployify
+      annotations:
+        deployify/config-hash: "ff10b0f62708abf6"
     spec:
       imagePullSecrets:
         - name: "existing-pull"

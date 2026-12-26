@@ -16,6 +16,8 @@ spec:
       labels:
         app: api
         app.kubernetes.io/managed-by: deployify
+      annotations:
+        deployify/config-hash: "f7df6b22f6405076"
     spec:
       containers:
         - name: api

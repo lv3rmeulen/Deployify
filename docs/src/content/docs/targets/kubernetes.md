@@ -40,6 +40,12 @@ restarts the pod, so a database outage would restart every replica. Both paths m
 generated for HTTP endpoints marked external in the AppHost (`WithExternalHttpEndpoints()`). All resources carry the
 `app.kubernetes.io/managed-by=deployify` label.
 
+The pods read their configuration from the `{service}-config` ConfigMap, which a running pod never
+reads again. So the pod template carries a hash of the ConfigMap's values as the
+`deployify/config-hash` annotation: when a value changes, the template changes and the pods roll
+(under the health gate, when it's on), and a rollback to an earlier template brings back the earlier
+values. The hash covers the ConfigMap only, never a secret value.
+
 Service names must be valid Kubernetes names: lowercase letters, digits and `-`, starting with a
 letter and ending with a letter or digit, and short enough that `{namespacePrefix}-{service}` stays
 within 63 characters (55 for the name itself with a canary or blue-green rollout, whose candidate adds

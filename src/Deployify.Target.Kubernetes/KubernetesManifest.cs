@@ -29,6 +29,41 @@ public sealed class KubernetesServiceManifest
     /// </summary>
     public string? SecretsUpdated { get; set; }
 
+    /// <summary>
+    /// Pod-template annotation that holds <see cref="ConfigHash"/>. The pods read the ConfigMap through
+    /// <c>envFrom</c>, which a running container never reads again, and a ConfigMap change leaves the pod
+    /// template as it was, so nothing would roll. With the hash in the template, new values roll the
+    /// pods like any other change: under the health gate, through Helm and through a GitOps
+    /// controller, and going back to an earlier template brings back pods that read the earlier values.
+    /// </summary>
+    public const string ConfigHashAnnotation = "deployify/config-hash";
+
+    /// <summary>
+    /// The first 16 hex digits of a SHA-256 of the ConfigMap's data (<see cref="Env"/>); null without a
+    /// ConfigMap. That data is plain configuration (values with a secret in them are in
+    /// <see cref="SecretEnv"/>), so the hash gives nothing away.
+    /// </summary>
+    public string? ConfigHash
+    {
+        get
+        {
+            if (!HasConfigMap)
+            {
+                return null;
+            }
+
+            // Length-prefixed, so two different maps can't run together into the same text.
+            var text = new System.Text.StringBuilder();
+            foreach (var (key, value) in Env.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                text.Append(key.Length).Append(':').Append(key).Append(value.Length).Append(':').Append(value);
+            }
+
+            var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
+            return Convert.ToHexStringLower(hash)[..16];
+        }
+    }
+
     public string ServiceName { get; set; } = string.Empty;
     public string Namespace { get; set; } = string.Empty;
     public string? Image { get; set; }

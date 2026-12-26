@@ -17,6 +17,8 @@ spec:
         app: api
         app.kubernetes.io/managed-by: deployify
         azure.workload.identity/use: "true"
+      annotations:
+        deployify/config-hash: "00eef1135ba3ae94"
     spec:
       serviceAccountName: api
       containers:

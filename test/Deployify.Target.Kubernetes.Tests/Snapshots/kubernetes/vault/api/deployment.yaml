@@ -26,6 +26,7 @@ spec:
             "ConnectionStrings:db": {{ print "Host=pg.shop-pg;Password=" (index .Data.data "pg-password") ";Opt=a$b" | toJSON }}
           }
           {{- end }}
+        deployify/config-hash: "00eef1135ba3ae94"
     spec:
       serviceAccountName: api
       containers:

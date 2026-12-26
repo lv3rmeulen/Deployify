@@ -480,6 +480,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On the Kubernetes targets (Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux), a change to
+  a service's plain configuration now reaches its pods. The pods read the ConfigMap through
+  `envFrom`, and a new ConfigMap left the pod template as it was, so nothing rolled: the old values
+  stayed in the running pods, and the health gate passed at once. The pod template now carries the
+  ConfigMap's hash as `deployify/config-hash`, so new values roll the pods, and a rollback brings back
+  pods with the earlier values. The first deploy after upgrading rolls every service that has a
+  ConfigMap once.
 - Argo CD and Flux count only the folders they committed as services. Any folder with a
   `kustomization.yaml` under `gitops.path` was one, so with a path shared with folders of your own
   (`clusters/prod`, say), plan listed those for removal, the root `kustomization.yaml` listed them,

@@ -116,6 +116,20 @@ public sealed class HelmChartWriterTests
     }
 
     [Fact]
+    public async Task ANewConfigValue_ChangesTheDeploymentTemplate_SoHelmRollsThePods()
+    {
+        // The ConfigMap is in the chart too, but the pods read it through envFrom and never again.
+        using var before = await GenerateAsync();
+        var manifest = Fixtures.Manifest();
+        manifest.Resources["api"].Env!["ASPNETCORE_ENVIRONMENT"] = "Staging";
+        using var after = await GenerateAsync(manifest: manifest);
+
+        var template = before.Read("helm", "api", "templates", "deployment.yaml");
+        template.ShouldMatch($"{KubernetesServiceManifest.ConfigHashAnnotation}: \"[0-9a-f]{{16}}\"");
+        after.Read("helm", "api", "templates", "deployment.yaml").ShouldNotBe(template);
+    }
+
+    [Fact]
     public async Task APinnedContainerImage_IsSplitIntoRepositoryAndTag()
     {
         using var dir = await GenerateAsync();

@@ -247,8 +247,8 @@ internal static class KubernetesManifestBuilder
     }
 
     /// <summary>
-    /// Pod-template annotations: Dapr sidecar, Vault agent, and when the GitOps targets last changed the
-    /// secrets. A job's pod also names its own container as the default (so <c>kubectl logs job/…</c> reads
+    /// Pod-template annotations: Dapr sidecar, Vault agent, the hash of the ConfigMap, and when the GitOps
+    /// targets last changed the secrets. A job's pod also names its own container as the default (so <c>kubectl logs job/…</c> reads
     /// it next to a sidecar), and has the Vault agent render the secrets once, as an init container: a
     /// sidecar agent would keep running, and the Job never finish.
     /// </summary>
@@ -295,6 +295,12 @@ internal static class KubernetesManifestBuilder
                 // A multi-line value is written as a |- block, which drops trailing newlines.
                 annotations[k] = v.Contains('\n') ? v.TrimEnd('\n') : v;
             }
+        }
+
+        // A job run is a new Job every time, so it always starts with the current values.
+        if (!job && svc.ConfigHash is { } configHash)
+        {
+            annotations[KubernetesServiceManifest.ConfigHashAnnotation] = configHash;
         }
 
         return annotations.Count > 0 ? annotations : null;

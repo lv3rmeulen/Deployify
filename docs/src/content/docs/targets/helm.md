@@ -32,7 +32,9 @@ Init flags: the Kubernetes ones (`--kubernetes-context`, `--kubernetes-namespace
 **Charts.** `generate`, `validate`, `plan` and `diff` write one chart per service to
 `deployify-output/helm/{service}/`. The templates are the same objects `kubectl apply` would get,
 except that the image, replica count, resources and ingress host and class come from `values.yaml`,
-so they can be overridden:
+so they can be overridden. The Deployment template carries the ConfigMap's hash
+(`deployify/config-hash`), so a `helm upgrade` that only changes configuration still rolls the pods,
+and `helm rollback` brings back pods with the earlier values:
 
 ```bash
 helm upgrade --install api deployify-output/helm/api -n myapp-api --create-namespace \
