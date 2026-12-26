@@ -382,6 +382,78 @@ public sealed class HelmDeploymentTargetTests
         restart.ShouldBeGreaterThan(rollback);
     }
 
+    private static EnvironmentConfig OutOfBandConfig()
+    {
+        var config = Fixtures.Config();
+        config.Secrets.Backend = SecretBackendType.KubernetesSecret;
+        config.Parameters["pg-password"] = "New-pw";
+        return config;
+    }
+
+    private static string SecretJson(string password)
+        => "{\"data\":{\"pg-password\":\"" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(password)) + "\"}}";
+
+    [Fact]
+    public async Task Capture_KeepsACopyOfTheOutOfBandSecret_InTheCluster_AndOnlyItsNameInTheJournal()
+    {
+        var fake = Helm()
+            .When(["status", "pg"], Ok(Status(3)))
+            .When(["get", "deployment", "pg"], Ok(Deployment(9)))
+            .When(["get", "secret", "pg-secrets", "-n", "test-pg", "-o", "json"], Ok(SecretJson("Old-pw")))
+            .When(c => c.Args.Contains("--server-side"), _ => Ok("8"));
+
+        var snapshot = await Target(fake).CaptureAsync(Fixtures.ManifestWithSecret(), OutOfBandConfig(), "pg", Ct);
+
+        snapshot.Data["secretBackup"].ShouldBe("pg-secrets-rollback-g9");
+        var copy = fake.Calls.Single(c => c.Args.Contains("--server-side") && c.Stdin!.Contains("pg-secrets-rollback-g9"));
+        copy.Stdin!.ShouldContain("deployify/rollback-of");
+        // The journal is written to the state backend: no value goes there.
+        var encoded = Convert.ToBase64String("Old-pw"u8.ToArray());
+        snapshot.Data.Values.ShouldAllBe(v => !v.Contains("Old-pw") && !v.Contains(encoded));
+    }
+
+    [Fact]
+    public async Task Restore_InALaterProcess_PutsTheOutOfBandSecretBack_FromTheCopy()
+    {
+        // A new target has nothing in memory, as after a crash or a lost lock.
+        var fake = Helm()
+            .When(["status", "pg"], Ok(Status(4)))
+            .When(["get", "deployment", "pg"], Ok(Deployment(9)))
+            .When(["get", "secret", "pg-secrets-rollback-g9", "-n", "test-pg", "-o", "json"], Ok(SecretJson("Old-pw")))
+            .When(c => c.Args.Contains("jsonpath={.metadata.resourceVersion}"), _ => Ok("7"))
+            .When(c => c.Args.Contains("--server-side"), _ => Ok("8"));
+        var snapshot = new ServiceSnapshot
+        {
+            ServiceName = "pg", Existed = true, Revision = "3",
+            Data = { ["namespace"] = "test-pg", ["secretBackup"] = "pg-secrets-rollback-g9" }
+        };
+
+        await Target(fake).RestoreAsync(OutOfBandConfig(), snapshot, Ct);
+
+        var restore = fake.Calls.FindIndex(c => c.Args.Contains("--server-side") && c.Stdin!.Contains("\"name\":\"pg-secrets\""));
+        var rollback = fake.Calls.FindIndex(c => c.FileName == "helm" && c.Args.Contains("rollback"));
+        restore.ShouldBeGreaterThanOrEqualTo(0);
+        fake.Calls[restore].Stdin!.ShouldContain(Convert.ToBase64String("Old-pw"u8.ToArray()));
+        rollback.ShouldBeGreaterThan(restore);
+        fake.Calls.ShouldContain(c => c.Args.SequenceEqual(new[] { "rollout", "restart", "deployment/pg", "-n", "test-pg" }));
+    }
+
+    [Fact]
+    public async Task Restore_InALaterProcess_FailsWhenTheCopyIsGone_RatherThanRestoreNothing()
+    {
+        var fake = Helm().When(["status", "pg"], Ok(Status(4)));
+        var snapshot = new ServiceSnapshot
+        {
+            ServiceName = "pg", Existed = true, Revision = "3",
+            Data = { ["namespace"] = "test-pg", ["secretBackup"] = "pg-secrets-rollback-g9" }
+        };
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => Target(fake).RestoreAsync(OutOfBandConfig(), snapshot, Ct));
+
+        error.Message.ShouldContain("pg-secrets-rollback-g9 is gone");
+        fake.Calls.ShouldNotContain(c => c.FileName == "helm" && c.Args.Contains("rollback"));
+    }
+
     [Theory]
     [InlineData("9", true)]
     [InlineData("7", false)]

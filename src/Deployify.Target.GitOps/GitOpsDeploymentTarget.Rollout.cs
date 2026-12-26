@@ -28,7 +28,8 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
 
     /// <summary>
     /// The values of each service's out-of-band Secret when the rollout captured it, by
-    /// <c>namespace/service</c>. Only in memory: a rollback in the same run puts them back, as Helm's does.
+    /// <c>namespace/service</c>, for a rollback in the same run. A rollback in a later run reads the copy
+    /// Capture keeps in the cluster instead, as on the Kubernetes and Helm targets.
     /// </summary>
     private readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, SensitiveValue>> _secretBefore = new();
 
@@ -66,9 +67,16 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             snapshot.Data[NamespaceData] = svc.Namespace;
             try
             {
-                if (await Kubectl(config).GetSecretDataAsync(svc.Namespace, KubernetesManifestGenerator.SecretName(svc), ct) is { } secret)
+                var kubectl = Kubectl(config);
+                if (await kubectl.GetSecretDataAsync(svc.Namespace, KubernetesManifestGenerator.SecretName(svc), ct) is { } secret)
                 {
                     _secretBefore[$"{svc.Namespace}/{service}"] = secret;
+
+                    // Memory only lasts this run: keep a copy in the cluster (its name goes in the journal,
+                    // never a value) for a rollback in a later run, as the Kubernetes and Helm targets do.
+                    var deployment = await kubectl.GetDeploymentJsonAsync(service, svc.Namespace, ct);
+                    await Kubernetes.BackUpSecretAsync(kubectl, svc.Namespace, service,
+                        deployment is null ? null : KubernetesDeploymentStatus.Parse(deployment).Generation, secret, snapshot.Data, ct);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -312,16 +320,26 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             .Select(f => Path.Combine(folder, f))
             .Select(f => File.Exists(f) ? File.ReadAllText(f).ReplaceLineEndings("\n") : "\0"));
 
-    /// <summary>Puts the service's Secret back as captured. True when that changed it.</summary>
+    /// <summary>
+    /// Puts the service's Secret back as captured: from memory in the run that captured it, otherwise from
+    /// the copy kept in the cluster (throws when that copy is gone). True when that changed it.
+    /// </summary>
     private async Task<bool> RestoreSecretAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct)
     {
-        if (!snapshot.Data.TryGetValue(NamespaceData, out var ns) ||
-            !_secretBefore.TryGetValue($"{ns}/{snapshot.ServiceName}", out var secret))
+        if (!snapshot.Data.TryGetValue(NamespaceData, out var ns))
         {
             return false;
         }
 
         var kubectl = Kubectl(config);
+        var secret = _secretBefore.TryGetValue($"{ns}/{snapshot.ServiceName}", out var held)
+            ? held
+            : await KubernetesDeploymentTarget.ReadSecretBackupAsync(kubectl, ns, snapshot, ct);
+        if (secret is null)
+        {
+            return false;
+        }
+
         var name = $"{snapshot.ServiceName}-secrets";
         var before = await kubectl.GetResourceVersionAsync("secret", ns, name, ct);
         var after = await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Build(ns, name, secret,

@@ -1013,10 +1013,7 @@ public sealed partial class KubernetesDeploymentTarget(
 
             if (secretCaptured && secret is not null)
             {
-                var name = $"{service}-secrets-rollback-g{gen}";
-                await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Build(ns, name, secret, labels), ct);
-                data[SecretBackupKey] = name;
-                await PruneAsync(kubectl, "secret", ns, service, ct);
+                data[SecretBackupKey] = await WriteSecretBackupAsync(kubectl, ns, service, generation, secret, ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1025,6 +1022,53 @@ public sealed partial class KubernetesDeploymentTarget(
                               "will restore it.", service, ex.Message);
         }
     }
+
+    /// <summary>
+    /// Keeps a copy of the service's <c>{service}-secrets</c> values as they were before a rollout, as
+    /// <c>{service}-secrets-rollback-g{generation}</c> in its namespace, and records the copy's name (never
+    /// a value) in the snapshot's <paramref name="data"/>, so a rollback in a later process can put them
+    /// back. The Helm, Argo CD and Flux targets keep their out-of-band Secret the same way. Without a
+    /// Deployment to take the <paramref name="generation"/> from (null), the copy is numbered by the time
+    /// instead: the number only has to be new, and orders the copies for pruning. A copy that can't be
+    /// written is skipped with a warning.
+    /// </summary>
+    internal async Task BackUpSecretAsync(
+        KubectlRunner kubectl, string ns, string service, long? generation, IReadOnlyDictionary<string, SensitiveValue> secret,
+        Dictionary<string, string> data, CancellationToken ct)
+    {
+        try
+        {
+            data[SecretBackupKey] = await WriteSecretBackupAsync(
+                kubectl, ns, service, generation ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds(), secret, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Could not keep a copy of the Secret of {Name} ({Message}); only a rollback in this run " +
+                              "will restore it.", service, ex.Message);
+        }
+    }
+
+    private static async Task<string> WriteSecretBackupAsync(
+        KubectlRunner kubectl, string ns, string service, long generation, IReadOnlyDictionary<string, SensitiveValue> secret,
+        CancellationToken ct)
+    {
+        var name = $"{service}-secrets-rollback-g{generation.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        var labels = new Dictionary<string, string> { [RollbackOfLabel] = service, ["app.kubernetes.io/managed-by"] = "deployify" };
+        await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Build(ns, name, secret, labels), ct);
+        await PruneAsync(kubectl, "secret", ns, service, ct);
+        return name;
+    }
+
+    /// <summary>
+    /// The values of the Secret copy <see cref="BackUpSecretAsync"/> recorded in <paramref name="snapshot"/>,
+    /// or null when it recorded none. Throws when the copy is gone, rather than restore nothing.
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<string, SensitiveValue>?> ReadSecretBackupAsync(
+        KubectlRunner kubectl, string ns, ServiceSnapshot snapshot, CancellationToken ct)
+        => snapshot.Data.TryGetValue(SecretBackupKey, out var name)
+            ? await kubectl.GetSecretDataAsync(ns, name, ct)
+              ?? throw new InvalidOperationException($"The copy {ns}/{name} is gone, so the Secret can't be restored.")
+            : null;
 
     /// <summary>
     /// After an apply: deletes what the service no longer generates (see <see cref="KubernetesPruner"/>),
@@ -1066,11 +1110,7 @@ public sealed partial class KubernetesDeploymentTarget(
                             ?? throw new InvalidOperationException($"The copy {ns}/{configBackup} is gone, so the ConfigMap can't be restored.");
             }
 
-            if (snapshot.Data.TryGetValue(SecretBackupKey, out var secretBackup))
-            {
-                secret = await kubectl.GetSecretDataAsync(ns, secretBackup, ct)
-                         ?? throw new InvalidOperationException($"The copy {ns}/{secretBackup} is gone, so the Secret can't be restored.");
-            }
+            secret = await ReadSecretBackupAsync(kubectl, ns, snapshot, ct);
 
             if (configMap is null && secret is null)
             {

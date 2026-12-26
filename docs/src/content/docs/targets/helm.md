@@ -66,8 +66,10 @@ defaults and Helm's own labels, isn't a change. A service without a release is n
 
 **Rollouts** are health-gated like on Kubernetes (the Deployment's generation is watched). The
 snapshot is the release revision, and a rollback is `helm rollback` to it, which also restores the
-ConfigMap and an inline Secret; an out-of-band Secret is restored from memory within the same run,
-and Vault and Key Vault values from their recorded versions, as on Kubernetes. When secrets outside
+ConfigMap and an inline Secret. An out-of-band Secret is restored as on Kubernetes: from memory
+within the same run, and in a later one (a run resumed after a crash or a lost lock) from the copy
+`{service}-secrets-rollback-g{generation}` kept in the service's namespace (the last five are kept).
+Vault and Key Vault values are restored from their recorded versions. When secrets outside
 the chart were restored, or the rollback changed the inline Secret, the pods must read the restored
 values. When the rollback changes the pod template, it replaces the pods itself, and the new ones
 read them. When both revisions have the same pod template, `helm rollback` alone would leave the pods

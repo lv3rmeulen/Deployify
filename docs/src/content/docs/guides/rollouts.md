@@ -128,8 +128,9 @@ back is a new commit that puts the service's folder and registration back as the
 rollout started; history is never rewritten. A service's Secret (with the `KubernetesSecret`
 backend, for example) is applied with kubectl rather than committed, so the rollback also applies
 the values it had when the
-rollout started (kept in memory only, so a later `deployify rollback` doesn't restore them) and
-restarts the service's pods when that changed it. Vault and Key Vault values are restored from
+rollout started (from memory in the same run, and in a later one, such as `deployify rollback`, from
+the copy `<service>-secrets-rollback-g<generation>` kept in the service's namespace, as on
+Kubernetes) and restarts the service's pods when that changed it. Vault and Key Vault values are restored from
 their recorded versions, as on Kubernetes, also in a later run. A service the rollout added is removed as prune removes it. `gitops.wait` doesn't apply to a rollout, which always waits.
 
 On the Render plugin, a revision is a Render deploy. A deploy that fails to build, start or pass its

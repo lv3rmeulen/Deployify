@@ -108,8 +108,12 @@ service with a canary or blue-green strategy is left to Argo Rollouts or Flagger
 registered and then watched until the controller has taken it up (or a later commit) and reports the
 service healthy. A service that fails puts the services before it back, each in a new commit that
 restores its folder and registration as they were when the rollout started; history is never
-rewritten, and `deployify rollback` works the same way. A service the rollout added is removed as
-prune removes it. Rollouts need `push` on and kubectl and, on Argo CD, `autoSync` on: without it
+rewritten, and `deployify rollback` works the same way. A `{service}-secrets` Secret applied out of
+band isn't in those commits, so the rollback applies the values it had when the rollout started: from
+memory within the same run, and in a later one from the copy `{service}-secrets-rollback-g{generation}`
+the rollout keeps in the service's namespace (the last five are kept, and the controller never
+prunes them, since they aren't in the repository). A copy that is gone is reported, and the
+repository is put back regardless. A service the rollout added is removed as prune removes it. Rollouts need `push` on and kubectl and, on Argo CD, `autoSync` on: without it
 Argo CD doesn't sync a commit until someone does, so apply deploys everything at once, as with
 `--no-health-gate`, and says why. `gitops.wait` only applies to `apply --no-health-gate`, which
 commits everything at once as before; with `autoSync` off it doesn't wait either.

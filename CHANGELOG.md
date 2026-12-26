@@ -505,6 +505,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   doesn't remove. When a rollback that restores secrets also changes the pod template, the pods are
   no longer restarted after it: the rollback replaces them already, and a restart only replaced them
   a second time.
+- On Helm, Argo CD and Flux, a rollback in a later run (one resumed after a crash or a lost lock, or
+  `deployify rollback`) restores an out-of-band Secret (the `KubernetesSecret` backend, and containers
+  under Vault). Its values were kept in memory only, so such a rollback put the old release or commit
+  back with the new secret values. As on Kubernetes, a health-gated deploy now keeps a copy,
+  `{service}-secrets-rollback-g{generation}`, in the service's namespace (the last five are kept),
+  and the journal records only its name. A copy that is gone fails the rollback rather than restore
+  nothing; on Argo CD and Flux the repository is still put back, and the error says the Secret wasn't.
 - Argo CD and Flux count only the folders they committed as services. Any folder with a
   `kustomization.yaml` under `gitops.path` was one, so with a path shared with folders of your own
   (`clusters/prod`, say), plan listed those for removal, the root `kustomization.yaml` listed them,

@@ -247,6 +247,85 @@ public sealed class GitOpsRolloutTests : IDisposable
     private static IReadOnlyDictionary<string, string> KubernetesSecret(string json)
         => Deployify.Target.Kubernetes.KubernetesSecretManifest.ReadData(json).ToDictionary(kv => kv.Key, kv => kv.Value.Reveal());
 
+    /// <summary>
+    /// Secrets in test-pg by name, as server-side apply leaves them, with a resource version that moves
+    /// when one changes: the live pg-secrets and the copies a rollout keeps of it.
+    /// </summary>
+    private Dictionary<string, (string Json, int Version)> SecretStore()
+    {
+        var secrets = new Dictionary<string, (string Json, int Version)>(StringComparer.Ordinal);
+        string? Named(ProcessSpec s) => secrets.Keys.Concat(["pg-secrets"]).FirstOrDefault(n => s.Args.Contains(n));
+        _kubectl
+            .When(s => s.Args.Contains("--server-side") && s.Stdin?.Contains("\"kind\":\"Secret\"") == true, s =>
+            {
+                var name = JsonDocument.Parse(s.Stdin!).RootElement.GetProperty("metadata").GetProperty("name").GetString()!;
+                var version = secrets.TryGetValue(name, out var old) ? old.Json == s.Stdin ? old.Version : old.Version + 1 : 1;
+                secrets[name] = (s.Stdin!, version);
+                return new ProcessResult(0, version.ToString(System.Globalization.CultureInfo.InvariantCulture), "");
+            })
+            .When(s => s.Args.Contains("secret") && s.Args.Contains("json") && Named(s) is not null,
+                s => new ProcessResult(0, secrets.TryGetValue(Named(s)!, out var x) ? x.Json : "", ""))
+            .When(s => s.Args.Contains("secret") && s.Args.Any(a => a.Contains("resourceVersion")) && Named(s) is not null,
+                s => new ProcessResult(0, secrets.TryGetValue(Named(s)!, out var x)
+                    ? x.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) : "", ""))
+            // The copies, by their label, when old ones are pruned.
+            .When(s => s.Args.Contains("secret") && s.Args.Contains("deployify/rollback-of=pg"),
+                _ => new ProcessResult(0, string.Join(" ", secrets.Keys.Where(n => n.StartsWith("pg-secrets-rollback-", StringComparison.Ordinal))), ""));
+        return secrets;
+    }
+
+    /// <summary>Deploys pg, captures a rollout of a new password, and deploys that; returns the rollout's snapshot.</summary>
+    private async Task<(ServiceSnapshot Snapshot, EnvironmentConfig After)> DeployANewPasswordAsync(ArgoCdDeploymentTarget target)
+    {
+        var before = Config();
+        before.Secrets.Backend = SecretBackendType.KubernetesSecret;
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), before, _dir.Path, Ct);
+        (await target.ApplyServiceAsync(Fixtures.ManifestWithSecret(), before, _dir.Path, "pg", Ct)).Success.ShouldBeTrue();
+
+        var after = Config("v2.0.0");
+        after.Secrets.Backend = SecretBackendType.KubernetesSecret;
+        after.Parameters["pg-password"] = "a-new-password";
+        var snapshot = await target.CaptureAsync(Fixtures.ManifestWithSecret(), after, "pg", Ct);
+        await target.GenerateAsync(Fixtures.ManifestWithSecret(), after, _dir.Path, Ct);
+        (await target.ApplyServiceAsync(Fixtures.ManifestWithSecret(), after, _dir.Path, "pg", Ct)).Success.ShouldBeTrue();
+        return (snapshot, after);
+    }
+
+    [Fact]
+    public async Task Restore_InALaterRun_PutsTheSecretBack_FromTheCopyKeptInTheCluster()
+    {
+        var secrets = SecretStore();
+        var (snapshot, after) = await DeployANewPasswordAsync(Target());
+        KubernetesSecret(secrets["pg-secrets"].Json)["pg-password"].ShouldBe("a-new-password");
+
+        // The copy is in the cluster; the journal has its name and no value.
+        var copy = snapshot.Data["secretBackup"];
+        copy.ShouldStartWith("pg-secrets-rollback-g");
+        KubernetesSecret(secrets[copy].Json)["pg-password"].ShouldBe(Fixtures.Secret);
+        snapshot.Data.Values.ShouldAllBe(v => !v.Contains(Fixtures.Secret));
+
+        // A new target remembers nothing, as after a crash or a lost lock.
+        await Target().RestoreAsync(after, snapshot, Ct);
+
+        KubernetesSecret(secrets["pg-secrets"].Json)["pg-password"].ShouldBe(Fixtures.Secret);
+        RemoteFile("deployify/test/pg/deployment.yaml").ShouldNotContain(Deployify.Target.Kubernetes.KubernetesServiceManifest.SecretsUpdatedAnnotation);
+    }
+
+    [Fact]
+    public async Task Restore_InALaterRun_WithTheCopyGone_PutsTheRepositoryBack_AndSaysTheSecretDidnt()
+    {
+        var secrets = SecretStore();
+        var (snapshot, after) = await DeployANewPasswordAsync(Target());
+        secrets.Remove(snapshot.Data["secretBackup"]);
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Target().RestoreAsync(after, snapshot, Ct));
+
+        RemoteFile("deployify/test/pg/deployment.yaml").ShouldNotContain(Deployify.Target.Kubernetes.KubernetesServiceManifest.SecretsUpdatedAnnotation);
+        ex.Message.ShouldContain("couldn't be put back");
+        ex.Message.ShouldContain("is gone");
+        KubernetesSecret(secrets["pg-secrets"].Json)["pg-password"].ShouldBe("a-new-password");
+    }
+
     [Fact]
     public async Task APlan_WaitsWhileAnotherRunHasTheClone_InsteadOfWipingIt()
     {

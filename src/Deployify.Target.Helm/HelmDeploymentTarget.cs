@@ -513,11 +513,13 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         var svc = await FindServiceAsync(manifest, config, service, ct);
         await RequireToolsAsync(ct);
 
+        IReadOnlyDictionary<string, SensitiveValue>? secret = null;
         if (svc.UsesSecretRefs && !svc.UsesKeyVaultCsi)
         {
             try
             {
-                if (await Kubectl(config).GetSecretDataAsync(svc.Namespace, $"{service}-secrets", ct) is { } secret)
+                secret = await Kubectl(config).GetSecretDataAsync(svc.Namespace, $"{service}-secrets", ct);
+                if (secret is not null)
                 {
                     _secretBefore[$"{svc.Namespace}/{service}"] = secret;
                 }
@@ -540,6 +542,17 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
         data[ReleaseStatusKey] = release.Status;
         await Kubernetes.CaptureSecretVersionsAsync(svc, config, data, ct);
+
+        // helm rollback doesn't know the out-of-band Secret, and memory only lasts this run: keep a copy
+        // in the cluster for a rollback in a later process (a resumed run after a crash or a lost lock).
+        if (secret is not null)
+        {
+            var kubectl = Kubectl(config);
+            var deployment = await kubectl.GetDeploymentJsonAsync(service, svc.Namespace, ct);
+            await Kubernetes.BackUpSecretAsync(kubectl, svc.Namespace, service,
+                deployment is null ? null : KubernetesDeploymentStatus.Parse(deployment).Generation, secret, data, ct);
+        }
+
         return new ServiceSnapshot
         {
             ServiceName = service,
@@ -597,8 +610,12 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         Kubernetes.TakeRestartOnPromote(ns, service);
 
         // The secrets outside the chart: helm rollback doesn't know them.
+        // From memory in the run that captured it, otherwise from the copy Capture kept in the cluster.
         var secretsRestored = false;
-        if (_secretBefore.TryGetValue($"{ns}/{service}", out var secret))
+        var secret = _secretBefore.TryGetValue($"{ns}/{service}", out var held)
+            ? held
+            : await KubernetesDeploymentTarget.ReadSecretBackupAsync(Kubectl(config), ns, snapshot, ct);
+        if (secret is not null)
         {
             var kubectl = Kubectl(config);
             var before = await kubectl.GetResourceVersionAsync("secret", ns, $"{service}-secrets", ct);
