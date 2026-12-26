@@ -219,6 +219,42 @@ public sealed class JobFileContentTests
         job.Service!.ContainsKey("Tags").ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData("Docker", true, true, false)]
+    [InlineData("Docker", false, false, false)]
+    [InlineData("Docker", true, false, true)]
+    [InlineData("RawExec", true, false, false)]
+    public async Task EndpointsOnTheSameContainerPort_ReserveAFixedPortOnce(string mode, bool register, bool @fixed, bool dapr)
+    {
+        // Nomad refuses a job that reserves a port twice.
+        var config = Fixtures.WithTargetConfig(Fixtures.DefaultConfig(DeploymentTargetType.Nomad), "nomad", new
+        {
+            datacenters = new[] { "dc1" }, deploymentMode = mode, registerServices = register, fixedPorts = @fixed
+        });
+        var manifest = Fixtures.SingleService("api");
+        manifest.Resources["api"].Bindings = new()
+        {
+            ["dns"] = new AspireBinding { Scheme = "udp", Protocol = "udp", TargetPort = 5300 },
+            ["dns-tcp"] = new AspireBinding { Scheme = "tcp", Protocol = "tcp", TargetPort = 5300 },
+            ["admin"] = new AspireBinding { Scheme = "tcp", Protocol = "tcp", TargetPort = 8080 },
+            ["http"] = new AspireBinding { Scheme = "http", Protocol = "tcp", TargetPort = 8080 }
+        };
+        if (dapr)
+        {
+            manifest.Resources["api"].Annotations = new() { ["dapr/enabled"] = "true" };
+        }
+
+        var job = await JobAsync(manifest, config);
+
+        var ports = job.Network!["ReservedPorts"]!.AsArray().Select(p => ((string)p!["Label"]!, (int)p["Value"]!)).ToList();
+        ports.Where(p => !p.Item1.StartsWith("dapr_")).ShouldBe([("dns", 5300), ("http", 8080)]);
+        ports.Select(p => p.Item2).ShouldBeUnique();
+        if (register)
+        {
+            ((string?)job.Service!["PortLabel"]).ShouldBe("http"); // the label that is left is the one the service names
+        }
+    }
+
     [Fact]
     public async Task AServiceWithADaprSidecar_KeepsFixedPortsOnTheHostsNetwork()
     {

@@ -291,7 +291,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                                 // Nomad places no other allocation that wants them on the node.
                                 ReservedPorts = job.DynamicPorts
                                     ? null
-                                    : [.. job.Ports.Select(p => new NomadNetworkPort { Label = p.Label, Value = p.Static ?? 0 }),
+                                    : [.. FixedPorts(job).Select(p => new NomadNetworkPort { Label = p.Label, Value = p.Static ?? 0 }),
                                         .. daprSidecar ? DaprReservedPorts(job.DaprPorts) : []],
                                 DynamicPorts = job.DynamicPorts
                                     ? [.. job.Ports.Select(p => new NomadNetworkPort { Label = p.Label, To = p.To ?? 0, HostNetwork = p.HostNetwork })]
@@ -308,6 +308,18 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             ]
         };
     }
+
+    /// <summary>
+    /// The fixed ports to reserve, each once: Nomad refuses a job that reserves a port twice, as when two
+    /// endpoints listen on the same container port. One reservation covers both, TCP and UDP alike. The
+    /// service's own port keeps its label, which the service block names.
+    /// </summary>
+    private static IEnumerable<NomadPort> FixedPorts(NomadJob job)
+        => job.Ports.GroupBy(p => p.Static).Select(g => g.FirstOrDefault(p => p == ServicePort(job)) ?? g.First());
+
+    /// <summary>The port the service is registered with: its first HTTP one, else TCP, else the first.</summary>
+    private static NomadPort ServicePort(NomadJob job)
+        => job.Ports.FirstOrDefault(p => p.IsHttp) ?? job.Ports.FirstOrDefault(p => !p.IsUdp) ?? job.Ports[0];
 
     private static IEnumerable<NomadNetworkPort> DaprReservedPorts(DaprSidecarPorts ports) =>
     [
@@ -357,7 +369,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
 
     private static NomadService Service(NomadJob job, NomadTargetConfig nc, bool canaryTags = false)
     {
-        var servicePort = job.Ports.FirstOrDefault(p => p.IsHttp) ?? job.Ports.FirstOrDefault(p => !p.IsUdp) ?? job.Ports[0];
+        var servicePort = ServicePort(job);
         // Nothing accepts a TCP connection on a UDP port, and Nomad has no check for one.
         var checkType = servicePort.IsUdp ? HealthCheckTypes.None : HealthCheckTypes.ForPort(nc.HealthCheckType, servicePort.IsHttp);
         // The host ports of a service on dynamic ports, for ServiceDiscovery, and their addresses when

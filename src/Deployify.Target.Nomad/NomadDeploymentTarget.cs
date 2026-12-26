@@ -40,7 +40,7 @@ public sealed class NomadDeploymentTarget(
     protected override string? StrategyUnsupportedReason(NomadJob job)
         => base.StrategyUnsupportedReason(job)
            ?? (job.Ports.Count > 0 && !job.DynamicPorts
-               ? $"it takes fixed host ports ({string.Join(", ", job.Ports.Select(p => p.Static))}), so its new version " +
+               ? $"it takes fixed host ports ({string.Join(", ", job.Ports.Select(p => p.Static).Distinct())}), so its new version " +
                  "can't run on the same node as the old one (a service with a Dapr sidecar, fixedPorts, registerServices: false or raw_exec)"
                : null);
 
