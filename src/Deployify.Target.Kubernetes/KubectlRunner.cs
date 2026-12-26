@@ -269,6 +269,18 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     }
 
     /// <summary>
+    /// As <see cref="ValidateFileAsync"/>, for YAML that isn't in a file (a rendered Helm chart). It goes in
+    /// on stdin and nothing is logged, as it can hold a Secret's values.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ValidateYamlAsync(string yaml, CancellationToken ct = default,
+        bool namespaceExists = true)
+    {
+        var result = await RunQuietAsync(yaml, ct, "apply", "-f", "-",
+            namespaceExists ? "--dry-run=server" : "--dry-run=client", "--validate=strict");
+        return result.Ok ? [] : ValidationErrors(result.ExitCode, result.Stderr);
+    }
+
+    /// <summary>
     /// What a failed dry run reports, never nothing: a failed dry run is an error even when its message
     /// doesn't say "error". The API server's own refusal reads <c>The Deployment "api" is invalid: …</c>,
     /// which keeping only lines with "error" in them used to drop, so the file passed. Warnings (such as

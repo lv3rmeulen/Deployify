@@ -68,6 +68,12 @@ earlier chart held under `stringData`. With an external backend, no value is in 
 `{service}-secrets` Secret is applied out of band before the release, and the pods are restarted
 when only those values changed.
 
+**Validate** runs `helm lint` on each chart, then renders it with `helm template` and gives the
+objects to `kubectl apply --dry-run`, as the Kubernetes target checks its files: on the server when
+the namespace exists, otherwise on the client (before a first deploy). `helm lint` only checks the
+chart's form, so this is what catches what the API server would refuse, such as a bad resource
+quantity. Without kubectl or a reachable cluster only `helm lint` runs; without helm, nothing does.
+
 **Plan and diff** compare each chart with its release using the helm-diff plugin (see above). The
 comparison is with the release's objects as they are in the
 cluster (`helm diff --three-way-merge`), not with the manifest Helm stored for the release, so a

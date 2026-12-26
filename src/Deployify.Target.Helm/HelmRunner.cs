@@ -270,6 +270,19 @@ public sealed class HelmRunner(KubernetesTargetConfig kubernetes, HelmTargetConf
         return message.Length == 0 ? "helm diff failed without an error message." : message.Split('\n')[0].Trim();
     }
 
+    /// <summary>
+    /// Renders the chart as <c>helm upgrade</c> would install it into <paramref name="namespaceName"/>
+    /// (<c>helm template</c>, which contacts no cluster). Returns the objects' YAML, or throws with helm's
+    /// error. Neither is logged: an inline-secret chart renders the Secret's values.
+    /// </summary>
+    public async Task<string> TemplateAsync(string release, string chartDirectory, string namespaceName, CancellationToken ct = default)
+    {
+        var result = await RunAsync(["template", release, chartDirectory, "--namespace", namespaceName], ct, sensitive: true);
+        return result.Ok
+            ? result.Stdout
+            : throw new InvalidOperationException($"helm template failed: {result.ErrorOrOutput.Trim()}");
+    }
+
     /// <summary>Runs <c>helm lint</c>; returns its error lines (none when the chart is fine).</summary>
     public async Task<IReadOnlyList<string>> LintAsync(string chartDirectory, CancellationToken ct = default)
     {

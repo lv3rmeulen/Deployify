@@ -248,7 +248,17 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
         => await WriteChartsAsync(await GenerateServicesAsync(manifest, config, ct), config, outputDirectory, ct);
 
-    /// <summary>Runs <c>helm lint</c> on every chart; without helm, only writes them.</summary>
+    /// <summary>
+    /// Writes every chart, runs <c>helm lint</c> on it, then renders it (<c>helm template</c>) and checks
+    /// the objects against the cluster as the Kubernetes target checks its files: a server-side dry run
+    /// when the namespace exists, otherwise a client-side one. Without helm, only writes the charts;
+    /// without kubectl or a reachable cluster, only lints them.
+    /// </summary>
+    /// <remarks>
+    /// <c>helm lint</c> checks the chart's form, not what the API server will accept: a bad resource
+    /// quantity, a label that is too long or a field of the wrong type would pass it and fail the
+    /// <c>helm upgrade</c> during the deploy.
+    /// </remarks>
     public async Task<IReadOnlyList<ValidationResult>> ValidateAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
@@ -258,7 +268,25 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         var lint = await HelmAvailableAsync(ct);
         if (!lint)
         {
-            _logger.LogWarning("helm not found - skipping helm lint.");
+            _logger.LogWarning("helm not found - skipping helm lint and the dry run.");
+        }
+
+        IReadOnlyList<string>? namespaces = null;
+        if (lint && await KubectlAvailableAsync(ct))
+        {
+            try
+            {
+                namespaces = await Kubectl(config).GetOwnedNamespacesAsync(
+                    KubernetesDeploymentTarget.GetConfig(config).NamespacePrefix, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning("Cluster not reachable - skipping the dry run, only helm lint ran: {Reason}", ex.Message);
+            }
+        }
+        else if (lint)
+        {
+            _logger.LogWarning("kubectl not found - skipping the dry run, only helm lint ran.");
         }
 
         var helm = Helm(config);
@@ -266,14 +294,35 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         foreach (var svc in services)
         {
             var chart = HelmChartWriter.ChartDirectory(outputDirectory, svc.ServiceName);
-            results.Add(new ValidationResult
+            var errors = lint ? await helm.LintAsync(chart, ct) : [];
+            if (errors.Count == 0 && namespaces is not null)
             {
-                ArtifactName = chart,
-                Errors = lint ? await helm.LintAsync(chart, ct) : []
-            });
+                errors = await DryRunAsync(helm, Kubectl(config), svc, chart,
+                    namespaces.Contains(svc.Namespace, StringComparer.OrdinalIgnoreCase), ct);
+            }
+
+            results.Add(new ValidationResult { ArtifactName = chart, Errors = errors });
         }
 
         return results;
+    }
+
+    /// <summary>The objects the chart renders to, through <c>kubectl apply --dry-run</c>.</summary>
+    private static async Task<IReadOnlyList<string>> DryRunAsync(
+        HelmRunner helm, KubectlRunner kubectl, KubernetesServiceManifest svc, string chart, bool namespaceExists, CancellationToken ct)
+    {
+        string rendered;
+        try
+        {
+            rendered = await helm.TemplateAsync(svc.ServiceName, chart, svc.Namespace, ct);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return [ex.Message];
+        }
+
+        // Before a first deploy the namespace isn't there; the server would refuse every object in it.
+        return await kubectl.ValidateYamlAsync(rendered, ct, namespaceExists);
     }
 
     public async Task<PlanResult> PlanAsync(

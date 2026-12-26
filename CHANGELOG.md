@@ -490,6 +490,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- `validate` on Helm checks the rendered charts against the cluster (`helm template`, then
+  `kubectl apply --dry-run`, on the server when the namespace exists), as on Kubernetes. It only ran
+  `helm lint`, which passes objects the API server refuses, so those failed during the deploy.
 - Helm: a release uninstalled between `helm list` and `helm diff` makes its service Unknown ("its
   release was removed while comparing"). `helm diff` ran with `--allow-unreleased`, so it compared
   with an empty release and called the service changed, every object added.
