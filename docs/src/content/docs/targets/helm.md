@@ -8,6 +8,9 @@ Target ID: `Helm`
 Deploys the Kubernetes target's manifests as Helm releases: each service becomes a chart, installed
 as release `{service}` in namespace `{namespacePrefix}-{service}` with `helm upgrade --install`.
 Cluster, namespace and resource settings are the Kubernetes target's (`targetConfig.kubernetes`).
+Service names follow the [Kubernetes target's rules](/Deployify/targets/kubernetes/), and as release
+names Helm allows at most 53 characters; generation stops with every name that doesn't fit, before
+anything is written or applied.
 Needs `helm` and `kubectl` on `PATH`, and the [helm-diff](https://github.com/databus23/helm-diff)
 plugin, 3.3.0 or later (`helm plugin install https://github.com/databus23/helm-diff`): without it,
 ping, plan, diff and apply stop at the start with that command. Rollback, destroy and prune's

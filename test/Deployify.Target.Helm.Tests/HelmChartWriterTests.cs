@@ -116,6 +116,38 @@ public sealed class HelmChartWriterTests
     }
 
     [Fact]
+    public async Task AServiceNameTooLongForAHelmRelease_StopsGeneration_BeforeAnythingIsWritten()
+    {
+        // 54 characters: a valid Kubernetes name, and test-{name} fits a namespace's 63, but not a release's 53.
+        var tooLong = "a" + new string('b', 52) + "c";
+        var alsoTooLong = "d" + new string('e', 54) + "f";
+        var manifest = Fixtures.Manifest();
+        manifest.Resources[tooLong] = manifest.Resources["worker"];
+        manifest.Resources[alsoTooLong] = manifest.Resources["worker"];
+        using var dir = new TempDir();
+
+        var error = await Should.ThrowAsync<System.InvalidOperationException>(() => Target().GenerateAsync(
+            manifest, Fixtures.Config(), dir.Path, TestContext.Current.CancellationToken));
+
+        // Every name is listed at once, with its length and the limit.
+        error.Message.ShouldContain($"'{tooLong}' is 54 characters");
+        error.Message.ShouldContain($"'{alsoTooLong}' is 56 characters");
+        error.Message.ShouldContain("Helm allows 53");
+        Directory.Exists(dir.File("helm")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AServiceNameOf53Characters_IsAValidRelease()
+    {
+        var longest = "a" + new string('b', 51) + "c";
+        var manifest = Fixtures.Manifest();
+        manifest.Resources[longest] = manifest.Resources["worker"];
+        using var dir = await GenerateAsync(manifest: manifest);
+
+        File.Exists(dir.File("helm", longest, "Chart.yaml")).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task ANewConfigValue_ChangesTheDeploymentTemplate_SoHelmRollsThePods()
     {
         // The ConfigMap is in the chart too, but the pods read it through envFrom and never again.

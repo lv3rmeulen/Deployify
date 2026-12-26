@@ -487,6 +487,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Helm stops generation when a service's name is longer than the 53 characters Helm allows in a
+  release name, listing every such name. Such a name passed generate, validate and plan, and only
+  `helm upgrade --install` refused it, at apply.
 - Helm takes a release for missing only when helm says `release: not found`. Any error with "not found"
   in it counted, such as a kubeconfig whose login plugin isn't installed (`gke-gcloud-auth-plugin`,
   `kubelogin`: "executable file not found"), so a health-gated deploy could snapshot an existing

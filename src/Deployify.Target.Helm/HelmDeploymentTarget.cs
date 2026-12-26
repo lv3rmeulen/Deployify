@@ -157,9 +157,39 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         }
     }
 
-    private Task<IReadOnlyList<KubernetesServiceManifest>> GenerateServicesAsync(
+    /// <summary>The Kubernetes target's services, with names Helm can use as release names.</summary>
+    private async Task<IReadOnlyList<KubernetesServiceManifest>> GenerateServicesAsync(
         AspireManifest manifest, EnvironmentConfig config, CancellationToken ct)
-        => _generator.GenerateAsync(manifest, config, KubernetesDeploymentTarget.GetConfig(config), ct);
+    {
+        // The Kubernetes target's generator checks the names first (DNS labels, namespace length).
+        var services = await _generator.GenerateAsync(manifest, config, KubernetesDeploymentTarget.GetConfig(config), ct);
+        CheckReleaseNames(services.Select(s => s.ServiceName));
+        return services;
+    }
+
+    /// <summary>
+    /// The longest release name Helm accepts. Helm keeps a release as a Secret named
+    /// <c>sh.helm.release.v1.{name}.v{revision}</c> and labels its objects with the name, so it allows
+    /// 53 characters where Kubernetes names allow 63.
+    /// </summary>
+    internal const int MaxReleaseName = 53;
+
+    /// <summary>
+    /// Throws, listing every one, when a service's name is too long for a release: otherwise generate,
+    /// validate and plan passed, and only <c>helm upgrade --install</c> refused it, at apply.
+    /// </summary>
+    internal static void CheckReleaseNames(IEnumerable<string> services)
+    {
+        var problems = services
+            .Where(name => name.Length > MaxReleaseName)
+            .Select(name => $"'{name}' is {name.Length} characters; it names the service's Helm release, and Helm allows " +
+                            $"{MaxReleaseName}. Rename the resource in the AppHost.")
+            .ToList();
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, problems));
+        }
+    }
 
     private async Task<KubernetesServiceManifest> FindServiceAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct)
