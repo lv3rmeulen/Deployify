@@ -206,9 +206,14 @@ public static partial class ServiceDiscovery
         var none = $"{{{{ if eq {variable} \"\" }}}}";
         if (string.Equals(provider, "consul", StringComparison.OrdinalIgnoreCase))
         {
-            AppendInstance(sb, $"service \"{service}\"", variable, labels, addressLabels);
+            // Consul lists them all. Each allocation takes the one whose ID, hashed with its own, comes last:
+            // the stable choice nomadService makes, so that callers spread over replicas and only move when
+            // their instance goes or a new one suits them better.
+            var pick = variable.Replace("$svc", "$pick", StringComparison.Ordinal);
+            sb.Append("{{ ").Append(pick).Append(" := \"\" }}");
+            AppendInstance(sb, $"service \"{service}\"", variable, labels, addressLabels, pick);
             sb.Append(none);
-            AppendInstance(sb, $"service \"{service}|any\"", variable, labels, addressLabels);
+            AppendInstance(sb, $"service \"{service}|any\"", variable, labels, addressLabels, pick);
             sb.Append("{{ end }}");
         }
         else
@@ -227,11 +232,27 @@ public static partial class ServiceDiscovery
         sb.Append("{{ end -}}\n");
     }
 
-    /// <summary>Sets the variables of <see cref="AppendLookup"/> from the instances <paramref name="query"/> finds, if any.</summary>
+    /// <summary>
+    /// Sets the variables of <see cref="AppendLookup"/> from the instance <paramref name="query"/> finds, if
+    /// any. For a query that finds more than one, <paramref name="pick"/> is the variable that holds the
+    /// highest hash so far.
+    /// </summary>
     private static void AppendInstance(
-        StringBuilder sb, string query, string variable, IReadOnlyList<string> labels, IReadOnlyList<string> addressLabels)
+        StringBuilder sb, string query, string variable, IReadOnlyList<string> labels, IReadOnlyList<string> addressLabels, string? pick = null)
     {
-        sb.Append("{{ range ").Append(query).Append(" }}{{ ").Append(variable).Append(" = .Address }}");
+        sb.Append("{{ range ").Append(query).Append(" }}");
+        if (pick is not null)
+        {
+            sb.Append("{{ $hash := print (env \"NOMAD_ALLOC_ID\") .ID | sha256Hex }}{{ if gt $hash ").Append(pick)
+                .Append(" }}{{ ").Append(pick).Append(" = $hash }}");
+            foreach (var label in labels)
+            {
+                // Not the port of an instance looked at before, should this one have no tag for it.
+                sb.Append("{{ ").Append(variable).Append('_').Append(label).Append(" = \"\" }}");
+            }
+        }
+
+        sb.Append("{{ ").Append(variable).Append(" = .Address }}");
         foreach (var label in addressLabels)
         {
             sb.Append("{{ ").Append(AddressVariable(variable, label)).Append(" = .Address }}");
@@ -253,7 +274,7 @@ public static partial class ServiceDiscovery
             sb.Append("{{ end }}");
         }
 
-        sb.Append("{{ end }}");
+        sb.Append(pick is null ? "{{ end }}" : "{{ end }}{{ end }}");
     }
 
     /// <summary>

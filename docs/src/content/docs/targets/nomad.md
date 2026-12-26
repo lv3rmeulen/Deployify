@@ -38,8 +38,9 @@ Notes:
   and next to their canaries: a reference such as `{api.bindings.http.url}` is written into the
   task's template, which looks up an instance of `api` (`nomadService`, or Consul's `service`
   when `serviceProvider` is `consul`) when the task starts and takes its address and host port,
-  which the service registers as a `deployify-port-<label>` tag. If a dependency moves, the task
-  restarts with its new address. While a dependency has no registered instance at all, a running task
+  which the service registers as a `deployify-port-<label>` tag. With several instances of `api`, each
+  allocation picks one by a stable hash, so callers spread over them. If the one it uses moves, or a new
+  one suits it better, the task restarts with the new address. While a dependency has no registered instance at all, a running task
   keeps the address it has, and a new one waits to start: Nomad then shows
   `Missing: nomad.var.block(nomad/jobs/<job>/<service>/<service>…)` for the task, a variable that never
   exists. A dependency with `count` 0 isn't waited for. This needs `registerServices` (on by default) and Nomad 1.4 or

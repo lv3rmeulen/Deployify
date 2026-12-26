@@ -100,7 +100,10 @@ public sealed class ServiceDiscoveryTests
         var data = (string)file.Template()!["EmbeddedTmpl"]!;
         data.ShouldContain("range service \"api\"");
         // An unhealthy instance is better than none, and lets two services that call each other start.
-        data.ShouldContain("{{ if eq $svc0 \"\" }}{{ range service \"api|any\" }}{{ $svc0 = .Address }}");
+        data.ShouldContain("{{ if eq $svc0 \"\" }}{{ range service \"api|any\" }}");
+        // Of several instances, each caller takes its own, not all of them the last one listed.
+        data.Split("{{ $hash := print (env \"NOMAD_ALLOC_ID\") .ID | sha256Hex }}{{ if gt $hash $pick0 }}{{ $pick0 = $hash }}")
+            .Length.ShouldBe(3);
         data.ShouldContain("{{ if eq $svc0 \"\" }}{{ with nomadVar \"nomad/jobs/web/web/web\" }}{{ end }}{{ end -}}\n");
         data.ShouldNotContain("nomadService");
     }

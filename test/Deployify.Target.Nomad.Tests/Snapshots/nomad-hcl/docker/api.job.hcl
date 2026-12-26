@@ -64,7 +64,7 @@ job "api" {
         "DAPR_GRPC_PORT" = "50001"
       }
       template {
-        data = "{{ $svc0 := \"\" }}{{ range service \"pg\" }}{{ $svc0 = .Address }}{{ end }}{{ if eq $svc0 \"\" }}{{ range service \"pg|any\" }}{{ $svc0 = .Address }}{{ end }}{{ end }}{{ if eq $svc0 \"\" }}{{ with nomadVar \"nomad/jobs/api/api/api\" }}{{ end }}{{ end -}}\n{{ with nomadVar \"nomad/jobs/api\" -}}\nConnectionStrings__db={{ (index . \"@@deployify-secrets-rev@@__ConnectionStrings__db\").Value | replaceAll \"@@deployify-svc:pg@@\" $svc0 | toJSON }}\n{{- end }}\n"
+        data = "{{ $svc0 := \"\" }}{{ $pick0 := \"\" }}{{ range service \"pg\" }}{{ $hash := print (env \"NOMAD_ALLOC_ID\") .ID | sha256Hex }}{{ if gt $hash $pick0 }}{{ $pick0 = $hash }}{{ $svc0 = .Address }}{{ end }}{{ end }}{{ if eq $svc0 \"\" }}{{ range service \"pg|any\" }}{{ $hash := print (env \"NOMAD_ALLOC_ID\") .ID | sha256Hex }}{{ if gt $hash $pick0 }}{{ $pick0 = $hash }}{{ $svc0 = .Address }}{{ end }}{{ end }}{{ end }}{{ if eq $svc0 \"\" }}{{ with nomadVar \"nomad/jobs/api/api/api\" }}{{ end }}{{ end -}}\n{{ with nomadVar \"nomad/jobs/api\" -}}\nConnectionStrings__db={{ (index . \"@@deployify-secrets-rev@@__ConnectionStrings__db\").Value | replaceAll \"@@deployify-svc:pg@@\" $svc0 | toJSON }}\n{{- end }}\n"
         destination = "secrets/deployify.env"
         env = true
         change_mode = "restart"

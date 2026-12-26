@@ -687,6 +687,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   deleted as soon as they were made.
 - On Nomad, a service on fixed ports with two endpoints on the same container port deploys: `http` and
   `https` both on 8080, or DNS over TCP and UDP. Its job reserved the port twice, which Nomad refuses.
+- On Nomad with `serviceProvider` `consul`, the callers of a service with several instances spread over them.
+  They all called the last one Consul listed, and the others got no traffic.
 - On Nomad and Nomad + Consul, a service that mounts a volume read-only gets placed. Nomad only places it
   where the volume allows readers, and `apply` created every host volume for writers alone, so the job
   stayed pending. New volumes allow both. A volume that already exists for writers alone is asked for as
