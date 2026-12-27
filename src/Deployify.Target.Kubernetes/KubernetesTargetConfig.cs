@@ -148,6 +148,14 @@ public sealed class KubernetesTargetConfig
     public bool? RestrictedPodSecurity { get; set; }
 
     /// <summary>
+    /// The environment deploys with the OpenShift target, so restricted pods run under the restricted-v2
+    /// SCC, which gives each container a UID from the project's range and the restricted security
+    /// context's other fields. Not a setting: it follows from the environment's target.
+    /// </summary>
+    [JsonIgnore]
+    public bool OnOpenShift { get; set; }
+
+    /// <summary>
     /// Storage each volume's PersistentVolumeClaim requests, unless <see cref="Volumes"/> gives it its own.
     /// Null means 1Gi. A claim can grow later if its storage class allows it, never shrink.
     /// </summary>

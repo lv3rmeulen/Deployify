@@ -213,6 +213,13 @@ public sealed class KubernetesServiceManifest
 
     /// <summary>Pods carry the restricted Pod Security Standard's security context.</summary>
     public bool RestrictedPodSecurity { get; set; }
+
+    /// <summary>
+    /// Restricted pods on the OpenShift target: the restricted-v2 SCC gives every container, injected
+    /// ones included, a UID from the project's range, and refuses any other. So an injected container
+    /// must not ask for a fixed UID (the Vault agent's 100, by default).
+    /// </summary>
+    public bool SccAssignsUser { get; set; }
     // ── Command and volumes ───────────────────────────────────────────────────
     /// <summary>The AppHost's entrypoint (<c>WithEntrypoint</c>), or null for the image's.</summary>
     public List<string>? Command { get; set; }

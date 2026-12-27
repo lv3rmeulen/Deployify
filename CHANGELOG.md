@@ -517,6 +517,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On OpenShift, pods with the Vault agent (the `Vault` secret backend) never started under the
+  default `restricted-v2` SCC: the agent injector asks for UID 100 unless told otherwise, outside the
+  project's UID range. With `restrictedPodSecurity` on, Deployify now sets
+  `vault.hashicorp.com/agent-set-security-context: "false"`, so OpenShift gives the agent the
+  project's UID, unless `secrets.vault.agentAnnotations` chooses the agent's user itself. The OpenShift
+  docs now say how injected sidecars (Vault agent, Dapr) fare under `restricted-v2`.
 - `deployify dashboard` on OpenShift exited when it couldn't log in or reach the cluster, although
   it says it serves anyway: making the resource source logged in, and threw. The resource source
   and the Kubernetes Secret store now connect when they're first used, without blocking a thread

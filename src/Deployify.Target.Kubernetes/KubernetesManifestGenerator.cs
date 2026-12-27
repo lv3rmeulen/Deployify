@@ -167,6 +167,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             }
 
             svc.RestrictedPodSecurity = kubernetesConfig.RestrictedPodSecurity == true;
+            svc.SccAssignsUser = svc.RestrictedPodSecurity && kubernetesConfig.OnOpenShift;
 
             if (resource.HasDaprSidecar)
             {

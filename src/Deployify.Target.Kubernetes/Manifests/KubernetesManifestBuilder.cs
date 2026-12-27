@@ -315,6 +315,14 @@ internal static class KubernetesManifestBuilder
             annotations[$"vault.hashicorp.com/agent-inject-secret-{file}"] = svc.VaultKvApiPath!;
             annotations[$"vault.hashicorp.com/agent-inject-template-{file}"] =
                 VaultTemplate.JsonConfigFile(svc.VaultKvApiPath!, svc.SecretEnv).TrimEnd('\n');
+            if (svc.SccAssignsUser && !svc.VaultAgentAnnotations.Keys.Any(k => VaultAgentUserAnnotations.Contains(k)))
+            {
+                // The injector runs its agent as UID 100 / GID 1000 unless told otherwise, which OpenShift's
+                // restricted-v2 SCC refuses (each project has a UID range of its own), and the pod never starts.
+                // Without a security context of the injector's, the SCC gives the agent the project's UID.
+                annotations[VaultAgentSecurityContextAnnotation] = "false";
+            }
+
             foreach (var (k, v) in svc.VaultAgentAnnotations.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             {
                 // A multi-line value is written as a |- block, which drops trailing newlines.
@@ -330,6 +338,18 @@ internal static class KubernetesManifestBuilder
 
         return annotations.Count > 0 ? annotations : null;
     }
+
+    /// <summary>Whether the Vault agent injector sets a security context (with a fixed UID) on its containers.</summary>
+    internal const string VaultAgentSecurityContextAnnotation = "vault.hashicorp.com/agent-set-security-context";
+
+    /// <summary>secrets.vault.agentAnnotations that choose the agent's user: with any of them, Deployify leaves it to them.</summary>
+    private static readonly HashSet<string> VaultAgentUserAnnotations = new(StringComparer.Ordinal)
+    {
+        VaultAgentSecurityContextAnnotation,
+        "vault.hashicorp.com/agent-run-as-user",
+        "vault.hashicorp.com/agent-run-as-group",
+        "vault.hashicorp.com/agent-run-as-same-user"
+    };
 
     private static DeploymentManifest Deployment(KubernetesServiceManifest svc) => new()
     {

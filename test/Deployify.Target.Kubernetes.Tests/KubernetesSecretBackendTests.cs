@@ -235,6 +235,63 @@ public sealed class VaultModeTests
         return (svc, files.ToDictionary(f => Path.GetFileName(f), File.ReadAllText));
     }
 
+    private async Task<string> DeploymentAsync(TempDir dir, KubernetesTargetConfig cfg, Dictionary<string, string>? agentAnnotations = null)
+    {
+        var config = SecretManifests.Config(SecretBackendType.Vault);
+        if (agentAnnotations is not null)
+        {
+            config.Secrets.Vault.AgentAnnotations = agentAnnotations;
+        }
+
+        var svc = (await _sut.GenerateAsync(SecretManifests.Manifest(), config, cfg, TestContext.Current.CancellationToken)).Single(s => s.ServiceName == "api");
+        var files = await _sut.WriteYamlAsync(svc, dir.Path, TestContext.Current.CancellationToken);
+        return File.ReadAllText(files.Single(f => Path.GetFileName(f) == "deployment.yaml"));
+    }
+
+    [Fact]
+    public async Task OnOpenShift_TheAgentAsksForNoUserOfItsOwn_SoRestrictedV2GivesItTheProjects()
+    {
+        using var dir = new TempDir();
+
+        var deployment = await DeploymentAsync(dir, new KubernetesTargetConfig { NamespacePrefix = "shop", RestrictedPodSecurity = true, OnOpenShift = true });
+
+        deployment.ShouldContain("vault.hashicorp.com/agent-set-security-context: \"false\"");
+    }
+
+    [Fact]
+    public async Task OnKubernetes_TheAgentKeepsTheInjectorsSecurityContext_WhichTheRestrictedProfileNeeds()
+    {
+        using var dir = new TempDir();
+
+        // Without an SCC to fill it in, a container with no security context fails the restricted profile.
+        var deployment = await DeploymentAsync(dir, new KubernetesTargetConfig { NamespacePrefix = "shop", RestrictedPodSecurity = true });
+
+        deployment.ShouldNotContain("agent-set-security-context");
+    }
+
+    [Theory]
+    [InlineData("vault.hashicorp.com/agent-run-as-user", "1000660000")]
+    [InlineData("vault.hashicorp.com/agent-set-security-context", "true")]
+    public async Task OnOpenShift_AUserTheAgentAnnotationsChoose_IsLeftAsTheyAsk(string annotation, string value)
+    {
+        using var dir = new TempDir();
+
+        var deployment = await DeploymentAsync(dir, new KubernetesTargetConfig { NamespacePrefix = "shop", RestrictedPodSecurity = true, OnOpenShift = true },
+            new Dictionary<string, string> { [annotation] = value });
+
+        deployment.ShouldContain($"{annotation}: \"{value}\"");
+        deployment.ShouldNotContain("agent-set-security-context: \"false\"");
+    }
+
+    [Fact]
+    public void OnOpenShift_FollowsFromTheEnvironmentsTarget()
+    {
+        var config = SecretManifests.Config(SecretBackendType.Vault);
+        KubernetesDeploymentTarget.GetConfig(config).OnOpenShift.ShouldBeFalse();
+        config.Target = DeploymentTargetType.OpenShift;
+        KubernetesDeploymentTarget.GetConfig(config).OnOpenShift.ShouldBeTrue();
+    }
+
     [Fact]
     public async Task Project_GetsAgentAnnotationsServiceAccountAndPolicy()
     {

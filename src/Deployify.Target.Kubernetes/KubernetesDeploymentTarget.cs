@@ -1676,6 +1676,7 @@ public sealed partial class KubernetesDeploymentTarget(
             ? el.Deserialize<KubernetesTargetConfig>(TargetConfigJsonOptions.Default) ?? new KubernetesTargetConfig()
             : new KubernetesTargetConfig();
         cfg.EnvironmentName = config.Name;
+        cfg.OnOpenShift = config.Target == DeploymentTargetType.OpenShift;
         return cfg;
     }
 }

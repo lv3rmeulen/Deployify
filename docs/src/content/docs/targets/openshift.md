@@ -210,6 +210,22 @@ images do, for example) and fail with an arbitrary user ID. Use images built for
 the Red Hat ones in `registry.redhat.io` or Bitnami's, or run those resources outside the cluster.
 Under `restricted-v2` a container can't bind ports below 1024 either.
 
+**Injected sidecars** run under `restricted-v2` too, in the same pod. The pod-level settings
+Deployify writes (non-root, the `RuntimeDefault` seccomp profile) cover them, and OpenShift gives
+each one a UID from the project's range, but only if it doesn't ask for a UID of its own:
+
+- The **Dapr** sidecar asks for none, so it runs as is. The Dapr control plane needs its own setup
+  on OpenShift, which is the cluster admin's job.
+- The **Vault agent** (the `Vault` secret backend) asks for UID 100 by default, which
+  `restricted-v2` refuses, so the pod would never start. So with `restrictedPodSecurity` on,
+  Deployify sets `vault.hashicorp.com/agent-set-security-context: "false"` on the pods, and
+  OpenShift gives the agent the project's UID. An injector installed with the Vault Helm chart's
+  `global.openshift: true` already behaves this way; the annotation makes every injector do it. If
+  `secrets.vault.agentAnnotations` chooses the agent's user itself (`agent-run-as-user`,
+  `agent-run-as-group`, `agent-run-as-same-user` or `agent-set-security-context`), Deployify leaves
+  that to it. The Helm, Argo CD and Flux targets don't know they deploy to OpenShift, so with them set
+  the annotation in `agentAnnotations` yourself.
+
 **Destroy** and `apply --prune` remove the service namespaces, as on Kubernetes. Canary and
 blue-green work as on the Kubernetes target, and the Route follows them because it points at the
 service's Service; see [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
