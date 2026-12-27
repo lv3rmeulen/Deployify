@@ -401,14 +401,17 @@ public sealed class KubernetesResourceSourceTests
         kubectl.Single("delete", "pod", "api-5d8f-bbbbb", "-n", "shop-api");
     }
 
-    [Fact]
-    public async Task AFailingKubectlCommand_IsReported_NotThrown()
+    [Theory]
+    [InlineData("api", "stop", "scale")]
+    [InlineData("api", "restart", "rollout")]
+    [InlineData("api-5d8f-bbbbb", "restart", "delete")]
+    public async Task AFailingKubectlCommand_IsReportedWithItsReason_NotThrown(string resource, string command, string verb)
     {
-        var kubectl = Cluster().When(["scale"], new ProcessResult(1, "", "forbidden"));
+        var kubectl = Cluster().When([verb], new ProcessResult(1, "", "forbidden"));
         await using var source = Source(kubectl);
         await FirstSetAsync(source);
 
-        var result = await source.ExecuteCommandAsync("api", "stop", Ct);
+        var result = await source.ExecuteCommandAsync(resource, command, Ct);
 
         result.Success.ShouldBeFalse();
         result.Message.ShouldNotBeNull().ShouldContain("forbidden");

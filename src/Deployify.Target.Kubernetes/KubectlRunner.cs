@@ -377,6 +377,16 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         return result.ExitCode == 0;
     }
 
+    /// <summary>As <see cref="RolloutRestartAsync"/>, but throws with kubectl's error when it can't.</summary>
+    public async Task RolloutRestartOrThrowAsync(string deploymentName, string namespaceName, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, "rollout", "restart", $"deployment/{deploymentName}", "-n", namespaceName);
+        if (!result.Ok)
+        {
+            throw new InvalidOperationException($"kubectl could not restart {namespaceName}/{deploymentName}: {result.Stderr.Trim()}");
+        }
+    }
+
     // ── Rollout ───────────────────────────────────────────────────────────────
 
     /// <summary>

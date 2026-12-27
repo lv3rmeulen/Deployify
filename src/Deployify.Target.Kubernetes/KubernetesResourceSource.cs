@@ -92,11 +92,7 @@ public sealed class KubernetesResourceSource : PollingResourceSource
             switch (commandName)
             {
                 case ResourceCommandNames.Restart:
-                    if (!await _kubectl.RolloutRestartAsync(service, ns, ct))
-                    {
-                        return ResourceCommandResult.Failed($"kubectl rollout restart of {ns}/{service} failed.");
-                    }
-
+                    await _kubectl.RolloutRestartOrThrowAsync(service, ns, ct);
                     return ResourceCommandResult.Succeeded($"Restarting {service}.");
 
                 case ResourceCommandNames.Stop:
