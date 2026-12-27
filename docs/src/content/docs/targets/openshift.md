@@ -74,6 +74,8 @@ than deploy as the pod.
 - `routes.baseDomain`: hosts become `{service}.{baseDomain}`. Without it,
   `kubernetes.ingressBaseDomain` is used if set, and otherwise OpenShift picks the host. The
   domain's DNS must point at the router (a wildcard record for `*.apps.example.com`).
+  Two environments on one cluster with the same base domain would ask for the same hosts: give
+  each its own `kubernetes.ingressHostSuffix` (`-staging` gives `api-staging.apps.example.com`).
 - `routes.termination`: where TLS ends.
   - `edge` (default): at the router, with its default certificate. The Route goes to the service's
     plain-HTTP endpoint.
@@ -116,6 +118,14 @@ than deploy as the pod.
   gets no Route (not in the AppHost, or with no external HTTP endpoint), since it's likely a typo.
 - `restrictedPodSecurity`: `true` by default. Turn it off only if the service account may use a
   less restrictive SCC, such as `anyuid`.
+
+After applying a Route, Deployify waits for OpenShift's router to admit it before it calls the
+service deployed, the same way in `apply`, health-gated rollouts and canary or blue-green
+promotion. A Route the router refuses serves nothing, even though the apply succeeded and the pods
+are healthy. Most often that's `HostAlreadyClaimed`: an older Route in another namespace already
+has the host. Deployify then fails the service and says why. If no router answers within 30
+seconds, as with router sharding where none is meant to serve the Route, Deployify warns and
+carries on. Without kubectl, inside a pod, the check is skipped.
 
 Namespaces, resources, probes and registry settings are the Kubernetes target's
 (`targetConfig.kubernetes`). `generate`, `explain` and `graph` don't contact the cluster, so they

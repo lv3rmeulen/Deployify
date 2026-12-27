@@ -51,6 +51,9 @@ public sealed partial class KubernetesDeploymentTarget(
     /// <summary>Starts kubectl; replaceable in tests.</summary>
     internal IProcessRunner Processes { get; init; } = ProcessRunner.Default;
 
+    /// <summary>The wait between reads of a Route's status (see <see cref="KubernetesRouteAdmission"/>); tests replace it.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> RoutePollDelay { get; set; } = Task.Delay;
+
     private Task<bool> KubectlAvailableAsync(CancellationToken ct) => KubectlRunner.IsAvailableAsync(Processes, ct);
 
     private KubectlRunner Kubectl(KubernetesTargetConfig cfg, ILogger? log = null) => new(cfg, log ?? logger, Processes);
@@ -362,6 +365,12 @@ public sealed partial class KubernetesDeploymentTarget(
                         }
 
                         await PruneStaleAsync(kubectl, svc, files, kubernetesConfig, ct);
+
+                        if (await KubernetesRouteAdmission.CheckAsync(kubectl, svc, logger, RoutePollDelay, ct) is { } refused)
+                        {
+                            results.Add(new DeploymentResult { ServiceName = svc.ServiceName, Success = false, Error = refused });
+                            continue;
+                        }
 
                         results.Add(new DeploymentResult { ServiceName = svc.ServiceName, DeploymentId = $"ns/{svc.Namespace}", Success = true });
                         continue;
@@ -893,6 +902,11 @@ public sealed partial class KubernetesDeploymentTarget(
 
             await PruneStaleAsync(kubectl, svc, Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
 
+            if (await KubernetesRouteAdmission.CheckAsync(kubectl, svc, logger, RoutePollDelay, ct) is { } refused)
+            {
+                return new AppliedRevision { ServiceName = service, Success = false, Error = refused };
+            }
+
             // Read back after the restart, which bumps the generation once more.
             var json = await kubectl.GetDeploymentJsonAsync(service, svc.Namespace, ct)
                        ?? throw new InvalidOperationException($"Deployment {svc.Namespace}/{service} is missing after apply.");
@@ -1375,6 +1389,11 @@ public sealed partial class KubernetesDeploymentTarget(
 
         // Against every generated file, the held-back Service included; candidates keep their own label.
         await PruneStaleAsync(kubectl, svc, Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
+
+        if (await KubernetesRouteAdmission.CheckAsync(kubectl, svc, logger, RoutePollDelay, ct) is { } refused)
+        {
+            throw new InvalidOperationException(refused);
+        }
 
         secretsChanged |= _restartOnPromote.TryRemove($"{ns}/{service}", out _);
         if (secretsChanged && !await kubectl.RolloutRestartAsync(service, ns, ct))

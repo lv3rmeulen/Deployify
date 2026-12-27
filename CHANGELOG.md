@@ -496,6 +496,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On OpenShift, a Route the router refused counted as deployed. A Route whose host an older Route
+  in another namespace already had (`HostAlreadyClaimed`, as with two environments on one cluster
+  sharing `routes.baseDomain`) served nothing, while `apply` and the health gate reported success,
+  so the old environment kept answering on that host. Deployify now waits for the router to admit
+  each Route, and fails the service when it refuses one, with the reason and the setting to change.
+  If no router answers within 30 seconds, it warns and carries on.
+
 - On OpenShift, `routes.termination: passthrough` and `reencrypt` sent TLS to the service's
   plain-HTTP port, so every request failed. Their Route now goes to the service's `https`
   endpoint. With `reencrypt`, Deployify has OpenShift's service CA issue the Service a certificate,
