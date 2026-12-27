@@ -57,6 +57,9 @@ public sealed class OpenShiftDeploymentTarget
 
     private readonly SemaphoreSlim _connectLock = new(1, 1);
 
+    /// <summary>Warnings about the login settings already given in this process.</summary>
+    private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
+
     /// <summary>Does the cluster work.</summary>
     internal KubernetesDeploymentTarget Kubernetes { get; }
 
@@ -108,10 +111,10 @@ public sealed class OpenShiftDeploymentTarget
 
     /// <summary>
     /// The environment as the Kubernetes target should see it to talk to the cluster. With
-    /// openshift.server (or OPENSHIFT_SERVER), kubectl uses a kubeconfig Deployify writes for that
-    /// server and the token; without, the configured kubeconfig and context, as <c>oc login</c> left
-    /// them. With Routes on, the cluster must serve the Route API: a plain Kubernetes cluster would
-    /// reject every route.yaml, so that is reported once, up front.
+    /// openshift.server (or OPENSHIFT_SERVER, see <see cref="ServerToLogInTo"/>), kubectl uses a
+    /// kubeconfig Deployify writes for that server and the token; without, the configured kubeconfig
+    /// and context, as <c>oc login</c> left them. With Routes on, the cluster must serve the Route
+    /// API: a plain Kubernetes cluster would reject every route.yaml, so that is reported once, up front.
     /// </summary>
     internal async Task<EnvironmentConfig> ConnectAsync(EnvironmentConfig config, CancellationToken ct)
     {
@@ -121,7 +124,7 @@ public sealed class OpenShiftDeploymentTarget
         await _connectLock.WaitAsync(ct);
         try
         {
-            if (Secrets.Resolve(openshift.Server, ServerVariable) is { } server)
+            if (ServerToLogInTo(openshift, kubernetes) is { } server)
             {
                 var token = Secrets.Resolve(openshift.Token, TokenVariable)
                             ?? throw new InvalidOperationException(
@@ -173,6 +176,54 @@ public sealed class OpenShiftDeploymentTarget
         }
 
         return With(config, kubernetes);
+    }
+
+    /// <summary>
+    /// The server to log in to with a token, or null to use the kubeconfig and context as configured.
+    /// openshift.server, set in the environment, always wins. OPENSHIFT_SERVER only applies to an
+    /// environment that names no kubeconfig or context of its own: one variable set for one
+    /// environment (in a CI job, say) must not send another, configured for its own cluster, there.
+    /// </summary>
+    private string? ServerToLogInTo(OpenShiftTargetConfig openshift, KubernetesTargetConfig kubernetes)
+    {
+        var ownKubeconfig = !string.IsNullOrWhiteSpace(kubernetes.Context) || !string.IsNullOrWhiteSpace(kubernetes.KubeConfigPath);
+        if (!string.IsNullOrEmpty(openshift.Server))
+        {
+            var server = Secrets.Resolve(openshift.Server);
+            if (server is not null && ownKubeconfig)
+            {
+                WarnOnce($"server|{server}|{kubernetes.KubeConfigPath}|{kubernetes.Context}",
+                    $"openshift.server is set, so Deployify logs in to {server} with a token and ignores " +
+                    "kubernetes.kubeConfigPath and kubernetes.context. Remove one or the other.");
+            }
+
+            return server;
+        }
+
+        if (Environment.GetEnvironmentVariable(ServerVariable) is not { Length: > 0 } fromVariable)
+        {
+            return null;
+        }
+
+        if (ownKubeconfig)
+        {
+            WarnOnce($"variable|{fromVariable}|{kubernetes.KubeConfigPath}|{kubernetes.Context}",
+                $"{ServerVariable} is set, but this environment names its own kubeconfig or context " +
+                $"(kubernetes.kubeConfigPath or kubernetes.context), so Deployify uses that and ignores {ServerVariable}. " +
+                $"To log in to {fromVariable} with a token instead, set targetConfig.openshift.server to \"env:{ServerVariable}\".");
+            return null;
+        }
+
+        return fromVariable;
+    }
+
+    /// <summary>Logs a warning once per process; ConnectAsync runs for every command a run sends.</summary>
+    private void WarnOnce(string key, string warning)
+    {
+        if (_warned.Add(key))
+        {
+            _logger.LogWarning("{Warning}", warning);
+        }
     }
 
     private async Task EnsureRoutesAsync(KubernetesTargetConfig kubernetes, CancellationToken ct)

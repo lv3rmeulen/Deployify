@@ -177,8 +177,10 @@ with an arbitrary user ID (for example `registry.redhat.io/rhel9/redis-7` and
 
 - [ ] After `oc login`, with no `openshift.server`, `apply` deploys with the current context.
 - [ ] With only `OPENSHIFT_SERVER` and `OPENSHIFT_TOKEN` set (a service account token, the
-  permissions from the target page), `apply` writes its kubeconfig owner-only to the default path
-  and leaves `~/.kube/config` alone.
+  permissions from the target page), `apply` writes its kubeconfig owner-only to the default path,
+  deletes it when it ends, and leaves `~/.kube/config` alone.
+- [ ] With `OPENSHIFT_SERVER` still set, an environment with `kubernetes.context` deploys with that
+  context, and `apply` warns once that it ignored the variable.
 - [ ] Pods start under the `restricted-v2` SCC (`oc get pod -o yaml` shows
   `openshift.io/scc: restricted-v2`) with no SCC grants.
 - [ ] The external service's Route has a host OpenShift assigned, answers over HTTPS and redirects

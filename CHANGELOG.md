@@ -490,6 +490,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On OpenShift, `OPENSHIFT_SERVER` replaced the kubeconfig and context an environment named
+  (`kubernetes.kubeConfigPath`, `kubernetes.context`), so with the variable set for one
+  environment, as in a CI job, every other OpenShift environment deployed to that cluster with that
+  token. The variable now only applies to an environment that names neither, and Deployify warns
+  when it ignores it. To keep using it for an environment that does, set
+  `"server": "env:OPENSHIFT_SERVER"`. Deployify also warns when `openshift.server` is set together
+  with a kubeconfig or context, which it ignores.
+
 - `validate` on Helm checks the rendered charts against the cluster (`helm template`, then
   `kubectl apply --dry-run`, on the server when the namespace exists), as on Kubernetes. It only ran
   `helm lint`, which passes objects the API server refuses, so those failed during the deploy.

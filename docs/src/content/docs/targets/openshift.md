@@ -44,9 +44,14 @@ client download includes it next to `oc`.
 }
 ```
 
-- `server`: the API server URL, as `oc whoami --show-server` prints it. Falls back to
-  `OPENSHIFT_SERVER`. When neither is set, Deployify uses `kubernetes.kubeConfigPath` and
-  `kubernetes.context` (or the current context), as `oc login` left them.
+- `server`: the API server URL, as `oc whoami --show-server` prints it. Without it, Deployify uses
+  `OPENSHIFT_SERVER`, but only for an environment that sets neither `kubernetes.kubeConfigPath` nor
+  `kubernetes.context`. An environment that sets either uses that kubeconfig and context, as
+  `oc login` left them, even when `OPENSHIFT_SERVER` is set, and Deployify warns that it ignored the
+  variable. That way a variable set for one environment can't send another to the wrong cluster.
+  To log in with the variable anyway, set `"server": "env:OPENSHIFT_SERVER"`. Otherwise
+  Deployify uses `kubernetes.kubeConfigPath` and `kubernetes.context`, or your default kubeconfig
+  and its current context.
 - `token`: the bearer token for `server`. Prefer `"env:NAME"`; falls back to `OPENSHIFT_TOKEN`.
   Deployify writes it, with the server, to a kubeconfig of its own, owner-only on Linux and
   macOS, at `{LocalApplicationData}/deployify/openshift/{server}-{fingerprint}-{process}.kubeconfig`.

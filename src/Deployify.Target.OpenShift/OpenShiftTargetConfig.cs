@@ -15,8 +15,10 @@ namespace Deployify.Target.OpenShift;
 public sealed class OpenShiftTargetConfig
 {
     /// <summary>
-    /// API server URL, e.g. <c>https://api.cluster.example.com:6443</c>. When unset,
-    /// OPENSHIFT_SERVER is used; when that is unset too, the kubeconfig is used as it is.
+    /// API server URL, e.g. <c>https://api.cluster.example.com:6443</c>. When unset, OPENSHIFT_SERVER
+    /// is used, but only if kubernetes.kubeConfigPath and kubernetes.context are unset too; otherwise
+    /// the kubeconfig is used as it is. Set this to <c>"env:OPENSHIFT_SERVER"</c> to log in with the
+    /// variable whatever the kubernetes settings say.
     /// </summary>
     public string? Server { get; set; }
 
