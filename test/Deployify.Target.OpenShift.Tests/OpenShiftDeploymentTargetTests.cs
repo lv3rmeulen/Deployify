@@ -198,6 +198,22 @@ public sealed class OpenShiftDeploymentTargetTests
     }
 
     [Fact]
+    public async Task AHostOpenShiftWouldRefuse_StopsGenerate_NotTheRouter()
+    {
+        using var dir = new TempDir();
+        var prefix = "team-" + new string('x', 52); // api-{prefix}-api is 65 characters; the namespace, 61, still fits
+        var config = Fixtures.Config(kubernetes: new { namespacePrefix = prefix });
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
+            Target(new FakeProcessRunner()).GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct));
+
+        ex.Message.ShouldContain($"api-{prefix}-api.<apps domain>");
+        ex.Message.ShouldContain("whose first part is 65 characters");
+        // redis gets no Route, so its own long host isn't one.
+        ex.Message.ShouldNotContain("'redis'");
+    }
+
+    [Fact]
     public async Task AnUnknownTermination_SaysWhatIsValid()
     {
         using var dir = new TempDir();

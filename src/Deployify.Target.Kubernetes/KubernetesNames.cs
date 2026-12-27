@@ -32,9 +32,11 @@ internal static partial class KubernetesNames
 
     /// <summary>
     /// Throws, listing every problem, when the namespace prefix or a service's name can't be used
-    /// for the objects Deployify makes from it.
+    /// for the objects Deployify makes from it. <paramref name="exposed"/> names the services with an
+    /// external HTTP endpoint, which get an Ingress or Route.
     /// </summary>
-    public static void Check(EnvironmentConfig config, KubernetesTargetConfig cfg, IEnumerable<string> services)
+    public static void Check(
+        EnvironmentConfig config, KubernetesTargetConfig cfg, IEnumerable<string> services, IReadOnlyCollection<string>? exposed = null)
     {
         var problems = new List<string>();
         var prefix = cfg.NamespacePrefix;
@@ -76,6 +78,21 @@ internal static partial class KubernetesNames
             {
                 problems.Add($"'{name}' would get the host {hostLabel}.…, whose first part is {hostLabel.Length} characters; DNS allows " +
                              $"{MaxLabel}. Shorten the resource name or kubernetes.ingressHostSuffix.");
+            }
+
+            // Without a domain, OpenShift makes the host {route}-{namespace}.{apps domain} itself, and
+            // refuses the Route (InvalidHost) when that first part is too long for DNS.
+            if (!hosts && cfg.Routes is { Enabled: true } && exposed?.Contains(name, StringComparer.Ordinal) == true &&
+                ns.Length <= MaxLabel && $"{name}-{ns}" is { Length: > MaxLabel } generated)
+            {
+                var over = generated.Length - MaxLabel;
+                var shorterPrefix = prefix.Length > over
+                    ? $", use a kubernetes.namespacePrefix at least {over} characters shorter than '{prefix}',"
+                    : "";
+                problems.Add($"'{name}' would get the host OpenShift makes up, {generated}.<apps domain>, whose first part is " +
+                             $"{generated.Length} characters; DNS allows {MaxLabel}, so OpenShift would refuse its Route. Set " +
+                             $"routes.baseDomain (the host is then {hostLabel}.<domain>){shorterPrefix} or shorten the " +
+                             "resource name.");
             }
 
             if (UsesCandidates(config, name) && name.Length + CandidateSuffix > MaxLabel)

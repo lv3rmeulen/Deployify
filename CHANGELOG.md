@@ -496,6 +496,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On OpenShift without `routes.baseDomain`, a service whose host OpenShift makes up,
+  `{service}-{namespacePrefix}-{service}.apps.<cluster>`, came to more than 63 characters before
+  the first dot had its Route refused (`InvalidHost`). That's knowable from the names, so `plan`
+  and `generate` now stop first, and say to set `routes.baseDomain` or how much shorter the prefix
+  needs to be.
+
 - On OpenShift, a Route the router refused counted as deployed. A Route whose host an older Route
   in another namespace already had (`HostAlreadyClaimed`, as with two environments on one cluster
   sharing `routes.baseDomain`) served nothing, while `apply` and the health gate reported success,

@@ -41,7 +41,9 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             }
         }
 
-        KubernetesNames.Check(config, kubernetesConfig, manifest.Resources.Where(r => r.Value.IsDeployable).Select(r => r.Key));
+        KubernetesNames.Check(config, kubernetesConfig, manifest.Resources.Where(r => r.Value.IsDeployable).Select(r => r.Key),
+            [.. manifest.Resources.Where(r => r.Value.IsDeployable && r.Value.Bindings?.Any(b => b.Value.IsHttp && b.Value.IsExternal) == true)
+                .Select(r => r.Key)]);
 
         var results = new List<KubernetesServiceManifest>();
         var ports = ServicePorts.Assign(manifest, kubernetesConfig.BasePort);

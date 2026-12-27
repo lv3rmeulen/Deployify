@@ -71,11 +71,15 @@ than deploy as the pod.
 - `routes.enabled`: `true` by default. Set it to `false` to generate Ingresses from the
   `kubernetes` settings instead (OpenShift turns each one into a Route; use
   `"ingressClassName": "openshift-default"`). The Route API check is skipped then.
-- `routes.baseDomain`: hosts become `{service}.{baseDomain}`. Without it,
-  `kubernetes.ingressBaseDomain` is used if set, and otherwise OpenShift picks the host. The
-  domain's DNS must point at the router (a wildcard record for `*.apps.example.com`).
-  Two environments on one cluster with the same base domain would ask for the same hosts: give
-  each its own `kubernetes.ingressHostSuffix` (`-staging` gives `api-staging.apps.example.com`).
+- `routes.baseDomain`: hosts become `{service}.{baseDomain}`. The domain's DNS must point at the
+  router (a wildcard record for `*.apps.example.com`). Two environments on one cluster with the
+  same base domain would ask for the same hosts: give each its own `kubernetes.ingressHostSuffix`
+  (`-staging` gives `api-staging.apps.example.com`). Without a base domain,
+  `kubernetes.ingressBaseDomain` is used if set, and otherwise OpenShift makes the host up as
+  `{service}-{namespace}.apps.<cluster>`. DNS allows at most 63 characters before the first dot,
+  and the namespace is `{namespacePrefix}-{service}`, so a long service name and prefix can go
+  over. OpenShift would then refuse the Route, so `plan` and `generate` stop first and say what to
+  shorten.
 - `routes.termination`: where TLS ends.
   - `edge` (default): at the router, with its default certificate. The Route goes to the service's
     plain-HTTP endpoint.

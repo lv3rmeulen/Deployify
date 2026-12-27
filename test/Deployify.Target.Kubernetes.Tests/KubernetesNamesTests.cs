@@ -139,6 +139,55 @@ public sealed class KubernetesNamesTests
             .Message.ShouldContain("whose first part is 66 characters");
     }
 
+    // ── Hosts OpenShift makes up: {route}-{namespace}.{apps domain} ───────────
+
+    private static KubernetesTargetConfig OpenShift(string prefix = "shop") => new() { NamespacePrefix = prefix, Routes = new() };
+
+    [Fact]
+    public void AnOpenShiftHostTooLongForDns_Fails_AndSaysWhatToShorten()
+    {
+        // {name}-{prefix}-{name}: exactly 63 characters with prefix contoso-staging, 66 with contoso-staging-eu.
+        const string name = "notification-dispatcher";
+        KubernetesNames.Check(new EnvironmentConfig(), OpenShift("contoso-staging"), [name], [name]);
+        var cfg = OpenShift("contoso-staging-eu");
+
+        var ex = Should.Throw<InvalidOperationException>(() => KubernetesNames.Check(new EnvironmentConfig(), cfg, [name], [name]));
+
+        var generated = $"{name}-contoso-staging-eu-{name}";
+        ex.Message.ShouldContain($"OpenShift makes up, {generated}.<apps domain>");
+        ex.Message.ShouldContain($"whose first part is {generated.Length} characters");
+        generated.Length.ShouldBe(66);
+        ex.Message.ShouldContain("routes.baseDomain (the host is then notification-dispatcher.<domain>)");
+        ex.Message.ShouldContain("at least 3 characters shorter than 'contoso-staging-eu'");
+    }
+
+    [Fact]
+    public void AnOpenShiftHostTooLongForDns_WhenNoPrefixIsShortEnough_SaysOnlyWhatWouldWork()
+    {
+        var name = new string('a', 31); // aaa…-s-aaa…: 31 + 1 + 1 + 1 + 31 = 65, and the prefix is one character
+        var ex = Should.Throw<InvalidOperationException>(() =>
+            KubernetesNames.Check(new EnvironmentConfig(), OpenShift("s"), [name], [name]));
+
+        ex.Message.ShouldContain("whose first part is 65 characters");
+        ex.Message.ShouldNotContain("namespacePrefix");
+        ex.Message.ShouldContain("or shorten the resource name");
+    }
+
+    [Fact]
+    public void ALongOpenShiftHost_IsOnlyAProblem_ForAServiceThatGetsARoute_AndWithoutADomain()
+    {
+        const string name = "notification-dispatcher";
+        var cfg = OpenShift("contoso-staging-eu");
+
+        KubernetesNames.Check(new EnvironmentConfig(), cfg, [name], []);                       // no external HTTP endpoint
+        KubernetesNames.Check(new EnvironmentConfig(), Cfg("contoso-staging-eu"), [name], [name]); // Ingresses, not Routes
+        cfg.Routes!.BaseDomain = "apps.example.com";
+        KubernetesNames.Check(new EnvironmentConfig(), cfg, [name], [name]);                   // Deployify sets the host
+        cfg.Routes.BaseDomain = null;
+        cfg.Routes.Enabled = false;
+        KubernetesNames.Check(new EnvironmentConfig(), cfg, [name], [name]);                   // Routes turned off
+    }
+
     // ── Port names ────────────────────────────────────────────────────────────
 
     [Theory]
