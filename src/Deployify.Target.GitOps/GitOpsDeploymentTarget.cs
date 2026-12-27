@@ -343,9 +343,9 @@ public abstract partial class GitOpsDeploymentTarget
         return gitops;
     }
 
-    /// <summary>The name of a service's Application or Kustomization: its namespace.</summary>
+    /// <summary>The name of a service's Application or Kustomization: <see cref="KubernetesNames.RegistrationName"/>.</summary>
     protected static string RegistrationName(EnvironmentConfig config, string service)
-        => KubernetesManifestGenerator.NamespaceFor(KubernetesConfig(config), service);
+        => KubernetesNames.RegistrationName(KubernetesConfig(config), service);
 
     /// <summary>The environment's name, as the owner file of its folder holds it.</summary>
     private static string EnvironmentName(EnvironmentConfig config) => config.Name ?? "default";
@@ -390,9 +390,19 @@ public abstract partial class GitOpsDeploymentTarget
         => GetGitOpsConfig(config).Register || GetGitOpsConfig(config).Wait ||
            services.Any(s => (s.UsesSecretRefs && !s.UsesKeyVaultCsi) || s.RegistrySecret is not null);
 
-    private Task<IReadOnlyList<KubernetesServiceManifest>> GenerateServicesAsync(
+    private async Task<IReadOnlyList<KubernetesServiceManifest>> GenerateServicesAsync(
         AspireManifest manifest, EnvironmentConfig config, CancellationToken ct)
-        => _generator.GenerateAsync(manifest, config, KubernetesConfig(config), ct);
+    {
+        var cfg = KubernetesConfig(config);
+        var services = await _generator.GenerateAsync(manifest, config, cfg, ct);
+        var problems = services.Select(s => KubernetesNames.RegistrationNameProblem(cfg, s.ServiceName)).OfType<string>().ToList();
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, problems));
+        }
+
+        return services;
+    }
 
     private async Task<IReadOnlyList<string>> WriteTreeAsync(
         IReadOnlyList<KubernetesServiceManifest> services, EnvironmentConfig config, string outputDirectory, CancellationToken ct)
@@ -656,6 +666,7 @@ public abstract partial class GitOpsDeploymentTarget
 
             // Secrets first, so the pods find them when the controller starts them.
             var kubectl = Kubectl(config);
+            await ClaimSharedNamespaceAsync(config, services, kubectl, ct);
             foreach (var svc in services)
             {
                 if (await ReadSecretAsync(kubectl, svc, ct) is { } before)
@@ -764,6 +775,27 @@ public abstract partial class GitOpsDeploymentTarget
 
         DeploymentResult Succeeded(KubernetesServiceManifest svc, string sha)
             => new() { ServiceName = svc.ServiceName, DeploymentId = $"commit/{ArgoCdManifests.Short(sha)}", Success = true };
+    }
+
+    /// <summary>
+    /// With kubernetes.namespace, claims the namespace for the environment before anything of it is written
+    /// there, and stops when another environment has it or one of the services would take over an object
+    /// that isn't the environment's (<see cref="KubernetesSharedNamespace"/>). Only when the run talks to the
+    /// cluster anyway (<see cref="NeedsKubectl"/>): with registration off and no secrets to put there, the
+    /// controller alone writes to the namespace, and the claim is left to the next run that does.
+    /// </summary>
+    private protected static async Task ClaimSharedNamespaceAsync(
+        EnvironmentConfig config, IReadOnlyList<KubernetesServiceManifest> services, KubectlRunner kubectl, CancellationToken ct)
+    {
+        if (!KubernetesConfig(config).SharedNamespace || !NeedsKubectl(config, services))
+        {
+            return;
+        }
+
+        foreach (var svc in services)
+        {
+            await KubernetesDeploymentTarget.EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
+        }
     }
 
     /// <summary>The values of the service's out-of-band Secret, or null when it has none or it can't be read.</summary>
@@ -1014,6 +1046,12 @@ public abstract partial class GitOpsDeploymentTarget
             await controller.DeleteAsync(RegistrationResource, RegistrationNamespace(config), name, s_deleteTimeout, ct);
             Logger.LogInformation("[{Controller}] Deleted {Kind} {Namespace}/{Name}.", ControllerName, RegistrationKind,
                 RegistrationNamespace(config), name);
+            if (KubernetesConfig(config).SharedNamespace)
+            {
+                // No namespace of its own goes with the controller's objects: what Deployify wrote beside
+                // them (the service's Secret) is deleted as the Kubernetes target deletes a service.
+                await Kubernetes.DeleteServiceAsync(config, service, options, ct);
+            }
         }
         else
         {
@@ -1038,6 +1076,17 @@ public abstract partial class GitOpsDeploymentTarget
 
         Logger.LogInformation("[git] Removed {Path}/{Name}{Pushed}.", repoPath, service, commit is not null && gitops.Push ? " and pushed" : string.Empty);
     }
+
+    /// <summary>
+    /// With kubernetes.namespace and registration on, once every service is gone: as the Kubernetes
+    /// target, the volumes of services removed before (with --volumes) and the namespace's claim, so
+    /// another environment may use it. Otherwise nothing: the controller removed the services' namespaces.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> DestroyEnvironmentAsync(
+        EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
+        => KubernetesConfig(config).SharedNamespace && GetGitOpsConfig(config).Register
+            ? await Kubernetes.DestroyEnvironmentAsync(config, options, ct)
+            : [];
 
     public async Task<IReadOnlyList<string>> DescribeKeptAsync(
         EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)

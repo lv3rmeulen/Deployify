@@ -16,11 +16,12 @@ public static class ArgoCdManifests
     public const string RefreshAnnotation = "argocd.argoproj.io/refresh";
 
     /// <summary>
-    /// One Application per service, named like its namespace. The finalizer makes deleting the
+    /// One Application per service, named <c>{namespacePrefix}-{service}</c> (<paramref name="name"/>), which is its
+    /// namespace unless every service shares one. The finalizer makes deleting the
     /// Application delete what it deployed, which is how destroy and prune remove a service.
     /// </summary>
     public static string Application(
-        KubernetesServiceManifest svc, GitOpsTargetConfig gitops, ArgoCdTargetConfig argo, string repoPath,
+        KubernetesServiceManifest svc, string name, GitOpsTargetConfig gitops, ArgoCdTargetConfig argo, string repoPath,
         Deployify.Core.Models.RolloutStrategy? strategy = null)
     {
         var progressive = strategy is { IsProgressive: true };
@@ -30,7 +31,7 @@ public static class ArgoCdManifests
             apiVersion: argoproj.io/v1alpha1
             kind: Application
             metadata:
-              name: {svc.Namespace}
+              name: {name}
               namespace: {argo.Namespace}
               labels:
                 app.kubernetes.io/managed-by: deployify

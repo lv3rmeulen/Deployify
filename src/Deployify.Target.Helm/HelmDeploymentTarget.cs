@@ -21,7 +21,8 @@ namespace Deployify.Target.Helm;
 /// <summary>
 /// Kubernetes, delivered as Helm releases. Every service becomes a chart (the Kubernetes target's
 /// manifests, templated) installed as release <c>{service}</c> in namespace
-/// <c>{namespacePrefix}-{service}</c>. Cluster and manifest settings come from
+/// <c>{namespacePrefix}-{service}</c>, or, with kubernetes.namespace, in that one namespace
+/// (see <see cref="KubernetesSharedNamespace"/>). Cluster and manifest settings come from
 /// targetConfig["kubernetes"]; secrets are synced exactly as the Kubernetes target does.
 /// </summary>
 public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IJobTarget,
@@ -79,11 +80,15 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             return JobRunResult.Failed(missing);
         }
 
-        var ns = KubernetesManifestGenerator.NamespaceFor(KubernetesDeploymentTarget.GetConfig(request.Config), request.Job);
+        var cfg = KubernetesDeploymentTarget.GetConfig(request.Config);
+        var ns = KubernetesManifestGenerator.NamespaceFor(cfg, request.Job);
         try
         {
             var helm = Helm(request.Config);
-            if (await helm.StatusAsync(request.Job, ns, ct) is not null)
+            // In a shared namespace a release of that name may be someone else's: only the environment's
+            // own (its objects have the environment's label) is uninstalled.
+            if (await helm.StatusAsync(request.Job, ns, ct) is not null &&
+                (!cfg.SharedNamespace || (await KubernetesSharedNamespace.FindAsync(Kubectl(request.Config), cfg, ct)).Services.Contains(request.Job)))
             {
                 // helm uninstall takes a release in any state, a pending one included.
                 await TrackAsync($"{ns}/{request.Job}", () => helm.UninstallAsync(request.Job, ns, ct));
@@ -112,8 +117,10 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     {
         var logger = loggers.CreateLogger<KubernetesResourceSource>();
         var cfg = KubernetesDeploymentTarget.GetConfig(config);
+        // In a shared namespace other teams' releases carry managed-by: Helm too: the environment's label tells them apart.
         return new KubernetesResourceSource(cfg, new KubectlRunner(cfg, logger, _processes), options, logger,
-            platform: "Helm", objectSelector: KubectlRunner.ManagedByDeployifyOrHelmSelector);
+            platform: "Helm",
+            objectSelector: cfg.SharedNamespace ? KubernetesSharedNamespace.Selector(cfg) : KubectlRunner.ManagedByDeployifyOrHelmSelector);
     }
 
     // ── Configuration and tools ──────────────────────────────────────────────
@@ -276,8 +283,18 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         {
             try
             {
-                namespaces = await Kubectl(config).GetOwnedNamespacesAsync(
-                    KubernetesDeploymentTarget.GetConfig(config).NamespacePrefix, ct);
+                var cfg = KubernetesDeploymentTarget.GetConfig(config);
+                if (cfg.SharedNamespace)
+                {
+                    // The namespace isn't Deployify's to create, so it is there: asking for its claim
+                    // only finds out whether the cluster can be reached.
+                    await KubernetesSharedNamespace.OwnerAsync(Kubectl(config), cfg.Namespace!.Trim(), ct);
+                    namespaces = [cfg.Namespace!.Trim()];
+                }
+                else
+                {
+                    namespaces = await Kubectl(config).GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -366,10 +383,14 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
         var helm = Helm(config);
         var cfg = KubernetesDeploymentTarget.GetConfig(config);
+        // Deployed: by namespace of its own, the service's namespace is there; in a shared namespace
+        // (kubernetes.namespace), objects with the environment's label and the service's app are.
         IReadOnlyList<string> owned;
         try
         {
-            owned = await Kubectl(config).GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct);
+            owned = cfg.SharedNamespace
+                ? (await KubernetesSharedNamespace.FindAsync(Kubectl(config), cfg, ct)).Services
+                : await Kubectl(config).GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -379,7 +400,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         var ownedSet = owned.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var svc in services)
         {
-            if (!ownedSet.Contains(svc.Namespace))
+            if (!ownedSet.Contains(cfg.SharedNamespace ? svc.ServiceName : svc.Namespace))
             {
                 entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Added });
                 continue;
@@ -435,9 +456,11 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
                 });
         }
 
-        // A run-once job runs in a namespace of its own too: it is wanted, not a service that left.
-        var desiredNs = services.Select(s => s.Namespace).Concat(jobNamespaces).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var prefix = cfg.NamespacePrefix + "-";
+        // A run-once job runs in a namespace of its own too: it is wanted, not a service that left. In a
+        // shared namespace both go by their names (jobNamespaces then holds the jobs' names).
+        var desiredNs = services.Select(s => cfg.SharedNamespace ? s.ServiceName : s.Namespace).Concat(jobNamespaces)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var prefix = cfg.SharedNamespace ? "" : cfg.NamespacePrefix + "-";
         foreach (var ns in owned.Where(ns => !desiredNs.Contains(ns)))
         {
             entries.Add(new DiffEntry
@@ -489,9 +512,15 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         try
         {
             var kubectl = Kubectl(config);
-            // Before the namespace is labelled as this service's: see KubernetesNamespaces.Conflict.
+            // Before the namespace is labelled as this service's: see KubernetesNamespaces.Conflict. In a
+            // shared namespace, claims it for the environment instead.
             await KubernetesDeploymentTarget.EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
-            await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
+            if (svc.SharedNamespace)
+            {
+                await EnsureReleaseIsOursAsync(config, svc, kubectl, ct);
+            }
+
+            await KubernetesDeploymentTarget.EnsureServiceNamespaceAsync(svc, kubectl, ct);
 
             // Before anything is written: a release that can't be upgraded yet stops here.
             await RecoverInterruptedReleaseAsync(config, svc.ServiceName, svc.Namespace, ct);
@@ -525,6 +554,32 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// In a shared namespace, throws when a release named like the service is there but isn't the
+    /// environment's (nothing of the service carries its label): <c>helm upgrade --install</c> would
+    /// otherwise upgrade another team's release with this chart. A release still pending is let through:
+    /// it can be this environment's first install, stopped before anything was written, and
+    /// <see cref="RecoverInterruptedReleaseAsync"/> deals with it.
+    /// </summary>
+    private async Task EnsureReleaseIsOursAsync(
+        EnvironmentConfig config, KubernetesServiceManifest svc, KubectlRunner kubectl, CancellationToken ct)
+    {
+        if (await Helm(config).StatusAsync(svc.ServiceName, svc.Namespace, ct) is not { IsPending: false })
+        {
+            return;
+        }
+
+        var (services, dataOnly) = await KubernetesSharedNamespace.FindAsync(kubectl, KubernetesDeploymentTarget.GetConfig(config), ct);
+        if (!services.Contains(svc.ServiceName) && !dataOnly.Contains(svc.ServiceName))
+        {
+            throw new InvalidOperationException(
+                $"Namespace {svc.Namespace} already has a Helm release named {svc.ServiceName} that isn't environment " +
+                $"'{svc.EnvironmentName}''s (none of its objects has the {KubernetesSharedNamespace.EnvironmentLabel} label), " +
+                $"so it isn't upgraded with this service's chart. Rename the service in the AppHost, or, if it is left over, " +
+                $"helm uninstall {svc.ServiceName} --namespace {svc.Namespace}");
         }
     }
 
@@ -967,6 +1022,12 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         await RequireToolsAsync(ct);
         var cfg = KubernetesDeploymentTarget.GetConfig(config);
         var ns = KubernetesManifestGenerator.NamespaceFor(cfg, service);
+        if (cfg.SharedNamespace)
+        {
+            await DeleteFromSharedNamespaceAsync(config, cfg, service, options, ct);
+            return;
+        }
+
         var managed = await Kubectl(config).GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct);
         if (!managed.Contains(ns, StringComparer.OrdinalIgnoreCase))
         {
@@ -976,6 +1037,25 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
         await Helm(config).UninstallAsync(service, ns, ct);
         _logger.LogInformation("Uninstalled release {Namespace}/{Name}.", ns, service);
+        await Kubernetes.DeleteServiceAsync(config, service, options, ct);
+    }
+
+    /// <summary>
+    /// In a shared namespace: uninstalls the release when it is the environment's (one of its objects has
+    /// the environment's label), then deletes what is left of the service as the Kubernetes target does,
+    /// the Secrets Deployify wrote beside the release and, with --volumes, the volumes Helm keeps.
+    /// </summary>
+    private async Task DeleteFromSharedNamespaceAsync(
+        EnvironmentConfig config, KubernetesTargetConfig cfg, string service, DeleteOptions options, CancellationToken ct)
+    {
+        var ns = cfg.Namespace!.Trim();
+        var (services, _) = await KubernetesSharedNamespace.FindAsync(Kubectl(config), cfg, ct);
+        if (services.Contains(service) && await Helm(config).StatusAsync(service, ns, ct) is not null)
+        {
+            await Helm(config).UninstallAsync(service, ns, ct);
+            _logger.LogInformation("Uninstalled release {Namespace}/{Name}.", ns, service);
+        }
+
         await Kubernetes.DeleteServiceAsync(config, service, options, ct);
     }
 

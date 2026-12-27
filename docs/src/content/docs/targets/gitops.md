@@ -139,6 +139,18 @@ Kustomization with `prune` off leaves everything it applied running when it is d
 prune refuse such a service and change nothing: set `flux.prune` to `true` and apply first. Argo CD
 Applications always remove their resources, whatever `argocd.prune` says.
 
+**One namespace.** With `kubernetes.namespace`, every service's manifests go into that one existing
+namespace, with no Namespace in the folders, as on the
+[Kubernetes target](/Deployify/targets/kubernetes/#one-namespace-for-every-service). Each service keeps
+an Application or Kustomization of its own, still named `{namespacePrefix}-{service}`. The
+controller needs rights in that namespace, which Argo CD's project or Flux's service account must
+allow. When apply talks to the cluster (to register the services, or to put secrets there), it claims
+the namespace for the environment first and stops if another environment has it. With `register`
+off and no secrets in the cluster, apply doesn't talk to the cluster, so the namespace isn't claimed
+until a run that does. Removing a service deletes its Application or Kustomization, then the Secret
+Deployify wrote beside it; the namespace stays. Once nothing of the environment is left, destroy
+gives up the claim.
+
 Canary and blue-green are run by a controller in the cluster: Argo Rollouts with Argo CD, Flagger
 with Flux. Deployify commits a `Rollout` or a Flagger `Canary` next to the service's manifests. For
 canary weights with Flagger, set the provider that routes the traffic:

@@ -69,7 +69,8 @@ public sealed partial class KubernetesDeploymentTarget(
         return config.Secrets.Backend switch
         {
             SecretBackendType.KubernetesSecret => new KubernetesSecretStore(
-                Kubectl(kubernetesConfig, storeLogger), SecretsNamespace(kubernetesConfig)),
+                Kubectl(kubernetesConfig, storeLogger), SecretsNamespace(kubernetesConfig),
+                createNamespace: !kubernetesConfig.SharedNamespace),
             SecretBackendType.Vault => new VaultSecretStore(
                 () => VaultClientFactory(config.Secrets.Vault), config.Secrets.Vault.Mount,
                 KubernetesManifestGenerator.VaultParametersPath(config.Secrets.Vault, kubernetesConfig)),
@@ -80,8 +81,9 @@ public sealed partial class KubernetesDeploymentTarget(
         };
     }
 
-    /// <summary>Namespace holding the generated-parameters Secret.</summary>
-    public static string SecretsNamespace(KubernetesTargetConfig cfg) => $"{cfg.NamespacePrefix}-system";
+    /// <summary>Namespace holding the generated-parameters Secret: {prefix}-system, or the shared namespace.</summary>
+    public static string SecretsNamespace(KubernetesTargetConfig cfg)
+        => cfg.SharedNamespace ? cfg.Namespace!.Trim() : $"{cfg.NamespacePrefix}-system";
 
     /// <summary>
     /// Puts a service's secrets in their backend before its manifests are applied. Returns true
@@ -142,7 +144,7 @@ public sealed partial class KubernetesDeploymentTarget(
         {
             var name = KubernetesManifestGenerator.SecretName(svc);
             var before = await cluster.GetResourceVersionAsync("secret", svc.Namespace, name, ct);
-            await cluster.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
+            await EnsureServiceNamespaceAsync(svc, cluster, ct);
             var after = await KubernetesOwnedSecret.ApplyAsync(
                 cluster, svc.Namespace, name, svc.SecretData, KubernetesOwnedSecret.Labels(svc), ct);
             changed = before is not null && before != after;
@@ -194,6 +196,15 @@ public sealed partial class KubernetesDeploymentTarget(
     internal static async Task EnsureNamespaceIsFreeAsync(
         KubernetesServiceManifest svc, IKubernetesSecretClient cluster, CancellationToken ct)
     {
+        if (svc.SharedNamespace)
+        {
+            // One namespace for every service (kubernetes.namespace): it is claimed for the environment,
+            // or the write stops here if another environment has it.
+            await KubernetesSharedNamespace.ClaimAsync(cluster, svc.Namespace, svc.EnvironmentName, ct);
+            await KubernetesSharedNamespace.EnsureNotTakenAsync(cluster, svc.Namespace, svc.EnvironmentName, svc.ServiceName, ct);
+            return;
+        }
+
         var labels = await cluster.GetNamespaceLabelsAsync(svc.Namespace, ct);
         if (KubernetesNamespaces.Conflict(svc.ServiceName, svc.Namespace, labels) is { } conflict)
         {
@@ -206,6 +217,19 @@ public sealed partial class KubernetesDeploymentTarget(
             // the field manager that set the label, which drops it.
             await cluster.ServerSideApplyAsync(
                 KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
+        }
+    }
+
+    /// <summary>
+    /// Creates the service's own namespace, labelled as its, if this is its first deploy. A shared
+    /// namespace (kubernetes.namespace) already exists, and isn't Deployify's to create or label.
+    /// </summary>
+    internal static async Task EnsureServiceNamespaceAsync(
+        KubernetesServiceManifest svc, IKubernetesSecretClient cluster, CancellationToken ct)
+    {
+        if (!svc.SharedNamespace)
+        {
+            await cluster.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
         }
     }
 
@@ -224,7 +248,7 @@ public sealed partial class KubernetesDeploymentTarget(
                            "kubernetes.registryCredentials.password is not set" + EnvHint(registry.Password) +
                            ". Use an \"env:NAME\" reference.");
 
-        await cluster.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(svc.Namespace, KubernetesNamespaces.Labels(svc.ServiceName)), ct);
+        await EnsureServiceNamespaceAsync(svc, cluster, ct);
         await cluster.ServerSideApplyAsync(KubernetesSecretManifest.DockerRegistry(
             svc.Namespace, registry.Name, registry.Server, username, new SensitiveValue(password),
             new Dictionary<string, string> { ["deployify/role"] = "registry" }), ct);
@@ -276,10 +300,13 @@ public sealed partial class KubernetesDeploymentTarget(
         if (await KubectlAvailableAsync(ct))
         {
             var kubectl = Kubectl(kubernetesConfig);
-            var existing = await kubectl.GetOwnedNamespacesAsync(kubernetesConfig.NamespacePrefix, ct);
+            // A shared namespace exists already; listing every namespace would need rights outside it.
+            var existing = kubernetesConfig.SharedNamespace
+                ? []
+                : await kubectl.GetOwnedNamespacesAsync(kubernetesConfig.NamespacePrefix, ct);
             foreach (var svc in services)
             {
-                var namespaceExists = existing.Contains(svc.Namespace, StringComparer.OrdinalIgnoreCase);
+                var namespaceExists = svc.SharedNamespace || existing.Contains(svc.Namespace, StringComparer.OrdinalIgnoreCase);
                 foreach (var file in await _generator.WriteYamlAsync(svc, outputDirectory, ct))
                 {
                     // The Namespace itself is cluster-scoped: the server can always dry-run it.
@@ -479,8 +506,15 @@ public sealed partial class KubernetesDeploymentTarget(
     /// The namespaces the manifest's run-once jobs run in. They carry the labels of a service's, so plan
     /// must not take them for services the AppHost no longer has.
     /// </summary>
+    /// <summary>
+    /// How the run-once jobs show up among what's deployed: their namespaces, or, in a shared
+    /// namespace (kubernetes.namespace), their names.
+    /// </summary>
     internal static IReadOnlyCollection<string> JobNamespaces(AspireManifest manifest, KubernetesTargetConfig cfg)
-        => [.. manifest.JobNames().Select(job => KubernetesManifestGenerator.NamespaceFor(cfg, job))];
+        => [.. manifest.JobNames().Select(job => cfg.SharedNamespace ? job : KubernetesManifestGenerator.NamespaceFor(cfg, job))];
+
+    /// <summary>How a service shows up among what's deployed: its namespace, or in a shared namespace its name.</summary>
+    private static string DeployedKey(KubernetesServiceManifest svc) => svc.SharedNamespace ? svc.ServiceName : svc.Namespace;
 
     /// <summary>Every service as Unknown, because the cluster couldn't be asked about any of them.</summary>
     internal static List<DiffEntry> Unreachable(IEnumerable<KubernetesServiceManifest> services, Exception ex)
@@ -507,7 +541,24 @@ public sealed partial class KubernetesDeploymentTarget(
         IReadOnlyList<string> existingNs;
         try
         {
-            if (kubectl is not null)
+            if (kubernetesConfig.SharedNamespace)
+            {
+                if (kubectl is null)
+                {
+                    return
+                    [
+                        .. services.Select(s => new DiffEntry
+                        {
+                            ServiceName = s.ServiceName, Kind = DiffKind.Unknown,
+                            Reason = "kubectl is not installed, and the API fallback can't tell what's deployed in a shared namespace"
+                        })
+                    ];
+                }
+
+                // The environment's services in its namespace (none if it isn't the environment's yet).
+                existingNs = (await KubernetesSharedNamespace.FindAsync(kubectl, kubernetesConfig, ct)).Services;
+            }
+            else if (kubectl is not null)
             {
                 existingNs = await kubectl.GetOwnedNamespacesAsync(kubernetesConfig.NamespacePrefix, ct);
             }
@@ -526,7 +577,7 @@ public sealed partial class KubernetesDeploymentTarget(
         var entries = new List<DiffEntry>();
         foreach (var svc in services)
         {
-            if (!existing.Contains(svc.Namespace))
+            if (!existing.Contains(DeployedKey(svc)))
             {
                 entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Added });
                 continue;
@@ -601,8 +652,8 @@ public sealed partial class KubernetesDeploymentTarget(
         }
 
         // A run-once job runs in a namespace of its own too: it is wanted, not a service that left.
-        var desiredNs = services.Select(s => s.Namespace).Concat(jobNamespaces).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var prefix = kubernetesConfig.NamespacePrefix + "-";
+        var desiredNs = services.Select(DeployedKey).Concat(jobNamespaces).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var prefix = kubernetesConfig.SharedNamespace ? "" : kubernetesConfig.NamespacePrefix + "-";
         foreach (var ns in existingNs.Where(ns => !desiredNs.Contains(ns)))
         {
             entries.Add(new DiffEntry
@@ -628,6 +679,16 @@ public sealed partial class KubernetesDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var kubectl = await RequireKubectlForLifecycleAsync(cfg, ct);
+        if (cfg.SharedNamespace)
+        {
+            var shared = cfg.Namespace!.Trim();
+            return
+            [
+                .. (await KubernetesSharedNamespace.FindAsync(kubectl, cfg, ct)).Services
+                    .Select(s => new ManagedService(s, TargetId: $"{shared}/{s}"))
+            ];
+        }
+
         var prefix = cfg.NamespacePrefix + "-";
         return
         [
@@ -646,6 +707,12 @@ public sealed partial class KubernetesDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var kubectl = await RequireKubectlForLifecycleAsync(cfg, ct);
+        if (cfg.SharedNamespace)
+        {
+            await DeleteFromSharedNamespaceAsync(kubectl, cfg, service, options, ct);
+            return;
+        }
+
         var ns = KubernetesManifestGenerator.NamespaceFor(cfg, service);
         var managed = await kubectl.GetOwnedNamespacesAsync(cfg.NamespacePrefix, ct, includeDataOnly: true);
         if (!managed.Contains(ns, StringComparer.Ordinal))
@@ -682,6 +749,11 @@ public sealed partial class KubernetesDeploymentTarget(
     /// </summary>
     public async Task<IReadOnlyList<string>> DestroyEnvironmentAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
     {
+        if (GetConfig(config) is { SharedNamespace: true } sharedCfg)
+        {
+            return await DestroyInSharedNamespaceAsync(sharedCfg, options, ct);
+        }
+
         if (!options.RemoveVolumes)
         {
             return [];
@@ -696,6 +768,89 @@ public sealed partial class KubernetesDeploymentTarget(
             await EnsureHoldsNoDeployifyDataAsync(kubectl, ns, ns[(cfg.NamespacePrefix.Length + 1)..], ct);
             await kubectl.DeleteNamespaceOrThrowAsync(ns, s_namespaceDeleteTimeout, ct);
             removed.Add($"namespace {ns} with the volumes of a removed service");
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Removes one service from a shared namespace (kubernetes.namespace): its own objects, found by the
+    /// environment's label (<see cref="KubernetesSharedNamespace.EnvironmentLabel"/>, which a Helm release's
+    /// objects keep too) and <c>app: {service}</c>; the Secrets Deployify writes beside them (Deployify's
+    /// label and <c>app: {service}</c>); and its rollback copies. Other services' objects, and anything not
+    /// Deployify's, stay. As with a namespace of its own, the service's volumes stay unless
+    /// <see cref="DeleteOptions.RemoveVolumes"/>, and with them the service counts as removed with its data kept.
+    /// </summary>
+    private async Task DeleteFromSharedNamespaceAsync(
+        KubectlRunner kubectl, KubernetesTargetConfig cfg, string service, DeleteOptions options, CancellationToken ct)
+    {
+        var ns = cfg.Namespace!.Trim();
+        // Not whether the service is still found: after a Helm uninstall only what Deployify wrote beside
+        // the release is left, which carries no environment label.
+        if (await KubernetesSharedNamespace.OwnerAsync(kubectl, ns, ct) != KubernetesSharedNamespace.EnvironmentOf(cfg))
+        {
+            logger.LogInformation("Namespace {Namespace} isn't this environment's; nothing of '{Service}' to delete.", ns, service);
+            return;
+        }
+
+        var own = $"{KubernetesSharedNamespace.Selector(cfg)},app={service}";
+        var kinds = "deployments,services,jobs,configmaps,secrets,serviceaccounts,ingresses" +
+                    (cfg.Routes is { Enabled: true } ? ",routes" : "") +
+                    (await kubectl.ServesApiCachedAsync(KubernetesPruner.SecretProviderClassApi, ct) ? ",secretproviderclasses" : "");
+        await kubectl.DeleteBySelectorAsync(kinds, ns, own, s_namespaceDeleteTimeout, ct);
+        await kubectl.DeleteBySelectorAsync("configmaps,secrets", ns, $"{KubectlRunner.ManagedBySelector},app={service}",
+            s_namespaceDeleteTimeout, ct);
+        await kubectl.DeleteBySelectorAsync("configmaps,secrets", ns, $"{KubectlRunner.ManagedBySelector},{RollbackOfLabel}={service}",
+            s_namespaceDeleteTimeout, ct);
+
+        var claims = await kubectl.ListNamesAsync("persistentvolumeclaims", ns, own, ct);
+        if (claims.Count > 0 && !options.RemoveVolumes)
+        {
+            logger.LogInformation(
+                "Removed {Service} from {Namespace}, keeping its volumes ({Claims}) with their data. Destroy with --volumes deletes them.",
+                service, ns, string.Join(", ", claims));
+            return;
+        }
+
+        if (claims.Count > 0)
+        {
+            await kubectl.DeleteBySelectorAsync("persistentvolumeclaims", ns, own, s_namespaceDeleteTimeout, ct);
+        }
+
+        logger.LogInformation("Deleted {Service}'s objects from namespace {Namespace}.", service, ns);
+    }
+
+    /// <summary>
+    /// After every service of the environment went from its shared namespace: with --volumes, the
+    /// volumes of services removed before; then, with nothing of the environment left, the registry
+    /// Secret and the namespace's claim (<see cref="KubernetesSharedNamespace.MarkerName"/>), so another
+    /// environment may use it. The namespace itself stays: it isn't Deployify's.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> DestroyInSharedNamespaceAsync(
+        KubernetesTargetConfig cfg, DeleteOptions options, CancellationToken ct)
+    {
+        var kubectl = await RequireKubectlForLifecycleAsync(cfg, ct);
+        var ns = cfg.Namespace!.Trim();
+        var removed = new List<string>();
+        if (options.RemoveVolumes)
+        {
+            foreach (var service in (await KubernetesSharedNamespace.FindAsync(kubectl, cfg, ct)).DataOnly)
+            {
+                await kubectl.DeleteBySelectorAsync("persistentvolumeclaims", ns, $"{KubernetesSharedNamespace.Selector(cfg)},app={service}",
+                    s_namespaceDeleteTimeout, ct);
+                removed.Add($"the volumes of '{service}', a removed service, in namespace {ns}");
+            }
+        }
+
+        if ((await KubernetesSharedNamespace.FindAsync(kubectl, cfg, ct)) is { Services.Count: 0, DataOnly.Count: 0 } &&
+            await KubernetesSharedNamespace.OwnerAsync(kubectl, ns, ct) == KubernetesSharedNamespace.EnvironmentOf(cfg))
+        {
+            await kubectl.DeleteBySelectorAsync("secrets", ns, $"{KubectlRunner.ManagedBySelector},deployify/role=registry",
+                s_namespaceDeleteTimeout, ct);
+            if (await KubernetesSharedNamespace.ReleaseAsync(kubectl, cfg, ct))
+            {
+                removed.Add($"the claim on namespace {ns} (ConfigMap {KubernetesSharedNamespace.MarkerName}), so another environment may use it");
+            }
         }
 
         return removed;
@@ -732,11 +887,16 @@ public sealed partial class KubernetesDeploymentTarget(
         var cfg = GetConfig(config);
         var kept = new List<string>
         {
-            $"the secrets namespace '{SecretsNamespace(cfg)}' with generated parameter values, and Vault / Key Vault secrets"
+            cfg.SharedNamespace
+                ? $"namespace {SecretsNamespace(cfg)} itself, the generated parameter values in it (Secret {KubernetesSecretStore.DefaultName}), " +
+                  "and Vault / Key Vault secrets"
+                : $"the secrets namespace '{SecretsNamespace(cfg)}' with generated parameter values, and Vault / Key Vault secrets"
         };
         if (options.KeepSecrets)
         {
-            kept.Add("not the services' own Kubernetes Secrets: they live in the service namespaces, so --keep-secrets can't keep them");
+            kept.Add(cfg.SharedNamespace
+                ? "not the services' own Kubernetes Secrets: they're deleted with their services, so --keep-secrets can't keep them"
+                : "not the services' own Kubernetes Secrets: they live in the service namespaces, so --keep-secrets can't keep them");
         }
 
         if (!options.RemoveVolumes)
@@ -1512,11 +1672,10 @@ public sealed partial class KubernetesDeploymentTarget(
 
     internal static KubernetesTargetConfig GetConfig(EnvironmentConfig config)
     {
-        if (config.TargetConfig.TryGetValue("kubernetes", out var raw) && raw is JsonElement el)
-        {
-            return el.Deserialize<KubernetesTargetConfig>(TargetConfigJsonOptions.Default) ?? new KubernetesTargetConfig();
-        }
-
-        return new KubernetesTargetConfig();
+        var cfg = config.TargetConfig.TryGetValue("kubernetes", out var raw) && raw is JsonElement el
+            ? el.Deserialize<KubernetesTargetConfig>(TargetConfigJsonOptions.Default) ?? new KubernetesTargetConfig()
+            : new KubernetesTargetConfig();
+        cfg.EnvironmentName = config.Name;
+        return cfg;
     }
 }

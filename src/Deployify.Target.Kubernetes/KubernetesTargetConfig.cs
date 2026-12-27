@@ -23,6 +23,29 @@ public sealed class KubernetesTargetConfig
     /// </summary>
     public string NamespacePrefix { get; set; } = "deployify";
 
+    /// <summary>
+    /// Deploy every service into this one namespace (an OpenShift project) instead of a namespace of
+    /// its own. The namespace must exist: Deployify never creates, labels or deletes it, so the account
+    /// only needs rights inside it (OpenShift's <c>admin</c> role on the project), not cluster-wide
+    /// rights to namespaces. Generated parameter values (the KubernetesSecret backend) are kept there
+    /// too. One environment per namespace: a ConfigMap, <c>deployify-environment</c>, records which one
+    /// deploys there, and another is refused. Null (the default) gives each service
+    /// <c>{NamespacePrefix}-{service}</c>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Namespace { get; set; }
+
+    /// <summary>True when every service goes into <see cref="Namespace"/>.</summary>
+    [JsonIgnore]
+    public bool SharedNamespace => !string.IsNullOrWhiteSpace(Namespace);
+
+    /// <summary>
+    /// The environment's name (<c>EnvironmentConfig.Name</c>), filled in when the section is read; what
+    /// the <see cref="Namespace"/> is claimed for. Not stored.
+    /// </summary>
+    [JsonIgnore]
+    public string? EnvironmentName { get; set; }
+
     /// <summary>Whether to generate an Ingress resource for services with HTTP bindings.</summary>
     public bool GenerateIngress { get; set; } = true;
 

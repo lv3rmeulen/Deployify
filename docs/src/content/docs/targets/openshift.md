@@ -146,10 +146,33 @@ Init flags: `--openshift-server`, `--openshift-token`, `--openshift-route-domain
 
 ## Permissions
 
-Like the Kubernetes target, Deployify puts every service in its own namespace
-(`{namespacePrefix}-{service}`) and keeps generated parameters in `{namespacePrefix}-system`.
-So the account it deploys with must be able to create, label, list and delete namespaces, and
-manage workloads in them. A developer account that can only request projects isn't enough.
+### One project
+
+The simplest setup needs no cluster-wide rights: deploy every service into one project you're
+admin of, with `kubernetes.namespace`:
+
+```json
+"kubernetes": { "namespace": "shop-staging" }
+```
+
+Deployify then never creates, labels, lists or deletes a namespace; see
+[one namespace for every service](/Deployify/targets/kubernetes/#one-namespace-for-every-service).
+The project must exist (`oc new-project shop-staging`, or one an admin gives you), and each
+environment needs one of its own. For CI, a service account with `admin` on that project works:
+
+```sh
+oc create serviceaccount deployify -n shop-staging
+oc adm policy add-role-to-user admin -z deployify -n shop-staging
+oc create token deployify -n shop-staging --duration=8760h   # store as OPENSHIFT_TOKEN
+```
+
+### A project per service
+
+Without `kubernetes.namespace`, Deployify puts every service in a namespace of its own
+(`{namespacePrefix}-{service}`) and keeps generated parameters in `{namespacePrefix}-system`, as on
+the Kubernetes target. Then the account it deploys with must be able to create, label, list and
+delete namespaces, and manage workloads in them. A developer account that can only request projects
+isn't enough.
 
 For CI, a service account with a long-lived token works:
 
@@ -173,8 +196,9 @@ Set `containerRegistry` to a registry the cluster can pull from, such as Quay or
 private one, set `kubernetes.registryCredentials` and Deployify keeps a pull Secret in every
 service namespace; see [private registries](/Deployify/targets/kubernetes/#private-registries).
 
-The cluster's internal registry works too, but each service runs in its own namespace, so the
-service accounts there need the `system:image-puller` role on the namespace the images are in.
+The cluster's internal registry works too. With one project for every service, push the images to
+that project and they pull without anything more. With a project per service, the service accounts
+there need the `system:image-puller` role on the namespace the images are in.
 
 Projects that Aspire publishes as .NET container images run as a non-root user on port 8080, so
 they run under `restricted-v2` unchanged. **Container resources are another matter.** Many images

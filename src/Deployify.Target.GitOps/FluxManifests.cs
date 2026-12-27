@@ -57,7 +57,8 @@ public static class FluxManifests
     }
 
     /// <summary>
-    /// One Kustomization per service, named like its namespace. With prune on, deleting it
+    /// One Kustomization per service, named <c>{namespacePrefix}-{service}</c>, which is its namespace unless
+    /// every service shares one. With prune on, deleting it
     /// removes what it applied, which is how destroy and prune remove a service.
     /// </summary>
     public static string Kustomization(
@@ -68,7 +69,7 @@ public static class FluxManifests
             apiVersion: kustomize.toolkit.fluxcd.io/v1
             kind: Kustomization
             metadata:
-              name: {svc.Namespace}
+              name: {KubernetesNames.RegistrationName(kubernetes, svc.ServiceName)}
               namespace: {flux.Namespace}
               labels:
                 app.kubernetes.io/managed-by: deployify

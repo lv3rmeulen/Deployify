@@ -120,7 +120,14 @@ public static class KubernetesPruner
         {
             var kind = item.TryGetProperty("kind", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null;
             var name = KubernetesNamespaces.Name(item);
-            if (kind is null || name is null || expected.Contains((kind, name)) || Kept(kind, name, KubernetesNamespaces.LabelsOf(item), svc))
+            var labels = KubernetesNamespaces.LabelsOf(item);
+            // A shared namespace (kubernetes.namespace) holds every service: only this one's objects are its to prune.
+            if (svc.SharedNamespace && (!labels.TryGetValue("app", out var app) || app != svc.ServiceName))
+            {
+                continue;
+            }
+
+            if (kind is null || name is null || expected.Contains((kind, name)) || Kept(kind, name, labels, svc))
             {
                 continue;
             }

@@ -78,12 +78,13 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
 
     /// <summary>
     /// The objects of <paramref name="kinds"/> (comma-separated) in a namespace that carry Deployify's label,
-    /// as one <c>List</c>. Secrets come back with their data, so the output is never logged. Throws
-    /// when kubectl can't ask the cluster.
+    /// or match <paramref name="selector"/> when given, as one <c>List</c>. Secrets come back with their
+    /// data, so the output is never logged. Throws when kubectl can't ask the cluster.
     /// </summary>
-    public async Task<string> GetManagedObjectsInNamespaceJsonAsync(string kinds, string namespaceName, CancellationToken ct = default)
+    public async Task<string> GetManagedObjectsInNamespaceJsonAsync(
+        string kinds, string namespaceName, CancellationToken ct = default, string? selector = null)
     {
-        var result = await RunQuietAsync(null, ct, "get", kinds, "-n", namespaceName, "-l", ManagedBySelector, "-o", "json");
+        var result = await RunQuietAsync(null, ct, "get", kinds, "-n", namespaceName, "-l", selector ?? ManagedBySelector, "-o", "json");
         if (!result.Ok)
         {
             throw new InvalidOperationException($"kubectl could not list Deployify's objects in {namespaceName}: {result.Stderr.Trim()}");
@@ -550,6 +551,25 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         }
     }
 
+    /// <summary>The labels of the object of <paramref name="kind"/> named <paramref name="name"/>, or null when there is none.</summary>
+    public async Task<IReadOnlyDictionary<string, string>?> GetLabelsAsync(
+        string kind, string namespaceName, string name, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, "get", kind, name, "-n", namespaceName, "-o", "json", "--ignore-not-found");
+        if (!result.Ok)
+        {
+            throw new InvalidOperationException($"kubectl could not read {kind} {namespaceName}/{name}: {result.Stderr.Trim()}");
+        }
+
+        if (string.IsNullOrWhiteSpace(result.Stdout))
+        {
+            return null;
+        }
+
+        using var doc = System.Text.Json.JsonDocument.Parse(result.Stdout);
+        return KubernetesNamespaces.LabelsOf(doc.RootElement);
+    }
+
     /// <summary>A ConfigMap's data, or null when it doesn't exist.</summary>
     public async Task<Dictionary<string, string>?> GetConfigMapDataAsync(
         string namespaceName, string name, CancellationToken ct = default)
@@ -597,10 +617,13 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     {
         // Routes only exist on OpenShift: asking another cluster for them fails the whole get.
         var kinds = config.Routes is { Enabled: true }
-            ? "namespaces,deployments,services,ingresses,routes,configmaps"
-            : "namespaces,deployments,services,ingresses,configmaps";
-        var result = await RunAsync(ct, "get", kinds,
-            "--all-namespaces", "-l", selector ?? ManagedBySelector, "-o", "json");
+            ? "deployments,services,ingresses,routes,configmaps"
+            : "deployments,services,ingresses,configmaps";
+        // In a shared namespace (kubernetes.namespace) only that one: listing every namespace, and the
+        // Namespace objects, needs rights the account there doesn't have.
+        var result = config.SharedNamespace
+            ? await RunAsync(ct, "get", kinds, "-n", config.Namespace!.Trim(), "-l", selector ?? ManagedBySelector, "-o", "json")
+            : await RunAsync(ct, "get", "namespaces," + kinds, "--all-namespaces", "-l", selector ?? ManagedBySelector, "-o", "json");
         if (!result.Ok)
         {
             throw new InvalidOperationException($"kubectl could not list Deployify's resources: {result.Stderr.Trim()}");
@@ -616,7 +639,9 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     /// </summary>
     public async Task<string> GetManagedPodsJsonAsync(CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, "get", "pods", "--all-namespaces", "-l", ManagedBySelector, "-o", "json");
+        var result = config.SharedNamespace
+            ? await RunAsync(ct, "get", "pods", "-n", config.Namespace!.Trim(), "-l", ManagedBySelector, "-o", "json")
+            : await RunAsync(ct, "get", "pods", "--all-namespaces", "-l", ManagedBySelector, "-o", "json");
         if (!result.Ok)
         {
             throw new InvalidOperationException($"kubectl could not list pods: {result.Stderr.Trim()}");

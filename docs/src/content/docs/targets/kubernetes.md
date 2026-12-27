@@ -85,6 +85,39 @@ over.
 With the `KubernetesSecret` secret backend, `{namespacePrefix}-system` holds those values, so a
 service can't be named `system`.
 
+### One namespace for every service
+
+To deploy into a namespace you're given rather than ones Deployify creates, set `namespace`:
+
+```json
+"kubernetes": { "namespace": "shop-staging" }
+```
+
+Every service then goes into that namespace, and Deployify never creates, labels, lists or deletes a
+namespace. The account only needs rights inside that one namespace (the `admin` role on it, say),
+not cluster-wide rights to namespaces. The namespace must exist before the first `apply`.
+
+- One environment per namespace. The first `apply` claims the namespace for the environment with a
+  ConfigMap, `deployify-environment`. Another environment's `apply` there stops and says whose it is,
+  and its `plan` and `destroy` see none of the services there as its own. PR environments need a
+  namespace each.
+- Every object Deployify generates gets a `deployify/environment` label with the environment's name,
+  and a service's objects are told apart by their `app` label. `prune`, removing a service and
+  `destroy` only ever touch the environment's objects with that service's `app`, and the Secret
+  Deployify writes beside them. Anything else in the namespace stays.
+- A Deployment or Service of the same name as a service that isn't the environment's (another
+  team's `api`, say) stops `apply` for that service rather than being taken over.
+- Generated parameter values (the `KubernetesSecret` backend) are kept in the same namespace.
+- `destroy` deletes the services' objects, not the namespace. Once nothing of the environment is left,
+  it also deletes the claim, so another environment can use the namespace. A service removed without
+  `--volumes` keeps its PersistentVolumeClaims, and the claim stays with them.
+- With a canary or blue-green rollout, a service's candidate is named `{service}-canary` or
+  `{service}-preview`, so no other service may have that name.
+- `namespacePrefix` is still used for Vault roles and paths and Key Vault secret names.
+
+The Helm, Argo CD and Flux targets support `namespace` too: see [Helm](/Deployify/targets/helm/) and
+[GitOps](/Deployify/targets/gitops/).
+
 ## PR environments
 
 An environment added with `env add --extends`, as the [GitHub Action](/Deployify/guides/github-action/#pr-environments)

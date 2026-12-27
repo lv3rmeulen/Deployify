@@ -54,9 +54,10 @@ Smaller limitations are described on the page they apply to:
   the candidate's new secrets reach the CSI driver's shared Secret at the start, so a running pod
   that restarts before promotion reads them.
   ([Canary and blue-green](/Deployify/guides/rollout-strategies/))
-- On OpenShift, the deploy account must be able to create and label namespaces (one per service),
-  so an account that can only request projects can't deploy. Container images that need root or a
-  fixed user ID don't start under the default `restricted-v2` SCC.
+- On OpenShift, a project per service needs an account that can create and label namespaces. With
+  `kubernetes.namespace` every service goes into one existing project instead, which needs only
+  `admin` on it, but one environment per project. Container images that need root or a fixed user
+  ID don't start under the default `restricted-v2` SCC.
   ([OpenShift](/Deployify/targets/openshift/))
 - Cloud Run runs only HTTP services; containers such as databases have to run elsewhere.
   ([Google Cloud Run](/Deployify/targets/cloud-run/))

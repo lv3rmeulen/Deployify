@@ -282,6 +282,51 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<string, string>?> GetLabelsAsync(string kind, string namespaceName, string name, CancellationToken ct = default)
+    {
+        var group = kind.Equals("deployment", StringComparison.OrdinalIgnoreCase) ? "apps" : "";
+        using var resp = await _http.GetAsync(BuildResourceUrl(group, "v1", kind, namespaceName, name), ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"Kubernetes API: could not read {kind} {namespaceName}/{name}: HTTP {(int)resp.StatusCode}");
+        }
+
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        return KubernetesNamespaces.LabelsOf(doc.RootElement);
+    }
+
+    public async Task<Dictionary<string, string>?> GetConfigMapDataAsync(string namespaceName, string name, CancellationToken ct = default)
+    {
+        using var resp = await _http.GetAsync(BuildResourceUrl("", "v1", "configmap", namespaceName, name), ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"Kubernetes API: could not read configmap {namespaceName}/{name}: HTTP {(int)resp.StatusCode}");
+        }
+
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        var data = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (doc.RootElement.TryGetProperty("data", out var el) && el.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in el.EnumerateObject())
+            {
+                data[p.Name] = p.Value.GetString() ?? "";
+            }
+        }
+
+        return data;
+    }
+
+    /// <inheritdoc />
     public async Task<string?> GetResourceVersionAsync(string kind, string namespaceName, string name, CancellationToken ct = default)
     {
         using var resp = await _http.GetAsync(BuildResourceUrl("", "v1", kind, namespaceName, name), ct);

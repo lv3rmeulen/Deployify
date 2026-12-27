@@ -508,6 +508,19 @@ public sealed class KubernetesSecretSyncTests
 public sealed class KubernetesSecretStoreTests
 {
     [Fact]
+    public async Task InASharedNamespace_SavesTheSecret_WithoutTouchingTheNamespace()
+    {
+        var cluster = new FakeCluster();
+        var store = new KubernetesSecretStore(cluster, "team", createNamespace: false);
+
+        await store.SaveAsync(new Dictionary<string, SensitiveValue> { ["a.value"] = new("first-value-1") }, ["a.value"],
+            TestContext.Current.CancellationToken);
+
+        cluster.Applied.Select(d => d.RootElement.GetProperty("kind").GetString()).ShouldBe(["Secret"]);
+        (await store.LoadAsync(TestContext.Current.CancellationToken))["a.value"].Reveal().ShouldBe("first-value-1");
+    }
+
+    [Fact]
     public async Task LoadsNothingWhenSecretMissing()
     {
         var store = new KubernetesSecretStore(new FakeCluster(), "shop-system");

@@ -13,6 +13,20 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- `kubernetes.namespace` deploys every service into one existing namespace, such as the OpenShift
+  project a team is given, instead of a namespace per service. Deployify then never creates,
+  labels, lists or deletes a namespace, so the account only needs rights inside that one (OpenShift's
+  `admin` role on the project), not cluster-wide rights to namespaces. The first `apply` claims the
+  namespace for its environment with a ConfigMap (`deployify-environment`); another environment's
+  `apply` there is refused, and its `plan` and `destroy` see nothing there as their own. Every
+  generated object carries a `deployify/environment` label and the service's `app` label, so prune,
+  removing a service and `destroy` touch only that service's objects, and a Deployment, Service or
+  Helm release of the same name that isn't the environment's stops `apply` rather than being taken
+  over. Generated parameter values are kept in the same namespace, and `destroy` gives the namespace
+  up once nothing of the environment is left in it. Works on the Kubernetes, OpenShift, Helm, Argo CD
+  and Flux targets. On Argo CD and Flux, each service keeps an Application or Kustomization named
+  `{namespacePrefix}-{service}`.
+
 - OpenShift Routes can be set per service: `routes.services.{service}` takes `termination` and
   `insecureEdgeTerminationPolicy`, over the environment's `routes` settings. One environment can
   then re-encrypt to its projects, pass TLS through to a container that terminates it itself, and

@@ -64,7 +64,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
 
             // The KubernetesSecret backend keeps every generated password in {prefix}-system: a service
             // there would label it as its own, and destroying the service would delete them.
-            if (config.Secrets.Backend == SecretBackendType.KubernetesSecret &&
+            if (config.Secrets.Backend == SecretBackendType.KubernetesSecret && !kubernetesConfig.SharedNamespace &&
                 NamespaceFor(kubernetesConfig, name) == KubernetesDeploymentTarget.SecretsNamespace(kubernetesConfig))
             {
                 throw new InvalidOperationException(
@@ -79,6 +79,8 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             {
                 ServiceName = name,
                 Namespace = NamespaceFor(kubernetesConfig, name),
+                SharedNamespace = kubernetesConfig.SharedNamespace,
+                EnvironmentName = KubernetesSharedNamespace.EnvironmentOf(kubernetesConfig),
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
                 Replicas = Replicas(name, overrides?.Count, kubernetesConfig.DefaultReplicas, volumes),
                 Volumes = volumes,
@@ -601,7 +603,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     public IReadOnlyList<string> Unresolved { get; private set; } = [];
 
     internal static string NamespaceFor(KubernetesTargetConfig cfg, string service)
-        => $"{cfg.NamespacePrefix}-{service}";
+        => cfg.SharedNamespace ? cfg.Namespace!.Trim() : $"{cfg.NamespacePrefix}-{service}";
 
     /// <summary>The first label of a service's Ingress or Route host: the service, then <see cref="KubernetesTargetConfig.IngressHostSuffix"/>.</summary>
     internal static string HostLabel(KubernetesTargetConfig cfg, string service)

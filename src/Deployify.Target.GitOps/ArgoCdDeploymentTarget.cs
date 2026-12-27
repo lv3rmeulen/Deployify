@@ -51,7 +51,7 @@ public sealed class ArgoCdDeploymentTarget : GitOpsDeploymentTarget
     }
 
     protected override string RenderServiceRegistration(KubernetesServiceManifest svc, EnvironmentConfig config, string repoPath)
-        => ArgoCdManifests.Application(svc, GetGitOpsConfig(config), GetArgoCdConfig(config), repoPath,
+        => ArgoCdManifests.Application(svc, RegistrationName(config, svc.ServiceName), GetGitOpsConfig(config), GetArgoCdConfig(config), repoPath,
             RolloutStrategies.For(config, svc.ServiceName));
 
     /// <summary>Argo Rollouts, which must be installed in the cluster.</summary>

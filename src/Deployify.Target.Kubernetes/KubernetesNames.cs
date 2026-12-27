@@ -53,6 +53,15 @@ internal static partial class KubernetesNames
                          "ending with a letter or digit, such as '-pr-42'.");
         }
 
+        var shared = cfg.SharedNamespace ? cfg.Namespace!.Trim() : null;
+        if (shared is not null && (!Dns1123Label().IsMatch(shared) || shared.Length > MaxLabel))
+        {
+            problems.Add($"kubernetes.namespace '{shared}' isn't a namespace name: lowercase letters, digits and '-', " +
+                         $"starting and ending with a letter or digit, at most {MaxLabel} characters.");
+        }
+
+        services = [.. services];
+
         // A host is generated only with a domain; then its first label must fit a DNS label too.
         var hosts = !string.IsNullOrWhiteSpace(cfg.IngressBaseDomain) ||
                     (cfg.Routes is { Enabled: true } routes && !string.IsNullOrWhiteSpace(routes.BaseDomain));
@@ -68,7 +77,7 @@ internal static partial class KubernetesNames
             }
 
             var ns = KubernetesManifestGenerator.NamespaceFor(cfg, name);
-            if (ns.Length > MaxLabel)
+            if (shared is null && ns.Length > MaxLabel)
             {
                 problems.Add($"'{name}' would deploy to namespace {ns}, which is {ns.Length} characters; Kubernetes allows " +
                              $"{MaxLabel}. Shorten the resource name or kubernetes.namespacePrefix.");
@@ -101,6 +110,22 @@ internal static partial class KubernetesNames
                 problems.Add($"'{name}' is {name.Length} characters; with a canary or blue-green rollout its candidate is " +
                              $"labelled {KubernetesTrafficShifter.PreviewName(name)}, and a label value may have at most " +
                              $"{MaxLabel}, so the name at most {MaxLabel - CandidateSuffix}. Shorten the resource name.");
+            }
+        }
+
+        // In one namespace, a canary or preview is named after its service with a suffix, which
+        // another service may already have: their Deployments and Services would replace each other.
+        if (shared is not null)
+        {
+            foreach (var name in services.Where(n => UsesCandidates(config, n)))
+            {
+                foreach (var candidate in new[] { KubernetesTrafficShifter.CanaryName(name), KubernetesTrafficShifter.PreviewName(name) }
+                             .Where(c => services.Contains(c, StringComparer.Ordinal)))
+                {
+                    problems.Add($"'{candidate}' and '{name}' can't share namespace {shared}: a canary or blue-green rollout of " +
+                                 $"'{name}' makes objects named {candidate}, which would replace the service's own. Rename one of them " +
+                                 "in the AppHost, or give each service a namespace of its own (no kubernetes.namespace).");
+                }
             }
         }
 

@@ -24,7 +24,8 @@ internal static class KubernetesManifestBuilder
     /// </summary>
     public static IReadOnlyList<(string FileName, object Model)> Build(KubernetesServiceManifest svc)
     {
-        var files = new List<(string, object)> { ("namespace.yaml", Namespace(svc)) };
+        // In a shared namespace (kubernetes.namespace) there's no Namespace of the service's own to write.
+        var files = svc.SharedNamespace ? new List<(string, object)>() : new List<(string, object)> { ("namespace.yaml", Namespace(svc)) };
 
         if (svc.HasConfigMap)
         {
@@ -101,7 +102,7 @@ internal static class KubernetesManifestBuilder
             {
                 Name = runName,
                 Namespace = svc.Namespace,
-                Labels = new Dictionary<string, string>(labels, StringComparer.Ordinal) { ["app.kubernetes.io/managed-by"] = "deployify" }
+                Labels = JobLabels(svc, labels)
             },
             Spec = new JobSpec
             {
@@ -111,6 +112,13 @@ internal static class KubernetesManifestBuilder
             }
         }));
         return files;
+    }
+
+    private static Dictionary<string, string> JobLabels(KubernetesServiceManifest svc, Dictionary<string, string> podLabels)
+    {
+        var labels = new Dictionary<string, string>(podLabels, StringComparer.Ordinal) { ["app.kubernetes.io/managed-by"] = "deployify" };
+        AddEnvironmentLabel(svc, labels);
+        return labels;
     }
 
     /// <summary>The file of a volume's PersistentVolumeClaim.</summary>
@@ -131,11 +139,28 @@ internal static class KubernetesManifestBuilder
 
     // ── Objects ───────────────────────────────────────────────────────────────
 
-    private static Dictionary<string, string> AppLabels(KubernetesServiceManifest svc) => new(StringComparer.Ordinal)
+    private static Dictionary<string, string> AppLabels(KubernetesServiceManifest svc)
     {
-        ["app"] = svc.ServiceName,
-        ["app.kubernetes.io/managed-by"] = "deployify"
-    };
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["app"] = svc.ServiceName,
+            ["app.kubernetes.io/managed-by"] = "deployify"
+        };
+        AddEnvironmentLabel(svc, labels);
+        return labels;
+    }
+
+    /// <summary>
+    /// In a shared namespace, the environment's label (<see cref="KubernetesSharedNamespace.EnvironmentLabel"/>):
+    /// what tells its objects from everyone else's there, Helm releases' included.
+    /// </summary>
+    private static void AddEnvironmentLabel(KubernetesServiceManifest svc, Dictionary<string, string> labels)
+    {
+        if (svc.SharedNamespace)
+        {
+            labels[KubernetesSharedNamespace.EnvironmentLabel] = KubernetesSharedNamespace.LabelValue(svc.EnvironmentName);
+        }
+    }
 
     private static ObjectMeta Meta(KubernetesServiceManifest svc, string? name = null, Dictionary<string, Quoted>? annotations = null) => new()
     {

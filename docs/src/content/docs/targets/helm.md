@@ -88,6 +88,14 @@ every Secret in it. So a deployer needs what the Kubernetes target's does: to li
 in each service namespace the rights it deploys with, which include reading Helm's release Secrets.
 A namespace whose releases can't be listed makes only its service *could not be checked*.
 
+**One namespace.** With `kubernetes.namespace`, every release goes into that one existing namespace,
+as on the [Kubernetes target](/Deployify/targets/kubernetes/#one-namespace-for-every-service), and
+the deployer only needs rights in it. Helm sets `app.kubernetes.io/managed-by: Helm` on what it
+installs, just as on every other team's release there, so the environment's releases are recognized
+by the `deployify/environment` label the charts carry. Plan compares only those, and prune and
+destroy only uninstall those. A release of the same name that isn't the environment's stops apply
+rather than being upgraded with Deployify's chart.
+
 **Rollouts** are health-gated like on Kubernetes (the Deployment's generation is watched). The
 snapshot is the release revision, and a rollback is `helm rollback` to it, which also restores the
 ConfigMap and an inline Secret. An out-of-band Secret is restored as on Kubernetes: from memory

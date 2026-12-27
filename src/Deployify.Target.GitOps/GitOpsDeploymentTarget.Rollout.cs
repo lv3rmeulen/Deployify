@@ -109,6 +109,7 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
             var repoPath = RepoPath(config);
             var kubectl = Kubectl(config);
             var marker = await ProgressiveMarkerAsync(config, service, ct); // before the Secret, which Flagger watches too
+            await ClaimSharedNamespaceAsync(config, [svc], kubectl, ct);
             var secretsChanged = await Kubernetes.SyncSecretsAsync(svc, config, kubectl, ct);
 
             var git = Git(config);

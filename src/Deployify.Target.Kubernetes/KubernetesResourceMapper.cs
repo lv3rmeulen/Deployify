@@ -42,7 +42,10 @@ internal static class KubernetesResourceMapper
 
         // Only this environment's service namespaces (see KubernetesNamespaces.Owns); the -system
         // namespace holds the generated-parameters Secret, not a service.
-        var namespaces = objects
+        // In a shared namespace (kubernetes.namespace), that one, which holds every service.
+        var namespaces = config.SharedNamespace
+            ? new HashSet<string>(StringComparer.Ordinal) { config.Namespace!.Trim() }
+            : objects
             .Where(o => Kind(o) == "Namespace" && Str(o, "metadata", "name") is { } n &&
                         KubernetesNamespaces.Owns(config.NamespacePrefix, n, KubernetesNamespaces.LabelsOf(o)) &&
                         n != KubernetesDeploymentTarget.SecretsNamespace(config))

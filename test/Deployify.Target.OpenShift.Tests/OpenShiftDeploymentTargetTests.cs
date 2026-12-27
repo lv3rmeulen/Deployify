@@ -198,6 +198,22 @@ public sealed class OpenShiftDeploymentTargetTests
     }
 
     [Fact]
+    public async Task OneProjectForEveryService_NeedsNoNamespaceOfItsOwn()
+    {
+        using var dir = new TempDir();
+        var config = Fixtures.Config(kubernetes: new { namespacePrefix = "shop", @namespace = "shop-staging" });
+
+        await Target(new FakeProcessRunner()).GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        File.Exists(dir.File("api", "namespace.yaml")).ShouldBeFalse();
+        File.ReadAllText(dir.File("api", "route.yaml")).ShouldContain("namespace: shop-staging\n");
+        File.ReadAllText(dir.File("redis", "deployment.yaml")).ShouldContain("namespace: shop-staging\n");
+        // OpenShift makes the host up from the project: api-shop-staging.apps.<cluster>.
+        (await Target(new FakeProcessRunner()).ExplainAsync(Fixtures.Manifest(), config, Ct))
+            .Single(s => s.Name == "api").AdditionalInfo["namespace"].ShouldBe("shop-staging");
+    }
+
+    [Fact]
     public async Task AHostOpenShiftWouldRefuse_StopsGenerate_NotTheRouter()
     {
         using var dir = new TempDir();

@@ -39,6 +39,22 @@ public interface IKubernetesSecretClient
     /// </summary>
     Task<IReadOnlyDictionary<string, string>?> GetNamespaceLabelsAsync(string name, CancellationToken ct = default)
         => Task.FromResult<IReadOnlyDictionary<string, string>?>(null);
+
+    /// <summary>
+    /// A ConfigMap's data, or null when it doesn't exist. Throws when the cluster can't be asked. Used
+    /// to find out whose a shared namespace is (<see cref="KubernetesSharedNamespace"/>); a client that
+    /// can't read ConfigMaps throws rather than let a namespace be claimed unseen.
+    /// </summary>
+    Task<Dictionary<string, string>?> GetConfigMapDataAsync(string namespaceName, string name, CancellationToken ct = default)
+        => throw new NotSupportedException($"{GetType().Name} can't read ConfigMaps.");
+
+    /// <summary>
+    /// The labels of the <paramref name="kind"/> (<c>deployment</c>, <c>service</c>) named
+    /// <paramref name="name"/>, or null when there is none. In a shared namespace a service's objects
+    /// can only be told from someone else's by their labels.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, string>?> GetLabelsAsync(string kind, string namespaceName, string name, CancellationToken ct = default)
+        => throw new NotSupportedException($"{GetType().Name} can't read labels.");
 }
 
 /// <summary>Builds and reads Secret objects. The JSON is only ever held in memory and sent on stdin.</summary>
@@ -225,9 +241,11 @@ public static class KubernetesSecretEnv
 
 /// <summary>
 /// Keeps generated parameter values in one Secret, in a namespace of its own
-/// (<c>{prefix}-system</c>), instead of deployify-parameters.json.
+/// (<c>{prefix}-system</c>), instead of deployify-parameters.json. With <paramref name="createNamespace"/>
+/// false (kubernetes.namespace) the namespace already exists and isn't Deployify's to create.
 /// </summary>
-public sealed class KubernetesSecretStore(IKubernetesSecretClient client, string namespaceName, string name = KubernetesSecretStore.DefaultName)
+public sealed class KubernetesSecretStore(
+    IKubernetesSecretClient client, string namespaceName, string name = KubernetesSecretStore.DefaultName, bool createNamespace = true)
     : ISecretStore
 {
     public const string DefaultName = "deployify-parameters";
@@ -240,7 +258,11 @@ public sealed class KubernetesSecretStore(IKubernetesSecretClient client, string
     public async Task SaveAsync(
         IReadOnlyDictionary<string, SensitiveValue> all, IReadOnlyCollection<string> changed, CancellationToken ct = default)
     {
-        await client.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(namespaceName), ct);
+        if (createNamespace)
+        {
+            await client.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(namespaceName), ct);
+        }
+
         // Server-side apply removes keys the field manager no longer sends, so always send all of them.
         await client.ServerSideApplyAsync(KubernetesSecretManifest.Build(namespaceName, name, all), ct);
     }

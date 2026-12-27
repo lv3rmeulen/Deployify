@@ -60,7 +60,7 @@ internal sealed class OpenShiftResourceSource(
         var cluster = OpenShiftDeploymentTarget.LoginServer(OpenShiftDeploymentTarget.GetOpenShiftConfig(config), kubernetes).Server
                       ?? kubernetes.Context
                       ?? "current context";
-        return $"OpenShift ({cluster}, {kubernetes.NamespacePrefix}-*)";
+        return $"OpenShift ({cluster}, {(kubernetes.SharedNamespace ? $"namespace {kubernetes.Namespace!.Trim()}" : $"{kubernetes.NamespacePrefix}-*")})";
     }
 
     public async IAsyncEnumerable<IReadOnlyList<ResourceSnapshot>> WatchAsync([EnumeratorCancellation] CancellationToken ct)

@@ -66,6 +66,15 @@ public sealed class KubernetesServiceManifest
 
     public string ServiceName { get; set; } = string.Empty;
     public string Namespace { get; set; } = string.Empty;
+
+    /// <summary>
+    /// <see cref="Namespace"/> is the environment's one namespace (kubernetes.namespace), shared by
+    /// every service: there's no Namespace object to write, and the namespace is claimed, not made.
+    /// </summary>
+    public bool SharedNamespace { get; set; }
+
+    /// <summary>The environment the shared namespace is claimed for; see <see cref="KubernetesSharedNamespace"/>.</summary>
+    public string EnvironmentName { get; set; } = KubernetesSharedNamespace.DefaultEnvironment;
     public string? Image { get; set; }
     public string ImageTag { get; set; } = "latest";
     public int Replicas { get; set; } = 1;

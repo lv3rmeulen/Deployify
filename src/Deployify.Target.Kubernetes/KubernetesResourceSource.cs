@@ -40,10 +40,18 @@ public sealed class KubernetesResourceSource : PollingResourceSource
         _objectSelector = objectSelector;
     }
 
-    public override string DisplayName => $"{_platform} ({_config.Context ?? "current context"}, {_config.NamespacePrefix}-*)";
+    public override string DisplayName
+        => $"{_platform} ({_config.Context ?? "current context"}, {(_config.SharedNamespace ? $"namespace {_config.Namespace!.Trim()}" : $"{_config.NamespacePrefix}-*")})";
 
     protected override async Task<IReadOnlyList<ResourceSnapshot>> GetResourcesAsync(CancellationToken ct)
     {
+        // A shared namespace that is another environment's holds nothing of this one's.
+        if (_config.SharedNamespace &&
+            await KubernetesSharedNamespace.OwnerAsync(_kubectl, _config.Namespace!.Trim(), ct) != KubernetesSharedNamespace.EnvironmentOf(_config))
+        {
+            return [];
+        }
+
         var managed = await _kubectl.GetManagedObjectsJsonAsync(ct, _objectSelector);
         var pods = await _kubectl.GetManagedPodsJsonAsync(ct);
         var (resources, locations) = KubernetesResourceMapper.Map(managed, pods, _config, Options);
