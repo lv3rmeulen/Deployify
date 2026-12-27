@@ -335,8 +335,13 @@ public sealed class KubernetesResourceSourceTests
         all.Args.ShouldContain("--follow");
         all.Args.ShouldContain("--timestamps");
         all.Args.ShouldContain("--tail=1000");
+        // One pod without logs yet must not end the others'.
+        all.Args.ShouldContain("--ignore-errors");
+        all.Args.ShouldContain("--max-log-requests=50");
         all.Sensitive.ShouldBeTrue();
-        kubectl.Single("logs", "-n", "shop-api", "api-5d8f-aaaaa").Args.ShouldNotContain("--follow");
+        var one = kubectl.Single("logs", "-n", "shop-api", "api-5d8f-aaaaa");
+        one.Args.ShouldNotContain("--follow");
+        one.Args.ShouldContain("--ignore-errors");
     }
 
     [Fact]

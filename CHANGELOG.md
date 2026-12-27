@@ -522,6 +522,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - The page `deployify dashboard --launch` opens no longer now and then stays on a loading spinner. The
   resource server refused the dashboard's interactions call, which the dashboard could take for a lost
   connection, depending on timing; it now keeps that call open.
+- `deployify dashboard` shows a Deployment's logs while one of its pods can't give any yet, such as one whose
+  container is still being created: kubectl stopped at the first error, so the logs of the healthy pods
+  went too. The same goes for a pod with a sidecar that is still waiting. Following a Deployment now
+  works up to 50 containers rather than 20, as `deployify logs` does.
 - With `restrictedPodSecurity` (on by default on OpenShift), a container that listens below port 1024,
   such as nginx on 80, crashed: a process that isn't root can't bind such a port, and the
   `NET_BIND_SERVICE` capability doesn't help under `restricted-v2`. Its pod now gets the

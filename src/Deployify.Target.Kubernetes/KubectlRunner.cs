@@ -666,10 +666,11 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         else
         {
             // Several pods: prefix each line with the pod it came from.
-            args.AddRange(["-l", $"app={appLabel}", "--prefix", "--max-log-requests=20"]);
+            args.AddRange(["-l", $"app={appLabel}", "--prefix", "--max-log-requests=50"]);
         }
 
-        args.AddRange(["--all-containers", "--timestamps", $"--tail={tail.ToString(System.Globalization.CultureInfo.InvariantCulture)}"]);
+        // Without --ignore-errors, one container that has no logs yet (still being created) ends the others' too.
+        args.AddRange(["--all-containers", "--timestamps", "--ignore-errors", $"--tail={tail.ToString(System.Globalization.CultureInfo.InvariantCulture)}"]);
         if (follow)
         {
             args.Add("--follow");
