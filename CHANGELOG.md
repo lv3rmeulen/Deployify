@@ -1171,6 +1171,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- `deployify dashboard` only listens on the address and port it's given. Its resource server also read
+  `Kestrel` endpoints from an `appsettings.json` in the current folder and from `Kestrel__*` environment
+  variables, so it could listen on more (also where other machines can connect) without saying so. That went
+  around the rule that `--unsecured` is for loopback addresses only.
 - On OpenShift, environments that log in to the same server with different tokens shared one
   kubeconfig (`{server}.kubeconfig`), so one could deploy, read or destroy as the other: in one
   run that covers several environments (`drift`, `env expire`), only the first environment's token

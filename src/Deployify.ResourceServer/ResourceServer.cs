@@ -56,8 +56,11 @@ public static class ResourceServer
         IResourceSource source, ResourceServerOptions options, ILoggerFactory? loggers = null, CancellationToken ct = default)
     {
         loggers ??= NullLoggerFactory.Instance;
-        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
-        builder.Logging.ClearProviders();
+        // Empty: the other builders read appsettings.json from the current folder and the environment, where a
+        // Kestrel section meant for another app would make this server listen on more than BindAddress.
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+        builder.WebHost.UseKestrelCore();
+        builder.Services.AddRoutingCore();
         builder.Services.AddSingleton(loggers);
         builder.WebHost.ConfigureKestrel(kestrel =>
         {

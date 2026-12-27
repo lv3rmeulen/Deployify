@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Aspire.DashboardService.Proto.V1;
@@ -248,5 +250,38 @@ public sealed class UnsecuredResourceServerTests
             .GetApplicationInformationAsync(new ApplicationInformationRequest(), cancellationToken: ct);
 
         info.ApplicationName.ShouldBe("Deployify");
+    }
+}
+
+/// <summary>Settings meant for some other app must not reach the server.</summary>
+public sealed class ResourceServerConfigurationTests
+{
+    [Fact]
+    public async Task OnlyListensWhereToldTo_WhateverTheEnvironmentConfiguresForKestrel()
+    {
+        const string variable = "Kestrel__Endpoints__Other__Url";
+        var ct = TestContext.Current.CancellationToken;
+        int port;
+        using (var free = new TcpListener(IPAddress.Loopback, 0))
+        {
+            free.Start();
+            port = ((IPEndPoint)free.LocalEndpoint).Port;
+        }
+
+        Environment.SetEnvironmentVariable(variable, $"http://127.0.0.1:{port}");
+        try
+        {
+            await using var server = await ResourceServer.StartAsync(
+                new FakeResourceSource(), new ResourceServerOptions { Port = 0 }, ct: ct);
+
+            using var own = new TcpClient();
+            await own.ConnectAsync(IPAddress.Loopback, server.Url.Port, ct);
+            using var other = new TcpClient();
+            await Should.ThrowAsync<SocketException>(async () => await other.ConnectAsync(IPAddress.Loopback, port, ct));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
     }
 }
