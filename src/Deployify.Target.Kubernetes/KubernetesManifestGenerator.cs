@@ -168,6 +168,11 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
 
             svc.RestrictedPodSecurity = kubernetesConfig.RestrictedPodSecurity == true;
             svc.SccAssignsUser = svc.RestrictedPodSecurity && kubernetesConfig.OnOpenShift;
+            if (svc.RestrictedPodSecurity && svc.Ports.Where(p => p.ContainerPort is > 0 and < 1024).Select(p => p.ContainerPort)
+                    .DefaultIfEmpty().Min() is > 0 and var lowest)
+            {
+                svc.UnprivilegedPortStart = lowest;
+            }
 
             if (resource.HasDaprSidecar)
             {

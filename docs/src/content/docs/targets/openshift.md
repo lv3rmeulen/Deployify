@@ -208,7 +208,16 @@ they run under `restricted-v2` unchanged. **Container resources are another matt
 from Docker Hub expect to start as root or as a fixed user (the official `postgres` and `redis`
 images do, for example) and fail with an arbitrary user ID. Use images built for OpenShift, such as
 the Red Hat ones in `registry.redhat.io` or Bitnami's, or run those resources outside the cluster.
-Under `restricted-v2` a container can't bind ports below 1024 either.
+
+**Ports below 1024.** A process that isn't root can't bind a port below 1024, and under
+`restricted-v2` adding the `NET_BIND_SERVICE` capability doesn't help. So for a container that
+listens on one (nginx on 80, say), Deployify sets the pod's `net.ipv4.ip_unprivileged_port_start`
+sysctl to its lowest port, and the container binds it as the user OpenShift gives it. `explain`
+shows it under *pod security*. The sysctl is on OpenShift's list of safe sysctls, which pods may
+set without an admin's help. A cluster whose list doesn't have it (an old release) refuses the pod
+with `SysctlForbidden`: there, move the container to a port of 1024 or more (its `targetPort` in
+the AppHost, with the image configured to listen there), or use an image built for it, such as
+`nginxinc/nginx-unprivileged`.
 
 **Injected sidecars** run under `restricted-v2` too, in the same pod. The pod-level settings
 Deployify writes (non-root, the `RuntimeDefault` seccomp profile) cover them, and OpenShift gives

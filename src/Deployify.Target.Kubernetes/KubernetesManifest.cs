@@ -220,6 +220,13 @@ public sealed class KubernetesServiceManifest
     /// must not ask for a fixed UID (the Vault agent's 100, by default).
     /// </summary>
     public bool SccAssignsUser { get; set; }
+
+    /// <summary>
+    /// Restricted pods whose container listens below port 1024: the lowest such port, which the pod's
+    /// <c>net.ipv4.ip_unprivileged_port_start</c> sysctl lowers the privileged range to. A non-root
+    /// process can't bind a port below it, and a capability doesn't help (it's dropped at exec).
+    /// </summary>
+    public int? UnprivilegedPortStart { get; set; }
     // ── Command and volumes ───────────────────────────────────────────────────
     /// <summary>The AppHost's entrypoint (<c>WithEntrypoint</c>), or null for the image's.</summary>
     public List<string>? Command { get; set; }

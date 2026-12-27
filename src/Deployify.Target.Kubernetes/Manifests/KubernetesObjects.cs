@@ -124,6 +124,13 @@ internal sealed class PodSecurityContext
 {
     public required bool RunAsNonRoot { get; init; }
     public required SeccompProfile SeccompProfile { get; init; }
+    public List<Sysctl>? Sysctls { get; init; }
+}
+
+internal sealed class Sysctl
+{
+    public required string Name { get; init; }
+    public required Quoted Value { get; init; }
 }
 
 internal sealed class SeccompProfile

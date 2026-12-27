@@ -473,7 +473,9 @@ public sealed partial class KubernetesDeploymentTarget(
 
         if (svc.RestrictedPodSecurity)
         {
-            explanation.AdditionalInfo["pod security"] = "restricted";
+            explanation.AdditionalInfo["pod security"] = svc.UnprivilegedPortStart is { } port
+                ? $"restricted, ports from {port} unprivileged (net.ipv4.ip_unprivileged_port_start)"
+                : "restricted";
         }
 
         return explanation;

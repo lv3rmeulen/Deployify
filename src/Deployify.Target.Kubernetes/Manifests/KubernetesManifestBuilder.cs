@@ -339,6 +339,9 @@ internal static class KubernetesManifestBuilder
         return annotations.Count > 0 ? annotations : null;
     }
 
+    /// <summary>The first port a non-root process may bind, in the pod's network namespace.</summary>
+    internal const string UnprivilegedPortStartSysctl = "net.ipv4.ip_unprivileged_port_start";
+
     /// <summary>Whether the Vault agent injector sets a security context (with a fixed UID) on its containers.</summary>
     internal const string VaultAgentSecurityContextAnnotation = "vault.hashicorp.com/agent-set-security-context";
 
@@ -392,7 +395,15 @@ internal static class KubernetesManifestBuilder
                 Containers = [Container(svc)],
                 Volumes = NullIfEmpty(PodVolumes(svc)),
                 SecurityContext = svc.RestrictedPodSecurity
-                    ? new PodSecurityContext { RunAsNonRoot = true, SeccompProfile = new SeccompProfile { Type = "RuntimeDefault" } }
+                    ? new PodSecurityContext
+                    {
+                        RunAsNonRoot = true,
+                        SeccompProfile = new SeccompProfile { Type = "RuntimeDefault" },
+                        // A safe sysctl: Kubernetes and OpenShift allow it in restricted pods.
+                        Sysctls = svc.UnprivilegedPortStart is { } port
+                            ? [new Sysctl { Name = UnprivilegedPortStartSysctl, Value = port.ToString(CultureInfo.InvariantCulture) }]
+                            : null
+                    }
                     : null
             }
         };

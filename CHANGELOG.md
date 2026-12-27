@@ -517,6 +517,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- With `restrictedPodSecurity` (on by default on OpenShift), a container that listens below port 1024,
+  such as nginx on 80, crashed: a process that isn't root can't bind such a port, and the
+  `NET_BIND_SERVICE` capability doesn't help under `restricted-v2`. Its pod now gets the
+  `net.ipv4.ip_unprivileged_port_start` sysctl, set to its lowest port, which is a safe sysctl on
+  Kubernetes and OpenShift. `explain` shows it under *pod security*.
 - On OpenShift, pods with the Vault agent (the `Vault` secret backend) never started under the
   default `restricted-v2` SCC: the agent injector asks for UID 100 unless told otherwise, outside the
   project's UID range. With `restrictedPodSecurity` on, Deployify now sets

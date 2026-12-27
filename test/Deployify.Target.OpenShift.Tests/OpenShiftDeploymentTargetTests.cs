@@ -280,6 +280,40 @@ public sealed class OpenShiftDeploymentTargetTests
     }
 
     [Fact]
+    public async Task AContainerOnAPortBelow1024_MayBindIt_AsTheNonRootUserItRunsAs()
+    {
+        using var dir = new TempDir();
+        var manifest = Fixtures.Manifest();
+        manifest.Resources["web"] = new AspireResource
+        {
+            Type = "container.v0",
+            Image = "docker.io/library/nginx:1.27",
+            Bindings = new System.Collections.Generic.Dictionary<string, AspireBinding>
+            {
+                ["http"] = new() { ContainerPort = 80, Protocol = "http", IsExternal = true },
+                ["https"] = new() { ContainerPort = 443, Protocol = "http" }
+            }
+        };
+        var target = Target(new FakeProcessRunner());
+
+        await target.GenerateAsync(manifest, Fixtures.Config(), dir.Path, Ct);
+
+        // The lowest of its ports: a non-root process can't bind below 1024 otherwise, capability or not.
+        File.ReadAllText(dir.File("web", "deployment.yaml")).ReplaceLineEndings("\n").ShouldContain(
+            "        sysctls:\n" +
+            "          - name: net.ipv4.ip_unprivileged_port_start\n" +
+            "            value: \"80\"\n");
+        File.ReadAllText(dir.File("redis", "deployment.yaml")).ShouldNotContain("sysctls");
+        File.ReadAllText(dir.File("api", "deployment.yaml")).ShouldNotContain("sysctls");
+        (await target.ExplainAsync(manifest, Fixtures.Config(), Ct)).Single(e => e.Name == "web")
+            .AdditionalInfo["pod security"].ShouldContain("ports from 80 unprivileged");
+
+        using var off = new TempDir();
+        await target.GenerateAsync(manifest, Fixtures.Config(new { restrictedPodSecurity = false }), off.Path, Ct);
+        File.ReadAllText(off.File("web", "deployment.yaml")).ShouldNotContain("sysctls");
+    }
+
+    [Fact]
     public async Task RestrictedPodSecurity_CanBeTurnedOff()
     {
         using var dir = new TempDir();
