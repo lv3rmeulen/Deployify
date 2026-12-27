@@ -46,12 +46,14 @@ public sealed class OpenShiftTargetConfig
     /// <summary>
     /// Expose external HTTP bindings as Routes (on by default). Off, kubernetes.generateIngress and
     /// ingressBaseDomain apply as on the Kubernetes target, and OpenShift turns each Ingress into a Route.
+    /// Unset here, kubernetes.routes is used if it is set; set in both, the two must agree.
     /// </summary>
     public KubernetesRouteConfig Routes { get; set; } = new();
 
     /// <summary>
     /// Give pods the restricted security context OpenShift's default restricted-v2 SCC admits
     /// (on by default). Turn it off only when the service account may use another SCC.
+    /// Unset here, kubernetes.restrictedPodSecurity is used if it is set; set in both, the two must agree.
     /// </summary>
     public bool RestrictedPodSecurity { get; set; } = true;
 }

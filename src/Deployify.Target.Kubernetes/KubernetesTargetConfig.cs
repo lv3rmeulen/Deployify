@@ -109,7 +109,7 @@ public sealed class KubernetesTargetConfig
 
     /// <summary>
     /// Expose external HTTP bindings as OpenShift Routes instead of Ingresses. Null (the default)
-    /// generates Ingresses. The OpenShift target fills this in from <c>openshift.routes</c>.
+    /// generates Ingresses. The OpenShift target reads it too, or <c>openshift.routes</c>, whichever is set.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public KubernetesRouteConfig? Routes { get; set; }
@@ -118,7 +118,8 @@ public sealed class KubernetesTargetConfig
     /// Give every pod the security context of the "restricted" Pod Security Standard: non-root,
     /// no privilege escalation, every capability dropped and the RuntimeDefault seccomp profile,
     /// with no fixed user ID, so OpenShift's restricted-v2 SCC admits it unchanged. Null or false
-    /// leaves the security context to the cluster. The OpenShift target turns it on.
+    /// leaves the security context to the cluster. The OpenShift target turns it on, unless this or
+    /// <c>openshift.restrictedPodSecurity</c> says false.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? RestrictedPodSecurity { get; set; }

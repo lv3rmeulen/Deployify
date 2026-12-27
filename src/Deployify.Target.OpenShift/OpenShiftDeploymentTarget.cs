@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
@@ -94,14 +95,70 @@ public sealed class OpenShiftDeploymentTarget
             ? el.Deserialize<OpenShiftTargetConfig>(TargetConfigJsonOptions.Default) ?? new OpenShiftTargetConfig()
             : raw as OpenShiftTargetConfig ?? new OpenShiftTargetConfig();
 
-    /// <summary>The kubernetes section with Routes and restricted pods turned on as openshift says.</summary>
+    /// <summary>
+    /// The kubernetes section with Routes and restricted pods as the environment asks. Both can be set
+    /// under openshift or, as on the Kubernetes target, under kubernetes (an environment moved over
+    /// from it keeps its settings): one set in only one place is used, and one set in both places
+    /// must agree, rather than one quietly winning. Neither: both on.
+    /// </summary>
+    /// <remarks>
+    /// The result keeps both settings, even when off, so preparing a prepared environment again
+    /// (<see cref="Prepare"/>, <see cref="ConnectAsync"/>) gives the same answer.
+    /// </remarks>
     private static KubernetesTargetConfig KubernetesConfig(EnvironmentConfig config, OpenShiftTargetConfig openshift)
     {
         var kubernetes = KubernetesDeploymentTarget.GetConfig(config);
-        kubernetes.Routes = openshift.Routes is { Enabled: true } routes ? routes : null;
-        kubernetes.RestrictedPodSecurity = openshift.RestrictedPodSecurity ? true : null;
+
+        if (SetInOpenShift(config, "routes"))
+        {
+            if (kubernetes.Routes is not null && !SameJson(kubernetes.Routes, openshift.Routes))
+            {
+                throw Conflict("routes");
+            }
+
+            kubernetes.Routes = openshift.Routes;
+        }
+        else
+        {
+            kubernetes.Routes ??= openshift.Routes;
+        }
+
+        if (SetInOpenShift(config, "restrictedPodSecurity"))
+        {
+            if (kubernetes.RestrictedPodSecurity is { } own && own != openshift.RestrictedPodSecurity)
+            {
+                throw Conflict("restrictedPodSecurity");
+            }
+
+            kubernetes.RestrictedPodSecurity = openshift.RestrictedPodSecurity;
+        }
+        else
+        {
+            kubernetes.RestrictedPodSecurity ??= openshift.RestrictedPodSecurity;
+        }
+
         return kubernetes;
+
+        static InvalidOperationException Conflict(string setting) => new(
+            $"targetConfig.kubernetes.{setting} and targetConfig.openshift.{setting} are both set, and differ. The " +
+            $"OpenShift target reads one: keep it under openshift and remove targetConfig.kubernetes.{setting}.");
     }
+
+    /// <summary>
+    /// Whether the environment's openshift section sets <paramref name="setting"/> itself, rather than
+    /// leaving it to its default. A section given as an object (not JSON) counts as setting everything.
+    /// </summary>
+    private static bool SetInOpenShift(EnvironmentConfig config, string setting)
+        => config.TargetConfig.TryGetValue("openshift", out var raw) && raw switch
+        {
+            JsonElement { ValueKind: JsonValueKind.Object } el => el.EnumerateObject()
+                .Any(p => string.Equals(p.Name, setting, StringComparison.OrdinalIgnoreCase)),
+            OpenShiftTargetConfig => true,
+            _ => false
+        };
+
+    private static bool SameJson<T>(T a, T b)
+        => JsonSerializer.Serialize(a, TargetConfigJsonOptions.Default) == JsonSerializer.Serialize(b, TargetConfigJsonOptions.Default);
 
     private static EnvironmentConfig With(EnvironmentConfig config, KubernetesTargetConfig kubernetes)
         => config.WithTargetConfig("kubernetes", JsonSerializer.SerializeToElement(kubernetes, TargetConfigJsonOptions.Default));
@@ -169,7 +226,7 @@ public sealed class OpenShiftDeploymentTarget
                 kubernetes.Context = OpenShiftKubeconfig.ContextName;
             }
 
-            if (kubernetes.Routes is not null)
+            if (kubernetes.Routes is { Enabled: true })
             {
                 await EnsureRoutesAsync(kubernetes, ct);
             }

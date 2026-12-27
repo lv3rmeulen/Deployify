@@ -54,7 +54,8 @@ internal static partial class KubernetesNames
         }
 
         // A host is generated only with a domain; then its first label must fit a DNS label too.
-        var hosts = !string.IsNullOrWhiteSpace(cfg.IngressBaseDomain) || !string.IsNullOrWhiteSpace(cfg.Routes?.BaseDomain);
+        var hosts = !string.IsNullOrWhiteSpace(cfg.IngressBaseDomain) ||
+                    (cfg.Routes is { Enabled: true } routes && !string.IsNullOrWhiteSpace(routes.BaseDomain));
 
         foreach (var name in services)
         {

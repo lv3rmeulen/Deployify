@@ -65,7 +65,8 @@ remove anything.
 Two settings exist for OpenShift and are off by default: `"routes": {}` generates an OpenShift
 `Route` instead of an `Ingress`, and `"restrictedPodSecurity": true` gives every pod the restricted
 Pod Security Standard's security context. The [OpenShift target](/Deployify/targets/openshift/)
-turns both on for you, and checks that the cluster serves Routes.
+turns both on for you, and checks that the cluster serves Routes. It also reads both from this
+section, so an environment moved over to it keeps them.
 
 ## Namespaces
 

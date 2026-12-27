@@ -132,8 +132,11 @@ seconds, as with router sharding where none is meant to serve the Route, Deployi
 carries on. Without kubectl, inside a pod, the check is skipped.
 
 Namespaces, resources, probes and registry settings are the Kubernetes target's
-(`targetConfig.kubernetes`). `generate`, `explain` and `graph` don't contact the cluster, so they
-work without a token.
+(`targetConfig.kubernetes`). `routes` and `restrictedPodSecurity` can be there too, as on the
+Kubernetes target, so an environment moved over from it keeps them; set under `openshift` as well,
+they must be the same, or `plan` stops and asks you to keep one.
+
+`generate`, `explain` and `graph` don't contact the cluster, so they work without a token.
 
 Init flags: `--openshift-server`, `--openshift-token`, `--openshift-route-domain`, plus
 `--kubernetes-context` and `--kubernetes-namespace-prefix`.

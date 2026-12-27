@@ -496,6 +496,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On OpenShift, `routes` and `restrictedPodSecurity` set in `targetConfig.kubernetes`, as the
+  Kubernetes target documents them, were silently replaced by the `openshift` section's values,
+  which default to on. An environment moved over from the Kubernetes target lost its Route
+  settings, and `restrictedPodSecurity: false` was turned back on. Either setting is now read from
+  whichever section sets it. Set in both with different values, `plan` stops and asks you to keep
+  the `openshift` one.
+
 - On OpenShift without `routes.baseDomain`, a service whose host OpenShift makes up,
   `{service}-{namespacePrefix}-{service}.apps.<cluster>`, came to more than 63 characters before
   the first dot had its Route refused (`InvalidHost`). That's knowable from the names, so `plan`
