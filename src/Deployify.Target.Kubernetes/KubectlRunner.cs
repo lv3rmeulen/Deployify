@@ -651,12 +651,12 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     }
 
     /// <summary>
-    /// <c>kubectl logs</c> of a pod (<paramref name="pod"/>) or of every pod of a service
-    /// (<paramref name="appLabel"/>), with timestamps, all containers, the last
+    /// <c>kubectl logs</c> of a pod (<paramref name="pod"/>) or of every pod with some labels
+    /// (<paramref name="selector"/>), with timestamps, all containers, the last
     /// <paramref name="tail"/> lines, and with <paramref name="follow"/> new lines until cancelled.
     /// </summary>
     public IAsyncEnumerable<ProcessOutputLine> StreamLogsAsync(
-        string namespaceName, string? pod, string? appLabel, bool follow, int tail, CancellationToken ct = default)
+        string namespaceName, string? pod, string? selector, bool follow, int tail, CancellationToken ct = default)
     {
         var args = new List<string>(_contextArgs) { "logs", "-n", namespaceName };
         if (pod is not null)
@@ -666,7 +666,7 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         else
         {
             // Several pods: prefix each line with the pod it came from.
-            args.AddRange(["-l", $"app={appLabel}", "--prefix", "--max-log-requests=50"]);
+            args.AddRange(["-l", selector ?? throw new ArgumentNullException(nameof(selector)), "--prefix", "--max-log-requests=50"]);
         }
 
         // Without --ignore-errors, one container that has no logs yet (still being created) ends the others' too.

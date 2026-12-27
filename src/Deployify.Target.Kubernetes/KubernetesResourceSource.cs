@@ -64,7 +64,7 @@ public sealed class KubernetesResourceSource : PollingResourceSource
     {
         var location = Locate(resourceName);
         await foreach (var line in _kubectl.StreamLogsAsync(
-                           location.Namespace, location.Pod, location.Pod is null ? location.Service : null,
+                           location.Namespace, location.Pod, location.Pod is null ? location.PodSelector : null,
                            follow, Options.LogTailLines, ct))
         {
             yield return new ResourceLogLine(line.Text, line.IsStdErr);
@@ -136,5 +136,5 @@ public sealed class KubernetesResourceSource : PollingResourceSource
             ? location
             : new KubernetesResourceLocation(
                 KubernetesManifestGenerator.NamespaceFor(_config, resourceName), resourceName, null,
-                _config.DefaultReplicas, null);
+                _config.DefaultReplicas, null, $"app={resourceName}");
 }

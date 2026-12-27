@@ -237,6 +237,107 @@ public sealed class KubernetesResourceSourceTests
         worker.Commands.Select(c => (c.Name, c.Enabled)).ShouldBe([("start", true), ("stop", false), ("restart", false)]);
     }
 
+    [Theory]
+    [InlineData("Failed")]
+    [InlineData("Succeeded")]
+    public async Task AFinishedPodLeftBehind_IsShown_ButDoesNotCountForItsDeployment(string phase)
+    {
+        // Kubernetes keeps an evicted pod until it cleans up, also after scaling to 0.
+        var pods = $$"""
+        { "items": [
+          { "metadata": { "name": "api-good", "namespace": "shop-api", "labels": { "app": "api" } }, "spec": {},
+            "status": { "phase": "Running", "conditions": [ { "type": "Ready", "status": "True" } ] } },
+          { "metadata": { "name": "api-left", "namespace": "shop-api", "labels": { "app": "api" } }, "spec": {},
+            "status": { "phase": "{{phase}}", "containerStatuses": [ { "state": { "terminated": { "reason": "Error" } } } ] } },
+          { "metadata": { "name": "worker-left", "namespace": "shop-worker", "labels": { "app": "worker" } }, "spec": {},
+            "status": { "phase": "{{phase}}", "containerStatuses": [ { "state": { "terminated": { "reason": "Error" } } } ] } }
+        ] }
+        """;
+        await using var source = Source(Cluster(pods: pods));
+
+        var set = await FirstSetAsync(source);
+
+        set.Single(r => r.Name == "api").State.ShouldBe(ResourceStates.Running);
+        set.Single(r => r.Name == "worker").State.ShouldBe(ResourceStates.Exited);
+        set.Single(r => r.Name == "api-left").Parent.ShouldBe("api");
+        set.Single(r => r.Name == "worker-left").Parent.ShouldBe("worker");
+    }
+
+    [Fact]
+    public async Task ACanarysPods_BelongToTheCanary_NotToTheServiceNextToIt()
+    {
+        // As CandidateManifests makes them: the canary keeps the service's app label and adds deployify/track.
+        const string managed = """
+        { "items": [
+          { "kind": "Namespace", "metadata": { "name": "shop-api", "labels": { "app.kubernetes.io/managed-by": "deployify", "deployify/service": "api" } } },
+          { "kind": "Deployment", "metadata": { "name": "api", "namespace": "shop-api" },
+            "spec": { "replicas": 1, "selector": { "matchLabels": { "app": "api" } } },
+            "status": { "readyReplicas": 1, "updatedReplicas": 1 } },
+          { "kind": "Deployment", "metadata": { "name": "api-canary", "namespace": "shop-api" },
+            "spec": { "replicas": 1, "selector": { "matchLabels": { "app": "api", "deployify/track": "canary" } } }, "status": {} }
+        ] }
+        """;
+        const string pods = """
+        { "items": [
+          { "metadata": { "name": "api-1", "namespace": "shop-api", "labels": { "app": "api" } }, "spec": {},
+            "status": { "phase": "Running", "conditions": [ { "type": "Ready", "status": "True" } ] } },
+          { "metadata": { "name": "api-canary-1", "namespace": "shop-api", "labels": { "app": "api", "deployify/track": "canary" } }, "spec": {},
+            "status": { "phase": "Running", "containerStatuses": [ { "state": { "waiting": { "reason": "CrashLoopBackOff" } } } ] } }
+        ] }
+        """;
+        var kubectl = Cluster(managed, pods);
+        await using var source = Source(kubectl);
+
+        var set = await FirstSetAsync(source);
+
+        set.Select(r => (r.Name, r.Parent, r.State)).ShouldBe(
+        [
+            ("api", null, ResourceStates.Running),
+            ("api-1", "api", ResourceStates.Running),
+            ("api-canary", null, ResourceStates.FailedToStart),
+            ("api-canary-1", "api-canary", "CrashLoopBackOff")
+        ]);
+
+        foreach (var deployment in new[] { "api", "api-canary" })
+        {
+            await foreach (var _ in source.WatchLogsAsync(deployment, follow: false, Ct))
+            {
+            }
+        }
+
+        kubectl.Single("logs", "-n", "shop-api", "-l", "app=api,deployify/track!=canary");
+        kubectl.Single("logs", "-n", "shop-api", "-l", "app=api,deployify/track=canary");
+    }
+
+    [Fact]
+    public void Urls_OfADeployment_AreThoseOfTheServicesThatSelectItsPods()
+    {
+        // kubernetes.namespace: every service, and a blue-green preview, in one namespace.
+        static string Deployed(string name) => $$"""
+            { "kind": "Deployment", "metadata": { "name": "{{name}}", "namespace": "team" },
+              "spec": { "replicas": 1, "selector": { "matchLabels": { "app": "{{name}}" } } } },
+            { "kind": "Service", "metadata": { "name": "{{name}}", "namespace": "team" },
+              "spec": { "selector": { "app": "{{name}}" }, "ports": [ { "name": "http", "port": 8080 } ] } }
+            """;
+        // A canary has no Service of its own: the service's Service sends it a share of the traffic.
+        const string canary = """
+            { "kind": "Deployment", "metadata": { "name": "worker-canary", "namespace": "team" },
+              "spec": { "replicas": 1, "selector": { "matchLabels": { "app": "worker", "deployify/track": "canary" } } } }
+            """;
+        var managed = $$"""{ "items": [ {{Deployed("api")}}, {{Deployed("api-preview")}}, {{Deployed("worker")}}, {{canary}} ] }""";
+
+        var (resources, _) = KubernetesResourceMapper.Map(managed, """{ "items": [] }""",
+            new KubernetesTargetConfig { NamespacePrefix = "shop", Namespace = "team" }, Options);
+
+        resources.Select(r => (r.Name, r.Urls.Single().Url)).ShouldBe(
+        [
+            ("api", "http://api.team.svc.cluster.local:8080"),
+            ("api-preview", "http://api-preview.team.svc.cluster.local:8080"),
+            ("worker", "http://worker.team.svc.cluster.local:8080"),
+            ("worker-canary", "http://worker.team.svc.cluster.local:8080")
+        ]);
+    }
+
     [Fact]
     public async Task EnvironmentValues_CanBeHidden()
     {
@@ -331,7 +432,7 @@ public sealed class KubernetesResourceSourceTests
         }
 
         lines.ShouldBe([new ResourceLogLine("2026-11-01T10:00:00Z hello")]);
-        var all = kubectl.Single("logs", "-n", "shop-api", "-l", "app=api", "--prefix");
+        var all = kubectl.Single("logs", "-n", "shop-api", "-l", "app=api,deployify/track!=canary", "--prefix");
         all.Args.ShouldContain("--follow");
         all.Args.ShouldContain("--timestamps");
         all.Args.ShouldContain("--tail=1000");

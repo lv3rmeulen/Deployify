@@ -4,16 +4,19 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using Deployify.Core.ResourceSources;
+using Deployify.Target.Kubernetes.Manifests;
 
 namespace Deployify.Target.Kubernetes;
 
 /// <summary>Where a dashboard resource lives in the cluster, for its logs and commands.</summary>
+/// <param name="PodSelector">The label selector for the pods of the Deployment, for its logs.</param>
 internal sealed record KubernetesResourceLocation(
     string Namespace,
     string Service,
     string? Pod,
     int DesiredReplicas,
-    int? StoppedReplicas);
+    int? StoppedReplicas,
+    string PodSelector);
 
 /// <summary>
 /// Turns <c>kubectl get … -o json</c> output into dashboard resources: a "Deployment" per
@@ -26,6 +29,9 @@ internal static class KubernetesResourceMapper
 
     public const string DeploymentType = "Deployment";
     public const string PodType = "Pod";
+
+    /// <summary>The value of <see cref="CandidateManifests.TrackLabel"/> on a canary's pods.</summary>
+    private const string CanaryTrack = "canary";
 
     private static readonly HashSet<string> s_failingReasons = new(StringComparer.Ordinal)
     {
@@ -65,31 +71,49 @@ internal static class KubernetesResourceMapper
         {
             var ns = Str(deployment, "metadata", "namespace")!;
             var service = Str(deployment, "metadata", "name")!;
+            var (app, canary) = PodLabels(deployment, service);
             var ownPods = pods
-                .Where(p => Str(p, "metadata", "namespace") == ns && Str(p, "metadata", "labels", "app") == service)
+                .Where(p => Str(p, "metadata", "namespace") == ns && Str(p, "metadata", "labels", "app") == app && IsCanary(p) == canary)
                 .OrderBy(p => Str(p, "metadata", "name"), StringComparer.Ordinal)
                 .ToList();
 
             var desired = Int(deployment, "spec", "replicas") ?? 1;
             var stopped = int.TryParse(Str(deployment, "metadata", "annotations", StoppedReplicasAnnotation),
                 NumberStyles.Integer, CultureInfo.InvariantCulture, out var s) ? s : (int?)null;
+            var selector = $"app={app},{CandidateManifests.TrackLabel}{(canary ? "=" : "!=")}{CanaryTrack}";
 
             // The dashboard keys resources by name across everything it shows: the service name
             // is unique within the environment, pod names are unique within their namespace.
             var name = service;
-            locations[name] = new KubernetesResourceLocation(ns, service, null, desired, stopped);
+            locations[name] = new KubernetesResourceLocation(ns, service, null, desired, stopped, selector);
             resources.Add(MapDeployment(name, ns, service, deployment, ownPods, inScope, configMaps, options));
 
             foreach (var pod in ownPods)
             {
                 var podName = Str(pod, "metadata", "name")!;
-                locations[podName] = new KubernetesResourceLocation(ns, service, podName, desired, stopped);
+                locations[podName] = new KubernetesResourceLocation(ns, service, podName, desired, stopped, selector);
                 resources.Add(MapPod(podName, name, ns, pod));
             }
         }
 
         return (resources, locations);
     }
+
+    /// <summary>
+    /// The labels that tell a Deployment's pods from others': the <c>app</c> label its selector asks for, and
+    /// whether it's a canary, which has the service's own <c>app</c> label plus <c>deployify/track</c>.
+    /// </summary>
+    private static (string App, bool Canary) PodLabels(JsonElement deployment, string service)
+        => (Str(deployment, "spec", "selector", "matchLabels", "app") ?? service,
+            Str(deployment, "spec", "selector", "matchLabels", CandidateManifests.TrackLabel) == CanaryTrack);
+
+    private static bool IsCanary(JsonElement pod) => Str(pod, "metadata", "labels", CandidateManifests.TrackLabel) == CanaryTrack;
+
+    /// <summary>
+    /// A pod that ended for good, such as an evicted one. Its ReplicaSet has replaced it, or no longer
+    /// wants it, but Kubernetes can keep it for a long time.
+    /// </summary>
+    private static bool HasEnded(JsonElement pod) => Str(pod, "status", "phase") is "Failed" or "Succeeded";
 
     private static ResourceSnapshot MapDeployment(
         string name, string ns, string service, JsonElement deployment, IReadOnlyList<JsonElement> pods,
@@ -100,13 +124,15 @@ internal static class KubernetesResourceMapper
         var ready = Int(deployment, "status", "readyReplicas") ?? 0;
         var updated = Int(deployment, "status", "updatedReplicas") ?? 0;
         var conditions = Conditions(deployment);
-        var waitingReasons = pods.SelectMany(WaitingReasons).ToList();
+        // Pods that ended don't say how the Deployment is doing: they're no longer among its replicas.
+        var current = pods.Where(p => !HasEnded(p)).ToList();
+        var waitingReasons = current.SelectMany(WaitingReasons).ToList();
 
         string state;
         ResourceStateStyle? style;
         if (desired == 0)
         {
-            (state, style) = pods.Count > 0 ? (ResourceStates.Stopping, ResourceStateStyle.Info) : (ResourceStates.Exited, (ResourceStateStyle?)null);
+            (state, style) = current.Count > 0 ? (ResourceStates.Stopping, ResourceStateStyle.Info) : (ResourceStates.Exited, (ResourceStateStyle?)null);
         }
         else if (waitingReasons.Any(s_failingReasons.Contains))
         {
@@ -160,7 +186,7 @@ internal static class KubernetesResourceMapper
             State = state,
             StateStyle = style,
             CreatedAt = Time(deployment, "metadata", "creationTimestamp"),
-            Urls = Urls(ns, service, objects),
+            Urls = Urls(ns, service, PodLabels(deployment, service).App, objects),
             Environment = env,
             Properties = properties,
             HealthReports = health,
@@ -257,7 +283,7 @@ internal static class KubernetesResourceMapper
 
     // ── URLs and environment ──────────────────────────────────────────────────
 
-    private static IReadOnlyList<ResourceUrl> Urls(string ns, string service, IReadOnlyList<JsonElement> objects)
+    private static IReadOnlyList<ResourceUrl> Urls(string ns, string service, string app, IReadOnlyList<JsonElement> objects)
     {
         var urls = new List<ResourceUrl>();
         foreach (var ingress in objects.Where(o => Kind(o) == "Ingress" && Str(o, "metadata", "namespace") == ns))
@@ -299,7 +325,9 @@ internal static class KubernetesResourceMapper
             urls.Add(new ResourceUrl(null, $"{scheme}://{host}{p}"));
         }
 
-        foreach (var svc in objects.Where(o => Kind(o) == "Service" && Str(o, "metadata", "namespace") == ns))
+        // By the pods they lead to: a namespace can hold every service (kubernetes.namespace), and a preview's Service.
+        foreach (var svc in objects.Where(o => Kind(o) == "Service" && Str(o, "metadata", "namespace") == ns &&
+                                               (Str(o, "spec", "selector", "app") ?? Str(o, "metadata", "name")) == app))
         {
             var svcName = Str(svc, "metadata", "name");
             foreach (var port in Arr(svc, "spec", "ports"))

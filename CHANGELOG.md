@@ -526,6 +526,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   container is still being created: kubectl stopped at the first error, so the logs of the healthy pods
   went too. The same goes for a pod with a sidecar that is still waiting. Following a Deployment now
   works up to 50 containers rather than 20, as `deployify logs` does.
+- In `deployify dashboard`, a pod Kubernetes keeps after evicting it no longer makes a Deployment with every
+  replica ready look unhealthy, or a stopped one look as if it's still stopping. The pod itself is still
+  shown.
+- In `deployify dashboard`, a canary's pods are shown under the canary (`<service>-canary`) rather than under
+  the service, so a crashing canary no longer makes the service look unhealthy. The logs of each cover its
+  own pods only; the canary's used to be empty.
+- With `kubernetes.namespace`, `deployify dashboard` listed the cluster-internal URLs of every service in the
+  namespace on each one. A Deployment now has only those of the Services that lead to its pods, which also
+  keeps a blue-green preview's URL off the running version.
 - With `restrictedPodSecurity` (on by default on OpenShift), a container that listens below port 1024,
   such as nginx on 80, crashed: a process that isn't root can't bind such a port, and the
   `NET_BIND_SERVICE` capability doesn't help under `restricted-v2`. Its pod now gets the
