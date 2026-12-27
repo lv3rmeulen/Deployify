@@ -82,6 +82,30 @@ internal static class KubernetesLogs
         return new ServiceLogLine { Text = rest, Instance = instance, Timestamp = timestamp };
     }
 
+    /// <summary>
+    /// The same line with the time in front: "TIME [pod/NAME/CONTAINER] TEXT". The Aspire dashboard only knows a
+    /// timestamp at the start of a line, and puts the lines of several pods in order by it. A line without
+    /// a prefix or a time (kubectl's own messages) stays as it is.
+    /// </summary>
+    internal static string TimestampFirst(string text)
+    {
+        if (!text.StartsWith("[pod/", StringComparison.Ordinal) || text.IndexOf("] ", StringComparison.Ordinal) is not (var close and > 0))
+        {
+            return text;
+        }
+
+        var prefix = text[..(close + 1)];
+        var rest = text[(close + 2)..];
+        if (LogLines.SplitTimestamp(rest).Timestamp is null)
+        {
+            return text;
+        }
+
+        // The time as kubectl wrote it: it has more digits than a DateTimeOffset keeps.
+        var space = rest.IndexOf(' ');
+        return space < 0 ? $"{rest} {prefix}" : $"{rest[..space]} {prefix} {rest[(space + 1)..]}";
+    }
+
     private static void ThrowIfFailed(List<string> problems, string namespaceName, string service)
     {
         var messages = problems.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();

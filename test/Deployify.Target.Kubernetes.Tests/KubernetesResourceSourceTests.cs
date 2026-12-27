@@ -417,7 +417,15 @@ public sealed class KubernetesResourceSourceTests
     [Fact]
     public async Task Logs_OfADeployment_CoverAllItsPods_AndOfAPod_OnlyThatPod()
     {
-        var kubectl = Cluster().When(["logs"], new ProcessResult(0, "2026-11-01T10:00:00Z hello\n", ""));
+        // As kubectl logs --prefix --timestamps writes them, and what it says about a container without logs yet.
+        var kubectl = Cluster()
+            .When(["logs"], new ProcessResult(0, "2026-11-01T10:00:00Z hello\n", ""))
+            .When(["logs", "-n", "shop-api", "-l"], new ProcessResult(0, """
+                [pod/api-5d8f-aaaaa/api] 2026-11-01T10:00:00.123456789Z hello [there]
+                [pod/api-5d8f-bbbbb/api] 2026-11-01T10:00:01Z
+                error: container "api" in pod "api-5d8f-ccccc" is waiting to start: ContainerCreating
+
+                """, ""));
         await using var source = Source(kubectl);
         await FirstSetAsync(source);
 
@@ -427,11 +435,20 @@ public sealed class KubernetesResourceSourceTests
             lines.Add(line);
         }
 
-        await foreach (var _ in source.WatchLogsAsync("api-5d8f-aaaaa", follow: false, Ct))
+        var podLines = new List<ResourceLogLine>();
+        await foreach (var line in source.WatchLogsAsync("api-5d8f-aaaaa", follow: false, Ct))
         {
+            podLines.Add(line);
         }
 
-        lines.ShouldBe([new ResourceLogLine("2026-11-01T10:00:00Z hello")]);
+        // The dashboard only knows a timestamp at the start of a line.
+        lines.Select(l => l.Text).ShouldBe(
+        [
+            "2026-11-01T10:00:00.123456789Z [pod/api-5d8f-aaaaa/api] hello [there]",
+            "2026-11-01T10:00:01Z [pod/api-5d8f-bbbbb/api]",
+            "error: container \"api\" in pod \"api-5d8f-ccccc\" is waiting to start: ContainerCreating"
+        ]);
+        podLines.ShouldBe([new ResourceLogLine("2026-11-01T10:00:00Z hello")]);
         var all = kubectl.Single("logs", "-n", "shop-api", "-l", "app=api,deployify/track!=canary", "--prefix");
         all.Args.ShouldContain("--follow");
         all.Args.ShouldContain("--timestamps");

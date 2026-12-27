@@ -540,6 +540,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - An Aspire dashboard you run yourself recovers when `deployify dashboard` is restarted. When the resource
   server was away for more than a moment, the dashboard could stay on a loading spinner until it was
   restarted too: it waits for a message on its interactions call, which now gets one.
+- The Aspire dashboard recognizes the timestamps in a Deployment's logs from `deployify dashboard`, so it can
+  hide them and shows the lines of several pods in order. They came after the pod's name, where it takes them
+  for text.
 - With `restrictedPodSecurity` (on by default on OpenShift), a container that listens below port 1024,
   such as nginx on 80, crashed: a process that isn't root can't bind such a port, and the
   `NET_BIND_SERVICE` capability doesn't help under `restricted-v2`. Its pod now gets the

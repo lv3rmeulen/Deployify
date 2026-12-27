@@ -67,7 +67,7 @@ public sealed class KubernetesResourceSource : PollingResourceSource
                            location.Namespace, location.Pod, location.Pod is null ? location.PodSelector : null,
                            follow, Options.LogTailLines, ct))
         {
-            yield return new ResourceLogLine(line.Text, line.IsStdErr);
+            yield return new ResourceLogLine(KubernetesLogs.TimestampFirst(line.Text), line.IsStdErr);
         }
     }
 
