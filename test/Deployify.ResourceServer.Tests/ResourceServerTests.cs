@@ -223,13 +223,17 @@ public sealed class ResourceServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Interactions_StayOpenAndEmpty_SoTheDashboardDoesNotTakeThemForALostConnection()
+    public async Task Interactions_SayHelloAndStayOpen_SoTheDashboardCountsAsConnected()
     {
         using var call = Client().WatchInteractions(Auth(), cancellationToken: Ct);
 
         // What the dashboard does: wait for the headers, then ask for a status, which only an ended call has.
         await call.ResponseHeadersAsync.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Should.Throw<InvalidOperationException>(() => call.GetStatus());
+
+        // After a lost connection it waits for a message; the end of an unknown interaction changes nothing else.
+        (await call.ResponseStream.MoveNext(Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct)).ShouldBeTrue();
+        call.ResponseStream.Current.KindCase.ShouldBe(WatchInteractionsResponseUpdate.KindOneofCase.Complete);
 
         var next = call.ResponseStream.MoveNext(Ct);
         (await Task.WhenAny(next, Task.Delay(TimeSpan.FromMilliseconds(300), Ct))).ShouldNotBe(next);
@@ -283,5 +287,40 @@ public sealed class ResourceServerConfigurationTests
         {
             Environment.SetEnvironmentVariable(variable, null);
         }
+    }
+}
+
+/// <summary>Stopping the server (Ctrl+C) while a dashboard is connected.</summary>
+public sealed class ResourceServerShutdownTests
+{
+    [Fact]
+    public async Task Stopping_EndsTheOpenStreams_InsteadOfWaitingForThem()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new FakeResourceSource();
+        source.Publish(new ResourceSnapshot { Name = "api", ResourceType = "Deployment" });
+        source.Logs["api"] = [new("listening")];
+        var server = await ResourceServer.StartAsync(source, new ResourceServerOptions { Port = 0 }, ct: ct);
+        using var channel = GrpcChannel.ForAddress(server.Url);
+        var client = new DashboardService.DashboardServiceClient(channel);
+
+        // What a dashboard keeps open: the resources, the interactions and a console log it follows.
+        using var resources = client.WatchResources(new WatchResourcesRequest(), cancellationToken: ct);
+        (await resources.ResponseStream.MoveNext(ct)).ShouldBeTrue();
+        using var logs = client.WatchResourceConsoleLogs(new WatchResourceConsoleLogsRequest { ResourceName = "api" }, cancellationToken: ct);
+        (await logs.ResponseStream.MoveNext(ct)).ShouldBeTrue();
+        using var interactions = client.WatchInteractions(cancellationToken: ct);
+        (await interactions.ResponseStream.MoveNext(ct).WaitAsync(TimeSpan.FromSeconds(10), ct)).ShouldBeTrue();
+
+        // The dashboard is always waiting for the next message.
+        Task[] waiting = [resources.ResponseStream.MoveNext(ct), logs.ResponseStream.MoveNext(ct), interactions.ResponseStream.MoveNext(ct)];
+
+        // Well under the 5 seconds after which stopping gives up on open streams.
+        await server.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3), ct);
+
+        (await Should.ThrowAsync<RpcException>(() => waiting[0])).StatusCode.ShouldBe(StatusCode.Unavailable);
+        (await Should.ThrowAsync<RpcException>(() => waiting[1])).StatusCode.ShouldBe(StatusCode.Unavailable);
+        // Its request side is still open, so the client can see the connection close before it sees the status.
+        await Should.ThrowAsync<RpcException>(() => waiting[2]);
     }
 }

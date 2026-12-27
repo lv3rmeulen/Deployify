@@ -535,6 +535,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - With `kubernetes.namespace`, `deployify dashboard` listed the cluster-internal URLs of every service in the
   namespace on each one. A Deployment now has only those of the Services that lead to its pods, which also
   keeps a blue-green preview's URL off the running version.
+- Ctrl+C stops `deployify dashboard` right away while a dashboard is connected. It took 5 seconds: the
+  resource server waited for the streams the dashboard keeps open, which don't end by themselves.
+- An Aspire dashboard you run yourself recovers when `deployify dashboard` is restarted. When the resource
+  server was away for more than a moment, the dashboard could stay on a loading spinner until it was
+  restarted too: it waits for a message on its interactions call, which now gets one.
 - With `restrictedPodSecurity` (on by default on OpenShift), a container that listens below port 1024,
   such as nginx on 80, crashed: a process that isn't root can't bind such a port, and the
   `NET_BIND_SERVICE` capability doesn't help under `restricted-v2`. Its pod now gets the

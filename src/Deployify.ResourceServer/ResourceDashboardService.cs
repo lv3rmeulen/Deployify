@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Aspire.DashboardService.Proto.V1;
 using Deployify.Core.ResourceSources;
 using Grpc.Core;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ResourceCommandResult = Deployify.Core.ResourceSources.ResourceCommandResult;
 
@@ -20,6 +21,7 @@ internal sealed class ResourceDashboardService(
     ResourceHub hub,
     IResourceSource source,
     ResourceServerOptions options,
+    IHostApplicationLifetime lifetime,
     ILogger<ResourceDashboardService> logger) : DashboardService.DashboardServiceBase
 {
     /// <summary>Same limit as Aspire's own service: a log update stays under 2M characters.</summary>
@@ -34,7 +36,8 @@ internal sealed class ResourceDashboardService(
     public override async Task WatchResources(
         WatchResourcesRequest request, IServerStreamWriter<WatchResourcesUpdate> responseStream, ServerCallContext context)
     {
-        var ct = context.CancellationToken;
+        using var stop = UntilEitherSideStops(context);
+        var ct = stop.Token;
         try
         {
             using var subscription = await hub.SubscribeAsync(ct);
@@ -52,8 +55,10 @@ internal sealed class ResourceDashboardService(
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // The dashboard disconnected.
+            // The dashboard disconnected, or the server is stopping.
         }
+
+        ThrowIfStopping(context);
     }
 
     public override async Task WatchResourceConsoleLogs(
@@ -61,7 +66,8 @@ internal sealed class ResourceDashboardService(
         IServerStreamWriter<WatchResourceConsoleLogsUpdate> responseStream,
         ServerCallContext context)
     {
-        var ct = context.CancellationToken;
+        using var stop = UntilEitherSideStops(context);
+        var ct = stop.Token;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         // Lines are read into a channel and sent in batches: whatever has arrived when the
@@ -114,36 +120,43 @@ internal sealed class ResourceDashboardService(
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // The dashboard closed the log view.
+            // The dashboard closed the log view, or the server is stopping.
         }
         finally
         {
             await cts.CancelAsync();
             await reader;
         }
+
+        ThrowIfStopping(context);
     }
 
     /// <summary>
-    /// Deployify never asks the dashboard's user anything, so this stream stays open and empty until the
-    /// dashboard disconnects. Answering <c>Unimplemented</c> isn't safe: the dashboard (17.0.2) looks for
-    /// that status as soon as the response headers are in, and when it arrives just after, takes the call
-    /// for a lost connection and never shows the resources.
+    /// Deployify never asks the dashboard's user anything, so after one message that means nothing this
+    /// stream stays open and silent until the dashboard disconnects. Answering <c>Unimplemented</c> isn't
+    /// safe: the dashboard (17.0.2) looks for that status as soon as the response headers are in, and when it
+    /// arrives just after, takes the call for a lost connection and never shows the resources.
     /// </summary>
     public override async Task WatchInteractions(
         IAsyncStreamReader<WatchInteractionsRequestUpdate> requestStream,
         IServerStreamWriter<WatchInteractionsResponseUpdate> responseStream,
         ServerCallContext context)
     {
-        // The dashboard waits for the headers, which otherwise only go out with the first message.
-        await context.WriteResponseHeadersAsync([]);
+        using var stop = UntilEitherSideStops(context);
         try
         {
-            await Task.Delay(Timeout.Infinite, context.CancellationToken);
+            // The end of an interaction that never was. After a lost connection, such as a restart of this
+            // server, the dashboard only counts as connected again once this stream brings it a message.
+            await responseStream.WriteAsync(
+                new WatchInteractionsResponseUpdate { InteractionId = 0, Complete = new InteractionComplete() }, stop.Token);
+            await Task.Delay(Timeout.Infinite, stop.Token);
         }
         catch (OperationCanceledException)
         {
             // The dashboard disconnected, or the server is stopping.
         }
+
+        ThrowIfStopping(context);
     }
 
     public override async Task<ResourceCommandResponse> ExecuteResourceCommand(
@@ -184,5 +197,24 @@ internal sealed class ResourceDashboardService(
         }
 
         return response;
+    }
+
+    /// <summary>
+    /// Ends a stream when its client leaves or the server starts stopping. Without the second, stopping waits
+    /// for the streams a dashboard keeps open until it gives up on them.
+    /// </summary>
+    private CancellationTokenSource UntilEitherSideStops(ServerCallContext context)
+        => CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, lifetime.ApplicationStopping);
+
+    /// <summary>
+    /// Tells a client that is still there that the server went away. A stream that just ends reads as
+    /// complete, and the dashboard would ask for it again at once.
+    /// </summary>
+    private void ThrowIfStopping(ServerCallContext context)
+    {
+        if (lifetime.ApplicationStopping.IsCancellationRequested && !context.CancellationToken.IsCancellationRequested)
+        {
+            throw new RpcException(new Status(StatusCode.Unavailable, "The resource server is stopping."));
+        }
     }
 }
