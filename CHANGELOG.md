@@ -496,6 +496,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- `deployify dashboard` on OpenShift exited when it couldn't log in or reach the cluster, although
+  it says it serves anyway: making the resource source logged in, and threw. The resource source
+  and the Kubernetes Secret store now connect when they're first used, without blocking a thread
+  on the login. The dashboard keeps trying at each poll and shows the resources once it can
+  connect, and a command run before then fails with the reason.
+
 - `validate` on OpenShift passed, with only a warning, when it couldn't use the cluster (a wrong or
   expired token, an unreachable API server, a cluster that isn't OpenShift), and called every
   generated file valid without having checked any. So did `ci`'s validate step, leaving the

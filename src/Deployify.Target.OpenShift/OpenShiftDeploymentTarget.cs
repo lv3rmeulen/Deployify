@@ -247,35 +247,42 @@ public sealed class OpenShiftDeploymentTarget
     /// </summary>
     private string? ServerToLogInTo(OpenShiftTargetConfig openshift, KubernetesTargetConfig kubernetes)
     {
+        var (server, warning) = LoginServer(openshift, kubernetes);
+        if (warning is not null)
+        {
+            WarnOnce($"{server}|{openshift.Server}|{kubernetes.KubeConfigPath}|{kubernetes.Context}", warning);
+        }
+
+        return server;
+    }
+
+    /// <summary>
+    /// <see cref="ServerToLogInTo"/> without the warning, for what only needs the answer: the server
+    /// to log in to with a token, or null for the kubeconfig and context as configured, and what
+    /// the environment's settings ignore, to warn about.
+    /// </summary>
+    internal static (string? Server, string? Warning) LoginServer(OpenShiftTargetConfig openshift, KubernetesTargetConfig kubernetes)
+    {
         var ownKubeconfig = !string.IsNullOrWhiteSpace(kubernetes.Context) || !string.IsNullOrWhiteSpace(kubernetes.KubeConfigPath);
         if (!string.IsNullOrEmpty(openshift.Server))
         {
             var server = Secrets.Resolve(openshift.Server);
-            if (server is not null && ownKubeconfig)
-            {
-                WarnOnce($"server|{server}|{kubernetes.KubeConfigPath}|{kubernetes.Context}",
-                    $"openshift.server is set, so Deployify logs in to {server} with a token and ignores " +
-                    "kubernetes.kubeConfigPath and kubernetes.context. Remove one or the other.");
-            }
-
-            return server;
+            return (server, server is not null && ownKubeconfig
+                ? $"openshift.server is set, so Deployify logs in to {server} with a token and ignores " +
+                  "kubernetes.kubeConfigPath and kubernetes.context. Remove one or the other."
+                : null);
         }
 
         if (Environment.GetEnvironmentVariable(ServerVariable) is not { Length: > 0 } fromVariable)
         {
-            return null;
+            return (null, null);
         }
 
-        if (ownKubeconfig)
-        {
-            WarnOnce($"variable|{fromVariable}|{kubernetes.KubeConfigPath}|{kubernetes.Context}",
-                $"{ServerVariable} is set, but this environment names its own kubeconfig or context " +
-                $"(kubernetes.kubeConfigPath or kubernetes.context), so Deployify uses that and ignores {ServerVariable}. " +
-                $"To log in to {fromVariable} with a token instead, set targetConfig.openshift.server to \"env:{ServerVariable}\".");
-            return null;
-        }
-
-        return fromVariable;
+        return ownKubeconfig
+            ? (null, $"{ServerVariable} is set, but this environment names its own kubeconfig or context " +
+                     $"(kubernetes.kubeConfigPath or kubernetes.context), so Deployify uses that and ignores {ServerVariable}. " +
+                     $"To log in to {fromVariable} with a token instead, set targetConfig.openshift.server to \"env:{ServerVariable}\".")
+            : (fromVariable, null);
     }
 
     /// <summary>Logs a warning once per process; ConnectAsync runs for every command a run sends.</summary>
@@ -346,19 +353,20 @@ public sealed class OpenShiftDeploymentTarget
 
     public ISecretStore CreateSecretStore(EnvironmentConfig config, ILogger storeLogger)
     {
-        // Only the Kubernetes Secret store talks to the cluster. The interface is synchronous, and
-        // the CLI has no synchronization context, so blocking on the (cached) connection is safe.
-        var effective = config.Secrets.Backend == SecretBackendType.KubernetesSecret
-            ? ConnectAsync(config, CancellationToken.None).GetAwaiter().GetResult()
-            : Prepare(config);
-        return Kubernetes.CreateSecretStore(effective, storeLogger);
+        // Only the Kubernetes Secret store talks to the cluster; it connects when it's first used.
+        return config.Secrets.Backend == SecretBackendType.KubernetesSecret
+            ? new OpenShiftSecretStore(this, config, storeLogger)
+            : Kubernetes.CreateSecretStore(Prepare(config), storeLogger);
     }
 
     // ── Dashboard and logs ────────────────────────────────────────────────────
 
-    /// <summary>The Kubernetes target's resource source; Route hosts show up as the services' URLs.</summary>
+    /// <summary>
+    /// The Kubernetes target's resource source, connected when it's first watched; Route hosts show up
+    /// as the services' URLs.
+    /// </summary>
     public IResourceSource CreateResourceSource(EnvironmentConfig config, ResourceSourceOptions options, ILoggerFactory loggers)
-        => Kubernetes.CreateResourceSource(ConnectAsync(config, CancellationToken.None).GetAwaiter().GetResult(), options, loggers);
+        => new OpenShiftResourceSource(this, config, options, loggers);
 
     public async IAsyncEnumerable<ServiceLogLine> ReadLogsAsync(
         EnvironmentConfig config, ServiceLogQuery query, [EnumeratorCancellation] CancellationToken ct = default)

@@ -186,4 +186,5 @@ Under `restricted-v2` a container can't bind ports below 1024 either.
 **Destroy** and `apply --prune` remove the service namespaces, as on Kubernetes. Canary and
 blue-green work as on the Kubernetes target, and the Route follows them because it points at the
 service's Service; see [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
-`deployify dashboard` shows each Route's host as the service's URL.
+`deployify dashboard` shows each Route's host as the service's URL. If it can't log in or reach the
+cluster yet, it serves anyway and keeps trying, and the resources appear once it can.
