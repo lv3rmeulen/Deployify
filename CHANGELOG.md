@@ -552,6 +552,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - The resource server always gives the Aspire dashboard a creation time. A resource without one made the
   dashboard stop showing resources. The built-in targets always have one; a source that doesn't know it can now
   leave it out.
+- The resource server starts watching again when a resource source fails, and dashboards see the last known
+  state until then. It used to give up, so a dashboard that connected later got old data and no updates. The
+  built-in targets already kept trying themselves.
 - With `restrictedPodSecurity` (on by default on OpenShift), a container that listens below port 1024,
   such as nginx on 80, crashed: a process that isn't root can't bind such a port, and the
   `NET_BIND_SERVICE` capability doesn't help under `restricted-v2`. Its pod now gets the

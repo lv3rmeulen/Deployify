@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Aspire.DashboardService.Proto.V1;
@@ -346,5 +347,79 @@ public sealed class ResourceServerShutdownTests
         (await Should.ThrowAsync<RpcException>(() => waiting[1])).StatusCode.ShouldBe(StatusCode.Unavailable);
         // Its request side is still open, so the client can see the connection close before it sees the status.
         await Should.ThrowAsync<RpcException>(() => waiting[2]);
+    }
+}
+
+/// <summary>A source whose watch doesn't last.</summary>
+public sealed class ResourceServerFailingSourceTests
+{
+    [Fact]
+    public async Task AWatchThatFailsOrEnds_IsStartedAgain_WhileTheDashboardStaysConnected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = new FailingSource();
+        await using var server = await ResourceServer.StartAsync(source, new ResourceServerOptions { Port = 0 }, ct: ct);
+        using var channel = GrpcChannel.ForAddress(server.Url);
+        var client = new DashboardService.DashboardServiceClient(channel);
+
+        using var first = client.WatchResources(new WatchResourcesRequest(), cancellationToken: ct);
+        (await first.ResponseStream.MoveNext(ct)).ShouldBeTrue();
+        first.ResponseStream.Current.InitialData.Resources.Single().State.ShouldBe("Starting");
+
+        // Connects while the watch is down: the last known state, then what the next watch finds.
+        await source.Failed.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        using var second = client.WatchResources(new WatchResourcesRequest(), cancellationToken: ct);
+        (await second.ResponseStream.MoveNext(ct)).ShouldBeTrue();
+        second.ResponseStream.Current.InitialData.Resources.Single().State.ShouldBe("Starting");
+
+        foreach (var dashboard in new[] { first, second })
+        {
+            (await dashboard.ResponseStream.MoveNext(ct).WaitAsync(TimeSpan.FromSeconds(15), ct)).ShouldBeTrue();
+            dashboard.ResponseStream.Current.Changes.Value.Single().Upsert.State.ShouldBe("Running");
+        }
+
+        source.Watches.ShouldBe(3);
+    }
+
+    /// <summary>The first watch fails after one set, the second ends without any, the third works.</summary>
+    private sealed class FailingSource : IResourceSource
+    {
+        private readonly TaskCompletionSource _failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string DisplayName => "Failing";
+
+        public int Watches { get; private set; }
+
+        public Task Failed => _failed.Task;
+
+        public async IAsyncEnumerable<IReadOnlyList<ResourceSnapshot>> WatchAsync([EnumeratorCancellation] CancellationToken ct)
+        {
+            var api = new ResourceSnapshot { Name = "api", ResourceType = "Deployment", State = ResourceStates.Starting };
+            switch (++Watches)
+            {
+                case 1:
+                    yield return [api];
+                    _failed.SetResult();
+                    throw new InvalidOperationException("The connection was closed.");
+                case 2:
+                    yield break;
+                default:
+                    yield return [api with { State = ResourceStates.Running }];
+                    await Task.Delay(Timeout.Infinite, ct);
+                    break;
+            }
+        }
+
+        public async IAsyncEnumerable<ResourceLogLine> WatchLogsAsync(
+            string resourceName, bool follow, [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        public Task<ResourceCommandResult> ExecuteCommandAsync(string resourceName, string commandName, CancellationToken ct)
+            => Task.FromResult(ResourceCommandResult.Failed("Not supported."));
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

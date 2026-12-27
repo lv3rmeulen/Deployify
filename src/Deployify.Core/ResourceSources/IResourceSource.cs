@@ -30,7 +30,8 @@ public interface IResourceSource : IAsyncDisposable
     /// now, not a change. The server compares consecutive sets to find what was added, changed or
     /// removed. Yield a new set whenever something may have changed; yielding an identical set
     /// is harmless. Don't yield an empty set because the platform couldn't be reached: that reads
-    /// as "everything was deleted". Ends when <paramref name="ct"/> is cancelled.
+    /// as "everything was deleted". Ends when <paramref name="ct"/> is cancelled. When it throws or ends before
+    /// that, the server shows the last set and calls this again after a while.
     /// </summary>
     IAsyncEnumerable<IReadOnlyList<ResourceSnapshot>> WatchAsync(CancellationToken ct);
 

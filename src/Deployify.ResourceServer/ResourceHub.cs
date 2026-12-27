@@ -15,6 +15,9 @@ namespace Deployify.ResourceServer;
 /// </summary>
 internal sealed class ResourceHub : IAsyncDisposable
 {
+    private static readonly TimeSpan s_firstRetry = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan s_longestRetry = TimeSpan.FromSeconds(30);
+
     private readonly IResourceSource _source;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
@@ -71,21 +74,54 @@ internal sealed class ResourceHub : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Watches the source until the hub stops. A watch that fails or ends before that is started again, after a
+    /// delay that grows while it keeps failing. Until then dashboards stay connected and see the last known state.
+    /// </summary>
     private async Task RunAsync(CancellationToken ct)
     {
+        var retry = s_firstRetry;
+        var failing = false;
         try
         {
-            await foreach (var set in _source.WatchAsync(ct))
+            while (!ct.IsCancellationRequested)
             {
-                Publish(set);
+                Exception? error = null;
+                try
+                {
+                    await foreach (var set in _source.WatchAsync(ct))
+                    {
+                        Publish(set);
+                        retry = s_firstRetry;
+                        if (failing)
+                        {
+                            _logger.LogInformation("Watching {Source} again.", _source.DisplayName);
+                            failing = false;
+                        }
+                    }
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    error = ex;
+                }
+
+                ct.ThrowIfCancellationRequested();
+
+                // Logged once per outage, not on every try.
+                if (!failing)
+                {
+                    _logger.LogWarning(error, "Watching {Source} stopped; showing the last known state while trying again.",
+                        _source.DisplayName);
+                    failing = true;
+                }
+
+                await Task.Delay(retry, ct);
+                retry = retry * 2 < s_longestRetry ? retry * 2 : s_longestRetry;
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception) when (ct.IsCancellationRequested)
         {
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Watching {Source} stopped.", _source.DisplayName);
+            // The hub is stopping.
         }
         finally
         {
