@@ -195,6 +195,9 @@ public sealed class KubernetesServiceManifest
     /// <summary>Redirect, Allow or None.</summary>
     public string RouteInsecurePolicy { get; set; } = "Redirect";
 
+    /// <summary>routes.canaryWeights: a canary's share is set by the Route's weights rather than its pods.</summary>
+    public bool RouteCanaryWeights { get; set; }
+
     /// <summary>
     /// The port the Route sends requests to: the https binding's with passthrough and reencrypt,
     /// which send TLS on to the pod; null for the public HTTP port.

@@ -232,6 +232,16 @@ public sealed class KubernetesRouteConfig
     public string InsecureEdgeTerminationPolicy { get; set; } = "Redirect";
 
     /// <summary>
+    /// A canary of a service with a Route gets exactly each step's weight of the Route's traffic: the
+    /// Route splits it between the service's Service and a Service of the canary's own
+    /// (<c>alternateBackends</c>). The canary's pods are then out of the service's Service, so requests
+    /// from inside the cluster only reach the running version until promotion. False (the default)
+    /// keeps the canary in the service's Service, where its share follows from the number of pods,
+    /// for every caller. Not for <c>reencrypt</c> Routes, whose canary would need a certificate of its own.
+    /// </summary>
+    public bool CanaryWeights { get; set; }
+
+    /// <summary>
     /// Settings for one service's Route, keyed by service name, such as
     /// <c>"services": { "web": { "termination": "passthrough" } }</c>. What a service leaves unset,
     /// and every service not listed, takes the settings above.

@@ -54,6 +54,7 @@ internal sealed class KubernetesTrafficShifter(ILogger logger)
         var stable = Math.Max(1, KubernetesDeploymentStatus.Parse(live).SpecReplicas);
         var preview = strategy.Kind == RolloutStrategyKind.BlueGreen;
         var name = preview ? PreviewName(service) : CanaryName(service);
+        var weighted = !preview && UsesRouteWeights(svc);
 
         var files = KubernetesManifestBuilder.Build(svc);
         string? configName = null;
@@ -65,9 +66,20 @@ internal sealed class KubernetesTrafficShifter(ILogger logger)
         }
 
         var deployment = files.First(f => f.FileName == "deployment.yaml").Model;
+        // A Route-weighted canary, like a preview, has pods of its own (app: {name}), out of the service's Service.
         await kubectl.ApplyTextAsync(CandidateManifests.Deployment(
-            KubernetesManifestBuilder.ToText(deployment), service, name, preview,
+            KubernetesManifestBuilder.ToText(deployment), service, name, preview || weighted,
             preview ? stable : 1, configName, $"{service}-config", candidateSecret, KubernetesManifestGenerator.SecretName(svc)), ct);
+
+        if (weighted && files.FirstOrDefault(f => f.FileName == "service.yaml").Model is { } canaryService)
+        {
+            // Its own Service, then the Route's second backend, with no traffic yet.
+            await kubectl.ApplyTextAsync(
+                CandidateManifests.PreviewService(KubernetesManifestBuilder.ToText(canaryService), service, name), ct);
+            await kubectl.PatchAsync("route", ns, service, RouteWeightsPatch(name, 0), ct);
+            logger.LogInformation("Route {Namespace}/{Name} now also leads to {Canary}, with no traffic yet (routes.canaryWeights).",
+                ns, service, name);
+        }
 
         string? url = null;
         if (preview && files.FirstOrDefault(f => f.FileName == "service.yaml").Model is { } serviceModel)
@@ -122,10 +134,63 @@ internal sealed class KubernetesTrafficShifter(ILogger logger)
         var live = await kubectl.GetDeploymentJsonAsync(service, ns, ct)
                    ?? throw new InvalidOperationException($"Deployment {ns}/{service} disappeared during the canary.");
         var stable = Math.Max(1, KubernetesDeploymentStatus.Parse(live).SpecReplicas);
+
+        // A canary with a Service of its own is Route-weighted (see StartAsync): the Route sets its share
+        // exactly, and it gets about as many pods as its share of the load needs.
+        if (await kubectl.GetJsonAsync("service", ns, candidate, ct) is not null)
+        {
+            await kubectl.ScaleDeploymentAsync(candidate, ns, WeightedCanaryReplicas(stable, percent), ct);
+            await kubectl.PatchAsync("route", ns, service, RouteWeightsPatch(candidate, percent), ct);
+            return percent;
+        }
+
         var (canary, share) = CanaryReplicas(stable, percent);
         await kubectl.ScaleDeploymentAsync(candidate, ns, canary, ct);
         return share;
     }
+
+    /// <summary>
+    /// Whether a canary of <paramref name="svc"/> is Route-weighted: routes.canaryWeights is on and the
+    /// service has a Route that isn't <c>reencrypt</c>. A reencrypt Route checks the certificate of each
+    /// Service it leads to against that Service's name, and the canary's pods only have the service's.
+    /// </summary>
+    private bool UsesRouteWeights(KubernetesServiceManifest svc)
+    {
+        if (!svc.HasRoute || !svc.RouteCanaryWeights)
+        {
+            return false;
+        }
+
+        if (svc.RouteTermination == "reencrypt")
+        {
+            logger.LogWarning(
+                "{Name} has a reencrypt Route, which routes.canaryWeights doesn't cover: its canary's share follows the number of pods.",
+                svc.ServiceName);
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Pods for a Route-weighted canary at <paramref name="percent"/>: that share of the running pods, at least one.</summary>
+    internal static int WeightedCanaryReplicas(int stable, int percent)
+        => Math.Max(1, (int)Math.Ceiling(stable * Math.Clamp(percent, 0, 100) / 100.0 - 1e-9));
+
+    /// <summary>
+    /// A merge patch giving the Route's own Service 100 - <paramref name="percent"/> and the canary's
+    /// Service <paramref name="percent"/> of its requests.
+    /// </summary>
+    internal static string RouteWeightsPatch(string canary, int percent) => JsonSerializer.Serialize(new
+    {
+        spec = new
+        {
+            to = new { weight = 100 - percent },
+            alternateBackends = new[] { new { kind = "Service", name = canary, weight = percent } }
+        }
+    });
+
+    /// <summary>A merge patch sending all of the Route's requests to its own Service again, as generated.</summary>
+    internal const string RouteResetPatch = """{"spec":{"to":{"weight":null},"alternateBackends":null}}""";
 
     /// <summary>
     /// Canary pods for <paramref name="percent"/> of the traffic next to <paramref name="stable"/>
@@ -160,6 +225,16 @@ internal sealed class KubernetesTrafficShifter(ILogger logger)
             await kubectl.PatchAsync("service", ns, service, SelectorPatch(service), ct);
         }
 
+        // A Route-weighted canary (it has a Service of its own): the Route goes back to the service's own
+        // Service before the canary goes, so no request is sent to a backend being deleted. Neither a
+        // promotion's apply nor helm upgrade takes alternateBackends away, as they never generated it.
+        if (await kubectl.GetJsonAsync("service", ns, CanaryName(service), ct) is not null &&
+            await kubectl.GetJsonAsync("route", ns, service, ct) is not null)
+        {
+            await kubectl.PatchAsync("route", ns, service, RouteResetPatch, ct);
+        }
+
+        await kubectl.DeleteAsync("service", ns, CanaryName(service), ct);
         await kubectl.DeleteAsync("deployment", ns, CanaryName(service), ct);
         await kubectl.DeleteAsync("deployment", ns, PreviewName(service), ct);
         await kubectl.DeleteAsync("service", ns, PreviewName(service), ct);

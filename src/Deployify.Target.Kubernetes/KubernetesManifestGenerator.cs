@@ -147,6 +147,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                         : "routes.insecureEdgeTerminationPolicy";
                     svc.RouteTermination = RouteTermination(own?.Termination ?? routes.Termination, terminationSetting);
                     svc.RouteInsecurePolicy = RouteInsecurePolicy(own?.InsecureEdgeTerminationPolicy ?? routes.InsecureEdgeTerminationPolicy, policySetting);
+                    svc.RouteCanaryWeights = routes.CanaryWeights;
                     if (svc.RouteTermination == "passthrough" && svc.RouteInsecurePolicy == "Allow")
                     {
                         // OpenShift refuses it: the router can't serve plain HTTP for a host whose TLS it never sees.

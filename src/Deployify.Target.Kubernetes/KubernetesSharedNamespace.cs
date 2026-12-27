@@ -197,7 +197,9 @@ public static class KubernetesSharedNamespace
         foreach (var item in items.EnumerateArray())
         {
             var labels = KubernetesNamespaces.LabelsOf(item);
-            if (!labels.TryGetValue("app", out var app) || string.IsNullOrEmpty(app) || labels.ContainsKey(RoleLabel))
+            // A canary or preview (app: {service}-canary) is its service's, not a service of its own.
+            if (!labels.TryGetValue("app", out var app) || string.IsNullOrEmpty(app) || labels.ContainsKey(RoleLabel) ||
+                labels.ContainsKey(Manifests.CandidateManifests.CandidateOfLabel))
             {
                 continue;
             }

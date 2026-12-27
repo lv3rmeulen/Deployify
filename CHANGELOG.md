@@ -13,6 +13,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- `routes.canaryWeights` (OpenShift, off by default) gives a canary exactly each step's weight of the
+  traffic through the service's Route, rather than a share that follows its number of pods (one canary
+  pod next to four got 20% for a 10% step). The canary gets a `<service>-canary` Service, and the
+  Route splits its requests between the two with `alternateBackends`; the Route goes back to the
+  service's own Service before the canary is deleted, at the end of the rollout or on a rollback.
+  The canary's pods are then out of the service's Service, so requests from inside the cluster
+  reach only the running version until promotion. A `reencrypt` Route keeps the pod-count split.
 - `kubernetes.namespace` deploys every service into one existing namespace, such as the OpenShift
   project a team is given, instead of a namespace per service. Deployify then never creates,
   labels, lists or deletes a namespace, so the account only needs rights inside that one (OpenShift's

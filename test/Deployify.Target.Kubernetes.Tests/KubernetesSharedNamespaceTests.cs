@@ -236,6 +236,26 @@ public sealed class KubernetesSharedNamespaceTests
     }
 
     [Fact]
+    public void ACanaryOrPreviewWithPodsOfItsOwn_IsItsServices_NotAServiceOfItsOwn()
+    {
+        var json = new JsonObject
+        {
+            ["items"] = new JsonArray(
+                new JsonObject { ["kind"] = "Deployment", ["metadata"] = new JsonObject { ["labels"] = new JsonObject { ["app"] = "api" } } },
+                new JsonObject
+                {
+                    ["kind"] = "Service",
+                    ["metadata"] = new JsonObject
+                    {
+                        ["labels"] = new JsonObject { ["app"] = "api-canary", [Manifests.CandidateManifests.CandidateOfLabel] = "api" }
+                    }
+                })
+        }.ToJsonString();
+
+        KubernetesSharedNamespace.Services(json).Services.ShouldBe(["api"]);
+    }
+
+    [Fact]
     public async Task Plan_InANamespaceNotClaimedYet_ShowsEveryServiceAsNew_WithoutListingNamespaces()
     {
         using var dir = new TempDir();

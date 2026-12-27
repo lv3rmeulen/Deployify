@@ -63,7 +63,8 @@
           "Routes": {
             "Enabled": true,
             "Termination": "edge",
-            "InsecureEdgeTerminationPolicy": "Redirect"
+            "InsecureEdgeTerminationPolicy": "Redirect",
+            "CanaryWeights": false
           },
           "RestrictedPodSecurity": true
         }

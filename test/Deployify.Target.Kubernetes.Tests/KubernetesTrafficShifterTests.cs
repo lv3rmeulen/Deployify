@@ -152,6 +152,131 @@ public sealed class KubernetesTrafficShifterTests
         patch.Args.ShouldContain("""{"spec":{"selector":{"app":"api-preview"}}}""");
     }
 
+    // ── routes.canaryWeights ─────────────────────────────────────────────────
+
+    /// <summary>The simple manifest with api public, so it gets a Route.</summary>
+    private static AspireManifest PublicApi()
+    {
+        var manifest = Fixtures.SimpleManifest();
+        manifest.Resources["api"].Bindings!["http"] = new AspireBinding { ContainerPort = 8080, Protocol = "http", IsExternal = true };
+        manifest.Resources["api"].Bindings!["https"] = new AspireBinding { ContainerPort = 8443, Scheme = "https", Protocol = "tcp" };
+        return manifest;
+    }
+
+    private static EnvironmentConfig RoutesConfig(bool canaryWeights = true, string termination = "edge")
+        => Fixtures.WithTargetConfig(Fixtures.DefaultConfig(DeploymentTargetType.Kubernetes), "kubernetes", new
+        {
+            namespacePrefix = "test", defaultReplicas = 1, routes = new { canaryWeights, termination }
+        });
+
+    [Theory]
+    [InlineData(4, 10, 1)]
+    [InlineData(4, 50, 2)]
+    [InlineData(3, 34, 2)]
+    [InlineData(1, 1, 1)]
+    [InlineData(5, 100, 5)]
+    public void WeightedCanaryReplicas_CarryAboutItsShareOfTheLoad(int stable, int percent, int replicas)
+        => KubernetesTrafficShifter.WeightedCanaryReplicas(stable, percent).ShouldBe(replicas);
+
+    [Fact]
+    public async Task StartCanary_WithRouteWeights_GetsPodsAndAServiceOfItsOwn_AndTheRouteASecondBackendWithNoTraffic()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["get", "deployment", "api"], Ok(Deployment("api", 4, 4, 4)))
+            .When(["get", "service", "api"], Ok(Service("api")));
+
+        var started = await Target(fake).StartCandidateAsync(PublicApi(), RoutesConfig(), "out", "api",
+            Strategy(RolloutStrategyKind.Canary), new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "4" }, Ct);
+
+        started.Success.ShouldBeTrue(started.Error);
+        var applied = fake.Calls.Where(c => c.Args.Contains("apply") && c.Stdin is not null).Select(c => c.Stdin!).ToList();
+        var deployment = applied.Single(y => y.Contains("kind: Deployment") && y.Contains("name: api-canary"));
+        // Out of the service's Service: its pods have app: api-canary.
+        System.Text.RegularExpressions.Regex.Count(deployment, "app: api-canary\n").ShouldBe(2);
+        deployment.ShouldNotContain("deployify/track");
+        applied.ShouldContain(y => y.Contains("kind: Service") && y.Contains("name: api-canary") && y.Contains("app: api-canary"));
+        var route = fake.Calls.Single(c => c.Args.Contains("patch") && c.Args.Contains("route"));
+        route.Args.ShouldContain("""{"spec":{"to":{"weight":100},"alternateBackends":[{"kind":"Service","name":"api-canary","weight":0}]}}""");
+    }
+
+    [Fact]
+    public async Task StartCanary_WithoutTheSetting_StaysInTheServicesService_AndLeavesTheRouteAlone()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["get", "deployment", "api"], Ok(Deployment("api", 4, 4, 4)))
+            .When(["get", "service", "api"], Ok(Service("api")));
+
+        await Target(fake).StartCandidateAsync(PublicApi(), RoutesConfig(canaryWeights: false), "out", "api",
+            Strategy(RolloutStrategyKind.Canary), new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "4" }, Ct);
+
+        fake.Calls.Where(c => c.Stdin is not null).Select(c => c.Stdin!)
+            .Single(y => y.Contains("kind: Deployment") && y.Contains("name: api-canary")).ShouldContain("deployify/track: canary");
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("patch") && c.Args.Contains("route"));
+        fake.Calls.ShouldNotContain(c => c.Stdin != null && c.Stdin.Contains("kind: Service") && c.Stdin.Contains("name: api-canary"));
+    }
+
+    [Fact]
+    public async Task StartCanary_OfAReencryptRoute_KeepsThePodSplit()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["get", "deployment", "api"], Ok(Deployment("api", 4, 4, 4)))
+            .When(["get", "service", "api"], Ok(Service("api")));
+
+        var started = await Target(fake).StartCandidateAsync(PublicApi(), RoutesConfig(termination: "reencrypt"), "out", "api",
+            Strategy(RolloutStrategyKind.Canary), new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "4" }, Ct);
+
+        started.Success.ShouldBeTrue(started.Error);
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("patch") && c.Args.Contains("route"));
+    }
+
+    [Fact]
+    public async Task ShiftCanary_WithRouteWeights_GivesItExactlyTheStepsWeight()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["get", "deployment", "api"], Ok(Deployment("api", 4, 4, 4)))
+            .When(["get", "service", "api-canary"], Ok(Service("api-canary")));
+
+        var share = await Target(fake).ShiftTrafficAsync(RoutesConfig(), "api", "api-canary", 10, Ct);
+
+        share.ShouldBe(10);
+        fake.Calls.ShouldContain(c => c.Args.Contains("scale") && c.Args.Contains("deployment/api-canary") && c.Args.Contains("--replicas=1"));
+        fake.Calls.Single(c => c.Args.Contains("patch") && c.Args.Contains("route")).Args
+            .ShouldContain("""{"spec":{"to":{"weight":90},"alternateBackends":[{"kind":"Service","name":"api-canary","weight":10}]}}""");
+    }
+
+    [Fact]
+    public async Task Restore_OfARouteWeightedCanary_PutsTheRouteBack_BeforeTheCanaryGoes()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["get", "service", "api"], Ok(Service("api")))
+            .When(["get", "service", "api-canary"], Ok(Service("api-canary")))
+            .When(["get", "route", "api"], Ok("""{"metadata":{"name":"api"}}"""))
+            .When(["get", "deployment", "api"], Ok(Deployment("api", 4, 3, 3)));
+
+        await Target(fake).RestoreAsync(RoutesConfig(), new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "4" }, Ct);
+
+        var reset = fake.Calls.FindIndex(c => c.Args.Contains("patch") && c.Args.Contains("route") &&
+                                              c.Args.Contains(KubernetesTrafficShifter.RouteResetPatch));
+        reset.ShouldBeGreaterThanOrEqualTo(0);
+        fake.Calls.FindIndex(c => c.Args.Contains("delete") && c.Args.Contains("service") && c.Args.Contains("api-canary"))
+            .ShouldBeGreaterThan(reset);
+        fake.Calls.FindIndex(c => c.Args.Contains("delete") && c.Args.Contains("deployment") && c.Args.Contains("api-canary"))
+            .ShouldBeGreaterThan(reset);
+    }
+
+    [Fact]
+    public async Task Restore_OfAPodSplitCanary_NeverAsksForARoute()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["get", "service", "api"], Ok(Service("api")))
+            .When(["get", "deployment", "api"], Ok(Deployment("api", 4, 3, 3)));
+
+        await Target(fake).RestoreAsync(Fixtures.KubernetesConfig(), new ServiceSnapshot { ServiceName = "api", Existed = true, Revision = "4" }, Ct);
+
+        // A plain Kubernetes cluster has no routes resource: kubectl would fail.
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("route"));
+    }
+
     [Fact]
     public async Task ObserveCandidate_JudgesTheLatestGeneration()
     {

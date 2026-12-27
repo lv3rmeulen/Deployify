@@ -69,7 +69,8 @@
             "Enabled": true,
             "BaseDomain": "apps.ocp.example.com",
             "Termination": "edge",
-            "InsecureEdgeTerminationPolicy": "Redirect"
+            "InsecureEdgeTerminationPolicy": "Redirect",
+            "CanaryWeights": false
           },
           "RestrictedPodSecurity": true
         }

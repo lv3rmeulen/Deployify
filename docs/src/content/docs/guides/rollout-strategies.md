@@ -57,7 +57,7 @@ deploy. On Nomad, so is one that is scaled to 0 or back up from 0.
 
 | Target | Canary | Blue-green | Who moves the traffic | Traffic precision |
 |---|---|---|---|---|
-| Kubernetes, OVHcloud, OpenShift | ✓ | ✓ | Deployify | by number of pods |
+| Kubernetes, OVHcloud, OpenShift | ✓ | ✓ | Deployify | by number of pods; exact through an OpenShift Route with `routes.canaryWeights` |
 | Helm | ✓ | — | Deployify | by number of pods |
 | Nomad, Nomad + Consul | ✓ | ✓ | Deployify (Nomad canaries) | set once, by number of canaries |
 | Azure Container Apps | ✓ | ✓ | Deployify | exact |
@@ -108,8 +108,10 @@ service.
 `<service>-canary`, with the same `app` label, so the service's Service spreads requests over the
 old and new pods. Its share follows from the number of pods: with N pods running, c canary pods
 get c / (N + c) of the requests, so weights are rounded, and the first canary pod gets traffic as
-soon as it is ready. The output says what share each step really got. Blue-green starts a full-size
-`<service>-preview` Deployment and a `<service>-preview` Service to try it at
+soon as it is ready. The output says what share each step really got. On OpenShift,
+`routes.canaryWeights` splits a Route's traffic by the exact weights instead, for traffic through
+the Route only ([details](/Deployify/targets/openshift/#canary-weights-through-the-route)).
+Blue-green starts a full-size `<service>-preview` Deployment and a `<service>-preview` Service to try it at
 (`http://<service>-preview.<namespace>.svc.cluster.local:<port>`). The switch points the service's
 Service selector at the preview's pods. Promotion applies the generated manifests, so the
 service's own Deployment rolls out the new version (for blue-green while the Service still points

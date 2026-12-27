@@ -120,6 +120,9 @@ than deploy as the pod.
 
   `explain` shows the termination each service ends up with. Deployify warns about a name that
   gets no Route (not in the AppHost, or with no external HTTP endpoint), since it's likely a typo.
+- `routes.canaryWeights`: `false` by default. Set it to `true` to give a canary exactly each step's
+  weight of the traffic that comes through the service's Route. See
+  [Canary weights through the Route](#canary-weights-through-the-route).
 - `restrictedPodSecurity`: `true` by default. Turn it off only if the service account may use a
   less restrictive SCC, such as `anyuid`.
 
@@ -210,5 +213,26 @@ Under `restricted-v2` a container can't bind ports below 1024 either.
 **Destroy** and `apply --prune` remove the service namespaces, as on Kubernetes. Canary and
 blue-green work as on the Kubernetes target, and the Route follows them because it points at the
 service's Service; see [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
+That makes a canary's share depend on its number of pods: one canary pod next to four running
+pods gets 20% of the requests, even for a 10% step.
 `deployify dashboard` shows each Route's host as the service's URL. If it can't log in or reach the
 cluster yet, it serves anyway and keeps trying, and the resources appear once it can.
+
+## Canary weights through the Route
+
+With `routes.canaryWeights` on, a canary of a service with a Route gets exactly each step's weight
+of the Route's traffic instead. The canary's pods get a Service of their own, `<service>-canary`,
+and the Route splits its requests between the two Services (`alternateBackends`): at a 10% step,
+90 to the service's Service and 10 to the canary's. The canary runs about as many pods as its share
+of the load needs, at least one. Before the canary is deleted, at the end of the rollout or when it
+is rolled back, the Route sends everything to the service's own Service again.
+
+The trade-off: the canary's pods are no longer in the service's Service, so requests from other
+services inside the cluster reach only the running version until promotion. Only the Route's
+traffic tests the canary. Keep the setting off when that traffic should test it too.
+
+By default the router keeps a client on one backend with a cookie (on `passthrough` Routes, which
+it can't read, by the client's address), so a user stays on the same version from one request to
+the next. A service without a Route, and one whose Route is `reencrypt`, keeps the pod-count
+split: a `reencrypt` Route checks each Service's certificate against that Service's name, and the
+canary's pods only have the service's certificate. Deployify warns when it falls back for that reason.
