@@ -151,6 +151,30 @@ public sealed class ResourceServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WatchResources_AlwaysSendsACreationTime_WhichTheDashboardCannotDoWithout()
+    {
+        var started = new DateTimeOffset(2026, 11, 1, 12, 0, 0, TimeSpan.Zero);
+        var unknown = new ResourceSnapshot { Name = "unknown", ResourceType = "Pod" };
+        var running = new ResourceSnapshot { Name = "running", ResourceType = "Pod", StartedAt = started };
+        var before = DateTimeOffset.UtcNow;
+        _source.Publish(unknown, running);
+        using var call = Client().WatchResources(new WatchResourcesRequest(), Auth(), cancellationToken: Ct);
+        (await call.ResponseStream.MoveNext(Ct)).ShouldBeTrue();
+
+        var initial = call.ResponseStream.Current.InitialData.Resources;
+        var firstSeen = initial.Single(r => r.Name == "unknown").CreatedAt;
+        firstSeen.ToDateTimeOffset().ShouldBeInRange(before, DateTimeOffset.UtcNow);
+        initial.Single(r => r.Name == "running").CreatedAt.ToDateTimeOffset().ShouldBe(started);
+
+        // Polls that find nothing new send nothing; after a restart or another change, the time is still the first one.
+        _source.Publish(unknown, running);
+        _source.Publish(unknown with { State = ResourceStates.Running }, running with { StartedAt = started.AddHours(1) });
+        (await call.ResponseStream.MoveNext(Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct)).ShouldBeTrue();
+        call.ResponseStream.Current.Changes.Value.Select(c => (c.Upsert.Name, c.Upsert.State, c.Upsert.CreatedAt)).ShouldBe(
+            [("unknown", "Running", firstSeen), ("running", "", initial.Single(r => r.Name == "running").CreatedAt)]);
+    }
+
+    [Fact]
     public async Task ASecondDashboard_GetsTheSameState()
     {
         _source.Publish(Api, ApiPod);

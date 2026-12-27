@@ -24,6 +24,10 @@ public sealed record ResourceSnapshot
     /// <summary>How the state is coloured.</summary>
     public ResourceStateStyle? StateStyle { get; init; }
 
+    /// <summary>
+    /// When it was created. Null when the platform doesn't say; the server then uses <see cref="StartedAt"/>, or
+    /// when it first saw the resource.
+    /// </summary>
     public DateTimeOffset? CreatedAt { get; init; }
 
     public DateTimeOffset? StartedAt { get; init; }

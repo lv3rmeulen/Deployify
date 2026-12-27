@@ -103,6 +103,7 @@ internal sealed class ResourceHub : IAsyncDisposable
     {
         lock (_gate)
         {
+            set = [.. set.Select(WithCreatedAt)];
             var changes = Order(ResourceSetDiff.Compare(_current, set));
             _current = ResourceSetDiff.ToMap(set);
             if (changes.Count > 0)
@@ -116,6 +117,19 @@ internal sealed class ResourceHub : IAsyncDisposable
 
         _firstSet.TrySetResult();
     }
+
+    /// <summary>
+    /// The dashboard needs a creation time: it stops watching for good at a resource without one. For a source
+    /// that doesn't know it, that is when the resource started, or else when it was first seen. It stays the
+    /// same from then on, so that a poll that finds nothing new sends nothing.
+    /// </summary>
+    private ResourceSnapshot WithCreatedAt(ResourceSnapshot resource)
+        => resource.CreatedAt is not null
+            ? resource
+            : resource with
+            {
+                CreatedAt = _current.GetValueOrDefault(resource.Name)?.CreatedAt ?? resource.StartedAt ?? DateTimeOffset.UtcNow
+            };
 
     /// <summary>Upserts parents before children, then deletions children before parents.</summary>
     private static IReadOnlyList<ResourceChange> Order(IReadOnlyList<ResourceChange> changes)
