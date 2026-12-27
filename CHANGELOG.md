@@ -13,6 +13,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- OpenShift Routes can be set per service: `routes.services.{service}` takes `termination` and
+  `insecureEdgeTerminationPolicy`, over the environment's `routes` settings. One environment can
+  then re-encrypt to its projects, pass TLS through to a container that terminates it itself, and
+  keep `edge` for a service with no `https` endpoint. `explain` shows each service's termination,
+  and Deployify warns about a listed service that gets no Route. A `passthrough` Route with
+  `insecureEdgeTerminationPolicy: Allow`, which OpenShift refuses, now stops `plan` instead.
 - `helm.chartVersionFromContent` adds a hash of each chart's files to its version as build metadata
   (`0.1.0+3f2a9c1d04be`), so a chart's version changes exactly when the chart does. Off by default;
   the Secret isn't part of the hash.
@@ -489,6 +495,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   unchanged; a few values are quoted differently.
 
 ### Fixed
+
+- On OpenShift, `routes.termination: passthrough` and `reencrypt` sent TLS to the service's
+  plain-HTTP port, so every request failed. Their Route now goes to the service's `https`
+  endpoint. With `reencrypt`, Deployify has OpenShift's service CA issue the Service a certificate,
+  mounts it in the pod, and sets a project up to serve HTTPS with it, so traffic is encrypted all
+  the way to the pod. `passthrough` is refused for a project, since nothing there has a
+  certificate for the Route's host. Either one is refused for a service without an `https`
+  endpoint.
 
 - On OpenShift, the check that the cluster serves Routes was skipped inside a pod without
   kubectl, where Deployify deploys through the Kubernetes API. Pointed at a cluster that isn't

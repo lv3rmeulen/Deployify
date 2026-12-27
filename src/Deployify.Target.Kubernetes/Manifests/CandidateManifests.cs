@@ -127,12 +127,26 @@ internal static class CandidateManifests
         return Save(stream);
     }
 
-    /// <summary>The service's Service under <paramref name="name"/>, selecting the preview's pods.</summary>
+    /// <summary>
+    /// The service's Service under <paramref name="name"/>, selecting the preview's pods. Without the
+    /// serving-certificate annotation: OpenShift's service CA issues one Service per Secret, and the
+    /// preview's pods mount the certificate of the service's own Service, which the Route uses once
+    /// its selector is switched.
+    /// </summary>
     public static string PreviewService(string serviceYaml, string service, string name)
     {
         var (stream, root) = Load(serviceYaml);
         var metadata = Map(root, "metadata");
         metadata.Children[new YamlScalarNode("name")] = new YamlScalarNode(name);
+        if (metadata.Children.TryGetValue(new YamlScalarNode("annotations"), out var node) && node is YamlMappingNode annotations)
+        {
+            annotations.Children.Remove(new YamlScalarNode(KubernetesManifestGenerator.ServingCertificateAnnotation));
+            if (annotations.Children.Count == 0)
+            {
+                metadata.Children.Remove(new YamlScalarNode("annotations"));
+            }
+        }
+
         Labels(metadata, service);
         Map(Map(root, "spec"), "selector").Children[new YamlScalarNode("app")] = new YamlScalarNode(name);
         return Save(stream);

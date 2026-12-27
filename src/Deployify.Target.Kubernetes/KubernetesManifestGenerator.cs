@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -134,8 +135,23 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                     var domain = string.IsNullOrWhiteSpace(routes.BaseDomain) ? kubernetesConfig.IngressBaseDomain : routes.BaseDomain.Trim();
                     svc.HasRoute = true;
                     svc.RouteHost = string.IsNullOrWhiteSpace(domain) ? null : $"{HostLabel(kubernetesConfig, name)}.{domain}";
-                    svc.RouteTermination = RouteTermination(routes.Termination);
-                    svc.RouteInsecurePolicy = RouteInsecurePolicy(routes.InsecureEdgeTerminationPolicy);
+                    // routes.services.{name} wins over routes, setting by setting.
+                    var own = routes.For(name);
+                    var terminationSetting = own?.Termination is not null ? $"routes.services.{name}.termination" : "routes.termination";
+                    var policySetting = own?.InsecureEdgeTerminationPolicy is not null
+                        ? $"routes.services.{name}.insecureEdgeTerminationPolicy"
+                        : "routes.insecureEdgeTerminationPolicy";
+                    svc.RouteTermination = RouteTermination(own?.Termination ?? routes.Termination, terminationSetting);
+                    svc.RouteInsecurePolicy = RouteInsecurePolicy(own?.InsecureEdgeTerminationPolicy ?? routes.InsecureEdgeTerminationPolicy, policySetting);
+                    if (svc.RouteTermination == "passthrough" && svc.RouteInsecurePolicy == "Allow")
+                    {
+                        // OpenShift refuses it: the router can't serve plain HTTP for a host whose TLS it never sees.
+                        throw new InvalidOperationException(
+                            $"'{name}' has a passthrough Route, which can't allow plain HTTP: set {policySetting} to " +
+                            "'Redirect' or 'None'.");
+                    }
+
+                    ApplyRouteTls(svc, resource, terminationSetting);
                 }
             }
             else if (kubernetesConfig.GenerateIngress && externalHttp && kubernetesConfig.IngressBaseDomain is not null)
@@ -166,6 +182,17 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             }
 
             results.Add(svc);
+        }
+
+        if (kubernetesConfig.Routes is { Enabled: true } routeConfig)
+        {
+            foreach (var listed in (routeConfig.Services?.Keys ?? Enumerable.Empty<string>()).Where(s =>
+                         !results.Any(r => r.HasRoute && string.Equals(r.ServiceName, s, StringComparison.OrdinalIgnoreCase))))
+            {
+                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                    "routes.services lists '{Service}', which gets no Route: it isn't in the AppHost, or has no external " +
+                    "HTTP endpoint. Its settings are not used.", listed);
+            }
         }
 
         Unresolved = [.. resolver.Unresolved];
@@ -392,17 +419,73 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     private static readonly string[] s_insecurePolicies = ["Redirect", "Allow", "None"];
 
     /// <summary>routes.termination, checked: edge, passthrough, reencrypt or none.</summary>
-    internal static string RouteTermination(string? value)
+    internal static string RouteTermination(string? value, string setting = "routes.termination")
     {
         var termination = string.IsNullOrWhiteSpace(value) ? "edge" : value.Trim().ToLowerInvariant();
         return s_terminations.Contains(termination)
             ? termination
             : throw new InvalidOperationException(
-                $"routes.termination '{value}' is not valid: use {string.Join(", ", s_terminations)}.");
+                $"{setting} '{value}' is not valid: use {string.Join(", ", s_terminations)}.");
+    }
+
+    /// <summary>Where a pod finds the certificate OpenShift's service CA issued its Service (tls.crt, tls.key).</summary>
+    public const string ServingCertificatePath = "/var/run/secrets/deployify/tls";
+
+    /// <summary>The Service annotation that has OpenShift's service CA issue a certificate into a Secret.</summary>
+    public const string ServingCertificateAnnotation = "service.beta.openshift.io/serving-cert-secret-name";
+
+    /// <summary>The Secret OpenShift's service CA writes the Service's certificate to.</summary>
+    public static string ServingCertificateSecretName(KubernetesServiceManifest svc) => $"{svc.ServiceName}-tls";
+
+    /// <summary>
+    /// passthrough and reencrypt send TLS on to the pod, so their Route goes to the service's https
+    /// binding, not the plain-HTTP one. Deployed project pods serve no TLS of their own (only
+    /// HTTP_PORTS), so with reencrypt Deployify gives them the certificate OpenShift's service CA
+    /// issues the Service, and the Kestrel settings to serve HTTPS with it on that port; a container
+    /// gets the certificate mounted and is configured to use it by its own settings. passthrough
+    /// needs a certificate valid for the Route's host, which only a container can bring.
+    /// </summary>
+    private static void ApplyRouteTls(KubernetesServiceManifest svc, AspireResource resource, string setting)
+    {
+        if (svc.RouteTermination is not ("passthrough" or "reencrypt"))
+        {
+            return;
+        }
+
+        var https = svc.Ports
+                        .Where(p => p.IsHttp && string.Equals(p.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(p => p.IsExternal)
+                        .FirstOrDefault()
+                    ?? throw new InvalidOperationException(
+                        $"{setting} is '{svc.RouteTermination}', which sends TLS on to the pod, but '{svc.ServiceName}' has " +
+                        $"no https endpoint to send it to. Give it one (WithHttpsEndpoint), or set " +
+                        $"routes.services.{svc.ServiceName}.termination to 'edge'.");
+
+        if (svc.RouteTermination == "passthrough" && resource.IsProject)
+        {
+            throw new InvalidOperationException(
+                $"{setting} is 'passthrough', which leaves TLS to the pod, but '{svc.ServiceName}' is a project, and " +
+                "Deployify gives project pods no certificate for the Route's host. Set " +
+                $"routes.services.{svc.ServiceName}.termination to 'reencrypt' for TLS all the way to the pod, or to 'edge'.");
+        }
+
+        svc.RouteTargetPort = https.Name;
+        if (svc.RouteTermination != "reencrypt")
+        {
+            return;
+        }
+
+        svc.UsesServingCertificate = true;
+        if (resource.IsProject)
+        {
+            svc.Env["HTTPS_PORTS"] = https.ContainerPort.ToString(CultureInfo.InvariantCulture);
+            svc.Env["ASPNETCORE_Kestrel__Certificates__Default__Path"] = $"{ServingCertificatePath}/tls.crt";
+            svc.Env["ASPNETCORE_Kestrel__Certificates__Default__KeyPath"] = $"{ServingCertificatePath}/tls.key";
+        }
     }
 
     /// <summary>routes.insecureEdgeTerminationPolicy, checked and in the API's spelling.</summary>
-    internal static string RouteInsecurePolicy(string? value)
+    internal static string RouteInsecurePolicy(string? value, string setting = "routes.insecureEdgeTerminationPolicy")
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -411,7 +494,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
 
         return s_insecurePolicies.FirstOrDefault(p => p.Equals(value.Trim(), StringComparison.OrdinalIgnoreCase))
                ?? throw new InvalidOperationException(
-                   $"routes.insecureEdgeTerminationPolicy '{value}' is not valid: use {string.Join(", ", s_insecurePolicies)}.");
+                   $"{setting} '{value}' is not valid: use {string.Join(", ", s_insecurePolicies)}.");
     }
 
     /// <summary>The host part of a registry reference such as <c>registry.example.com:5000/team/app</c>.</summary>

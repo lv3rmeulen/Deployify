@@ -94,6 +94,22 @@ public sealed class KubernetesTrafficShifterTests
     }
 
     [Fact]
+    public async Task PreviewService_DoesntAskForTheServingCertificate_TheServicesOwnHasIt()
+    {
+        var svc = await ApiAsync();
+        svc.UsesServingCertificate = true;
+        var service = KubernetesManifestBuilder.ToText(KubernetesManifestBuilder.Build(svc).Single(f => f.FileName == "service.yaml").Model);
+        service.ShouldContain(KubernetesManifestGenerator.ServingCertificateAnnotation);
+
+        var yaml = CandidateManifests.PreviewService(service, "api", "api-preview");
+
+        // OpenShift's service CA issues each Secret to one Service only.
+        yaml.ShouldNotContain(KubernetesManifestGenerator.ServingCertificateAnnotation);
+        yaml.ShouldNotContain("annotations:");
+        yaml.ShouldContain("name: api-preview");
+    }
+
+    [Fact]
     public async Task StartCanary_AppliesConfigCopyAndOnePodDeployment()
     {
         var fake = new FakeProcessRunner()

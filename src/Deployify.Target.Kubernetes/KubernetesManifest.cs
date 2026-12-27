@@ -186,6 +186,19 @@ public sealed class KubernetesServiceManifest
     /// <summary>Redirect, Allow or None.</summary>
     public string RouteInsecurePolicy { get; set; } = "Redirect";
 
+    /// <summary>
+    /// The port the Route sends requests to: the https binding's with passthrough and reencrypt,
+    /// which send TLS on to the pod; null for the public HTTP port.
+    /// </summary>
+    public string? RouteTargetPort { get; set; }
+
+    /// <summary>
+    /// reencrypt: OpenShift's service CA issues the Service a certificate, which the pod mounts at
+    /// <see cref="KubernetesManifestGenerator.ServingCertificatePath"/> and a project serves HTTPS
+    /// with. The router trusts that CA without being told.
+    /// </summary>
+    public bool UsesServingCertificate { get; set; }
+
     /// <summary>Pods carry the restricted Pod Security Standard's security context.</summary>
     public bool RestrictedPodSecurity { get; set; }
     // ── Command and volumes ───────────────────────────────────────────────────

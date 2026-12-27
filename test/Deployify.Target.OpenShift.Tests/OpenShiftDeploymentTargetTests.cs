@@ -85,14 +85,14 @@ public sealed class OpenShiftDeploymentTargetTests
         using var dir = new TempDir();
         var config = Fixtures.Config(new
         {
-            routes = new { baseDomain = "apps.shop.example.com", termination = "Passthrough", insecureEdgeTerminationPolicy = "none" }
+            routes = new { baseDomain = "apps.shop.example.com", termination = "Reencrypt", insecureEdgeTerminationPolicy = "none" }
         });
 
-        await Target(new FakeProcessRunner()).GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+        await Target(new FakeProcessRunner()).GenerateAsync(Fixtures.WithHttps(), config, dir.Path, Ct);
 
         var route = File.ReadAllText(dir.File("api", "route.yaml"));
         route.ShouldContain("host: \"api.apps.shop.example.com\"");
-        route.ShouldContain("termination: passthrough");
+        route.ShouldContain("termination: reencrypt");
         route.ShouldContain("insecureEdgeTerminationPolicy: None");
     }
 
@@ -105,6 +105,96 @@ public sealed class OpenShiftDeploymentTargetTests
             Fixtures.Manifest(), Fixtures.Config(new { routes = new { termination = "none" } }), dir.Path, Ct);
 
         File.ReadAllText(dir.File("api", "route.yaml")).ShouldNotContain("tls:");
+    }
+
+    [Fact]
+    public async Task EdgeTermination_GoesToThePlainHttpPort_WithNoCertificate()
+    {
+        using var dir = new TempDir();
+
+        await Target(new FakeProcessRunner()).GenerateAsync(Fixtures.WithHttps(), Fixtures.Config(), dir.Path, Ct);
+
+        File.ReadAllText(dir.File("api", "route.yaml")).ShouldContain("targetPort: http\n");
+        File.ReadAllText(dir.File("api", "service.yaml")).ShouldNotContain("serving-cert");
+        File.ReadAllText(dir.File("api", "deployment.yaml")).ShouldNotContain("HTTPS_PORTS");
+    }
+
+    [Fact]
+    public async Task Reencrypt_GivesAProjectTheServiceCasCertificate_AndServesHttpsWithIt()
+    {
+        using var dir = new TempDir();
+
+        await Target(new FakeProcessRunner()).GenerateAsync(
+            Fixtures.WithHttps(), Fixtures.Config(new { routes = new { termination = "reencrypt" } }), dir.Path, Ct);
+
+        var route = File.ReadAllText(dir.File("api", "route.yaml"));
+        route.ShouldContain("targetPort: https\n");
+        route.ShouldContain("termination: reencrypt");
+        File.ReadAllText(dir.File("api", "service.yaml"))
+            .ShouldContain("service.beta.openshift.io/serving-cert-secret-name: \"api-tls\"");
+        var deployment = File.ReadAllText(dir.File("api", "deployment.yaml"));
+        deployment.ShouldContain("secretName: api-tls");
+        deployment.ShouldContain("mountPath: /var/run/secrets/deployify/tls");
+        var config = File.ReadAllText(dir.File("api", "configmap.yaml"));
+        config.ShouldContain("HTTP_PORTS: \"8081\"");
+        config.ShouldContain("HTTPS_PORTS: \"8082\"");
+        config.ShouldContain("ASPNETCORE_Kestrel__Certificates__Default__Path: \"/var/run/secrets/deployify/tls/tls.crt\"");
+        config.ShouldContain("ASPNETCORE_Kestrel__Certificates__Default__KeyPath: \"/var/run/secrets/deployify/tls/tls.key\"");
+    }
+
+    [Fact]
+    public async Task Reencrypt_GivesAContainerTheCertificate_ButLeavesItsSettingsAlone()
+    {
+        using var dir = new TempDir();
+
+        await Target(new FakeProcessRunner()).GenerateAsync(
+            Fixtures.WithHttps(), Fixtures.Config(new { routes = new { termination = "reencrypt" } }), dir.Path, Ct);
+
+        File.ReadAllText(dir.File("web", "route.yaml")).ShouldContain("targetPort: https\n");
+        File.ReadAllText(dir.File("web", "deployment.yaml")).ShouldContain("mountPath: /var/run/secrets/deployify/tls");
+        File.ReadAllText(dir.File("web", "deployment.yaml")).ShouldNotContain("Kestrel");
+        (File.Exists(dir.File("web", "configmap.yaml")) ? File.ReadAllText(dir.File("web", "configmap.yaml")) : "")
+            .ShouldNotContain("HTTPS_PORTS");
+    }
+
+    [Fact]
+    public async Task Passthrough_GoesToAContainersHttpsPort_WithNoCertificateOfOpenShifts()
+    {
+        using var dir = new TempDir();
+        var manifest = Fixtures.WithHttps();
+        manifest.Resources.Remove("api");
+
+        await Target(new FakeProcessRunner()).GenerateAsync(
+            manifest, Fixtures.Config(new { routes = new { termination = "passthrough" } }), dir.Path, Ct);
+
+        File.ReadAllText(dir.File("web", "route.yaml")).ShouldContain("targetPort: https\n");
+        File.ReadAllText(dir.File("web", "service.yaml")).ShouldNotContain("serving-cert");
+        File.ReadAllText(dir.File("web", "deployment.yaml")).ShouldNotContain("/var/run/secrets/deployify/tls");
+    }
+
+    [Fact]
+    public async Task Passthrough_ToAProject_IsRefused_SinceNothingThereServesTlsForTheRoutesHost()
+    {
+        using var dir = new TempDir();
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Target(new FakeProcessRunner()).GenerateAsync(
+            Fixtures.WithHttps(), Fixtures.Config(new { routes = new { termination = "passthrough" } }), dir.Path, Ct));
+
+        ex.Message.ShouldContain("'api' is a project");
+        ex.Message.ShouldContain("'reencrypt'");
+    }
+
+    [Theory]
+    [InlineData("passthrough")]
+    [InlineData("reencrypt")]
+    public async Task TlsToThePod_WithoutAnHttpsEndpoint_IsRefused(string termination)
+    {
+        using var dir = new TempDir();
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Target(new FakeProcessRunner()).GenerateAsync(
+            Fixtures.Manifest(), Fixtures.Config(new { routes = new { termination } }), dir.Path, Ct));
+
+        ex.Message.ShouldContain("'api' has no https endpoint");
     }
 
     [Fact]

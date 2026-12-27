@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
 
 namespace Deployify.Target.Kubernetes;
@@ -191,8 +193,11 @@ public sealed class KubernetesRouteConfig
     public string? BaseDomain { get; set; }
 
     /// <summary>
-    /// TLS termination: <c>edge</c> (default: the router terminates TLS with its own certificate),
-    /// <c>passthrough</c> (the pod terminates TLS), <c>reencrypt</c>, or <c>none</c> for plain HTTP.
+    /// TLS termination: <c>edge</c> (default: the router terminates TLS with its own certificate, and
+    /// the Route goes to the plain-HTTP endpoint), <c>reencrypt</c> (the router re-encrypts to the
+    /// service's https endpoint, which serves the certificate OpenShift's service CA issues the
+    /// Service), <c>passthrough</c> (TLS goes to the https endpoint of a container that brings its own
+    /// certificate), or <c>none</c> for plain HTTP.
     /// </summary>
     public string Termination { get; set; } = "edge";
 
@@ -201,6 +206,28 @@ public sealed class KubernetesRouteConfig
     /// or <c>None</c>. Not used with <c>none</c> termination.
     /// </summary>
     public string InsecureEdgeTerminationPolicy { get; set; } = "Redirect";
+
+    /// <summary>
+    /// Settings for one service's Route, keyed by service name, such as
+    /// <c>"services": { "web": { "termination": "passthrough" } }</c>. What a service leaves unset,
+    /// and every service not listed, takes the settings above.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, KubernetesServiceRouteConfig>? Services { get; set; }
+
+    /// <summary>The settings for <paramref name="service"/>'s Route, its name matched in any case, or null.</summary>
+    internal KubernetesServiceRouteConfig? For(string service)
+        => Services?.FirstOrDefault(s => string.Equals(s.Key, service, StringComparison.OrdinalIgnoreCase)).Value;
+}
+
+/// <summary>One service's Route settings, under routes.services; unset ones take the routes settings.</summary>
+public sealed class KubernetesServiceRouteConfig
+{
+    /// <summary><c>edge</c>, <c>reencrypt</c>, <c>passthrough</c> or <c>none</c>, for this service only.</summary>
+    public string? Termination { get; set; }
+
+    /// <summary><c>Redirect</c>, <c>Allow</c> or <c>None</c>, for this service only.</summary>
+    public string? InsecureEdgeTerminationPolicy { get; set; }
 }
 
 /// <summary>A private registry's login, stored under targetConfig["kubernetes"].registryCredentials.</summary>

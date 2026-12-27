@@ -30,6 +30,38 @@ internal static class Fixtures
         }
     };
 
+    /// <summary>
+    /// As Aspire publishes them: a project with external http and https endpoints (which only
+    /// listens on HTTP_PORTS), and a container that serves TLS itself on its https endpoint.
+    /// </summary>
+    public static AspireManifest WithHttps() => new()
+    {
+        Resources = new Dictionary<string, AspireResource>
+        {
+            ["api"] = new()
+            {
+                Type = "project.v1",
+                Path = "Api/Api.csproj",
+                Env = new Dictionary<string, string> { ["HTTP_PORTS"] = "{api.bindings.http.targetPort}" },
+                Bindings = new Dictionary<string, AspireBinding>
+                {
+                    ["http"] = new() { Scheme = "http", Protocol = "tcp", Transport = "http", IsExternal = true },
+                    ["https"] = new() { Scheme = "https", Protocol = "tcp", Transport = "http", IsExternal = true }
+                }
+            },
+            ["web"] = new()
+            {
+                Type = "container.v0",
+                Image = "quay.io/shop/web:1",
+                Bindings = new Dictionary<string, AspireBinding>
+                {
+                    ["http"] = new() { Scheme = "http", Protocol = "tcp", Transport = "http", ContainerPort = 8080, IsExternal = true },
+                    ["https"] = new() { Scheme = "https", Protocol = "tcp", Transport = "http", ContainerPort = 8443, IsExternal = true }
+                }
+            }
+        }
+    };
+
     /// <summary>An OpenShift environment. Without <paramref name="openshift"/>, the kubeconfig 'oc login' wrote is used.</summary>
     public static EnvironmentConfig Config(object? openshift = null, object? kubernetes = null)
     {

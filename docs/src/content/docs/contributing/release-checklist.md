@@ -185,7 +185,9 @@ with an arbitrary user ID (for example `registry.redhat.io/rhel9/redis-7` and
   `openshift.io/scc: restricted-v2`) with no SCC grants.
 - [ ] The external service's Route has a host OpenShift assigned, answers over HTTPS and redirects
   HTTP; with `routes.baseDomain`, the host is `{service}.{baseDomain}`. `dashboard` shows it.
-- [ ] `routes.termination: passthrough` against a service that serves TLS itself works.
+- [ ] `routes.termination: passthrough` against a container that serves TLS itself works.
+- [ ] `routes.termination: reencrypt`: the project's Service has an `{service}-tls` Secret from the
+  service CA, the pod serves HTTPS with it on its https port, and the Route answers over HTTPS.
 - [ ] Pointed at a plain Kubernetes cluster (kind), `plan` and `ping` say it isn't OpenShift and
   nothing is applied; with `routes.enabled: false` it deploys there with Ingresses.
 - [ ] Canary creates `<service>-canary` and the Route spreads requests over both; blue-green's

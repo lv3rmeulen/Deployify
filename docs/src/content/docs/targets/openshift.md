@@ -74,10 +74,46 @@ than deploy as the pod.
 - `routes.baseDomain`: hosts become `{service}.{baseDomain}`. Without it,
   `kubernetes.ingressBaseDomain` is used if set, and otherwise OpenShift picks the host. The
   domain's DNS must point at the router (a wildcard record for `*.apps.example.com`).
-- `routes.termination`: `edge` (default: the router terminates TLS with its default certificate),
-  `passthrough` (the pod terminates TLS itself), `reencrypt`, or `none` for plain HTTP.
+- `routes.termination`: where TLS ends.
+  - `edge` (default): at the router, with its default certificate. The Route goes to the service's
+    plain-HTTP endpoint.
+  - `reencrypt`: at the router, which then opens a new TLS connection to the pod, so traffic is
+    encrypted all the way. The Route goes to the service's `https` endpoint. Deployify has
+    OpenShift's service CA issue the Service a certificate (Secret `{service}-tls`, which the router
+    trusts without being told) and mounts it in the pod at `/var/run/secrets/deployify/tls`
+    (`tls.crt`, `tls.key`). A project is set up to serve HTTPS with it on its `https` port
+    (`HTTPS_PORTS` and Kestrel's default certificate). A container has to be pointed at those files
+    through its own settings, for example with
+    [`serviceOverrides` env](/Deployify/reference/state-file/#service-overrides). The service CA renews
+    the certificate before it expires; Kestrel reads it at startup, so the pods pick up a renewed one
+    when they restart, as on the next deploy.
+  - `passthrough`: in the pod, which needs a certificate valid for the Route's host. The Route goes
+    to the service's `https` endpoint. Only a container can bring such a certificate, so a project
+    is refused; use `reencrypt` for it.
+  - `none`: plain HTTP.
+
+  With `reencrypt` or `passthrough`, every service with an external endpoint needs an `https`
+  endpoint (`WithHttpsEndpoint`), or `plan` and `generate` stop and name it. Give a service that
+  can't have one its own termination in `routes.services`.
 - `routes.insecureEdgeTerminationPolicy`: what the router does with plain HTTP when TLS is on:
-  `Redirect` (default), `Allow` or `None`.
+  `Redirect` (default), `Allow` or `None`. A `passthrough` Route can't use `Allow`.
+- `routes.services`: settings for one service's Route, keyed by service name. Each can set
+  `termination` and `insecureEdgeTerminationPolicy`. Whatever it leaves out, and every service not
+  listed, takes the settings above. For example, encrypt all the way to the pod, except for a
+  container that terminates TLS itself and a frontend that only serves plain HTTP:
+
+  ```json
+  "routes": {
+    "termination": "reencrypt",
+    "services": {
+      "gateway": { "termination": "passthrough", "insecureEdgeTerminationPolicy": "None" },
+      "frontend": { "termination": "edge" }
+    }
+  }
+  ```
+
+  `explain` shows the termination each service ends up with. Deployify warns about a name that
+  gets no Route (not in the AppHost, or with no external HTTP endpoint), since it's likely a typo.
 - `restrictedPodSecurity`: `true` by default. Turn it off only if the service account may use a
   less restrictive SCC, such as `anyuid`.
 

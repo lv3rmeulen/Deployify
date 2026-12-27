@@ -432,6 +432,7 @@ public sealed partial class KubernetesDeploymentTarget(
         if (svc.HasRoute)
         {
             explanation.AdditionalInfo["route"] = svc.RouteHost ?? "host assigned by OpenShift";
+            explanation.AdditionalInfo["route tls"] = svc.RouteTermination;
         }
 
         if (svc.RestrictedPodSecurity)

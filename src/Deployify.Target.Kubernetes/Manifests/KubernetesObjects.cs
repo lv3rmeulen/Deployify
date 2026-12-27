@@ -246,6 +246,12 @@ internal sealed class Volume
     public required string Name { get; init; }
     public CsiVolumeSource? Csi { get; init; }
     public PersistentVolumeClaimVolumeSource? PersistentVolumeClaim { get; init; }
+    public SecretVolumeSource? Secret { get; init; }
+}
+
+internal sealed class SecretVolumeSource
+{
+    public required string SecretName { get; init; }
 }
 
 internal sealed class PersistentVolumeClaimVolumeSource

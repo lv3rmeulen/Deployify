@@ -353,10 +353,22 @@ internal static class KubernetesManifestBuilder
         };
     }
 
-    /// <summary>The pod's volumes: the Key Vault CSI mount, then one per claim.</summary>
+    /// <summary>The volume of the certificate OpenShift's service CA issues the Service (reencrypt Routes).</summary>
+    private const string ServingCertificateVolume = "serving-cert";
+
+    /// <summary>The pod's volumes: the serving certificate, the Key Vault CSI mount, then one per claim.</summary>
     private static List<Volume> PodVolumes(KubernetesServiceManifest svc)
     {
         var volumes = new List<Volume>();
+        if (svc.UsesServingCertificate)
+        {
+            volumes.Add(new Volume
+            {
+                Name = ServingCertificateVolume,
+                Secret = new SecretVolumeSource { SecretName = KubernetesManifestGenerator.ServingCertificateSecretName(svc) }
+            });
+        }
+
         if (svc.UsesKeyVaultCsi)
         {
             volumes.Add(new Volume
@@ -386,6 +398,14 @@ internal static class KubernetesManifestBuilder
     private static List<VolumeMount> VolumeMounts(KubernetesServiceManifest svc)
     {
         var mounts = new List<VolumeMount>();
+        if (svc.UsesServingCertificate)
+        {
+            mounts.Add(new VolumeMount
+            {
+                Name = ServingCertificateVolume, MountPath = KubernetesManifestGenerator.ServingCertificatePath, ReadOnly = true
+            });
+        }
+
         if (svc.UsesKeyVaultCsi)
         {
             // Mounting the volume is what makes the driver fetch the secrets and sync the
@@ -483,7 +503,13 @@ internal static class KubernetesManifestBuilder
 
     private static ServiceManifest Service(KubernetesServiceManifest svc) => new()
     {
-        Metadata = Meta(svc),
+        // reencrypt: OpenShift's service CA issues the Service a certificate into this Secret.
+        Metadata = Meta(svc, annotations: svc.UsesServingCertificate
+            ? new Dictionary<string, Quoted>(StringComparer.Ordinal)
+            {
+                [KubernetesManifestGenerator.ServingCertificateAnnotation] = new(KubernetesManifestGenerator.ServingCertificateSecretName(svc))
+            }
+            : null),
         Spec = new ServiceSpec
         {
             Selector = new Dictionary<string, string>(StringComparer.Ordinal) { ["app"] = svc.ServiceName },
@@ -565,7 +591,7 @@ internal static class KubernetesManifestBuilder
             {
                 Host = svc.RouteHost is null ? null : new Quoted(svc.RouteHost),
                 To = new RouteTargetReference { Name = svc.ServiceName },
-                Port = new RoutePort { TargetPort = httpPort.Name },
+                Port = new RoutePort { TargetPort = svc.RouteTargetPort ?? httpPort.Name },
                 Tls = termination == "none"
                     ? null
                     : new RouteTls
