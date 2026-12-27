@@ -120,6 +120,9 @@ public sealed class ResourceServerTests : IAsyncLifetime
         pod.Relationships.Single().ShouldSatisfyAllConditions(
             r => r.ResourceName.ShouldBe("api"),
             r => r.Type.ShouldBe("Parent"));
+        // What the dashboard nests by; the relationship alone leaves the pod at the top level.
+        pod.Properties.Single(p => p.Name == "resource.parentName").Value.StringValue.ShouldBe("api");
+        api.Properties.ShouldNotContain(p => p.Name == "resource.parentName");
 
         // The pod is gone and the deployment changed: one update with both.
         _source.Publish(Api with { State = ResourceStates.Starting });
@@ -218,13 +221,16 @@ public sealed class ResourceServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Interactions_AreUnimplemented_WhichTheDashboardTreatsAsUnsupported()
+    public async Task Interactions_StayOpenAndEmpty_SoTheDashboardDoesNotTakeThemForALostConnection()
     {
         using var call = Client().WatchInteractions(Auth(), cancellationToken: Ct);
 
-        var ex = await Should.ThrowAsync<RpcException>(async () => await call.ResponseStream.MoveNext(Ct));
+        // What the dashboard does: wait for the headers, then ask for a status, which only an ended call has.
+        await call.ResponseHeadersAsync.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Should.Throw<InvalidOperationException>(() => call.GetStatus());
 
-        ex.StatusCode.ShouldBe(StatusCode.Unimplemented);
+        var next = call.ResponseStream.MoveNext(Ct);
+        (await Task.WhenAny(next, Task.Delay(TimeSpan.FromMilliseconds(300), Ct))).ShouldNotBe(next);
     }
 }
 

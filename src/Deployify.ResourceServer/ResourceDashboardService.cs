@@ -12,9 +12,9 @@ using ResourceCommandResult = Deployify.Core.ResourceSources.ResourceCommandResu
 namespace Deployify.ResourceServer;
 
 /// <summary>
-/// The dashboard's resource service, answered from an <see cref="IResourceSource"/>. Interactions,
-/// file uploads and terminals stay unimplemented: the dashboard treats <c>Unimplemented</c> on
-/// those as "not supported" and carries on.
+/// The dashboard's resource service, answered from an <see cref="IResourceSource"/>. File uploads and
+/// terminals stay unimplemented: the dashboard treats <c>Unimplemented</c> on those as "not supported"
+/// and carries on. It doesn't reliably on interactions: see <see cref="WatchInteractions"/>.
 /// </summary>
 internal sealed class ResourceDashboardService(
     ResourceHub hub,
@@ -120,6 +120,29 @@ internal sealed class ResourceDashboardService(
         {
             await cts.CancelAsync();
             await reader;
+        }
+    }
+
+    /// <summary>
+    /// Deployify never asks the dashboard's user anything, so this stream stays open and empty until the
+    /// dashboard disconnects. Answering <c>Unimplemented</c> isn't safe: the dashboard (17.0.2) looks for
+    /// that status as soon as the response headers are in, and when it arrives just after, takes the call
+    /// for a lost connection and never shows the resources.
+    /// </summary>
+    public override async Task WatchInteractions(
+        IAsyncStreamReader<WatchInteractionsRequestUpdate> requestStream,
+        IServerStreamWriter<WatchInteractionsResponseUpdate> responseStream,
+        ServerCallContext context)
+    {
+        // The dashboard waits for the headers, which otherwise only go out with the first message.
+        await context.WriteResponseHeadersAsync([]);
+        try
+        {
+            await Task.Delay(Timeout.Infinite, context.CancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // The dashboard disconnected, or the server is stopping.
         }
     }
 

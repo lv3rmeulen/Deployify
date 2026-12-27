@@ -11,8 +11,17 @@ namespace Deployify.ResourceServer;
 /// <summary>Turns Deployify's plain resource records into the dashboard's gRPC messages.</summary>
 internal static class ProtoMapper
 {
-    /// <summary>The relationship type the dashboard nests resources by (KnownRelationshipTypes.Parent).</summary>
+    /// <summary>
+    /// The relationship type of a parent (KnownRelationshipTypes.Parent in Aspire.Hosting): the dashboard
+    /// lists it in a resource's details and draws it in the graph, but doesn't nest by it.
+    /// </summary>
     public const string ParentRelationship = "Parent";
+
+    /// <summary>
+    /// The property the dashboard nests resources by (KnownProperties.Resource.ParentName in Aspire): the
+    /// parent's resource name. The AppHost sends it next to the relationship too.
+    /// </summary>
+    public const string ParentNameProperty = "resource.parentName";
 
     public static Resource ToProto(ResourceSnapshot snapshot)
     {
@@ -53,6 +62,12 @@ internal static class ProtoMapper
         if (snapshot.Parent is { } parent)
         {
             resource.Relationships.Add(new ResourceRelationship { ResourceName = parent, Type = ParentRelationship });
+            resource.Properties.Add(new ProtoResourceProperty
+            {
+                Name = ParentNameProperty,
+                Value = Value.ForString(parent),
+                IsSensitive = false
+            });
         }
 
         foreach (var env in snapshot.Environment)
