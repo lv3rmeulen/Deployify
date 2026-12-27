@@ -137,6 +137,9 @@ Kubernetes target, so an environment moved over from it keeps them; set under `o
 they must be the same, or `plan` stops and asks you to keep one.
 
 `generate`, `explain` and `graph` don't contact the cluster, so they work without a token.
+`validate` does: it dry-runs every generated object on the cluster, and fails, saying why, when
+it can't log in or reach the cluster or the cluster isn't OpenShift. Without kubectl it only
+generates the files, as on the Kubernetes target.
 
 Init flags: `--openshift-server`, `--openshift-token`, `--openshift-route-domain`, plus
 `--kubernetes-context` and `--kubernetes-namespace-prefix`.

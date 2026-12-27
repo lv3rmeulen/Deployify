@@ -411,10 +411,15 @@ public sealed class OpenShiftDeploymentTarget
             return await Kubernetes.ValidateAsync(manifest, connected, outputDirectory, ct);
         }
 
-        _logger.LogWarning("Skipping server-side validation: {Error}", error);
-        var files = await GenerateAsync(manifest, config, outputDirectory, ct);
-        return [.. System.Linq.Enumerable.Select(files, f => new ValidationResult { ArtifactName = f, Errors = [] })];
+        // The artifacts are still written, but none of them was checked, and a login or cluster that
+        // doesn't work fails the deploy just as surely: validate (and ci's validate step) fails with
+        // why, rather than call every file valid.
+        await GenerateAsync(manifest, config, outputDirectory, ct);
+        return [new ValidationResult { ArtifactName = ClusterArtifact, Errors = [$"Couldn't validate against the cluster: {error}"] }];
     }
+
+    /// <summary>What validate names the cluster when it can't be used, in place of a file.</summary>
+    internal const string ClusterArtifact = "OpenShift cluster";
 
     public async Task<PlanResult> PlanAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)

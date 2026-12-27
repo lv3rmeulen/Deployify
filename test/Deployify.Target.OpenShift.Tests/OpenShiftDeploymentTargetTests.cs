@@ -494,6 +494,49 @@ public sealed class OpenShiftDeploymentTargetTests
         => Kubernetes.KubernetesDeploymentTarget.GetConfig(connected).KubeConfigPath!;
 
     [Fact]
+    public async Task Validate_WithALoginThatCantWork_Fails_AndSaysWhy_ButStillWritesTheArtifacts()
+    {
+        using var dir = new TempDir();
+        var kubectl = new FakeProcessRunner();
+        var config = Fixtures.Config(new { server = "https://api.ocp.example.com:6443", token = "env:DEPLOYIFY_TEST_UNSET_TOKEN" });
+
+        var results = await Target(kubectl).ValidateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        // One result for the cluster: no file is called valid when none was checked.
+        var cluster = results.ShouldHaveSingleItem();
+        cluster.IsValid.ShouldBeFalse();
+        cluster.ArtifactName.ShouldBe(OpenShiftDeploymentTarget.ClusterArtifact);
+        cluster.Errors.ShouldHaveSingleItem().ShouldStartWith("Couldn't validate against the cluster:");
+        cluster.Errors[0].ShouldContain("OPENSHIFT_TOKEN");
+        File.Exists(dir.File("api", "route.yaml")).ShouldBeTrue();
+        kubectl.Calls.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Validate_AgainstAClusterThatIsntOpenShift_Fails()
+    {
+        using var dir = new TempDir();
+
+        var results = await Target(NotOpenShift()).ValidateAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
+
+        results.ShouldHaveSingleItem().Errors.ShouldHaveSingleItem().ShouldContain("isn't an OpenShift cluster");
+    }
+
+    [Fact]
+    public async Task Validate_AgainstAWorkingCluster_ChecksEveryFile()
+    {
+        using var dir = new TempDir();
+        var kubectl = new FakeProcessRunner();
+
+        var results = await Target(kubectl).ValidateAsync(Fixtures.Manifest(), Fixtures.Config(), dir.Path, Ct);
+
+        results.ShouldNotBeEmpty();
+        results.ShouldAllBe(r => r.IsValid && r.ArtifactName != OpenShiftDeploymentTarget.ClusterArtifact);
+        results.ShouldContain(r => r.ArtifactName.EndsWith("route.yaml"));
+        kubectl.Calls.ShouldContain(c => c.Args.Contains("--dry-run=server") || c.Args.Contains("--dry-run=client"));
+    }
+
+    [Fact]
     public async Task AServerWithoutAToken_FailsEveryService_WithWhatToSet()
     {
         using var dir = new TempDir();

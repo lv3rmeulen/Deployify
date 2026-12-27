@@ -496,6 +496,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- `validate` on OpenShift passed, with only a warning, when it couldn't use the cluster (a wrong or
+  expired token, an unreachable API server, a cluster that isn't OpenShift), and called every
+  generated file valid without having checked any. So did `ci`'s validate step, leaving the
+  failure for the deploy. It now fails and says why, as on the Kubernetes target; the files are
+  still written.
+
 - On OpenShift, `routes` and `restrictedPodSecurity` set in `targetConfig.kubernetes`, as the
   Kubernetes target documents them, were silently replaced by the `openshift` section's values,
   which default to on. An environment moved over from the Kubernetes target lost its Route
