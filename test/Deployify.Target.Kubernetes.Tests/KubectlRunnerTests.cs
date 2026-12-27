@@ -35,6 +35,17 @@ public sealed class KubectlRunnerTests
              "rollout", "restart", "deployment/api", "-n", "shop-api"]);
     }
 
+    [Theory]
+    [InlineData(0, "", null)]
+    [InlineData(1, "forbidden\n", "forbidden")]
+    [InlineData(1, "", "kubectl exited with code 1")]
+    public async Task RolloutRestart_ReturnsWhyItFailed_OrNull(int exitCode, string stderr, string? expected)
+    {
+        var fake = new FakeProcessRunner { Default = new ProcessResult(exitCode, "", stderr) };
+
+        (await Kubectl(fake).RolloutRestartAsync("api", "shop-api", Ct)).ShouldBe(expected);
+    }
+
     [Fact]
     public async Task Jsonpath_IsPassedWithoutQuotes()
     {

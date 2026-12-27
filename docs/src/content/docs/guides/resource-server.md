@@ -10,7 +10,7 @@ dashboard only shows telemetry.
 
 `deployify dashboard` fills that gap. It runs a standalone resource service for a deployed
 environment, reads what is actually running on the target, and serves it to the dashboard in the
-format the dashboard expects. It currently supports **Kubernetes**, **Helm** (whose releases it shows
+format the dashboard expects. It currently supports **Kubernetes**, **OpenShift** and **Helm** (both shown
 as for the Kubernetes target), **Nomad** and **Nomad + Consul** (whose Nomad jobs it shows as for the
 Nomad target).
 
@@ -46,7 +46,7 @@ Dashboard__ResourceServiceClient__ApiKey=…
 For each resource the dashboard shows:
 
 - **State and health.** Kubernetes: ready replicas, `CrashLoopBackOff` and similar, a missed progress deadline. Nomad: running and healthy allocations.
-- **URLs.** Kubernetes: Ingress hosts, plus the cluster-internal Service addresses marked internal. Nomad: each allocation's host IP and port.
+- **URLs.** Kubernetes: Ingress hosts (Route hosts on OpenShift), plus the cluster-internal Service addresses marked internal. Nomad: each allocation's host IP and port.
 - **Environment variables.** Kubernetes: the container's `env` and `envFrom` ConfigMaps. Nomad: the task's `env`.
 - **Properties.** Image, namespace, node, revision or job version, and restarts.
 
@@ -83,8 +83,12 @@ never on the command line.
   key can stop and restart services in the environment.
 
 On Kubernetes, the credentials need to be able to list namespaces, Deployments, Services, Ingresses,
-ConfigMaps and pods across namespaces, read pod logs, and patch and scale Deployments. On Nomad, the
-token needs `read-job`, `read-logs`, `submit-job` and `alloc-lifecycle` in the namespace.
+ConfigMaps and pods across namespaces (on OpenShift, Routes too), and read pod logs. **Start**, **Stop** and
+**Restart** need to patch and scale Deployments, and restarting a single pod needs to delete it. With
+`kubernetes.namespace`, all of this is only needed in that namespace, and no namespaces are listed.
+
+On Nomad, the token needs `list-jobs`, `read-job` and `read-logs` in the namespace, and `submit-job` and
+`alloc-lifecycle` for the commands.
 
 ## Options
 

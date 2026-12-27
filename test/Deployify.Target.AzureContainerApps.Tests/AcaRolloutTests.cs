@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Processes;
 using Deployify.Tests.Shared;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -223,6 +224,37 @@ public sealed class AcaRolloutTests
         vault.Secrets["deployify-test-env-api-db"].Value.ShouldBe("old");
         vault.Secrets["deployify-test-env-api-db"].Tags["deployify-app"].ShouldBe("api");
         fake.Calls.ShouldContain(c => c.Args.Contains("copy"));
+    }
+
+    [Theory]
+    [InlineData("ERROR: (AuthorizationFailed) The client has no rights.\n", "ERROR: (AuthorizationFailed) The client has no rights.")]
+    [InlineData("", "az exited with code 1")]
+    public async Task Restore_SaysWhyTheRevisionCouldNotBeRestarted(string stderr, string reason)
+    {
+        var vault = new FakeKeyVault();
+        var tags = new System.Collections.Generic.Dictionary<string, string>();
+        var v1 = await vault.SetSecretAsync("shop-kv", "deployify-test-env-api-db", "old", tags, Ct);
+        await vault.SetSecretAsync("shop-kv", "deployify-test-env-api-db", "new", tags, Ct);
+        var fake = new FakeProcessRunner()
+            .When(["containerapp", "show"], Ok(App("api--v1", "api--v1")))
+            .When(["containerapp", "revision", "restart"], new ProcessResult(1, "", stderr));
+        var logger = Substitute.For<ILogger<AcaDeploymentTarget>>();
+        var target = new AcaDeploymentTarget(Substitute.For<IPublisher>(), logger)
+        {
+            Runner = fake, KeyVaultClientFactory = _ => vault
+        };
+        var snapshot = new ServiceSnapshot
+        {
+            ServiceName = "api", Existed = true, Revision = "api--v1",
+            Data = new() { ["keyVaultVersions"] = "{\"deployify-test-env-api-db\":\"" + v1 + "\"}" }
+        };
+
+        await target.RestoreAsync(KeyVaultConfig(), snapshot, Ct);
+
+        logger.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log) && c.GetArguments()[0] is LogLevel.Warning)
+            .Select(c => c.GetArguments()[2]!.ToString())
+            .ShouldBe([$"Secrets of api were restored but revision api--v1 could not be restarted: {reason}"]);
     }
 
     [Fact]

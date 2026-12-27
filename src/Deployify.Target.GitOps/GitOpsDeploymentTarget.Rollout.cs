@@ -356,9 +356,9 @@ public abstract partial class GitOpsDeploymentTarget : IRolloutTarget
     private async Task RestartForSecretAsync(EnvironmentConfig config, ServiceSnapshot snapshot, bool secretRestored, CancellationToken ct)
     {
         if (secretRestored && snapshot.Data.TryGetValue(NamespaceData, out var ns) &&
-            !await Kubectl(config).RolloutRestartAsync(snapshot.ServiceName, ns, ct))
+            await Kubectl(config).RolloutRestartAsync(snapshot.ServiceName, ns, ct) is { } reason)
         {
-            Logger.LogWarning("The Secret of {Name} was restored but its pods could not be restarted.", snapshot.ServiceName);
+            Logger.LogWarning("The Secret of {Name} was restored but its pods could not be restarted: {Reason}", snapshot.ServiceName, reason);
         }
     }
 

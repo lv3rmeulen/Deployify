@@ -545,6 +545,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   for text.
 - When **Restart** on a Deployment in `deployify dashboard` fails, the message gives kubectl's reason, such as
   missing rights, as **Start** and **Stop** already did.
+- On the Kubernetes, OpenShift, Helm, Argo CD and Flux targets, the warning that pods could not be restarted
+  after their secrets changed or were restored gives kubectl's reason.
+- On Azure Container Apps, the warning that a revision could not be restarted after its secrets changed or were
+  restored gives the Azure CLI's reason.
 - With `restrictedPodSecurity` (on by default on OpenShift), a container that listens below port 1024,
   such as nginx on 80, crashed: a process that isn't root can't bind such a port, and the
   `NET_BIND_SERVICE` capability doesn't help under `restricted-v2`. Its pod now gets the

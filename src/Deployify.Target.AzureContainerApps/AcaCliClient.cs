@@ -221,13 +221,23 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         }
     }
 
-    /// <summary>Restarts a revision, so it reads Key Vault secrets again.</summary>
-    public async Task<bool> RestartRevisionAsync(string appName, string revision, CancellationToken ct = default)
+    /// <summary>
+    /// Restarts a revision, so it reads Key Vault secrets again. Returns null, or why it couldn't.
+    /// </summary>
+    public async Task<string?> RestartRevisionAsync(string appName, string revision, CancellationToken ct = default)
     {
-        var (exit, _) = await RunAsync(BuildArgs(
+        var (exit, output) = await RunAsync(BuildArgs(
             "containerapp", "revision", "restart", "--name", appName,
             "--resource-group", config.ResourceGroup, "--revision", revision), ct);
-        return exit == 0;
+        if (exit == 0)
+        {
+            return null;
+        }
+
+        var error = output.Trim();
+        return error.Length > 0
+            ? error
+            : $"az exited with code {exit.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
     }
 
     // ── Logs ──────────────────────────────────────────────────────────────────

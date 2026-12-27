@@ -370,20 +370,29 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         }
     }
 
-    /// <summary>Restarts a deployment's pods so they pick up changed secrets.</summary>
-    public async Task<bool> RolloutRestartAsync(string deploymentName, string namespaceName, CancellationToken ct = default)
+    /// <summary>
+    /// Restarts a deployment's pods so they pick up changed secrets. Returns null, or why it couldn't.
+    /// </summary>
+    public async Task<string?> RolloutRestartAsync(string deploymentName, string namespaceName, CancellationToken ct = default)
     {
         var result = await RunAsync(ct, "rollout", "restart", $"deployment/{deploymentName}", "-n", namespaceName);
-        return result.ExitCode == 0;
+        if (result.Ok)
+        {
+            return null;
+        }
+
+        var error = result.Stderr.Trim();
+        return error.Length > 0
+            ? error
+            : $"kubectl exited with code {result.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
     }
 
-    /// <summary>As <see cref="RolloutRestartAsync"/>, but throws with kubectl's error when it can't.</summary>
+    /// <summary>As <see cref="RolloutRestartAsync"/>, but throws when it can't.</summary>
     public async Task RolloutRestartOrThrowAsync(string deploymentName, string namespaceName, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, "rollout", "restart", $"deployment/{deploymentName}", "-n", namespaceName);
-        if (!result.Ok)
+        if (await RolloutRestartAsync(deploymentName, namespaceName, ct) is { } reason)
         {
-            throw new InvalidOperationException($"kubectl could not restart {namespaceName}/{deploymentName}: {result.Stderr.Trim()}");
+            throw new InvalidOperationException($"kubectl could not restart {namespaceName}/{deploymentName}: {reason}");
         }
     }
 

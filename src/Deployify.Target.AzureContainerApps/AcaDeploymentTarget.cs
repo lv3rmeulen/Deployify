@@ -236,9 +236,9 @@ public sealed partial class AcaDeploymentTarget(
             // An unchanged spec makes no new revision, and Container Apps only re-reads
             // Key Vault references periodically, so restart to pick up new values now.
             if (secretsChanged && await client.GetLatestRevisionAsync(app.Name, ct) is { } revision &&
-                !await client.RestartRevisionAsync(app.Name, revision, ct))
+                await client.RestartRevisionAsync(app.Name, revision, ct) is { } reason)
             {
-                logger.LogWarning("Secrets of {Name} changed but revision {Revision} could not be restarted.", app.Name, revision);
+                logger.LogWarning("Secrets of {Name} changed but revision {Revision} could not be restarted: {Reason}", app.Name, revision, reason);
             }
 
             return new DeploymentResult
@@ -466,9 +466,9 @@ public sealed partial class AcaDeploymentTarget(
             await client.SetTrafficAsync(service, new Dictionary<string, int> { [previous] = 100 }, ct);
             await client.RemoveLabelAsync(service, CandidateLabel, ct);
             await client.DeactivateRevisionAsync(service, newer, ct);
-            if (secretsRestored && !await client.RestartRevisionAsync(service, previous, ct))
+            if (secretsRestored && await client.RestartRevisionAsync(service, previous, ct) is { } reason)
             {
-                logger.LogWarning("Secrets of {Name} were restored but revision {Revision} could not be restarted.", service, previous);
+                logger.LogWarning("Secrets of {Name} were restored but revision {Revision} could not be restarted: {Reason}", service, previous, reason);
             }
 
             logger.LogInformation("Sent all traffic of {Name} back to {Previous} and deactivated {Newer}.", service, previous, newer);
@@ -478,9 +478,9 @@ public sealed partial class AcaDeploymentTarget(
         if (app.LatestRevision == previous)
         {
             // The rollout never made a new revision; restart it if its secrets went back.
-            if (secretsRestored && !await client.RestartRevisionAsync(service, previous, ct))
+            if (secretsRestored && await client.RestartRevisionAsync(service, previous, ct) is { } reason)
             {
-                logger.LogWarning("Secrets of {Name} were restored but revision {Revision} could not be restarted.", service, previous);
+                logger.LogWarning("Secrets of {Name} were restored but revision {Revision} could not be restarted: {Reason}", service, previous, reason);
             }
 
             return previous;

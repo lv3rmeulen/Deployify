@@ -544,9 +544,9 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
             secretsChanged |= await KubernetesDeploymentTarget.InlineSecretChangedAsync(svc, kubectl, inlineBefore, ct);
             _logger.LogInformation("[helm] {Name}: release {Namespace}/{Name} upgraded.", svc.ServiceName, svc.Namespace, svc.ServiceName);
-            if (secretsChanged && !await kubectl.RolloutRestartAsync(svc.ServiceName, svc.Namespace, ct))
+            if (secretsChanged && await kubectl.RolloutRestartAsync(svc.ServiceName, svc.Namespace, ct) is { } reason)
             {
-                _logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted.", svc.ServiceName);
+                _logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted: {Reason}", svc.ServiceName, reason);
             }
 
             return null;
@@ -900,9 +900,9 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             {
                 _logger.LogInformation("The rollback of {Name} replaces its pods, which read the restored secrets.", service);
             }
-            else if (!await Kubectl(config).RolloutRestartAsync(service, ns, ct))
+            else if (await Kubectl(config).RolloutRestartAsync(service, ns, ct) is { } reason)
             {
-                _logger.LogWarning("The secrets of {Name} were restored but its pods could not be restarted.", service);
+                _logger.LogWarning("The secrets of {Name} were restored but its pods could not be restarted: {Reason}", service, reason);
             }
         }
 
@@ -983,9 +983,9 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
         var kubectl = Kubectl(config);
         // The release's own secrets were written by the install above; Key Vault's already at the start.
-        if (Kubernetes.TakeRestartOnPromote(svc.Namespace, service) && !await kubectl.RolloutRestartAsync(service, svc.Namespace, ct))
+        if (Kubernetes.TakeRestartOnPromote(svc.Namespace, service) && await kubectl.RolloutRestartAsync(service, svc.Namespace, ct) is { } reason)
         {
-            _logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted.", service);
+            _logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted: {Reason}", service, reason);
         }
 
         return await GenerationAsync(config, svc.Namespace, service, ct);

@@ -386,9 +386,9 @@ public sealed partial class KubernetesDeploymentTarget(
                     {
                         secretsChanged |= await InlineSecretChangedAsync(svc, kubectl, inlineBefore, ct);
                         logger.LogInformation("[kubectl] {Name}: {Out}", svc.ServiceName, output.Trim());
-                        if (secretsChanged && !await kubectl.RolloutRestartAsync(svc.ServiceName, svc.Namespace, ct))
+                        if (secretsChanged && await kubectl.RolloutRestartAsync(svc.ServiceName, svc.Namespace, ct) is { } reason)
                         {
-                            logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted.", svc.ServiceName);
+                            logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted: {Reason}", svc.ServiceName, reason);
                         }
 
                         await PruneStaleAsync(kubectl, svc, files, kubernetesConfig, ct);
@@ -1057,9 +1057,9 @@ public sealed partial class KubernetesDeploymentTarget(
 
             secretsChanged |= await InlineSecretChangedAsync(svc, kubectl, inlineBefore, ct);
 
-            if (secretsChanged && !await kubectl.RolloutRestartAsync(service, svc.Namespace, ct))
+            if (secretsChanged && await kubectl.RolloutRestartAsync(service, svc.Namespace, ct) is { } reason)
             {
-                logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted.", service);
+                logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted: {Reason}", service, reason);
             }
 
             await PruneStaleAsync(kubectl, svc, Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
@@ -1155,9 +1155,9 @@ public sealed partial class KubernetesDeploymentTarget(
         }
 
         // The pods kept their template, so nothing replaced them: restart them to read the restored values.
-        if (secretsRestored && !await kubectl.RolloutRestartAsync(service, ns, ct))
+        if (secretsRestored && await kubectl.RolloutRestartAsync(service, ns, ct) is { } reason)
         {
-            logger.LogWarning("The secrets of {Name} were restored but its pods could not be restarted.", service);
+            logger.LogWarning("The secrets of {Name} were restored but its pods could not be restarted: {Reason}", service, reason);
         }
 
         var after = await kubectl.GetDeploymentJsonAsync(service, ns, ct)
@@ -1558,9 +1558,9 @@ public sealed partial class KubernetesDeploymentTarget(
         }
 
         secretsChanged |= _restartOnPromote.TryRemove($"{ns}/{service}", out _);
-        if (secretsChanged && !await kubectl.RolloutRestartAsync(service, ns, ct))
+        if (secretsChanged && await kubectl.RolloutRestartAsync(service, ns, ct) is { } reason)
         {
-            logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted.", service);
+            logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted: {Reason}", service, reason);
         }
 
         var json = await kubectl.GetDeploymentJsonAsync(service, ns, ct)

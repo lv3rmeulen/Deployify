@@ -12,6 +12,7 @@ using Deployify.Core.Processes;
 using Deployify.Core.SecretBackends;
 using Deployify.Core.SecretBackends.Vault;
 using Deployify.Tests.Shared;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -29,8 +30,9 @@ public sealed class KubernetesCandidateSecretsTests
 
     private static ProcessResult Ok(string stdout = "") => new(0, stdout, "");
 
-    private static KubernetesDeploymentTarget Target(FakeProcessRunner fake, FakeVaultHandler? vault = null) => new(
-        Substitute.For<IPublisher>(), NullLogger<KubernetesDeploymentTarget>.Instance)
+    private static KubernetesDeploymentTarget Target(
+        FakeProcessRunner fake, FakeVaultHandler? vault = null, ILogger<KubernetesDeploymentTarget>? logger = null) => new(
+        Substitute.For<IPublisher>(), logger ?? NullLogger<KubernetesDeploymentTarget>.Instance)
     {
         Processes = fake,
         VaultClientFactory = c => new VaultClient(new Uri(c.Address!), c.Token!, handler: vault ?? new FakeVaultHandler())
@@ -163,6 +165,29 @@ public sealed class KubernetesCandidateSecretsTests
         await Target(fake).PromoteAsync(SecretManifests.Manifest(), config, dir.Path, "api", "api-canary", Ct);
 
         fake.Calls.ShouldContain(c => c.Args.SequenceEqual(new[] { "rollout", "restart", "deployment/api", "-n", "shop-api" }));
+    }
+
+    [Fact]
+    public async Task Promote_SaysWhyThePodsCouldNotBeRestarted()
+    {
+        using var dir = new TempDir();
+        var config = SecretManifests.Config(SecretBackendType.KubernetesSecret);
+        var cfg = KubernetesDeploymentTarget.GetConfig(config);
+        var svc = (await new KubernetesManifestGenerator().GenerateAsync(SecretManifests.Manifest(), config, cfg, Ct)).Single(s => s.ServiceName == "api");
+        await new KubernetesManifestGenerator().WriteYamlAsync(svc, dir.Path, Ct);
+        var fake = Cluster()
+            .When(["get", "secret", "api-secrets"], Ok("""{"data":{"pg-password":"b2xkLXB3"}}"""))
+            .When(["get", "secret", "api-secrets", "-n", "shop-api", "--ignore-not-found", "-o", "jsonpath={.metadata.resourceVersion}"], Ok("7"))
+            .When(c => c.Args.Contains("--server-side"), _ => Ok("8"))
+            .When(["rollout", "restart"], new ProcessResult(1, "", "deployments.apps \"api\" is forbidden\n"));
+        var logger = Substitute.For<ILogger<KubernetesDeploymentTarget>>();
+
+        await Target(fake, logger: logger).PromoteAsync(SecretManifests.Manifest(), config, dir.Path, "api", "api-canary", Ct);
+
+        logger.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log) && c.GetArguments()[0] is LogLevel.Warning)
+            .Select(c => c.GetArguments()[2]!.ToString())
+            .ShouldContain("Secrets of api changed but its pods could not be restarted: deployments.apps \"api\" is forbidden");
     }
 
     [Fact]
