@@ -25,7 +25,11 @@ health-gated rollouts, canary and blue-green, destroy and prune), with three dif
 Before deploying any Route, Deployify checks that the cluster serves the Route API
 (`route.openshift.io/v1`), so pointing the target at a plain Kubernetes cluster fails up front
 with a clear message instead of on every `route.yaml`. Needs `kubectl` on `PATH`. The OpenShift
-client download includes it next to `oc`.
+client download includes it next to `oc`. Inside a pod without kubectl, Deployify can still deploy to
+the cluster the pod runs in, with the pod's service account, as on the
+[Kubernetes target](/Deployify/targets/kubernetes/). The Route check then asks that cluster's API.
+It can't log in with `server` and a token there, since only kubectl uses those, so it stops rather
+than deploy as the pod.
 
 ```json
 "target": "OpenShift",

@@ -65,6 +65,9 @@ public sealed class OpenShiftDeploymentTarget
 
     private IProcessRunner Processes { get; }
 
+    /// <summary>The Kubernetes API client used without kubectl; tests replace it.</summary>
+    internal Func<KubernetesTargetConfig, CancellationToken, Task<KubernetesApiClient>> ApiClients { get; init; }
+
     public OpenShiftDeploymentTarget(IPublisher publisher, ILoggerFactory loggers)
         : this(publisher, loggers, ProcessRunner.Default)
     {
@@ -74,6 +77,7 @@ public sealed class OpenShiftDeploymentTarget
     {
         _logger = loggers.CreateLogger<OpenShiftDeploymentTarget>();
         Processes = processes;
+        ApiClients = (kubernetes, ct) => KubernetesApiClient.CreateAsync(kubernetes, _logger, ct);
         Kubernetes = new KubernetesDeploymentTarget(publisher, loggers.CreateLogger<KubernetesDeploymentTarget>())
         {
             Processes = processes
@@ -229,7 +233,7 @@ public sealed class OpenShiftDeploymentTarget
     private async Task EnsureRoutesAsync(KubernetesTargetConfig kubernetes, CancellationToken ct)
     {
         var key = $"{kubernetes.KubeConfigPath}|{kubernetes.Context}";
-        if (_checked.Contains(key) || !await KubectlRunner.IsAvailableAsync(Processes, ct))
+        if (_checked.Contains(key))
         {
             return;
         }
@@ -237,11 +241,22 @@ public sealed class OpenShiftDeploymentTarget
         bool servesRoutes;
         try
         {
-            servesRoutes = await new KubectlRunner(kubernetes, _logger, Processes).ServesApiAsync(RouteApi, ct);
+            if (await KubectlRunner.IsAvailableAsync(Processes, ct))
+            {
+                servesRoutes = await new KubectlRunner(kubernetes, _logger, Processes).ServesApiAsync(RouteApi, ct);
+            }
+            else
+            {
+                // Inside a pod without kubectl the Kubernetes target deploys through the API, so
+                // ask the API. It refuses a kubeconfig or context, as the deploy itself would.
+                using var api = await ApiClients(kubernetes, ct);
+                servesRoutes = await api.ServesApiAsync(RouteApi, ct);
+            }
         }
         catch (InvalidOperationException ex)
         {
-            // Unreachable: the Kubernetes target reports that itself, per command.
+            // Unreachable, or no kubectl outside a cluster: the Kubernetes target reports that
+            // itself, per command.
             _logger.LogDebug("Could not check for the Route API: {Message}", ex.Message);
             return;
         }

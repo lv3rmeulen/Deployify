@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -359,6 +362,28 @@ public sealed class OpenShiftDeploymentTargetTests
         KubeconfigOf(await target.ConnectAsync(staging, Ct)).ShouldBe(path);
     }
 
+    [Fact]
+    public async Task WithoutKubectl_ATokenLogin_IsRefused_RatherThanDeployWithThePodsServiceAccount()
+    {
+        // In a pod without kubectl (a Tekton step, say), the Kubernetes target's API fallback would
+        // use the pod's own service account and cluster. The token login only reaches kubectl, through
+        // the kubeconfig and context it writes, so the fallback must see those and refuse.
+        using var dir = new TempDir();
+        var kubectl = new FakeProcessRunner();
+        kubectl.Missing.Add("kubectl");
+        using var target = Target(kubectl);
+        var config = Fixtures.TokenConfig(dir.File("k.kubeconfig"));
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+        var (pinged, pingError) = await target.PingAsync(config, Ct);
+
+        results.ShouldNotBeEmpty();
+        results.ShouldAllBe(r => !r.Success && r.Error!.Contains("kubernetes.context"));
+        pinged.ShouldBeFalse();
+        pingError.ShouldNotBeNull().ShouldContain("kubernetes.context");
+    }
+
     private static string KubeconfigOf(EnvironmentConfig connected)
         => Kubernetes.KubernetesDeploymentTarget.GetConfig(connected).KubeConfigPath!;
 
@@ -485,6 +510,64 @@ public sealed class OpenShiftDeploymentTargetTests
         await target.ListManagedAsync(config, Ct);
 
         kubectl.Calls.Count(c => c.Args.Contains("/apis/route.openshift.io/v1")).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task WithoutKubectl_InAPod_AClusterWithoutRoutes_IsStillRefused_BeforeAnythingIsApplied()
+    {
+        using var dir = new TempDir();
+        var api = new DiscoveryHandler(HttpStatusCode.NotFound);
+        var target = WithoutKubectl(api);
+        var config = Fixtures.Config();
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+        var ping = await target.PingAsync(config, Ct);
+
+        results.ShouldNotBeEmpty();
+        results.ShouldAllBe(r => !r.Success && r.Error!.Contains("isn't an OpenShift cluster"));
+        ping.Ok.ShouldBeFalse();
+        ping.Error!.ShouldContain("kubernetes target");
+        // Only discovery: the refusal came before the Kubernetes target applied anything.
+        api.Paths.ShouldAllBe(p => p == "/apis/route.openshift.io/v1");
+    }
+
+    [Fact]
+    public async Task WithoutKubectl_InAPod_TheRouteApi_IsAskedOnce()
+    {
+        var api = new DiscoveryHandler(HttpStatusCode.OK);
+        var target = WithoutKubectl(api);
+
+        await target.ConnectAsync(Fixtures.Config(), Ct);
+        await target.ConnectAsync(Fixtures.Config(), Ct);
+
+        api.Paths.ShouldBe(["/apis/route.openshift.io/v1"]);
+    }
+
+    /// <summary>A target in a pod without kubectl, whose Kubernetes API answers through <paramref name="api"/>.</summary>
+    private static OpenShiftDeploymentTarget WithoutKubectl(DiscoveryHandler api)
+    {
+        var kubectl = new FakeProcessRunner();
+        kubectl.Missing.Add("kubectl");
+        return new OpenShiftDeploymentTarget(Substitute.For<IPublisher>(), NullLoggerFactory.Instance, kubectl)
+        {
+            ApiClients = (_, _) => Task.FromResult(
+                Kubernetes.KubernetesApiClient.Create("https://kubernetes.default.svc", api, NullLogger.Instance))
+        };
+    }
+
+    /// <summary>Answers every request with one status, and records the paths asked for.</summary>
+    private sealed class DiscoveryHandler(HttpStatusCode status) : HttpMessageHandler
+    {
+        private readonly ConcurrentQueue<string> _paths = new();
+
+        public string[] Paths => [.. _paths];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            _paths.Enqueue(request.RequestUri!.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent("{}") });
+        }
     }
 
     [Fact]

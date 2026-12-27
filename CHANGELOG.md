@@ -490,6 +490,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- On OpenShift, the check that the cluster serves Routes was skipped inside a pod without
+  kubectl, where Deployify deploys through the Kubernetes API. Pointed at a cluster that isn't
+  OpenShift, every service then failed on its `route.yaml`, after its other objects were applied.
+  The check now asks the API there, and stops before anything is applied.
+
 - On OpenShift, `OPENSHIFT_SERVER` replaced the kubeconfig and context an environment named
   (`kubernetes.kubeConfigPath`, `kubernetes.context`), so with the variable set for one
   environment, as in a CI job, every other OpenShift environment deployed to that cluster with that
@@ -731,7 +736,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   kubectl isn't installed, and refuses when `context` or `kubeConfigPath` is set; a failed
   `kubectl apply` is the result, with kubectl's error. The fallback could also never create a
   service's namespace (it asked for a URL that doesn't exist) and sent files in no particular order;
-  it now applies the Namespace first, at the right URL.
+  it now applies the Namespace first, at the right URL. The same refusal covers the OpenShift target's
+  token login (`openshift.server`), which kubectl reaches through a kubeconfig and context of its
+  own: without kubectl, it used to deploy with the pod's service account to the pod's cluster.
 - Ingresses on the Kubernetes targets no longer send every request to `/`. They carried
   `nginx.ingress.kubernetes.io/rewrite-target: /` on the path `/`, which makes ingress-nginx rewrite
   every path to `/`, so only an app's root page worked; the annotation is gone. An Ingress or Route

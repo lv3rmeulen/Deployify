@@ -106,6 +106,37 @@ public sealed class KubernetesApiClient : IDisposable, IKubernetesSecretClient
     /// Server-side applies one object (as Deployify's field manager, forcing conflicts). An error
     /// carries the API's status message, never the body, which can echo a Secret.
     /// </summary>
+    /// <summary>
+    /// True when the cluster serves <paramref name="groupVersion"/> (e.g. <c>route.openshift.io/v1</c>),
+    /// false when it doesn't, as <see cref="KubectlRunner.ServesApiAsync"/> answers with kubectl.
+    /// Throws when the API can't be asked (unreachable, or the answer is neither yes nor no).
+    /// </summary>
+    public async Task<bool> ServesApiAsync(string groupVersion, CancellationToken ct = default)
+    {
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.GetAsync($"apis/{groupVersion}", ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new InvalidOperationException($"The Kubernetes API could not be asked for {groupVersion}: {ex.Message}", ex);
+        }
+
+        using (response)
+        {
+            if (response.IsSuccessStatusCode)
+            {
+                return true;
+            }
+
+            return response.StatusCode == System.Net.HttpStatusCode.NotFound
+                ? false
+                : throw new InvalidOperationException(
+                    $"The Kubernetes API could not be asked for {groupVersion}: HTTP {(int)response.StatusCode}");
+        }
+    }
+
     public async Task<(bool Ok, string? Error)> ApplyAsync(
         string resourceKind,
         string apiVersion,

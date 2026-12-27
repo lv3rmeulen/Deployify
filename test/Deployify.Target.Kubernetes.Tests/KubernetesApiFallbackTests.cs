@@ -101,6 +101,28 @@ public sealed class KubernetesApiFallbackTests
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.OK, true)]
+    [InlineData(HttpStatusCode.NotFound, false)]
+    public async Task WhetherTheClusterServesAnApi_IsAskedAtItsDiscoveryUrl(HttpStatusCode status, bool serves)
+    {
+        var handler = new RecordingHandler { Respond = _ => new HttpResponseMessage(status) };
+
+        (await Client(handler).ServesApiAsync("route.openshift.io/v1", Ct)).ShouldBe(serves);
+
+        handler.Requests.Single().ShouldBe((HttpMethod.Get, "/apis/route.openshift.io/v1"));
+    }
+
+    [Fact]
+    public async Task AnyOtherAnswer_ToWhetherTheClusterServesAnApi_IsAnError()
+    {
+        var handler = new RecordingHandler { Respond = _ => new HttpResponseMessage(HttpStatusCode.Forbidden) };
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Client(handler).ServesApiAsync("route.openshift.io/v1", Ct));
+
+        ex.Message.ShouldContain("HTTP 403");
+    }
+
+    [Theory]
     [InlineData("prod", null, "kubernetes.context")]
     [InlineData(null, "/home/ci/.kube/prod", "kubernetes.kubeConfigPath")]
     public async Task WithAContextOrKubeconfig_TheFallbackRefuses_RatherThanUseThePodsCluster(
