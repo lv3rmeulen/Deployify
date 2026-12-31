@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.CommandLine;
 using System.Linq;
 using Deployify.Core.Models;
+using Spectre.Console;
 
 namespace Deployify.Commands.Init;
 
@@ -53,6 +54,14 @@ internal sealed class TargetInitFlows
         DeploymentTargetType.Host,
         DeploymentTargetType.OpenShift
     ];
+
+    /// <summary>
+    /// How the interactive prompt shows a target, as markup: its ID, with a hint on NomadConsul, whose
+    /// name suits anyone who runs Consul although it deploys a full Connect service mesh.
+    /// </summary>
+    internal static string ChoiceLabel(DeploymentTargetType target) => target == DeploymentTargetType.NomadConsul
+        ? $"{target} [dim]- Using Consul only for service discovery? Use Nomad with serviceProvider: consul.[/]"
+        : Markup.Escape(target.ToString());
 
     /// <summary>Every flow's flags, each listed once.</summary>
     public IEnumerable<Option> Options => All.SelectMany(f => f.Options).Distinct();

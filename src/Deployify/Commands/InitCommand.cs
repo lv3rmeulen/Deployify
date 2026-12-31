@@ -301,6 +301,7 @@ public static class InitCommand
         var target = await ConsolePrompts.PromptAsync(
             new SelectionPrompt<DeploymentTargetType>()
                 .Title("Deployment target:")
+                .UseConverter(TargetInitFlows.ChoiceLabel)
                 .AddChoices(TargetInitFlows.Choices)
                 .HighlightStyle(new Style(foreground: Color.Cyan1)), ct);
 

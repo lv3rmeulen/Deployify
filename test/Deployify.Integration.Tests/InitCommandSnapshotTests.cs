@@ -348,6 +348,22 @@ public sealed class InitCommandSnapshotTests : IDisposable
         Snapshot.Verify($"init/interactive-defaults/{target}.json", ReadState());
     }
 
+    [Fact]
+    public async Task Interactive_PointsConsulDiscoveryToTheNomadTarget()
+    {
+        _console.Interactive();
+        Pick(Array.IndexOf(s_choices, "Nomad"));
+        for (var i = 0; i < 16; i++)
+        {
+            Enter(); // 7 common questions and Nomad's 9, all with their defaults
+        }
+
+        await InitCommand.PromptEnvironmentConfigAsync("prod", _dir.Path, TestContext.Current.CancellationToken);
+
+        _console.Output.ShouldContain(
+            "NomadConsul - Using Consul only for service discovery? Use Nomad with serviceProvider: consul.");
+    }
+
     private void Text(string value) => _console.Input.PushTextWithEnter(value);
 
     private void Enter() => _console.Input.PushKey(ConsoleKey.Enter);

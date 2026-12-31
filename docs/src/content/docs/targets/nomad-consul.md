@@ -3,6 +3,12 @@ title: "Nomad + Consul Connect"
 description: "Deploying an Aspire app to Nomad + Consul Connect with Deployify."
 ---
 
+:::tip
+Using Consul only for service discovery? Use [`Nomad`](/Deployify/targets/nomad/) with
+`serviceProvider: consul`. `NomadConsul` deploys a full Consul Connect service mesh, with an Envoy
+sidecar for every service.
+:::
+
 Target ID: `NomadConsul`
 
 Generates Nomad job files (`<service>.nomad.json`, the JSON that Nomad's job API takes) with Consul Connect service mesh. Every service uses a bridge network and a Connect sidecar service. Inter-service dependencies become upstreams bound to loopback ports (starting at `upstreamBasePort`), with `NOMAD_UPSTREAM_ADDR_<SERVICE>` env vars injected automatically so applications discover peers at `localhost:<port>` without hardcoded addresses.

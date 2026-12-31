@@ -452,6 +452,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- `init` and the docs say which target to pick when Consul is there only for service discovery: `Nomad`
+  with `serviceProvider: consul`. `NomadConsul`, whose name suggested it, deploys a full Consul Connect
+  service mesh. The target IDs and settings stay the same.
 - The Helm target needs the helm-diff plugin, 3.3.0 or later, as it needs helm and kubectl. Without
   it no installed service could be compared, so plan listed every one under *Could not be checked*,
   drift checks never reported anything, and prune always refused, saying only that plan couldn't

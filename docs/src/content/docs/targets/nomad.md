@@ -3,6 +3,12 @@ title: "Nomad"
 description: "Deploying an Aspire app to Nomad with Deployify."
 ---
 
+:::tip
+Using Consul only for service discovery? Use `Nomad` with `serviceProvider: consul`
+(`deployify init --target Nomad --nomad-service-provider consul`). The
+[`NomadConsul` target](/Deployify/targets/nomad-consul/) is for a full Consul Connect service mesh.
+:::
+
 Target ID: `Nomad`
 
 Generates one job file per service (`<service>.nomad.json`) using the Docker driver, and submits
