@@ -61,6 +61,15 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   [parameters and secrets](/Deployify/guides/parameters-and-secrets/).
 - Only endpoints marked external in the AppHost get external ingress; everything else gets
   internal ingress.
+- A service with no HTTP endpoint but a TCP one, such as Redis or Postgres, gets internal TCP ingress
+  on the port it listens on, so other apps reach it at `<app>:<port>` (`redis:6379`), as their
+  connection strings say. TCP endpoints next to an HTTP one become additional TCP ports of the same
+  app. TCP ingress is always internal: external TCP ingress needs a Container Apps environment with its
+  own virtual network, which you create yourself. UDP endpoints aren't exposed; Container Apps carries
+  only TCP.
+- Only HTTP requests wake an app that has scaled to zero, so an app without HTTP ingress (a worker,
+  a TCP service, or any app with `ingressType` `None`) keeps at least one replica even when
+  `minReplicas` is `0`. A service whose `count` override is `0` stays at zero.
 - With `acrLoginServer` set, apps pull from ACR using a managed identity: the user-assigned
   identity in `acrIdentityResourceId` when given, otherwise the app's system-assigned identity
   (which needs the `AcrPull` role).

@@ -91,6 +91,14 @@ public sealed class AcaManifestGenerator
                 }
             }
 
+            // Only HTTP traffic wakes a Container App that has scaled to zero. An app without HTTP
+            // ingress (a worker, or a database behind TCP ingress) would scale to zero and never start
+            // again, so it keeps a replica running.
+            if (app.MinReplicas < 1 && app.MaxReplicas > 0 && !HasHttpIngress(app))
+            {
+                app.MinReplicas = 1;
+            }
+
             // Dapr
             if (resource.HasDaprSidecar)
             {
@@ -106,6 +114,19 @@ public sealed class AcaManifestGenerator
         Unresolved = [.. resolver.Unresolved];
         return apps;
     }
+
+    /// <summary>Whether the app gets HTTP ingress: an HTTP binding, and ingress not turned off.</summary>
+    public static bool HasHttpIngress(AcaApp app)
+        => app.IngressType != AcaIngressType.None && app.Ports.Any(p => p.IsHttp);
+
+    /// <summary>
+    /// The TCP bindings Container Apps can expose: every binding that isn't HTTP, except UDP, which
+    /// Container Apps doesn't carry.
+    /// </summary>
+    public static IReadOnlyList<AcaPort> TcpPorts(AcaApp app)
+        => app.IngressType == AcaIngressType.None
+            ? []
+            : [.. app.Ports.Where(p => !p.IsHttp && !string.Equals(p.Protocol, "udp", StringComparison.OrdinalIgnoreCase))];
 
     /// <summary>Placeholders from the last <see cref="Generate"/> call that could not be resolved.</summary>
     public IReadOnlyList<string> Unresolved { get; private set; } = [];
@@ -395,6 +416,13 @@ public sealed class AcaManifestGenerator
         return result;
     }
 
+    private static Dictionary<string, object> PortMapping(AcaPort port) => new()
+    {
+        ["external"] = false,
+        ["targetPort"] = port.ContainerPort,
+        ["exposedPort"] = port.ContainerPort
+    };
+
     private static Dictionary<string, object?> BuildConfiguration(AcaApp app, AcaTargetConfig acaConfig, KeyVaultConfig? keyVault)
     {
         var config = new Dictionary<string, object?>();
@@ -446,6 +474,34 @@ public sealed class AcaManifestGenerator
                 ingress["traffic"] = new[] { new Dictionary<string, object> { ["latestRevision"] = true, ["weight"] = 100 } };
             }
 
+            // Other TCP bindings (a metrics or gRPC port next to the HTTP one) as extra ports.
+            if (TcpPorts(app) is { Count: > 0 } extra)
+            {
+                ingress["additionalPortMappings"] = extra.Select(PortMapping).ToArray();
+            }
+
+            config["ingress"] = ingress;
+        }
+        else if (TcpPorts(app) is { Count: > 0 } tcp)
+        {
+            var main = tcp[0];
+            var rest = tcp.Skip(1).ToList();
+            // A TCP service (Redis, Postgres): without ingress, no other app could reach it. Other apps
+            // in the environment reach it at <app-name>:<port>, the port it listens on. Internal only:
+            // external TCP ingress needs an environment with its own virtual network.
+            var ingress = new Dictionary<string, object>
+            {
+                ["external"] = false,
+                ["transport"] = "tcp",
+                ["targetPort"] = main.ContainerPort,
+                ["exposedPort"] = main.ContainerPort
+            };
+            if (rest.Count > 0)
+            {
+                ingress["additionalPortMappings"] = rest.Select(PortMapping).ToArray();
+            }
+
+            config["activeRevisionsMode"] = "Single";
             config["ingress"] = ingress;
         }
 

@@ -520,6 +520,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: services with only TCP endpoints, such as Redis and Postgres, get internal TCP
+  ingress on their port. They had no ingress, so no other app could reach them, although connection
+  strings pointed at `<app>:<port>`. TCP endpoints next to an HTTP endpoint become additional ports.
+- Azure Container Apps: apps without HTTP ingress (workers, TCP services, and every app with
+  `ingressType` `None`) keep at least one replica. With the default `minReplicas` of `0` they scaled to
+  zero and never started again, since only HTTP requests wake an app.
 - Azure Container Apps: `diff`, `plan` and drift checks see changes. `diff` only checked that each app
   had a revision, so every deployed app was "unchanged" whatever changed, and drift alerts never fired.
   Each deploy now tags the app with a hash of the spec it deployed and one of what Azure reported it

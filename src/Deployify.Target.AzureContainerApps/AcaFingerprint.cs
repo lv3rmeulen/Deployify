@@ -84,7 +84,8 @@ public static class AcaFingerprint
                 ["targetPort"] = Num(ingress, "targetPort"),
                 ["exposedPort"] = Num(ingress, "exposedPort"),
                 ["transport"] = Str(ingress, "transport"),
-                ["allowInsecure"] = Node(ingress, "allowInsecure")
+                ["allowInsecure"] = Node(ingress, "allowInsecure"),
+                ["additionalPortMappings"] = Node(ingress, "additionalPortMappings")
             },
             ["secrets"] = new JsonArray([.. Array(configuration, "secrets").OrderBy(s => Str(s, "name"), StringComparer.Ordinal).Select(s => (JsonNode)new JsonObject
             {
