@@ -51,8 +51,8 @@ public sealed partial class AcaDeploymentTarget(
 
     /// <summary>
     /// Key Vault backend: writes an app's secret env vars to Key Vault before the app is
-    /// deployed, and records where they went. Returns true when an existing secret changed,
-    /// which a running revision only notices after a restart.
+    /// deployed, and records where they went, with the version, which the deployed spec pins
+    /// (see <c>PinSecretsAsync</c>). Returns true when an existing secret changed.
     /// </summary>
     internal static async Task<bool> SyncSecretsAsync(
         AcaApp app, EnvironmentConfig config, AcaTargetConfig cfg, IKeyVaultClient client, CancellationToken ct)
@@ -249,21 +249,29 @@ public sealed partial class AcaDeploymentTarget(
             await EnsureVolumesAsync(app, cfg, client, ct);
 
             // Secrets first: a new revision reads its Key Vault references when it starts.
-            var secretsChanged = await SyncSecretsAsync(app, config, cfg, KeyVaultClientFactory(cfg.SubscriptionId), ct);
+            await SyncSecretsAsync(app, config, cfg, KeyVaultClientFactory(cfg.SubscriptionId), ct);
             // Recorded on the app, so diff can tell a changed spec from one deployed already. A candidate's
             // spec only pins the traffic, which the hash leaves out: it's the generated spec's hash.
             var basePath = Path.Combine(outputDirectory, $"{app.Name}.containerapp.json");
             var specHash = AcaFingerprint.Spec(await File.ReadAllTextAsync(File.Exists(basePath) ? basePath : specPath, ct));
-            var resourceId = await client.DeployAppAsync(specPath, app.Name, specHash, ct);
-            logger.LogInformation("Deployed Container App '{Name}' → {Id}", app.Name, resourceId);
 
-            // An unchanged spec makes no new revision, and Container Apps only re-reads
-            // Key Vault references periodically, so restart to pick up new values now.
-            if (secretsChanged && await client.GetLatestRevisionAsync(app.Name, ct) is { } revision &&
-                await client.RestartRevisionAsync(app.Name, revision, ct) is { } reason)
+            // Each revision gets the secret versions it was deployed with: a changed secret makes a new
+            // revision, and the revisions before it keep theirs (see PinSecretsAsync).
+            var pinned = await PinSecretsAsync(app, config, client, specPath, ct);
+            string resourceId;
+            try
             {
-                logger.LogWarning("Secrets of {Name} changed but revision {Revision} could not be restarted: {Reason}", app.Name, revision, reason);
+                resourceId = await client.DeployAppAsync(pinned ?? specPath, app.Name, specHash, ct);
             }
+            finally
+            {
+                if (pinned is not null)
+                {
+                    File.Delete(pinned);
+                }
+            }
+
+            logger.LogInformation("Deployed Container App '{Name}' → {Id}", app.Name, resourceId);
 
             return new DeploymentResult
             {
@@ -343,6 +351,80 @@ public sealed partial class AcaDeploymentTarget(
                 throw;
             }
         }
+    }
+
+    /// <summary>How many of an app's newest revisions keep their secrets, so a rollback can copy them.</summary>
+    internal const int RevisionsKeepingSecrets = 5;
+
+    /// <summary>
+    /// With the Key Vault backend: a temp copy of the spec in which each secret is pinned to the Key Vault
+    /// version <see cref="SyncSecretsAsync"/> recorded, under a name of its own
+    /// (<c>connectionstrings--db-1a2b3c4d</c>), and the env vars refer to those names. A changed secret
+    /// is then a changed template, which makes a new revision; a candidate runs the new value next to the
+    /// stable revision, which keeps the old one. Secrets of the app that active revisions and the
+    /// <see cref="RevisionsKeepingSecrets"/> newest ones still use are kept, so they go on running and a
+    /// rollback can copy them. Null when there is nothing to pin.
+    /// </summary>
+    private async Task<string?> PinSecretsAsync(
+        AcaApp app, EnvironmentConfig config, AcaCliClient client, string specPath, CancellationToken ct)
+    {
+        if (config.Secrets.Backend != SecretBackendType.KeyVault || app.SecretEnv.Count == 0)
+        {
+            return null;
+        }
+
+        var root = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(specPath, ct))!.AsObject();
+        if (root["properties"]?["configuration"]?["secrets"] is not System.Text.Json.Nodes.JsonArray secrets)
+        {
+            return null;
+        }
+
+        var names = AcaManifestGenerator.SecretNames(app);
+        var renamed = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, name) in names)
+        {
+            if (!config.Secrets.References.TryGetValue($"{app.Name}/{key}", out var reference) ||
+                string.IsNullOrEmpty(reference.Version) ||
+                secrets.OfType<System.Text.Json.Nodes.JsonObject>().FirstOrDefault(s => s["name"]?.GetValue<string>() == name) is not { } secret)
+            {
+                continue;
+            }
+
+            var pinnedName = $"{name}-{reference.Version[..Math.Min(8, reference.Version.Length)].ToLowerInvariant()}";
+            secret["name"] = pinnedName;
+            secret["keyVaultUrl"] = $"{secret["keyVaultUrl"]!.GetValue<string>().TrimEnd('/')}/{reference.Version}";
+            renamed[name] = pinnedName;
+        }
+
+        if (root["properties"]?["template"]?["containers"] is System.Text.Json.Nodes.JsonArray containers)
+        {
+            foreach (var env in containers.SelectMany(c => c?["env"] as System.Text.Json.Nodes.JsonArray ?? []).OfType<System.Text.Json.Nodes.JsonObject>())
+            {
+                if (env["secretRef"]?.GetValue<string>() is { } secretRef && renamed.TryGetValue(secretRef, out var pinnedName))
+                {
+                    env["secretRef"] = pinnedName;
+                }
+            }
+        }
+
+        // A spec replaces the app's secrets: keep those that running and recent revisions still read.
+        var present = secrets.OfType<System.Text.Json.Nodes.JsonObject>().Select(s => s["name"]?.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        foreach (var inUse in await client.GetKeyVaultSecretsInUseAsync(app.Name, RevisionsKeepingSecrets, ct))
+        {
+            if (present.Add(inUse["name"]!.GetValue<string>()))
+            {
+                secrets.Add(inUse);
+            }
+        }
+
+        var path = Path.Combine(Path.GetTempPath(), $"deployify-{app.Name}-{Guid.NewGuid():N}.containerapp.json");
+        await File.WriteAllTextAsync(path, root.ToJsonString(), new System.Text.UTF8Encoding(false), ct);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        return path;
     }
 
     /// <summary>Environments this process has made sure of, by subscription, resource group and name.</summary>

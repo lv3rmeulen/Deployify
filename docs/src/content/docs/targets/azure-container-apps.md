@@ -59,6 +59,14 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
 - With the Key Vault secret backend, secret names start with `deployify-{environment}` (the Deployify
   environment), or `secrets.keyVault.secretPrefix` when set. See
   [parameters and secrets](/Deployify/guides/parameters-and-secrets/).
+- Each revision reads the Key Vault versions it was deployed with. `apply` pins every secret of the app
+  to the version it just wrote, under a name of its own (`connectionstrings--db-1a2b3c4d`), so a
+  changed secret makes a new revision: a canary or blue-green candidate runs the new value while the
+  running revision keeps the old one, and a rollback brings back the old value with the old revision.
+  The app keeps the secrets its active revisions and five newest revisions use, and drops older ones;
+  the Key Vault versions themselves stay. The spec files `plan` writes are version-less; only the
+  copy `apply` deploys is pinned. With the inline backend, secret values are part of the app, so a
+  changed value reaches every revision.
 - Only endpoints marked external in the AppHost get external ingress; everything else gets
   internal ingress.
 - A service with no HTTP endpoint but a TCP one, such as Redis or Postgres, gets internal TCP ingress

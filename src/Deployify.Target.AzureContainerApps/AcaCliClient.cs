@@ -457,6 +457,83 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     }
 
     /// <summary>
+    /// The Key Vault secrets of the app's configuration that revisions still use: the active ones, and
+    /// the <paramref name="recent"/> newest, which a rollback may copy. Each is a configuration entry
+    /// (<c>name</c>, <c>keyVaultUrl</c>, <c>identity</c>). Empty for an app that doesn't exist yet.
+    /// Throws when Azure can't be asked, since leaving them out would break running revisions.
+    /// </summary>
+    public async Task<IReadOnlyList<System.Text.Json.Nodes.JsonObject>> GetKeyVaultSecretsInUseAsync(
+        string appName, int recent, CancellationToken ct = default)
+    {
+        var (showExit, shown) = await RunAsync(BuildArgs(
+            "containerapp", "show", "--name", App(appName), "--resource-group", config.ResourceGroup, "--output", "json"), ct);
+        if (showExit != 0)
+        {
+            return IsNotFound(shown)
+                ? []
+                : throw new InvalidOperationException($"Failed to read Container App '{appName}': {shown.Trim()}");
+        }
+
+        var configured = new Dictionary<string, System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);
+        if (System.Text.Json.Nodes.JsonNode.Parse(shown)?["properties"]?["configuration"]?["secrets"] is System.Text.Json.Nodes.JsonArray secrets)
+        {
+            foreach (var secret in secrets.OfType<System.Text.Json.Nodes.JsonObject>())
+            {
+                // Only Key Vault references can be carried over: Azure never returns a secret's value.
+                if (secret["name"]?.GetValue<string>() is { } name && secret["keyVaultUrl"] is not null)
+                {
+                    configured[name] = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["name"] = name,
+                        ["keyVaultUrl"] = secret["keyVaultUrl"]!.DeepClone(),
+                        ["identity"] = secret["identity"]?.DeepClone()
+                    };
+                }
+            }
+        }
+
+        if (configured.Count == 0)
+        {
+            return [];
+        }
+
+        var (exit, output) = await RunAsync(BuildArgs(
+            "containerapp", "revision", "list", "--name", App(appName), "--resource-group", config.ResourceGroup,
+            "--all", "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to list the revisions of '{appName}': {output.Trim()}");
+        }
+
+        var revisions = System.Text.Json.Nodes.JsonNode.Parse(output) as System.Text.Json.Nodes.JsonArray ?? [];
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        var ordered = revisions.OfType<System.Text.Json.Nodes.JsonObject>()
+            .OrderByDescending(r => r["properties"]?["createdTime"]?.GetValue<string>() ?? "", StringComparer.Ordinal)
+            .Select((r, i) => (Revision: r, Index: i));
+        foreach (var (revision, index) in ordered)
+        {
+            var props = revision["properties"];
+            if (index >= recent && props?["active"]?.GetValue<bool>() != true)
+            {
+                continue;
+            }
+
+            if (props?["template"]?["containers"] is System.Text.Json.Nodes.JsonArray containers)
+            {
+                foreach (var env in containers.SelectMany(c => c?["env"] as System.Text.Json.Nodes.JsonArray ?? []))
+                {
+                    if (env?["secretRef"]?.GetValue<string>() is { } secretRef)
+                    {
+                        used.Add(secretRef);
+                    }
+                }
+            }
+        }
+
+        return [.. configured.Where(kv => used.Contains(kv.Key)).Select(kv => kv.Value)];
+    }
+
+    /// <summary>
     /// Restarts a revision, so it reads Key Vault secrets again. Returns null, or why it couldn't.
     /// </summary>
     public async Task<string?> RestartRevisionAsync(string appName, string revision, CancellationToken ct = default)

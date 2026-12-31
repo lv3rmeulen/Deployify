@@ -520,6 +520,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: changing a Key Vault secret no longer skips canary and blue-green rollouts.
+  Apps referenced the latest version of each secret, so a changed value reached the running revision
+  too, and a change to secrets alone made no new revision: it restarted the revision serving all the
+  traffic. `apply` now pins each secret to the Key Vault version it wrote, under a name of its own, so
+  a changed secret makes a new revision that rolls out like any other, the running revision keeps its
+  values, and a rollback brings the old values back. Secrets that active and recent revisions use are
+  kept on the app.
 - Azure Container Apps: volumes are no longer dropped without a word. A Container App keeps nothing on
   its own disk, so a container's volume data (a database's, for one) was lost with every new revision
   or restart. `plan`, `generate` and `apply` now stop when a container has volumes, until the new
