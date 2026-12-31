@@ -58,9 +58,10 @@ public sealed class AcaTargetConfig
     public string? TenantId { get; set; }
 
     /// <summary>
-    /// Resource ID of a user-assigned managed identity that has AcrPull on the registry.
-    /// Recommended: a system-assigned identity only exists after the app is created, so it
-    /// can't be granted AcrPull in time for the first image pull.
+    /// Resource ID of a user-assigned managed identity that has AcrPull on the registry. Null: the
+    /// app's system-assigned identity, which only exists once the app does, so apply first creates
+    /// a new app with a placeholder image and gives its identity AcrPull (which needs the right to
+    /// assign roles on the registry).
     /// </summary>
     public string? AcrIdentityResourceId { get; set; }
 

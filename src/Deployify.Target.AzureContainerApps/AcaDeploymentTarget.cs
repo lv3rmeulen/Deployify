@@ -255,13 +255,17 @@ public sealed partial class AcaDeploymentTarget(
             var basePath = Path.Combine(outputDirectory, $"{app.Name}.containerapp.json");
             var specHash = AcaFingerprint.Spec(await File.ReadAllTextAsync(File.Exists(basePath) ? basePath : specPath, ct));
 
+            // A system-assigned identity must exist, with access, before the app pulls or reads a secret with it.
+            var granted = await EnsureSystemIdentityAsync(app, config, cfg, client, File.Exists(basePath) ? basePath : specPath, job: false, ct);
+
             // Each revision gets the secret versions it was deployed with: a changed secret makes a new
             // revision, and the revisions before it keep theirs (see PinSecretsAsync).
             var pinned = await PinSecretsAsync(app, config, client, specPath, ct);
             string resourceId;
             try
             {
-                resourceId = await client.DeployAppAsync(pinned ?? specPath, app.Name, specHash, ct);
+                resourceId = await DeployGrantedAsync(app.Name, granted,
+                    () => client.DeployAppAsync(pinned ?? specPath, app.Name, specHash, ct), ct);
             }
             finally
             {

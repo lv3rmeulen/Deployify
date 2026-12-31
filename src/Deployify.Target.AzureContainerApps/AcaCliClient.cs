@@ -812,6 +812,92 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         }
     }
 
+    // ── System-assigned identity ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Whether the app (or the job) exists, and the principal ID of its system-assigned identity:
+    /// null when it has none. Throws when Azure can't be asked.
+    /// </summary>
+    public async Task<(bool Exists, string? PrincipalId)> GetSystemIdentityAsync(string name, bool job, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(Kind(job,
+            "show", "--name", App(name), "--resource-group", config.ResourceGroup,
+            "--query", "identity.principalId", "--output", "tsv")), ct);
+        if (exit != 0)
+        {
+            return IsNotFound(output)
+                ? (false, null)
+                : throw new InvalidOperationException($"Failed to read the identity of '{name}': {output.Trim()}");
+        }
+
+        var principal = output.Trim();
+        return (true, principal.Length == 0 ? null : principal);
+    }
+
+    /// <summary>Gives an existing app (or job) a system-assigned identity; returns its principal ID.</summary>
+    public async Task<string> AssignSystemIdentityAsync(string name, bool job, CancellationToken ct = default)
+    {
+        await RunOrThrowAsync($"give '{name}' a system-assigned identity", ct, Kind(job,
+            "identity", "assign", "--name", App(name), "--resource-group", config.ResourceGroup,
+            "--system-assigned", "--output", "none"));
+        return (await GetSystemIdentityAsync(name, job, ct)).PrincipalId
+               ?? throw new InvalidOperationException($"Azure reported no system-assigned identity on '{name}' after assigning one.");
+    }
+
+    /// <summary>The resource ID of the container registry named <paramref name="registry"/>.</summary>
+    public async Task<string> GetRegistryIdAsync(string registry, CancellationToken ct = default)
+        => (await RunOrThrowAsync($"find the container registry '{registry}'", ct,
+            ["acr", "show", "--name", registry, "--query", "id", "--output", "tsv"])).Trim();
+
+    /// <summary>
+    /// The vault's resource ID, whether it uses Azure RBAC (or access policies), and the object IDs that
+    /// have an access policy.
+    /// </summary>
+    public async Task<(string Id, bool Rbac, IReadOnlyList<string> Policies)> GetKeyVaultAccessAsync(
+        string vault, CancellationToken ct = default)
+    {
+        var output = await RunOrThrowAsync($"find the key vault '{vault}'", ct,
+            ["keyvault", "show", "--name", vault,
+             "--query", "{id:id, rbac:properties.enableRbacAuthorization, policies:properties.accessPolicies[].objectId}",
+             "--output", "json"]);
+        try
+        {
+            using var doc = JsonDocument.Parse(output);
+            var root = doc.RootElement;
+            var policies = root.TryGetProperty("policies", out var p) && p.ValueKind == JsonValueKind.Array
+                ? p.EnumerateArray().Select(e => e.GetString()).OfType<string>().ToList()
+                : [];
+            return (root.GetProperty("id").GetString()!,
+                root.TryGetProperty("rbac", out var rbac) && rbac.ValueKind == JsonValueKind.True, policies);
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new InvalidOperationException($"Could not read the key vault '{vault}': {ex.Message}");
+        }
+    }
+
+    /// <summary>Whether the principal has <paramref name="role"/> on <paramref name="scope"/> or a scope above it.</summary>
+    public async Task<bool> HasRoleAsync(string principalId, string role, string scope, CancellationToken ct = default)
+    {
+        var output = await RunOrThrowAsync($"list the role assignments on {scope}", ct,
+            ["role", "assignment", "list", "--assignee-object-id", principalId, "--role", role, "--scope", scope,
+             "--include-inherited", "--query", "length(@)", "--output", "tsv"]);
+        return int.TryParse(output.Trim(), out var count) && count > 0;
+    }
+
+    public Task GrantRoleAsync(string principalId, string role, string scope, CancellationToken ct = default)
+        => RunOrThrowAsync($"assign the role {role}", ct,
+            ["role", "assignment", "create", "--assignee-object-id", principalId, "--assignee-principal-type", "ServicePrincipal",
+             "--role", role, "--scope", scope, "--output", "none"]);
+
+    /// <summary>For a vault that uses access policies: lets the principal read secrets.</summary>
+    public Task AllowSecretReadsAsync(string vault, string principalId, CancellationToken ct = default)
+        => RunOrThrowAsync($"add an access policy to the key vault '{vault}'", ct,
+            ["keyvault", "set-policy", "--name", vault, "--object-id", principalId, "--secret-permissions", "get", "--output", "none"]);
+
+    private static string[] Kind(bool job, params string[] rest)
+        => job ? ["containerapp", "job", .. rest] : ["containerapp", .. rest];
+
     private static bool IsNotFound(string output)
         => output.Contains("ResourceNotFound", StringComparison.OrdinalIgnoreCase) ||
            output.Contains("was not found", StringComparison.OrdinalIgnoreCase) ||

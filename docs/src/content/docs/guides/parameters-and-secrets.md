@@ -217,10 +217,13 @@ existing secret changed. Container Apps would otherwise only pick up a new value
 ```
 
 Give the identity the **Key Vault Secrets User** role on the vault (or a `get` access policy). Give
-whoever runs `deployify apply` **Key Vault Secrets Officer**. Use a user-assigned identity: a
-system-assigned one only exists once the app does, so it can't be granted access before the first
-revision tries to read its secrets. Without `identityResourceId` the apps use `"system"`, and the first
-deploy will fail until you grant that identity access. Set `vaultUri` for sovereign clouds
+whoever runs `deployify apply` **Key Vault Secrets Officer**. Without `identityResourceId` the apps
+use their system-assigned identity, which only exists once the app does. `apply` then first creates a new
+app with a public placeholder image, gives its identity **Key Vault Secrets User** on the vault (or a `get`
+access policy, for a vault that uses access policies), and then deploys the app. If the role was only just
+assigned, `apply` tries the deploy again for a few minutes, while the role takes effect. This needs the right to
+assign roles on the vault (Owner or User Access Administrator), or to change its access policies. A
+user-assigned identity that already has access needs neither. Set `vaultUri` for sovereign clouds
 (e.g. `https://shop-kv.vault.azure.cn`) and `secretPrefix` to choose the name prefix. It defaults to
 `deployify-{environment}`, after the Deployify environment, so environments can share a vault. An
 environment added with `env add --extends` gets `{environment}-{secretPrefix}`, so PR environments don't

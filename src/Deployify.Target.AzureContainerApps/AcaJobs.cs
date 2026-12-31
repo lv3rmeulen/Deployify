@@ -53,7 +53,8 @@ public sealed partial class AcaDeploymentTarget : IJobTarget
                 request.OnProgress?.Invoke($"removed Container App {app.Name} from when it ran as a service");
             }
 
-            await client.DeployJobAsync(spec, app.Name, ct);
+            var granted = await EnsureSystemIdentityAsync(app, request.Config, cfg, client, spec, job: true, ct);
+            await DeployGrantedAsync(app.Name, granted, () => client.DeployJobAsync(spec, app.Name, ct), ct);
             execution = await client.StartJobAsync(app.Name, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

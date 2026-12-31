@@ -520,6 +520,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: a new app that pulls from ACR or reads Key Vault secrets with its
+  system-assigned identity (the default, without `acrIdentityResourceId` or
+  `secrets.keyVault.identityResourceId`) no longer fails on its first deploy. The identity only exists
+  once the app does, and nothing gave it access, so the first revision couldn't pull its image or read
+  its secrets. `apply` now creates a new app (or run-once job) with a placeholder image first. It
+  gives the app's identity `AcrPull` on the registry and `Key Vault Secrets User` on the vault (or a
+  `get` access policy), then deploys the app, trying again for a few minutes while the role takes
+  effect. An existing app without a system-assigned identity is given one. When it can't grant the
+  access, `apply` warns and names the setting for a user-assigned identity instead.
 - Azure Container Apps: an app that may scale to zero no longer passes the rollout's health gate without
   a replica ever having run. A revision that had scaled to zero counted as healthy, and a new revision
   that gets no requests may never start one, so a crashing image could roll out as healthy. A revision

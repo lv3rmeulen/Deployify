@@ -84,8 +84,17 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   differs only in its scale. If that second deploy fails, `apply` warns, and the app keeps one replica
   until the next `apply`.
 - With `acrLoginServer` set, apps pull from ACR using a managed identity: the user-assigned
-  identity in `acrIdentityResourceId` when given, otherwise the app's system-assigned identity
-  (which needs the `AcrPull` role).
+  identity in `acrIdentityResourceId` when given, otherwise the app's system-assigned identity.
+- A system-assigned identity only exists once its app does, and the app's first revision already
+  pulls its image and reads its Key Vault secrets with it. So `apply` creates a new app (or run-once
+  job) running the public placeholder image `mcr.microsoft.com/k8se/quickstart:latest`, with no
+  ingress, secrets or registry. It gives the app's identity `AcrPull` on the registry and read access
+  to the vault's secrets, then deploys the app. When it has just granted access, it tries the deploy
+  again for a few minutes, since the role takes time to take effect. An existing app without a
+  system-assigned identity is given one. On later applies, `apply` only checks that the access is
+  still there. This needs the right to assign roles (Owner or User Access Administrator on the
+  registry and the vault). When `apply` can't check or grant the access, it warns and deploys anyway.
+  Then grant the access yourself, or use user-assigned identities that already have it.
 
 Init flags: `--aca-subscription`, `--aca-resource-group`, `--aca-location`, `--aca-environment`, `--aca-acr`
 
