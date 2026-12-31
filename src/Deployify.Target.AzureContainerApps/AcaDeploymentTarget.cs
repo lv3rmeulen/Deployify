@@ -605,7 +605,21 @@ public sealed partial class AcaDeploymentTarget(
         }
 
         var client = Client(cfg);
-        var result = await ApplyOneAsync(app, config, cfg, client, outputDirectory, ct);
+        var specPath = Path.Combine(outputDirectory, $"{service}.containerapp.json");
+        var warm = File.Exists(specPath) ? await WithReplicaAsync(app, specPath, service, ct) : null;
+        DeploymentResult result;
+        try
+        {
+            result = await ApplyOneAsync(app, config, cfg, client, outputDirectory, ct, warm);
+        }
+        finally
+        {
+            if (warm is not null)
+            {
+                File.Delete(warm);
+            }
+        }
+
         if (!result.Success)
         {
             return new AppliedRevision { ServiceName = service, Success = false, Error = result.Error };
@@ -613,9 +627,96 @@ public sealed partial class AcaDeploymentTarget(
 
         // `containerapp update` waits for the revision to be created, so the app names it now.
         var status = await client.GetAppAsync(service, ct);
-        return status?.LatestRevision is { } latest
-            ? new AppliedRevision { ServiceName = service, Success = true, Revision = latest }
-            : new AppliedRevision { ServiceName = service, Success = false, Error = "Azure reported no revision after the deploy" };
+        if (status?.LatestRevision is not { } latest)
+        {
+            return new AppliedRevision { ServiceName = service, Success = false, Error = "Azure reported no revision after the deploy" };
+        }
+
+        _mustRun[latest] = true;
+        if (warm is not null)
+        {
+            _scaleBack[service] = (app, outputDirectory);
+        }
+
+        return new AppliedRevision { ServiceName = service, Success = true, Revision = latest };
+    }
+
+    /// <summary>
+    /// Revisions this process deployed for a health gate, which must show a running replica before
+    /// they count as healthy. A revision a rollback put back ran before, so scaled to zero is fine there.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _mustRun = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Apps that may scale to zero, deployed with one replica so that the health gate sees one run:
+    /// their own spec goes out again once the rollout succeeded (<see cref="CompleteAsync"/>, or
+    /// <see cref="FinishAsync"/> after a canary or blue-green).
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (AcaApp App, string OutputDirectory)> _scaleBack = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A temp copy of <paramref name="specPath"/> with at least one replica, for an app that may scale to
+    /// zero; null for one that keeps a replica anyway. Without it a new revision that gets no requests may
+    /// never start a replica, and the health gate could only guess.
+    /// </summary>
+    private static async Task<string?> WithReplicaAsync(AcaApp app, string specPath, string service, CancellationToken ct)
+    {
+        if (app.MinReplicas >= 1 || app.MaxReplicas < 1)
+        {
+            return null;
+        }
+
+        var root = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(specPath, ct))!.AsObject();
+        if (root["properties"]?["template"]?["scale"] is not System.Text.Json.Nodes.JsonObject scale)
+        {
+            return null;
+        }
+
+        scale["minReplicas"] = 1;
+        return await WriteTempSpecAsync(root, service, ct);
+    }
+
+    private static async Task<string> WriteTempSpecAsync(System.Text.Json.Nodes.JsonObject root, string service, CancellationToken ct)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"deployify-{service}-{Guid.NewGuid():N}.containerapp.json");
+        await File.WriteAllTextAsync(path, root.ToJsonString(), new System.Text.UTF8Encoding(false), ct);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        return path;
+    }
+
+    /// <summary>
+    /// After every service passed its gate: deploys the apps that were given a replica for it with their
+    /// own spec again, so they can scale to zero. That makes one more revision, of a template that just
+    /// proved itself.
+    /// </summary>
+    public async Task CompleteAsync(AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
+    {
+        var cfg = GetConfig(config);
+        var client = Client(cfg);
+        var failures = new List<string>();
+        foreach (var service in _scaleBack.Keys.ToList())
+        {
+            if (!_scaleBack.TryRemove(service, out var pending))
+            {
+                continue;
+            }
+
+            var error = await ScaleBackAsync(service, pending, config, cfg, client, ct);
+            if (error is not null)
+            {
+                failures.Add($"{service}: {error}");
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "Could not let these apps scale to zero again; they keep one replica until the next apply: " + string.Join("; ", failures));
+        }
     }
 
     public async Task<HealthObservation> ObserveAsync(
@@ -624,7 +725,7 @@ public sealed partial class AcaDeploymentTarget(
         var client = Client(GetConfig(config));
         var app = await client.GetAppAsync(service, ct);
         var rev = app is null ? null : await client.GetRevisionAsync(service, revision, ct);
-        return AcaRolloutHealth.Evaluate(app, rev, revision);
+        return AcaRolloutHealth.Evaluate(app, rev, revision, mustRun: _mustRun.ContainsKey(revision));
     }
 
     /// <summary>
@@ -738,7 +839,8 @@ public sealed partial class AcaDeploymentTarget(
 
     /// <summary>
     /// Deploys the new spec with the traffic pinned to the running revision, so the new revision
-    /// starts without traffic, and labels it so it can be tried at <c>{app}---candidate.…</c>.
+    /// starts without traffic, and labels it so it can be tried at <c>{app}---candidate.…</c>. An app
+    /// that may scale to zero gets one replica until the rollout is finished, so the candidate runs.
     /// </summary>
     public async Task<AppliedRevision> StartCandidateAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, string service, RolloutStrategy strategy,
@@ -757,7 +859,7 @@ public sealed partial class AcaDeploymentTarget(
         }
 
         var client = Client(cfg);
-        var candidateSpec = await WriteCandidateSpecAsync(specPath, service, stable, ct);
+        var candidateSpec = await WriteCandidateSpecAsync(specPath, service, stable, ct, keepReplica: app.MinReplicas < 1 && app.MaxReplicas >= 1);
         DeploymentResult result;
         try
         {
@@ -780,6 +882,12 @@ public sealed partial class AcaDeploymentTarget(
         }
 
         _stableRevision[service] = stable;
+        _mustRun[candidate] = true;
+        if (app.MinReplicas < 1 && app.MaxReplicas >= 1)
+        {
+            _scaleBack[service] = (app, outputDirectory);
+        }
+
         string? url = null;
         if (candidate != stable)
         {
@@ -804,8 +912,12 @@ public sealed partial class AcaDeploymentTarget(
             ? null
             : $"https://{app}---{label}{fqdn[app.Length..]}";
 
-    /// <summary>A temp copy of the app spec whose traffic all goes to <paramref name="stable"/>.</summary>
-    internal static async Task<string> WriteCandidateSpecAsync(string specPath, string service, string stable, CancellationToken ct)
+    /// <summary>
+    /// A temp copy of the app spec whose traffic all goes to <paramref name="stable"/>; with
+    /// <paramref name="keepReplica"/>, with at least one replica.
+    /// </summary>
+    internal static async Task<string> WriteCandidateSpecAsync(
+        string specPath, string service, string stable, CancellationToken ct, bool keepReplica = false)
     {
         var root = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(specPath, ct))!.AsObject();
         var configuration = root["properties"]?["configuration"]?.AsObject()
@@ -815,15 +927,12 @@ public sealed partial class AcaDeploymentTarget(
         configuration["activeRevisionsMode"] = "Multiple";
         ingress["traffic"] = new System.Text.Json.Nodes.JsonArray(
             new System.Text.Json.Nodes.JsonObject { ["revisionName"] = stable, ["weight"] = 100 });
-
-        var path = Path.Combine(Path.GetTempPath(), $"deployify-{service}-{Guid.NewGuid():N}.containerapp.json");
-        await File.WriteAllTextAsync(path, root.ToJsonString(), new System.Text.UTF8Encoding(false), ct);
-        if (!OperatingSystem.IsWindows())
+        if (keepReplica && root["properties"]?["template"]?["scale"] is System.Text.Json.Nodes.JsonObject scale)
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            scale["minReplicas"] = 1;
         }
 
-        return path;
+        return await WriteTempSpecAsync(root, service, ct);
     }
 
     public async Task<HealthObservation> ObserveCandidateAsync(
@@ -850,7 +959,10 @@ public sealed partial class AcaDeploymentTarget(
         return Math.Min(percent, 100);
     }
 
-    /// <summary>Applies the generated spec, which sends all traffic to the latest revision: the candidate.</summary>
+    /// <summary>
+    /// Applies the generated spec, which sends all traffic to the latest revision: the candidate. An app
+    /// that may scale to zero keeps its replica until <see cref="FinishAsync"/>, so this makes no new revision.
+    /// </summary>
     public async Task<string?> PromoteAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, string service, string candidate,
         CancellationToken ct = default)
@@ -859,24 +971,83 @@ public sealed partial class AcaDeploymentTarget(
         var app = (await _generator.GenerateAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == service)
                   ?? throw new InvalidOperationException($"'{service}' is not a Container App in this manifest.");
         var client = Client(cfg);
-        var result = await ApplyOneAsync(app, config, cfg, client, outputDirectory, ct);
+        var specPath = Path.Combine(outputDirectory, $"{service}.containerapp.json");
+        var warm = _scaleBack.ContainsKey(service) && File.Exists(specPath) ? await WithReplicaAsync(app, specPath, service, ct) : null;
+        DeploymentResult result;
+        try
+        {
+            result = await ApplyOneAsync(app, config, cfg, client, outputDirectory, ct, warm);
+        }
+        finally
+        {
+            if (warm is not null)
+            {
+                File.Delete(warm);
+            }
+        }
+
         if (!result.Success)
         {
             throw new InvalidOperationException(result.Error ?? "the deploy failed");
         }
 
-        return (await client.GetAppAsync(service, ct))?.LatestRevision ?? candidate;
+        var promoted = (await client.GetAppAsync(service, ct))?.LatestRevision ?? candidate;
+        _mustRun[promoted] = true;
+        return promoted;
     }
 
-    /// <summary>Removes the preview label and deactivates the revision that ran before.</summary>
+    /// <summary>
+    /// Removes the preview label and deactivates the revision that ran before; an app given a replica for
+    /// the rollout then goes out with its own spec again, so it can scale to zero.
+    /// </summary>
     public async Task FinishAsync(EnvironmentConfig config, string service, string candidate, CancellationToken ct = default)
     {
-        var client = Client(GetConfig(config));
+        var cfg = GetConfig(config);
+        var client = Client(cfg);
         await client.RemoveLabelAsync(service, CandidateLabel, ct);
         if (_stableRevision.TryRemove(service, out var stable) && stable != candidate)
         {
             await client.DeactivateRevisionAsync(service, stable, ct);
         }
+
+        if (_scaleBack.TryRemove(service, out var pending) &&
+            await ScaleBackAsync(service, pending, config, cfg, client, ct) is { } error)
+        {
+            throw new InvalidOperationException($"could not let {service} scale to zero again; it keeps one replica until the next apply: {error}");
+        }
+    }
+
+    /// <summary>
+    /// Deploys an app with its own spec after it ran with one replica for the health gate. That makes a
+    /// revision that differs only in its scale; with several active revisions, the one with the replica is
+    /// deactivated, since it would otherwise keep running without traffic. Returns the error, if any.
+    /// </summary>
+    private async Task<string?> ScaleBackAsync(
+        string service, (AcaApp App, string OutputDirectory) pending, EnvironmentConfig config, AcaTargetConfig cfg,
+        AcaCliClient client, CancellationToken ct)
+    {
+        var before = (await client.GetAppAsync(service, ct))?.LatestRevision;
+        var result = await ApplyOneAsync(pending.App, config, cfg, client, pending.OutputDirectory, ct);
+        if (!result.Success)
+        {
+            return result.Error ?? "the deploy failed";
+        }
+
+        var after = (await client.GetAppAsync(service, ct))?.LatestRevision;
+        if (pending.App.Rollout.IsProgressive && before is not null && after is not null && before != after)
+        {
+            try
+            {
+                await client.DeactivateRevisionAsync(service, before, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning("Could not deactivate revision {Revision} of {Name} ({Message}); it keeps a replica.",
+                    before, service, ex.Message);
+            }
+        }
+
+        return null;
     }
 
     // ── Publish ───────────────────────────────────────────────────────────────

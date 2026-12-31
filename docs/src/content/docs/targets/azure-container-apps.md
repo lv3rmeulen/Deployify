@@ -78,6 +78,11 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
 - Only HTTP requests wake an app that has scaled to zero, so an app without HTTP ingress (a worker,
   a TCP service, or any app with `ingressType` `None`) keeps at least one replica even when
   `minReplicas` is `0`. A service whose `count` override is `0` stays at zero.
+- A revision that scaled to zero may never have run, so the rollout's health gate waits for a replica
+  of the new revision to run. An app with `minReplicas` `0` is deployed with one replica for that, and
+  deployed again with its own spec once the rollout succeeded. That makes one more revision, which
+  differs only in its scale. If that second deploy fails, `apply` warns, and the app keeps one replica
+  until the next `apply`.
 - With `acrLoginServer` set, apps pull from ACR using a managed identity: the user-assigned
   identity in `acrIdentityResourceId` when given, otherwise the app's system-assigned identity
   (which needs the `AcrPull` role).

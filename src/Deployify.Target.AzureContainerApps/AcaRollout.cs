@@ -91,11 +91,18 @@ internal static class AcaJson
 /// <summary>
 /// Turns an app and one of its revisions into a health observation. A revision is healthy once
 /// it is provisioned, active, running, not reported unhealthy, and the app has made it its latest
-/// ready revision (so traffic has moved to it).
+/// ready revision (so traffic has moved to it). A revision that was just deployed must show a
+/// running replica (<c>mustRun</c>): one that scaled to zero may never have started at all.
 /// </summary>
 internal static class AcaRolloutHealth
 {
-    public static HealthObservation Evaluate(AcaAppStatus? app, AcaRevisionStatus? revision, string revisionName)
+    /// <summary>Running with replicas; with <paramref name="mustRun"/> false, scaled to zero counts too.</summary>
+    private static bool IsRunning(AcaRevisionStatus revision, bool mustRun)
+        => revision.RunningState is "Running" or "RunningAtMaxScale"
+            ? !mustRun || revision.Replicas > 0
+            : !mustRun && revision.RunningState == "ScaledToZero";
+
+    public static HealthObservation Evaluate(AcaAppStatus? app, AcaRevisionStatus? revision, string revisionName, bool mustRun = false)
     {
         if (app is null)
         {
@@ -105,7 +112,7 @@ internal static class AcaRolloutHealth
         if (app.MultipleRevisions && app.Traffic.Count > 0)
         {
             // Several revisions can be active: what counts is that this one has all the traffic.
-            var candidate = EvaluateCandidate(app, revision, revisionName);
+            var candidate = EvaluateCandidate(app, revision, revisionName, mustRun);
             var weight = app.WeightOf(revisionName);
             return candidate.State == HealthState.Healthy && weight < 100
                 ? HealthObservation.Progressing($"{candidate.Detail}, {weight}% of the traffic")
@@ -129,8 +136,7 @@ internal static class AcaRolloutHealth
 
         var detail = $"{revision.RunningState ?? "starting"}, health {revision.HealthState ?? "unknown"}, " +
                      $"{revision.Replicas} replica(s)";
-        var running = revision.RunningState is "Running" or "RunningAtMaxScale" or "ScaledToZero";
-        return revision.ProvisioningState == "Provisioned" && revision.Active && running &&
+        return revision.ProvisioningState == "Provisioned" && revision.Active && IsRunning(revision, mustRun) &&
                revision.HealthState != "Unhealthy" && app.LatestReadyRevision == revisionName
             ? HealthObservation.Healthy(detail)
             : HealthObservation.Progressing(detail);
@@ -138,9 +144,9 @@ internal static class AcaRolloutHealth
 
     /// <summary>
     /// A revision running next to others (a canary or blue-green candidate): healthy once it is
-    /// provisioned, active, running and not reported unhealthy, whatever traffic it gets.
+    /// provisioned, active, running a replica and not reported unhealthy, whatever traffic it gets.
     /// </summary>
-    public static HealthObservation EvaluateCandidate(AcaAppStatus? app, AcaRevisionStatus? revision, string revisionName)
+    public static HealthObservation EvaluateCandidate(AcaAppStatus? app, AcaRevisionStatus? revision, string revisionName, bool mustRun = true)
     {
         if (app is null)
         {
@@ -164,8 +170,7 @@ internal static class AcaRolloutHealth
 
         var detail = $"{revision.RunningState ?? "starting"}, health {revision.HealthState ?? "unknown"}, " +
                      $"{revision.Replicas} replica(s)";
-        var running = revision.RunningState is "Running" or "RunningAtMaxScale" or "ScaledToZero";
-        return revision.ProvisioningState == "Provisioned" && revision.Active && running
+        return revision.ProvisioningState == "Provisioned" && revision.Active && IsRunning(revision, mustRun)
             ? HealthObservation.Healthy(detail)
             : HealthObservation.Progressing(detail);
     }

@@ -520,6 +520,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: an app that may scale to zero no longer passes the rollout's health gate without
+  a replica ever having run. A revision that had scaled to zero counted as healthy, and a new revision
+  that gets no requests may never start one, so a crashing image could roll out as healthy. A revision
+  `apply` just deployed now counts as healthy only once a replica runs. To get one running, an app with
+  `minReplicas` `0` is deployed with one replica (a canary or blue-green candidate too). Once the
+  rollout succeeds, it is deployed again with its own spec, so it can scale to zero; that makes one
+  more revision, which differs only in its scale. A revision that a rollback restored may still be
+  scaled to zero.
 - Azure Container Apps: changing a Key Vault secret no longer skips canary and blue-green rollouts.
   Apps referenced the latest version of each secret, so a changed value reached the running revision
   too, and a change to secrets alone made no new revision: it restarted the revision serving all the
