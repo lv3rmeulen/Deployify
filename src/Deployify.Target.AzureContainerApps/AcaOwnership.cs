@@ -29,6 +29,13 @@ public static class AcaOwnership
     public const string ServiceTag = "deployify-service";
 
     /// <summary>
+    /// Whether an app (or job) is this Deployify environment's: tagged as Deployify's, by this environment
+    /// or by a Deployify from before environment tags.
+    /// </summary>
+    public static bool IsOurs(bool managed, string? environment, string? deployifyEnvironment)
+        => managed && (environment is null || deployifyEnvironment is null || environment == deployifyEnvironment);
+
+    /// <summary>
     /// The tagged apps in an <c>az containerapp list</c> response that run this prefix's services
     /// (see <see cref="AcaNames"/>), each named after its service.
     /// </summary>

@@ -96,4 +96,91 @@ public sealed class AcaJobTests
         looks.ShouldBe(3);
         fake.Calls.ShouldNotContain(c => c.Args.Contains("job") && c.Args.Contains("stop"));
     }
+
+    // ── An app or job of the job's name ─────────────────────────────────────
+
+    private static string Listed(params JsonObject?[] tags)
+        => new JsonArray([.. tags.Select(t => (JsonNode)new JsonObject
+        {
+            ["name"] = "worker", ["id"] = "/subscriptions/s/resourceGroups/test-rg/providers/Microsoft.App/containerApps/worker",
+            ["tags"] = t
+        })]).ToJsonString();
+
+    private static JsonObject Tags(string? environment)
+    {
+        var tags = new JsonObject { ["deployify-managed-by"] = "deployify" };
+        if (environment is not null)
+        {
+            tags["deployify-env"] = environment;
+        }
+
+        return tags;
+    }
+
+    private static JobRunRequest ProdRequest(string dir)
+    {
+        var request = Request(dir);
+        request.Config.Name = "prod";
+        return request;
+    }
+
+    [Theory]
+    [InlineData("prod")]
+    [InlineData(null)]
+    public async Task ThisEnvironmentsAppOfTheJobsName_IsReplacedByTheJob(string? environment)
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Az("Succeeded").When(["containerapp", "list"], new ProcessResult(0, Listed(Tags(environment)), ""));
+
+        var result = await Target(fake).RunJobAsync(ProdRequest(dir), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        fake.Calls.ShouldContain(c => c.Args.Contains("delete") && c.Args.Contains("worker"));
+        fake.Calls.ShouldContain(c => c.Args.Contains("job") && c.Args.Contains("create"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnotherAppOfTheJobsName_IsLeftAlone_AndTheJobFails(bool otherEnvironment)
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Az("Succeeded").When(["containerapp", "list"],
+            new ProcessResult(0, Listed(otherEnvironment ? Tags("staging") : null), ""));
+
+        var result = await Target(fake).RunJobAsync(ProdRequest(dir), Ct);
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldContain("a Container App named worker");
+        result.Detail!.ShouldContain(otherEnvironment ? "'staging'" : "no deployify-managed-by tag");
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("delete"));
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("create") || c.Args.Contains("update") || c.Args.Contains("start"));
+    }
+
+    [Fact]
+    public async Task AJobOfTheSameName_ThatIsntThisEnvironments_IsLeftAlone()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Az("Succeeded").When(["job", "show"], new ProcessResult(0, "null", ""));
+
+        var result = await Target(fake).RunJobAsync(ProdRequest(dir), Ct);
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldContain("a Container Apps job named worker");
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("create") || c.Args.Contains("update") || c.Args.Contains("start"));
+    }
+
+    [Fact]
+    public async Task ThisEnvironmentsJob_IsUpdated()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Az("Succeeded")
+            .When(["job", "show"], new ProcessResult(0, Tags("prod").ToJsonString(), ""))
+            .When(["job", "update"], new ProcessResult(0, """{"id":"/subscriptions/s/resourceGroups/rg/providers/Microsoft.App/jobs/worker"}""", ""));
+
+        var result = await Target(fake).RunJobAsync(ProdRequest(dir), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        fake.Calls.ShouldContain(c => c.Args.Contains("job") && c.Args.Contains("update"));
+    }
 }

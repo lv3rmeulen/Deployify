@@ -1191,8 +1191,8 @@ public sealed partial class AcaDeploymentTarget(
         }
 
         var desired = apps.Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
-        foreach (var gone in listed.Where(a => a.Managed && !desired.Contains(a.Service) &&
-                                               (a.Environment is null || cfg.DeployifyEnvironment is null || a.Environment == cfg.DeployifyEnvironment)))
+        foreach (var gone in listed.Where(a => !desired.Contains(a.Service) &&
+                                               AcaOwnership.IsOurs(a.Managed, a.Environment, cfg.DeployifyEnvironment)))
         {
             entries.Add(new DiffEntry { ServiceName = gone.Service, Kind = DiffKind.Removed });
         }

@@ -42,12 +42,32 @@ public sealed partial class AcaDeploymentTarget : IJobTarget
         {
             var spec = await _generator.WriteJobSpecAsync(app, request.Config, cfg, Path.Combine(request.OutputDirectory, "jobs"),
                 request.Timeout, ct);
+
+            // Before anything changes: the app and the job of this name must be this environment's, if they exist.
+            var service = (await client.ListAppsAsync(ct)).FirstOrDefault(a => a.Service == app.Name);
+            if (service is not null && !AcaOwnership.IsOurs(service.Managed, service.Environment, cfg.DeployifyEnvironment))
+            {
+                return JobRunResult.Failed(
+                    $"a Container App named {client.App(app.Name)} is in {cfg.ResourceGroup}, and it isn't one this environment " +
+                    $"deployed ({Owner(service.Managed, service.Environment)}). A job of the same name would replace it. Remove " +
+                    "it yourself if it is no longer needed, or set appPrefix so this environment's names differ.");
+            }
+
+            var job = await client.GetJobOwnershipAsync(app.Name, ct);
+            if (job.Exists && !AcaOwnership.IsOurs(job.Managed, job.Environment, cfg.DeployifyEnvironment))
+            {
+                return JobRunResult.Failed(
+                    $"a Container Apps job named {client.App(app.Name)} is in {cfg.ResourceGroup}, and it isn't one this " +
+                    $"environment created ({Owner(job.Managed, job.Environment)}). Remove it yourself if it is no longer " +
+                    "needed, or set appPrefix so this environment's names differ.");
+            }
+
             await EnsureEnvironmentAsync(cfg, client, ct);
             await EnsureVolumesAsync(app, cfg, client, ct);
             await SyncSecretsAsync(app, request.Config, cfg, KeyVaultClientFactory(cfg.SubscriptionId), ct);
 
-            // The app of this name (from when the job ran as a service) would keep running it.
-            if ((await client.GetRunningAppNamesAsync(ct)).Contains(app.Name))
+            // This environment's app of this name (from when the job ran as a service) would keep running it.
+            if (service is not null)
             {
                 await client.DeleteAppAsync(app.Name, ct);
                 request.OnProgress?.Invoke($"removed Container App {app.Name} from when it ran as a service");
@@ -91,4 +111,7 @@ public sealed partial class AcaDeploymentTarget : IJobTarget
             await JobPollDelay(JobPollInterval, ct);
         }
     }
+
+    private static string Owner(bool managed, string? environment)
+        => !managed ? "it has no deployify-managed-by tag" : $"it belongs to the Deployify environment '{environment}'";
 }

@@ -520,6 +520,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: a run-once job no longer deletes a Container App of its name that isn't its
+  environment's. The job's run removed any app of that name, so it could delete an app that Deployify
+  never deployed, or another environment's app in the same resource group. Now it only removes the app
+  when it is this environment's service that became a job. An existing job of that name is likewise
+  only updated when it is this environment's. Otherwise the run fails before anything changes, and the
+  error names the app or job and says who owns it.
+
 - Azure Container Apps: a new app that pulls from ACR or reads Key Vault secrets with its
   system-assigned identity (the default, without `acrIdentityResourceId` or
   `secrets.keyVault.identityResourceId`) no longer fails on its first deploy. The identity only exists

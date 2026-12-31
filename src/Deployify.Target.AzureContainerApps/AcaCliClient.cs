@@ -749,6 +749,38 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         return id;
     }
 
+    /// <summary>
+    /// Whether a job of this name exists, and its ownership tags (see <see cref="AcaOwnership"/>).
+    /// Throws when Azure can't be asked.
+    /// </summary>
+    public async Task<(bool Exists, bool Managed, string? Environment)> GetJobOwnershipAsync(string jobName, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "containerapp", "job", "show", "--name", App(jobName), "--resource-group", config.ResourceGroup,
+            "--query", "tags", "--output", "json"), ct);
+        if (exit != 0)
+        {
+            return IsNotFound(output)
+                ? (false, false, null)
+                : throw new InvalidOperationException($"Failed to read the Container Apps job '{jobName}': {output.Trim()}");
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(output) ? "null" : output);
+            var tags = doc.RootElement;
+            string? Tag(string name)
+                => tags.ValueKind == JsonValueKind.Object && tags.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+                    ? v.GetString()
+                    : null;
+            return (true, Tag(AcaOwnership.ManagedByTag) == AcaOwnership.ManagedByValue, Tag(AcaOwnership.EnvironmentTag));
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"Could not read the tags of the Container Apps job '{jobName}': {ex.Message}", ex);
+        }
+    }
+
     /// <summary>Starts one execution of the job (<c>containerapp job start</c>) and returns its name.</summary>
     public async Task<string> StartJobAsync(string jobName, CancellationToken ct = default)
     {
