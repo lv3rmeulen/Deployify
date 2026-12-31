@@ -15,13 +15,29 @@ public sealed class AcaCliArgumentTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public void Subscription_IsPrefixedOnlyWhenSet()
+    public void Subscription_IsAppendedOnlyWhenSet()
     {
         var fake = new FakeProcessRunner();
         new AcaCliClient(new AcaTargetConfig { SubscriptionId = "sub-1" }, NullLogger.Instance, fake)
-            .BuildArgs("containerapp", "list").ShouldBe(["--subscription", "sub-1", "containerapp", "list"]);
+            .BuildArgs("containerapp", "list").ShouldBe(["containerapp", "list", "--subscription", "sub-1"]);
         new AcaCliClient(new AcaTargetConfig { SubscriptionId = " " }, NullLogger.Instance, fake)
             .BuildArgs("containerapp", "list").ShouldBe(["containerapp", "list"]);
+    }
+
+    [Fact]
+    public async Task Subscription_FollowsTheCommand_OnEveryCall()
+    {
+        // az reads its first argument as the command: a leading --subscription makes it fail.
+        var fake = new FakeProcessRunner()
+            .When(["containerapp", "list"], new ProcessResult(0, "[]", ""))
+            .When(["containerapp", "create"], new ProcessResult(0, "{\"id\":\"/subs/x/apps/api\"}", ""));
+        var client = new AcaCliClient(new AcaTargetConfig { SubscriptionId = "sub-1", ResourceGroup = "rg", EnvironmentName = "env" },
+            NullLogger.Instance, fake);
+
+        await client.DeployAppAsync("api.containerapp.json", "api", Ct);
+
+        fake.Calls.Count.ShouldBeGreaterThan(1);
+        fake.Calls.ShouldAllBe(c => c.Args[0] != "--subscription" && c.Args[c.Args.Count - 2] == "--subscription" && c.Args[c.Args.Count - 1] == "sub-1");
     }
 
     [Fact]

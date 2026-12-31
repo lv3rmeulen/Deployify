@@ -27,7 +27,8 @@ public sealed class KeyVaultCliArgumentTests
         version.ShouldBe("abc123");
         var call = fake.Calls.Single();
         call.Sensitive.ShouldBeTrue();
-        call.Args.Take(2).ShouldBe(["--subscription", "sub-1"]);
+        call.Args[0].ShouldBe("keyvault"); // az reads its first argument as the command
+        call.Args.TakeLast(2).ShouldBe(["--subscription", "sub-1"]);
         call.Args.ShouldContain("owner=team a");
         call.Args.ShouldContain("managed-by=deployify");
         call.Args.ShouldNotContain("s3cret");

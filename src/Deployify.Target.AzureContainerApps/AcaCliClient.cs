@@ -508,14 +508,13 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     // ── Private helpers ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// Prefixes the subscription when one is configured. (An empty value used to produce
-    /// a bare "--subscription" with no argument. "--tenant" isn't accepted by containerapp
-    /// commands; the tenant comes from `az login`.)
+    /// Appends the subscription when one is configured. It must come after the command:
+    /// <c>az --subscription X containerapp list</c> makes az read X as the command name.
+    /// (An empty value used to produce a bare "--subscription" with no argument. "--tenant"
+    /// isn't accepted by containerapp commands; the tenant comes from `az login`.)
     /// </summary>
     internal IReadOnlyList<string> BuildArgs(params string[] command)
-        => string.IsNullOrWhiteSpace(config.SubscriptionId)
-            ? command
-            : ["--subscription", config.SubscriptionId, .. command];
+        => AzureCliArgs.WithSubscription(command, config.SubscriptionId);
 
     /// <summary>The subscription the Azure CLI is logged in to, or null.</summary>
     public async Task<string?> GetCurrentSubscriptionAsync(CancellationToken ct = default)

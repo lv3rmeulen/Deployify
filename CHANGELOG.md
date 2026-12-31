@@ -520,6 +520,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps and the Key Vault secret backend no longer fail on every Azure CLI call when
+  a subscription is set (`aca.subscriptionId`, or the one `plan` and run-once jobs fill in from
+  `az account show`). `--subscription` came before the command, and `az` read the subscription ID
+  as the command name; it now comes last. Plan no longer shows every app as new because of this,
+  and run-once jobs on Container Apps no longer always fail.
 - `deployify dashboard` nests pods and Nomad allocations under their service. The Aspire dashboard goes by
   the `resource.parentName` property, which Deployify didn't send, so each was a row of its own.
 - The page `deployify dashboard --launch` opens no longer now and then stays on a loading spinner. The

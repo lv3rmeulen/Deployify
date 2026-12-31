@@ -138,7 +138,7 @@ public sealed class AzureCliKeyVaultClient(string? subscriptionId = null, IProce
         => output.Trim().Split('\n', 2)[0].Trim();
 
     internal IReadOnlyList<string> BuildArgs(params string[] command)
-        => string.IsNullOrWhiteSpace(subscriptionId) ? command : ["--subscription", subscriptionId, .. command];
+        => AzureCliArgs.WithSubscription(command, subscriptionId);
 
     // Output can hold secret values (secret show), so nothing is logged.
     private async Task<(int ExitCode, string Output)> RunAsync(IReadOnlyList<string> args, CancellationToken ct)
