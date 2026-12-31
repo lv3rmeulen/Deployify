@@ -39,13 +39,129 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
             return (true, null);
         }
 
-        // Distinguish "not found" (env doesn't exist yet — still ok) from auth failure
-        if (output.Contains("ResourceNotFound") || output.Contains("not found"))
+        // A missing environment (or resource group) is fine: apply creates it. Anything else,
+        // such as a failed sign-in or an unknown subscription, is not.
+        if (IsNotFound(output))
         {
-            return (true, null); // environment will be created on first apply
+            return (true, null);
         }
 
         return (false, $"Cannot reach Azure Container Apps: {output.Trim()}");
+    }
+
+    // ── Environment ───────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Whether the Container Apps environment exists (false also when its resource group doesn't).
+    /// Throws when Azure can't be asked, so an outage is never taken for "missing".
+    /// </summary>
+    public async Task<bool> EnvironmentExistsAsync(CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "containerapp", "env", "show", "--name", config.EnvironmentName,
+            "--resource-group", config.ResourceGroup, "--output", "none"), ct);
+        if (exit == 0)
+        {
+            return true;
+        }
+
+        return IsNotFound(output)
+            ? false
+            : throw new InvalidOperationException(
+                $"Failed to read Container Apps environment '{config.EnvironmentName}': {output.Trim()}");
+    }
+
+    /// <summary>
+    /// Creates what the apps need and is missing: the resource group, the Log Analytics workspace
+    /// and the Container Apps environment, all in <see cref="AcaTargetConfig.Location"/> and tagged
+    /// as Deployify's. Does nothing when the environment exists. Returns true when it created it.
+    /// </summary>
+    public async Task<bool> EnsureEnvironmentAsync(CancellationToken ct = default)
+    {
+        if (await EnvironmentExistsAsync(ct))
+        {
+            return false;
+        }
+
+        var tags = new[] { "--tags", $"{AcaOwnership.ManagedByTag}={AcaOwnership.ManagedByValue}" };
+
+        var (groupExit, groupOutput) = await RunAsync(BuildArgs(
+            "group", "exists", "--name", config.ResourceGroup, "--output", "tsv"), ct);
+        if (groupExit != 0)
+        {
+            throw new InvalidOperationException($"Failed to look up resource group '{config.ResourceGroup}': {groupOutput.Trim()}");
+        }
+
+        if (!string.Equals(groupOutput.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogInformation("Creating resource group {Group} in {Location}.", config.ResourceGroup, config.Location);
+            await RunOrThrowAsync($"create resource group '{config.ResourceGroup}'", ct,
+            [
+                "group", "create", "--name", config.ResourceGroup, "--location", config.Location, .. tags, "--output", "none"
+            ]);
+        }
+
+        var workspaceId = await GetWorkspaceIdAsync(ct);
+        if (workspaceId is null)
+        {
+            logger.LogInformation("Creating Log Analytics workspace {Workspace}.", config.LogAnalyticsWorkspaceName);
+            workspaceId = (await RunOrThrowAsync($"create Log Analytics workspace '{config.LogAnalyticsWorkspaceName}'", ct,
+            [
+                "monitor", "log-analytics", "workspace", "create", "--resource-group", config.ResourceGroup,
+                "--workspace-name", config.LogAnalyticsWorkspaceName, "--location", config.Location, .. tags,
+                "--query", "customerId", "--output", "tsv"
+            ])).Trim();
+        }
+
+        // The shared key is a credential: neither its output nor the command that carries it is logged.
+        var key = (await RunOrThrowAsync($"read the key of Log Analytics workspace '{config.LogAnalyticsWorkspaceName}'", ct,
+        [
+            "monitor", "log-analytics", "workspace", "get-shared-keys", "--resource-group", config.ResourceGroup,
+            "--workspace-name", config.LogAnalyticsWorkspaceName, "--query", "primarySharedKey", "--output", "tsv"
+        ], sensitive: true)).Trim();
+
+        logger.LogInformation("Creating Container Apps environment {Environment} in {Location}; this takes a few minutes.",
+            config.EnvironmentName, config.Location);
+        await RunOrThrowAsync($"create Container Apps environment '{config.EnvironmentName}'", ct,
+        [
+            "containerapp", "env", "create", "--name", config.EnvironmentName, "--resource-group", config.ResourceGroup,
+            "--location", config.Location, "--logs-destination", "log-analytics",
+            "--logs-workspace-id", workspaceId, "--logs-workspace-key", key, .. tags, "--output", "none"
+        ], sensitive: true);
+        return true;
+    }
+
+    /// <summary>The Log Analytics workspace's ID (its customer ID), or null when it doesn't exist.</summary>
+    private async Task<string?> GetWorkspaceIdAsync(CancellationToken ct)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "monitor", "log-analytics", "workspace", "show", "--resource-group", config.ResourceGroup,
+            "--workspace-name", config.LogAnalyticsWorkspaceName, "--query", "customerId", "--output", "tsv"), ct);
+        if (exit == 0)
+        {
+            return output.Trim() is { Length: > 0 } id ? id : null;
+        }
+
+        return IsNotFound(output)
+            ? null
+            : throw new InvalidOperationException(
+                $"Failed to read Log Analytics workspace '{config.LogAnalyticsWorkspaceName}': {output.Trim()}");
+    }
+
+    private async Task<string> RunOrThrowAsync(string what, CancellationToken ct, string[] command, bool sensitive = false)
+    {
+        var args = BuildArgs(command);
+        var result = sensitive
+            ? await _runner.RunAsync(new ProcessSpec("az", args) { Sensitive = true }, ct)
+            : await _runner.RunAsync(new ProcessSpec("az", args) { Log = logger }, ct);
+        if (result.ExitCode != 0)
+        {
+            // An az error names the problem, never the key, but keep the first line only to be sure.
+            var error = sensitive ? result.Output.Trim().Split('\n', 2)[0].Trim() : result.Output.Trim();
+            throw new InvalidOperationException($"Failed to {what}: {error}");
+        }
+
+        return result.Output;
     }
 
     // ── Running apps ──────────────────────────────────────────────────────────

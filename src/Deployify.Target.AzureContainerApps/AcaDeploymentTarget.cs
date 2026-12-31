@@ -171,6 +171,21 @@ public sealed partial class AcaDeploymentTarget(
 
         var desired = apps.Select(a => a.Name).ToHashSet();
         var client = Client(cfg);
+        try
+        {
+            if (!await client.EnvironmentExistsAsync(ct))
+            {
+                logger.LogInformation(
+                    "Container Apps environment {Environment} doesn't exist yet; apply creates it in {Location}, with resource group {Group} " +
+                    "and Log Analytics workspace {Workspace} if those are missing too.",
+                    cfg.EnvironmentName, cfg.Location, cfg.ResourceGroup, cfg.LogAnalyticsWorkspaceName);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug("Could not look up the Container Apps environment: {Message}", ex.Message);
+        }
+
         HashSet<string> running;
         try
         {
@@ -228,6 +243,8 @@ public sealed partial class AcaDeploymentTarget(
 
         try
         {
+            await EnsureEnvironmentAsync(cfg, client, ct);
+
             // Secrets first: a new revision reads its Key Vault references when it starts.
             var secretsChanged = await SyncSecretsAsync(app, config, cfg, KeyVaultClientFactory(cfg.SubscriptionId), ct);
             var resourceId = await client.DeployAppAsync(specPath, app.Name, ct);
@@ -257,6 +274,28 @@ public sealed partial class AcaDeploymentTarget(
                 Success = false,
                 Error = ex.Message
             };
+        }
+    }
+
+    /// <summary>Environments this process has made sure of, by subscription, resource group and name.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> _environments = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Creates the resource group, Log Analytics workspace and Container Apps environment when
+    /// they're missing, once per process; a failure is retried on the next deploy.
+    /// </summary>
+    private async Task EnsureEnvironmentAsync(AcaTargetConfig cfg, AcaCliClient client, CancellationToken ct)
+    {
+        var key = $"{cfg.SubscriptionId}/{cfg.ResourceGroup}/{cfg.EnvironmentName}";
+        var ensure = _environments.GetOrAdd(key, _ => client.EnsureEnvironmentAsync(ct));
+        try
+        {
+            await ensure;
+        }
+        catch
+        {
+            _environments.TryRemove(new KeyValuePair<string, Task>(key, ensure));
+            throw;
         }
     }
 

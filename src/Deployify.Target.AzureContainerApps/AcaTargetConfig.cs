@@ -9,7 +9,7 @@ public sealed class AcaTargetConfig
     /// <summary>Azure subscription ID.</summary>
     public string SubscriptionId { get; set; } = string.Empty;
 
-    /// <summary>Azure resource group name. Created if it does not exist.</summary>
+    /// <summary>Azure resource group name. Apply creates it in <see cref="Location"/> if it does not exist.</summary>
     public string ResourceGroup { get; set; } = "deployify-rg";
 
     /// <summary>Azure region, e.g. "eastus", "westeurope".</summary>
@@ -18,13 +18,15 @@ public sealed class AcaTargetConfig
     /// <summary>
     /// Container Apps Environment name.
     /// All apps in this deployment share one environment (and therefore one VNet injection).
-    /// Created automatically if it does not exist.
+    /// Apply creates it if it does not exist: Consumption only, no custom VNet. For a VNet or
+    /// workload profiles, create the environment yourself and Deployify uses it as it is.
     /// </summary>
     public string EnvironmentName { get; set; } = "deployify-env";
 
     /// <summary>
-    /// Log Analytics workspace name used by the Container Apps environment.
-    /// Created automatically alongside the environment if it does not exist.
+    /// Log Analytics workspace (in <see cref="ResourceGroup"/>) that a Container Apps environment
+    /// Deployify creates sends its logs to; created too if it does not exist. Not used when the
+    /// environment already exists.
     /// </summary>
     public string LogAnalyticsWorkspaceName { get; set; } = "deployify-logs";
 
@@ -52,7 +54,7 @@ public sealed class AcaTargetConfig
     /// </summary>
     public string? AcrLoginServer { get; set; }
 
-    /// <summary>Azure CLI profile / tenant to use. Null = currently logged-in account.</summary>
+    /// <summary>Not used: containerapp commands don't accept a tenant, which comes from <c>az login</c>.</summary>
     public string? TenantId { get; set; }
 
     /// <summary>

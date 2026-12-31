@@ -520,6 +520,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: `apply` (and run-once jobs) create the Container Apps environment when it doesn't
+  exist, together with its resource group and Log Analytics workspace (`logAnalyticsWorkspaceName`), in
+  `location`. The settings already said so, but nothing created them, so the first deploy to a new
+  environment failed. A failed sign-in or other error while looking the environment up now stops the
+  deploy instead of being taken for a missing environment, and `ping` no longer reports success for
+  any error that merely contains "not found".
 - Azure Container Apps and the Key Vault secret backend no longer fail on every Azure CLI call when
   a subscription is set (`aca.subscriptionId`, or the one `plan` and run-once jobs fill in from
   `az account show`). `--subscription` came before the command, and `az` read the subscription ID
