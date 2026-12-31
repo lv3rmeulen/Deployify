@@ -520,6 +520,16 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: `diff`, `plan` and drift checks see changes. `diff` only checked that each app
+  had a revision, so every deployed app was "unchanged" whatever changed, and drift alerts never fired.
+  Each deploy now tags the app with a hash of the spec it deployed and one of what Azure reported it
+  runs right after, so a changed manifest or setting and a change made in the portal or with `az` both
+  show (the second with "changed outside Deployify"). Plan is built from the diff, so the two agree.
+  Apps deployed by an earlier version show as changed once, until the next `apply` tags them.
+- Azure Container Apps: a failed `az containerapp list` no longer counts as "no apps". `plan` showed
+  every app as new and drift alerts reported every service missing when Azure couldn't be asked; they
+  now show as unknown. `apply` ran `containerapp create` for apps that existed; it now fails with the
+  error instead.
 - Azure Container Apps: a PR environment (`env add --extends`) deployed over its base. It inherited the
   base's resource group and Container Apps environment, where apps are named after their service, so
   `pr-42` replaced the base's `api`, and destroying it deleted the base's apps. A new `aca.appPrefix`

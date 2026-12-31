@@ -120,12 +120,7 @@ public sealed class AcaManifestGenerator
         Directory.CreateDirectory(outputDirectory);
 
         var keyVault = config.Secrets.Backend == SecretBackendType.KeyVault ? config.Secrets.KeyVault : null;
-        var spec = BuildAppSpec(app, acaConfig, keyVault);
-        var json = JsonSerializer.Serialize(spec, new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-        });
+        var json = SpecJson(app, config, acaConfig);
 
         var path = Path.Combine(outputDirectory, $"{app.Name}.containerapp.json");
         await File.WriteAllTextAsync(path, json, new UTF8Encoding(false), ct);
@@ -141,6 +136,17 @@ public sealed class AcaManifestGenerator
 
         app.SpecFilePath = path;
         return path;
+    }
+
+    /// <summary>The app spec <see cref="WriteAppSpecAsync"/> writes, as JSON text.</summary>
+    public string SpecJson(AcaApp app, EnvironmentConfig config, AcaTargetConfig acaConfig)
+    {
+        var keyVault = config.Secrets.Backend == SecretBackendType.KeyVault ? config.Secrets.KeyVault : null;
+        return JsonSerializer.Serialize(BuildAppSpec(app, acaConfig, keyVault), new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        });
     }
 
     /// <summary>

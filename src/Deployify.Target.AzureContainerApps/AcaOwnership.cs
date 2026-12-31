@@ -8,6 +8,13 @@ namespace Deployify.Target.AzureContainerApps;
 public sealed record AcaManagedApp(string Name, string Id, string? Environment);
 
 /// <summary>
+/// An app in a listing, named after its service: its ownership, the <see cref="AcaFingerprint"/> tags of
+/// its last deploy, and the fingerprint of what it runs now.
+/// </summary>
+public sealed record AcaListedApp(
+    string Service, string Id, string? Environment, bool Managed, string? DeployedSpec, string? DeployedLive, string Live);
+
+/// <summary>
 /// The Azure tags that mark a Container App as Deployify's. Apps are tagged after every deploy,
 /// so apps from before tagging are adopted on their next deploy. Untagged apps are never
 /// deleted by destroy or prune.
@@ -26,16 +33,22 @@ public static class AcaOwnership
     /// (see <see cref="AcaNames"/>), each named after its service.
     /// </summary>
     public static IReadOnlyList<AcaManagedApp> ParseManaged(string listJson, string? appPrefix = null)
-        => [.. ParseApps(listJson, appPrefix).Where(a => a.Managed).Select(a => new AcaManagedApp(a.Service, a.Id, a.Environment))];
+        => [.. ParseList(listJson, appPrefix).Where(a => a.Managed).Select(a => new AcaManagedApp(a.Service, a.Id, a.Environment))];
 
     /// <summary>The services of this prefix that have an app in an <c>az containerapp list</c> response, tagged or not.</summary>
     public static IReadOnlyList<string> ParseServices(string listJson, string? appPrefix = null)
-        => [.. ParseApps(listJson, appPrefix).Select(a => a.Service)];
+        => [.. ParseList(listJson, appPrefix).Select(a => a.Service)];
 
-    private static List<(string Service, string Id, string? Environment, bool Managed)> ParseApps(string listJson, string? appPrefix)
+    /// <summary>This prefix's apps in an <c>az containerapp list</c> response, with what diff compares.</summary>
+    public static IReadOnlyList<AcaListedApp> ParseList(string listJson, string? appPrefix = null)
     {
         using var doc = JsonDocument.Parse(listJson);
-        var result = new List<(string, string, string?, bool)>();
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("az containerapp list did not return a list.");
+        }
+
+        var result = new List<AcaListedApp>();
         foreach (var app in doc.RootElement.EnumerateArray())
         {
             var tags = app.TryGetProperty("tags", out var t) && t.ValueKind == JsonValueKind.Object ? t : default;
@@ -49,8 +62,14 @@ public static class AcaOwnership
                 continue; // another environment's app
             }
 
-            result.Add((service, app.TryGetProperty("id", out var id) ? id.GetString() ?? "" : "", Tag(EnvironmentTag),
-                Tag(ManagedByTag) == ManagedByValue));
+            result.Add(new AcaListedApp(
+                service,
+                app.TryGetProperty("id", out var id) ? id.GetString() ?? "" : "",
+                Tag(EnvironmentTag),
+                Tag(ManagedByTag) == ManagedByValue,
+                Tag(AcaFingerprint.SpecTag),
+                Tag(AcaFingerprint.LiveTag),
+                AcaFingerprint.Live(app)));
         }
 
         return result;

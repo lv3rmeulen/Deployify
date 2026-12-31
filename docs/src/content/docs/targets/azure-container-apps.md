@@ -46,6 +46,16 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   changing it on an environment that is deployed leaves its old apps running under the old names, so
   `destroy` the environment first. Dapr app IDs take the prefix too, since they are unique per Container
   Apps environment: code that calls another service by a fixed app ID reaches the base's.
+- `diff`, `plan` and drift checks compare two hashes that each deploy keeps as tags on the app.
+  `deployify-spec` is the spec Deployify deployed: a different one now (a new image tag, a changed
+  setting) shows the app as changed. `deployify-live` is what Azure reported the app runs right after
+  that deploy (image, env, resources, scale, ingress, secret references, registries, Dapr and revision
+  mode): when Azure reports something else now, the app was changed outside Deployify, in the portal
+  or with `az`, and shows as changed with that reason. Traffic splits and revision status don't count.
+  Secret values are in neither hash, so a changed secret value alone doesn't show. An app deployed
+  before these tags existed shows as changed once; the next `apply` records them. After a rollback the
+  app shows as changed, since it no longer runs the current spec, but not as changed outside Deployify.
+  When Azure can't be asked, every app shows as unknown: never as new, and nothing as removed.
 - With the Key Vault secret backend, secret names start with `deployify-{environment}` (the Deployify
   environment), or `secrets.keyVault.secretPrefix` when set. See
   [parameters and secrets](/Deployify/guides/parameters-and-secrets/).

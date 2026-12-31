@@ -172,30 +172,46 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
 
     // ── Running apps ──────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The services that have an app in the resource group. Throws when Azure can't be asked, so an
+    /// outage is never taken for "no apps" (which would create apps that exist, or plan them as new).
+    /// </summary>
     public async Task<IReadOnlyList<string>> GetRunningAppNamesAsync(CancellationToken ct = default)
+        => [.. (await ListAppsAsync(ct)).Select(a => a.Service)];
+
+    /// <summary>This environment's apps in the resource group, with what diff compares. Throws when Azure can't be asked.</summary>
+    public async Task<IReadOnlyList<AcaListedApp>> ListAppsAsync(CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
             "containerapp", "list", "--resource-group", config.ResourceGroup, "--output", "json"), ct);
         if (exit != 0)
         {
-            logger.LogWarning("az containerapp list failed: {Output}", output);
-            return [];
+            // A resource group that doesn't exist yet holds no apps.
+            return output.Contains("ResourceGroupNotFound", StringComparison.OrdinalIgnoreCase)
+                ? []
+                : throw new InvalidOperationException($"Failed to list Container Apps in {config.ResourceGroup}: {output.Trim()}");
         }
 
         try
         {
-            return AcaOwnership.ParseServices(output, config.AppPrefix);
+            return AcaOwnership.ParseList(output, config.AppPrefix);
         }
-        catch
+        catch (JsonException ex)
         {
-            return [];
+            throw new InvalidOperationException($"Could not read the Container Apps in {config.ResourceGroup}: {ex.Message}", ex);
         }
     }
 
     // ── Create / update app ───────────────────────────────────────────────────
 
-    public async Task<string> DeployAppAsync(
-        string appSpecPath, string appName, CancellationToken ct = default)
+    public Task<string> DeployAppAsync(string appSpecPath, string appName, CancellationToken ct = default)
+        => DeployAppAsync(appSpecPath, appName, specHash: null, ct);
+
+    /// <summary>
+    /// Creates or updates the app from its spec and tags it: as Deployify's, and with
+    /// <paramref name="specHash"/> and the fingerprint of what Azure now runs (see <see cref="AcaFingerprint"/>).
+    /// </summary>
+    public async Task<string> DeployAppAsync(string appSpecPath, string appName, string? specHash, CancellationToken ct = default)
     {
         var running = await GetRunningAppNamesAsync(ct);
 
@@ -216,7 +232,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         string id;
         try
         {
-            var doc = JsonDocument.Parse(output);
+            using var doc = JsonDocument.Parse(output);
             id = doc.RootElement.GetProperty("id").GetString()!;
         }
         catch
@@ -224,15 +240,53 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
             return $"{config.ResourceGroup}/{appName}";
         }
 
-        await TagAppAsync(appName, id, ct);
+        // Read the app back the way diff will (a GET, like list), not from the deploy's own output.
+        var (showExit, shown) = await RunAsync(BuildArgs(
+            "containerapp", "show", "--name", App(appName), "--resource-group", config.ResourceGroup, "--output", "json"), ct);
+        string? live = null;
+        if (showExit == 0)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(shown);
+                live = AcaFingerprint.Live(doc.RootElement);
+            }
+            catch (JsonException)
+            {
+                // Without it, diff shows the app as changed until the next deploy records it.
+            }
+        }
+
+        await TagAppAsync(appName, id, ct, specHash, live);
         return id;
+    }
+
+    /// <summary>
+    /// After a rollback: records what the app runs now, and that it no longer runs the current spec
+    /// (<see cref="AcaFingerprint.RolledBack"/>), so diff shows it as changed but not as changed outside Deployify.
+    /// </summary>
+    public async Task RecordRollbackAsync(string appName, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "containerapp", "show", "--name", App(appName), "--resource-group", config.ResourceGroup, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            logger.LogWarning("Could not read Container App {Name} after the rollback ({Output}); diff will show it as changed outside Deployify.",
+                appName, output.Trim());
+            return;
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        await TagAppAsync(appName, doc.RootElement.GetProperty("id").GetString()!, ct,
+            AcaFingerprint.RolledBack, AcaFingerprint.Live(doc.RootElement));
     }
 
     /// <summary>
     /// Puts the ownership tags on the app (an ARM tag change, no new revision), so apps created
     /// before Deployify tagged them are adopted on their next deploy. A failure is only a warning.
     /// </summary>
-    private async Task TagAppAsync(string appName, string resourceId, CancellationToken ct)
+    private async Task TagAppAsync(string appName, string resourceId, CancellationToken ct,
+        string? specHash = null, string? live = null)
     {
         List<string> tags =
         [
@@ -244,11 +298,21 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
             tags.Add($"{AcaOwnership.EnvironmentTag}={env}");
         }
 
+        if (specHash is not null)
+        {
+            tags.Add($"{AcaFingerprint.SpecTag}={specHash}");
+        }
+
+        if (live is not null)
+        {
+            tags.Add($"{AcaFingerprint.LiveTag}={live}");
+        }
+
         var (exit, output) = await RunAsync(BuildArgs(
             ["resource", "tag", "--ids", resourceId, "--is-incremental", "--tags", .. tags, "--output", "none"]), ct);
         if (exit != 0)
         {
-            logger.LogWarning("Could not tag Container App {Name} as Deployify's ({Output}); destroy and prune will leave it alone.",
+            logger.LogWarning("Could not tag Container App {Name} ({Output}); destroy and prune will leave it alone, and diff will show it as changed.",
                 appName, output.Trim());
         }
     }
@@ -263,7 +327,14 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
             throw new InvalidOperationException($"Failed to list Container Apps in {config.ResourceGroup}: {output.Trim()}");
         }
 
-        return AcaOwnership.ParseManaged(output, config.AppPrefix);
+        try
+        {
+            return AcaOwnership.ParseManaged(output, config.AppPrefix);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"Could not read the Container Apps in {config.ResourceGroup}: {ex.Message}", ex);
+        }
     }
 
     // ── Validate ─────────────────────────────────────────────────────────────

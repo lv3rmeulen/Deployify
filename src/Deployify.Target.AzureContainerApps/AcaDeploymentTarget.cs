@@ -156,13 +156,7 @@ public sealed partial class AcaDeploymentTarget(
         string outputDirectory,
         CancellationToken ct = default)
     {
-        var cfg = GetConfig(config);
-        // The app spec needs the subscription to build the environment ID.
-        if (string.IsNullOrWhiteSpace(cfg.SubscriptionId))
-        {
-            cfg.SubscriptionId = await new AcaCliClient(cfg, logger).GetCurrentSubscriptionAsync(ct) ?? string.Empty;
-        }
-
+        var cfg = await ConfigWithSubscriptionAsync(config, ct);
         var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
 
         // Write specs to disk — apply reads these
@@ -171,7 +165,6 @@ public sealed partial class AcaDeploymentTarget(
             await _generator.WriteAppSpecAsync(app, config, cfg, outputDirectory, ct);
         }
 
-        var desired = apps.Select(a => a.Name).ToHashSet();
         var client = Client(cfg);
         try
         {
@@ -188,23 +181,23 @@ public sealed partial class AcaDeploymentTarget(
             logger.LogDebug("Could not look up the Container Apps environment: {Message}", ex.Message);
         }
 
-        HashSet<string> running;
-        try
+        // From the diff, so plan and diff can't disagree.
+        return PlanResult.FromDiff(await DiffAsync(apps, config, cfg, client, ct));
+    }
+
+    /// <summary>
+    /// The target config, with the subscription filled in from <c>az account show</c> when it isn't set:
+    /// the app spec's environment ID needs it, and the spec hash diff compares depends on that ID.
+    /// </summary>
+    private async Task<AcaTargetConfig> ConfigWithSubscriptionAsync(EnvironmentConfig config, CancellationToken ct)
+    {
+        var cfg = GetConfig(config);
+        if (string.IsNullOrWhiteSpace(cfg.SubscriptionId))
         {
-            running = [.. await client.GetRunningAppNamesAsync(ct)];
-        }
-        catch
-        {
-            running = [];
+            cfg.SubscriptionId = await Client(cfg).GetCurrentSubscriptionAsync(ct) ?? string.Empty;
         }
 
-        return new PlanResult
-        {
-            ToCreate = [.. desired.Except(running)],
-            ToUpdate = [.. desired.Intersect(running)],
-            ToDelete = [.. (await RemovableAsync(client, cfg, ct)).Except(desired)],
-            Unchanged = []
-        };
+        return cfg;
     }
 
     // ── Apply ─────────────────────────────────────────────────────────────────
@@ -249,7 +242,11 @@ public sealed partial class AcaDeploymentTarget(
 
             // Secrets first: a new revision reads its Key Vault references when it starts.
             var secretsChanged = await SyncSecretsAsync(app, config, cfg, KeyVaultClientFactory(cfg.SubscriptionId), ct);
-            var resourceId = await client.DeployAppAsync(specPath, app.Name, ct);
+            // Recorded on the app, so diff can tell a changed spec from one deployed already. A candidate's
+            // spec only pins the traffic, which the hash leaves out: it's the generated spec's hash.
+            var basePath = Path.Combine(outputDirectory, $"{app.Name}.containerapp.json");
+            var specHash = AcaFingerprint.Spec(await File.ReadAllTextAsync(File.Exists(basePath) ? basePath : specPath, ct));
+            var resourceId = await client.DeployAppAsync(specPath, app.Name, specHash, ct);
             logger.LogInformation("Deployed Container App '{Name}' → {Id}", app.Name, resourceId);
 
             // An unchanged spec makes no new revision, and Container Apps only re-reads
@@ -523,6 +520,7 @@ public sealed partial class AcaDeploymentTarget(
             }
 
             logger.LogInformation("Sent all traffic of {Name} back to {Previous} and deactivated {Newer}.", service, previous, newer);
+            await RecordRollbackAsync(client, service, ct);
             return previous;
         }
 
@@ -542,7 +540,25 @@ public sealed partial class AcaDeploymentTarget(
         var restored = after?.LatestRevision
                        ?? throw new InvalidOperationException($"Azure reported no revision for '{service}' after the copy.");
         logger.LogInformation("Rolled {Name} back to {Previous} as new revision {Restored}.", service, previous, restored);
+        await RecordRollbackAsync(client, service, ct);
         return restored;
+    }
+
+    /// <summary>
+    /// Tags the app as no longer running the current spec, so diff and drift show it as changed (it
+    /// runs an earlier version) but not as changed outside Deployify. A failure is only a warning.
+    /// </summary>
+    private async Task RecordRollbackAsync(AcaCliClient client, string service, CancellationToken ct)
+    {
+        try
+        {
+            await client.RecordRollbackAsync(service, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Could not record the rollback of {Name} ({Message}); diff will show it as changed outside Deployify.",
+                service, ex.Message);
+        }
     }
 
     public Task<bool> HasNativeRollbackAsync(EnvironmentConfig config, CancellationToken ct = default)
@@ -778,75 +794,76 @@ public sealed partial class AcaDeploymentTarget(
         string outputDirectory,
         CancellationToken ct = default)
     {
-        var cfg = GetConfig(config);
-        var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
-        var client = Client(cfg);
-        var entries = new List<DiffEntry>();
+        var cfg = await ConfigWithSubscriptionAsync(config, ct);
+        return await DiffAsync(await _generator.GenerateAsync(manifest, config, cfg, ct), config, cfg, Client(cfg), ct);
+    }
 
-        HashSet<string> running;
+    /// <summary>
+    /// For each app, from one <c>az containerapp list</c>: new when it has no app; changed when the spec
+    /// it would deploy differs from the one its last deploy recorded (<see cref="AcaFingerprint.SpecTag"/>),
+    /// or when what Azure runs differs from what it ran right after that deploy
+    /// (<see cref="AcaFingerprint.LiveTag"/>: a change made outside Deployify). Only apps tagged as
+    /// Deployify's, and not for another environment, can show as removed. When Azure can't be asked,
+    /// every app is unknown: never new, and nothing is removed.
+    /// </summary>
+    private async Task<IReadOnlyList<DiffEntry>> DiffAsync(
+        IReadOnlyList<AcaApp> apps, EnvironmentConfig config, AcaTargetConfig cfg, AcaCliClient client, CancellationToken ct)
+    {
+        IReadOnlyList<AcaListedApp> listed;
         try
         {
-            running = [.. await client.GetRunningAppNamesAsync(ct)];
+            listed = await client.ListAppsAsync(ct);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return
-            [
-                .. apps
-                    .Select(a => new DiffEntry { ServiceName = a.Name, Kind = DiffKind.Added })
-            ];
+            logger.LogDebug("Could not list the Container Apps: {Message}", ex.Message);
+            return [.. apps.Select(a => new DiffEntry { ServiceName = a.Name, Kind = DiffKind.Unknown, Reason = ex.Message })];
         }
 
-        var desired = apps.Select(a => a.Name).ToHashSet();
-
+        var byService = listed.GroupBy(a => a.Service, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var entries = new List<DiffEntry>();
         foreach (var app in apps)
         {
-            if (!running.Contains(app.Name))
+            if (!byService.TryGetValue(app.Name, out var live))
             {
                 entries.Add(new DiffEntry { ServiceName = app.Name, Kind = DiffKind.Added });
                 continue;
             }
 
-            // Compare latest revision against desired image tag
-            var revision = await client.GetLatestRevisionAsync(app.Name, ct);
-            var kind = revision is null ? DiffKind.Changed : DiffKind.Unchanged;
-            entries.Add(new DiffEntry
+            var spec = AcaFingerprint.Spec(_generator.SpecJson(app, config, cfg));
+            entries.Add(live switch
             {
-                ServiceName = app.Name,
-                Kind = kind,
-                Field = kind == DiffKind.Changed ? "revision" : null
+                { DeployedSpec: null } or { DeployedLive: null } => new DiffEntry
+                {
+                    ServiceName = app.Name, Kind = DiffKind.Changed, Field = "spec",
+                    Reason = "no record of what Deployify deployed (deployed by an earlier version, or by hand)"
+                },
+                { DeployedSpec: AcaFingerprint.RolledBack } => new DiffEntry
+                {
+                    ServiceName = app.Name, Kind = DiffKind.Changed, Field = "spec", OldValue = live.DeployedSpec, NewValue = spec,
+                    Reason = "rolled back to an earlier revision"
+                },
+                _ when live.DeployedSpec != spec => new DiffEntry
+                {
+                    ServiceName = app.Name, Kind = DiffKind.Changed, Field = "spec", OldValue = live.DeployedSpec, NewValue = spec
+                },
+                _ when live.DeployedLive != live.Live => new DiffEntry
+                {
+                    ServiceName = app.Name, Kind = DiffKind.Changed, Field = "live", OldValue = live.DeployedLive, NewValue = live.Live,
+                    Reason = "changed outside Deployify since its last deploy"
+                },
+                _ => new DiffEntry { ServiceName = app.Name, Kind = DiffKind.Unchanged }
             });
         }
 
-        // Only apps Deployify tagged (for this environment) are candidates for deletion.
-        foreach (var name in (await RemovableAsync(client, cfg, ct)).Except(desired))
+        var desired = apps.Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var gone in listed.Where(a => a.Managed && !desired.Contains(a.Service) &&
+                                               (a.Environment is null || cfg.DeployifyEnvironment is null || a.Environment == cfg.DeployifyEnvironment)))
         {
-            entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Removed });
+            entries.Add(new DiffEntry { ServiceName = gone.Service, Kind = DiffKind.Removed });
         }
 
         return entries;
-    }
-
-    /// <summary>
-    /// Apps plan may list for deletion: tagged as Deployify's and not tagged for another
-    /// environment. Empty when Azure can't be asked, so an outage never shows up as deletions.
-    /// </summary>
-    private async Task<IReadOnlyList<string>> RemovableAsync(AcaCliClient client, AcaTargetConfig cfg, CancellationToken ct)
-    {
-        try
-        {
-            return
-            [
-                .. (await client.GetManagedAppsAsync(ct))
-                    .Where(m => m.Environment is null || cfg.DeployifyEnvironment is null || m.Environment == cfg.DeployifyEnvironment)
-                    .Select(m => m.Name)
-            ];
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogDebug("Could not list Deployify's Container Apps: {Message}", ex.Message);
-            return [];
-        }
     }
 
     // ── Lifecycle (destroy / prune) ───────────────────────────────────────────
