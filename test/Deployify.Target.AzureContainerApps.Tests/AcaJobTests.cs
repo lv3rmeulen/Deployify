@@ -183,4 +183,55 @@ public sealed class AcaJobTests
         result.Success.ShouldBeTrue(result.Detail);
         fake.Calls.ShouldContain(c => c.Args.Contains("job") && c.Args.Contains("update"));
     }
+
+    // ── A run whose time is up ──────────────────────────────────────────────
+
+    /// <summary>Out of time from the first look: no timeout, no grace.</summary>
+    private static async Task<(JobRunResult Result, FakeProcessRunner Fake)> RunOutOfTimeAsync(params string[] statuses)
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Az(statuses);
+        var target = new AcaDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<AcaDeploymentTarget>.Instance)
+        {
+            Runner = fake, JobPollDelay = (_, _) => Task.CompletedTask, JobDeadlineGrace = TimeSpan.Zero
+        };
+        var request = Request(dir);
+        request = new JobRunRequest
+        {
+            Manifest = request.Manifest, Config = request.Config, OutputDirectory = dir, Job = "worker", Timeout = TimeSpan.Zero
+        };
+        return (await target.RunJobAsync(request, Ct), fake);
+    }
+
+    private static bool Stopped(FakeProcessRunner fake) => fake.Calls.Any(c => c.Args.Contains("job") && c.Args.Contains("stop"));
+
+    [Fact]
+    public async Task OutOfTime_ButEndedSinceTheLastLook_IsReportedAsItEnded_NotStopped()
+    {
+        var (result, fake) = await RunOutOfTimeAsync("Running", "Succeeded");
+
+        result.Success.ShouldBeTrue(result.Detail);
+        Stopped(fake).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task OutOfTime_AndStillRunning_IsStopped()
+    {
+        var (result, fake) = await RunOutOfTimeAsync("Running", "Running", "Stopped");
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldContain("still running");
+        result.Detail!.ShouldContain("it was stopped");
+        Stopped(fake).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task OutOfTime_ButEndedBeforeTheStopReachedIt_IsReportedAsItEnded()
+    {
+        var (result, fake) = await RunOutOfTimeAsync("Running", "Running", "Failed");
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldStartWith("execution failed");
+        Stopped(fake).ShouldBeTrue();
+    }
 }

@@ -182,4 +182,56 @@ public sealed class CloudRunJobTests
         result.Success.ShouldBeTrue(result.Detail);
         fake.Calls.ShouldContain(c => c.Args.Contains("jobs") && c.Args.Contains("replace"));
     }
+
+    // ── A run whose time is up ──────────────────────────────────────────────
+
+    private const string StillRunning = """{"status":{"runningCount":1}}""";
+
+    private const string Cancelled = """{"status":{"cancelledCount":1,"conditions":[{"type":"Completed","status":"False","message":"cancelled"}]}}""";
+
+    /// <summary>Out of time from the first look (no timeout, no grace), the execution's looks being <paramref name="looks"/> in turn.</summary>
+    private static async Task<(JobRunResult Result, FakeProcessRunner Fake)> RunOutOfTimeAsync(params string[] looks)
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var n = 0;
+        var fake = Gcloud(StillRunning).When(s => s.Args.Contains("executions") && s.Args.Contains("describe"),
+            _ => new ProcessResult(0, looks[Math.Min(n++, looks.Length - 1)], ""));
+        var request = Request(dir, Fixtures.Config());
+        request = new JobRunRequest { Manifest = request.Manifest, Config = request.Config, OutputDirectory = dir, Job = "migrate", Timeout = TimeSpan.Zero };
+        var target = new CloudRunDeploymentTarget(NSubstitute.Substitute.For<IPublisher>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<CloudRunDeploymentTarget>.Instance)
+        {
+            Runner = fake, JobPollDelay = (_, _) => Task.CompletedTask, JobDeadlineGrace = TimeSpan.Zero
+        };
+        return (await target.RunJobAsync(request, Ct), fake);
+    }
+
+    private static bool CancelCalled(FakeProcessRunner fake) => fake.Calls.Any(c => c.Args.Contains("executions") && c.Args.Contains("cancel"));
+
+    [Fact]
+    public async Task OutOfTime_ButEndedSinceTheLastLook_IsReportedAsItEnded_NotCancelled()
+    {
+        var (result, fake) = await RunOutOfTimeAsync(StillRunning, Succeeded);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        CancelCalled(fake).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task OutOfTime_AndStillRunning_IsCancelled()
+    {
+        var (result, fake) = await RunOutOfTimeAsync(StillRunning, StillRunning, Cancelled);
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldContain("it was stopped");
+        CancelCalled(fake).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task OutOfTime_ButEndedBeforeTheCancelReachedIt_IsReportedAsItEnded()
+    {
+        var (result, fake) = await RunOutOfTimeAsync(StillRunning, StillRunning, Succeeded);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        CancelCalled(fake).ShouldBeTrue();
+    }
 }

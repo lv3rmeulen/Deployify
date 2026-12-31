@@ -91,6 +91,7 @@ public sealed partial class KubernetesDeploymentTarget : IJobTarget
         request.OnProgress?.Invoke($"started Job {svc.Namespace}/{runName}");
         var deadline = DateTimeOffset.UtcNow + request.Timeout;
         var watch = new JobRunWatch(request);
+        var lookedAgain = false;
         while (true)
         {
             var run = await watch.LookAsync(() => LookAsync(kubectl, svc.Namespace, runName, svc.ServiceName, ct), ct);
@@ -110,6 +111,14 @@ public sealed partial class KubernetesDeploymentTarget : IJobTarget
                     ? JobRunResult.Succeeded($"{svc.Namespace}/{runName}")
                     : JobRunResult.Failed($"exited with code {exit.Code.ToString(CultureInfo.InvariantCulture)}" +
                                           (exit.Reason is { } r ? $" ({r})" : ""), $"{svc.Namespace}/{runName}", logs);
+            }
+
+            // The run may have ended since that look, while the deadline passed: look again before deleting
+            // the Job, which takes the run's outcome with it.
+            if (run is not { Status.Failed: true } && !watch.Lost && DateTimeOffset.UtcNow >= deadline && !lookedAgain)
+            {
+                lookedAgain = true;
+                continue;
             }
 
             if (run is { Status.Failed: true } || watch.Lost || DateTimeOffset.UtcNow >= deadline)

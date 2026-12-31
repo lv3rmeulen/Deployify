@@ -217,7 +217,8 @@ public static class CloudRunHealth
 /// The parts of <c>gcloud run jobs executions describe</c> a run needs: whether it finished,
 /// whether its task succeeded, and Cloud Run's message.
 /// </summary>
-public sealed record CloudRunExecutionStatus(bool Done, bool Succeeded, string? Message)
+/// <param name="Cancelled">A task of the execution was cancelled (<c>jobs executions cancel</c>).</param>
+public sealed record CloudRunExecutionStatus(bool Done, bool Succeeded, string? Message, bool Cancelled = false)
 {
     public static CloudRunExecutionStatus Parse(string json)
     {
@@ -251,8 +252,9 @@ public sealed record CloudRunExecutionStatus(bool Done, bool Succeeded, string? 
         }
 
         var succeeded = Count("succeededCount") > 0;
-        var failed = Count("failedCount") > 0 || Count("cancelledCount") > 0;
+        var cancelled = Count("cancelledCount") > 0;
+        var failed = Count("failedCount") > 0 || cancelled;
         var done = completed is not null || succeeded || failed;
-        return new(done, (completed ?? succeeded) && !failed, message);
+        return new(done, (completed ?? succeeded) && !failed, message, cancelled);
     }
 }

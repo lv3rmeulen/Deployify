@@ -22,6 +22,9 @@ public sealed partial class AcaDeploymentTarget : IJobTarget
 
     internal static readonly TimeSpan JobPollInterval = TimeSpan.FromSeconds(10);
 
+    /// <summary>How long past its timeout a run is waited for before it is stopped. Replaced in tests.</summary>
+    internal TimeSpan JobDeadlineGrace { get; init; } = TimeSpan.FromMinutes(2);
+
     public async Task<JobRunResult> RunJobAsync(JobRunRequest request, CancellationToken ct = default)
     {
         var cfg = GetConfig(request.Config);
@@ -85,32 +88,56 @@ public sealed partial class AcaDeploymentTarget : IJobTarget
         request.OnProgress?.Invoke($"started execution {execution}");
 
         // Container Apps stops the replica itself at replicaTimeout; this is the backstop.
-        var deadline = DateTimeOffset.UtcNow + request.Timeout + TimeSpan.FromMinutes(2);
+        var deadline = DateTimeOffset.UtcNow + request.Timeout + JobDeadlineGrace;
         var watch = new JobRunWatch(request, JobRunWatch.CloudLostAfter);
+        Task<string?> Look() => watch.LookAsync(() => client.GetJobExecutionStatusAsync(app.Name, execution, ct), ct);
         while (true)
         {
-            var status = await watch.LookAsync(() => client.GetJobExecutionStatusAsync(app.Name, execution, ct), ct);
-            switch (status)
+            var status = await Look();
+            if (Ended(status, execution) is { } ended)
             {
-                case "Succeeded":
-                    return JobRunResult.Succeeded(execution);
-                case "Failed" or "Degraded" or "Stopped":
-                    return JobRunResult.Failed(
-                        $"execution {status.ToLowerInvariant()}; its output is in the environment's Log Analytics workspace " +
-                        "(or use 'az containerapp job logs show' from the containerapp extension)",
-                        execution);
+                return ended;
             }
 
             if (watch.Lost || DateTimeOffset.UtcNow >= deadline)
             {
+                // The run may have ended since that look, while the deadline passed: look again before stopping it.
+                if (!watch.Lost)
+                {
+                    status = await Look() ?? status;
+                    if (Ended(status, execution) is { } justEnded)
+                    {
+                        return justEnded;
+                    }
+                }
+
                 var reason = await watch.GiveUpAsync("Azure no longer knows the execution", $"still {status?.ToLowerInvariant()}",
                     () => client.StopJobExecutionAsync(app.Name, execution, CancellationToken.None));
+
+                // And after: one that ended on its own before the stop reached it is reported as it ended,
+                // not as stopped. "Stopped" now is the stop's own doing.
+                if (!watch.Lost && await Look() is { } after and not "Stopped" && Ended(after, execution) is { } endedFirst)
+                {
+                    return endedFirst;
+                }
+
                 return JobRunResult.Failed(reason, execution);
             }
 
             await JobPollDelay(JobPollInterval, ct);
         }
     }
+
+    /// <summary>How the execution ended, for a final status; null while it runs (or its status is unknown).</summary>
+    private static JobRunResult? Ended(string? status, string execution) => status switch
+    {
+        "Succeeded" => JobRunResult.Succeeded(execution),
+        "Failed" or "Degraded" or "Stopped" => JobRunResult.Failed(
+            $"execution {status.ToLowerInvariant()}; its output is in the environment's Log Analytics workspace " +
+            "(or use 'az containerapp job logs show' from the containerapp extension)",
+            execution),
+        _ => null
+    };
 
     private static string Owner(bool managed, string? environment)
         => !managed ? "it has no deployify-managed-by tag" : $"it belongs to the Deployify environment '{environment}'";

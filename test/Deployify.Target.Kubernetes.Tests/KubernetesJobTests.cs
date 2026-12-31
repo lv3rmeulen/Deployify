@@ -329,4 +329,46 @@ public sealed class KubernetesJobTests
         result.Detail.ShouldEndWith("; it was stopped");
         fake.Single("delete", "job", "migrations-20261212-150405");
     }
+
+    // ── A run whose time is up ──────────────────────────────────────────────
+
+    private const string Active = """{"status":{"active":1}}""";
+
+    private const string Complete = """{"status":{"succeeded":1,"conditions":[{"type":"Complete","status":"True"}]}}""";
+
+    /// <summary>Out of time from the first look (no timeout), the Job's looks being <paramref name="looks"/> in turn.</summary>
+    private static async Task<(JobRunResult Result, FakeProcessRunner Fake)> RunOutOfTimeAsync(params string[] looks)
+    {
+        var (config, manifest) = Setup();
+        using var dir = new TempDir();
+        var n = 0;
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("get") && s.Args.Contains("deployment"), _ => new ProcessResult(0, "", ""))
+            .When(s => s.Args.Contains("get") && s.Args.Contains("job"),
+                _ => new ProcessResult(0, looks[Math.Min(n++, looks.Length - 1)], ""));
+        var request = Request(config, manifest, dir.Path);
+        request = new JobRunRequest { Manifest = request.Manifest, Config = request.Config, OutputDirectory = dir.Path, Job = "migrations", Timeout = TimeSpan.Zero };
+        return (await Target(fake).RunJobAsync(request, Ct), fake);
+    }
+
+    private static bool Deleted(FakeProcessRunner fake) => fake.Calls.Any(c => c.Args.Contains("delete") && c.Args.Contains("job"));
+
+    [Fact]
+    public async Task OutOfTime_ButEndedSinceTheLastLook_IsReportedAsItEnded_NotDeleted()
+    {
+        var (result, fake) = await RunOutOfTimeAsync(Active, Complete);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        Deleted(fake).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task OutOfTime_AndStillRunning_IsDeleted()
+    {
+        var (result, fake) = await RunOutOfTimeAsync(Active, Active);
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldContain("still running");
+        Deleted(fake).ShouldBeTrue();
+    }
 }

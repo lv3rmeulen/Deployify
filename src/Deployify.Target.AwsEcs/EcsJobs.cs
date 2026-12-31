@@ -64,27 +64,43 @@ public sealed partial class EcsDeploymentTarget : IJobTarget
         request.OnProgress?.Invoke($"started task {taskId}");
         var deadline = DateTimeOffset.UtcNow + request.Timeout;
         var watch = new JobRunWatch(request, JobRunWatch.CloudLostAfter);
-        while (true)
-        {
-            var status = await watch.LookAsync(() => client.DescribeTaskAsync(taskArn, svc.Name, ct), ct);
-            if (status is { Stopped: true })
-            {
-                if (status.ExitCode == 0)
-                {
-                    return JobRunResult.Succeeded(taskId);
-                }
-
-                return JobRunResult.Failed(
+        Task<EcsTaskStatus?> Look() => watch.LookAsync(() => client.DescribeTaskAsync(taskArn, svc.Name, ct), ct);
+        async Task<JobRunResult> EndedAsync(EcsTaskStatus status)
+            => status.ExitCode == 0
+                ? JobRunResult.Succeeded(taskId)
+                : JobRunResult.Failed(
                     status.ExitCode is { } code
                         ? $"exited with code {code.ToString(CultureInfo.InvariantCulture)}" + (status.Reason is { } r ? $" ({r})" : "")
                         : status.Reason ?? "the task stopped without an exit code",
                     taskId, await LogsAsync(client, svc.Name, taskId));
+
+        var lookedAgain = false;
+        while (true)
+        {
+            var status = await Look();
+            if (status is { Stopped: true })
+            {
+                return await EndedAsync(status);
             }
 
             if (watch.Lost || DateTimeOffset.UtcNow >= deadline)
             {
+                // The task may have ended since that look, while the deadline passed: look again before stopping it.
+                if (!watch.Lost && !lookedAgain)
+                {
+                    lookedAgain = true;
+                    continue;
+                }
+
                 var reason = await watch.GiveUpAsync("ECS no longer knows the task", $"still {status?.LastStatus.ToLowerInvariant()}",
                     () => client.StopTaskAsync(taskArn, "Deployify: run-once job timed out", CancellationToken.None));
+
+                // And after: one that stopped on its own before stop-task reached it is reported as it ended.
+                if (!watch.Lost && await Look() is { Stopped: true, StoppedByUser: false, StopCode: not null } endedFirst)
+                {
+                    return await EndedAsync(endedFirst);
+                }
+
                 return JobRunResult.Failed(reason, taskId, await LogsAsync(client, svc.Name, taskId));
             }
 

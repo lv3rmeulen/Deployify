@@ -124,9 +124,13 @@ internal static class EcsRolloutHealth
 /// The parts of <c>aws ecs describe-tasks</c> a run-once task needs: whether it has stopped,
 /// the job container's exit code, and why it stopped.
 /// </summary>
-public sealed record EcsTaskStatus(string LastStatus, int? ExitCode, string? Reason)
+/// <param name="StopCode">Why ECS stopped the task: <c>UserInitiated</c> after <c>stop-task</c>, <c>EssentialContainerExited</c>, ….</param>
+public sealed record EcsTaskStatus(string LastStatus, int? ExitCode, string? Reason, string? StopCode = null)
 {
     public bool Stopped => LastStatus == "STOPPED";
+
+    /// <summary>Stopped by <c>ecs stop-task</c>.</summary>
+    public bool StoppedByUser => StopCode == "UserInitiated";
 
     /// <summary>The first task in the response, with <paramref name="container"/>'s exit; null when there is none.</summary>
     public static EcsTaskStatus? Parse(string json, string container)
@@ -160,7 +164,7 @@ public sealed record EcsTaskStatus(string LastStatus, int? ExitCode, string? Rea
 
         var reasons = new[] { Str(task, "stoppedReason"), containerReason }.Where(r => !string.IsNullOrWhiteSpace(r)).Distinct();
         var reason = string.Join("; ", reasons);
-        return new EcsTaskStatus(Str(task, "lastStatus") ?? "PROVISIONING", exitCode, reason.Length == 0 ? null : reason);
+        return new EcsTaskStatus(Str(task, "lastStatus") ?? "PROVISIONING", exitCode, reason.Length == 0 ? null : reason, Str(task, "stopCode"));
     }
 
     private static string? Str(JsonElement e, string name)

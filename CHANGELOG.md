@@ -520,6 +520,16 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: a run-once job that ends just as its time runs out is reported as it ended.
+  The run's state was read, then the deadline checked, so an execution that finished in between
+  was stopped and reported as "still running … it was stopped". Its state is now read again before
+  it is stopped, and once more after the stop, so a run that ended first is reported as it ended.
+- Cloud Run, AWS ECS and the Kubernetes targets (Kubernetes, Helm, OpenShift): likewise, a run-once job
+  that ends just as its time runs out is reported as it ended, not cancelled, stopped or deleted as
+  "still running". Its state is read again before that. On Cloud Run and ECS it is also read after the
+  cancel or `stop-task`, so a run that ended on its own first is reported as it ended. On Kubernetes,
+  deleting the Job takes its outcome with it, so only the look before applies.
+
 - Azure Container Apps: `generate` and `validate` take the Azure CLI's current subscription when
   `subscriptionId` is empty, as `plan` and `apply` do. Their specs had no `properties.environmentId`,
   so they differed from what `apply` deploys, and `validate` reported every spec as missing a required

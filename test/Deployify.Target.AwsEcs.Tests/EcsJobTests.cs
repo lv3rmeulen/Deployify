@@ -120,4 +120,52 @@ public sealed class EcsJobTests
         result.Success.ShouldBeFalse();
         result.Detail.ShouldBe(expected);
     }
+
+    // ── A run whose time is up ──────────────────────────────────────────────
+
+    private const string Running = """{"tasks":[{"lastStatus":"RUNNING","containers":[{"name":"worker"}]}]}""";
+
+    private const string Exited = """{"tasks":[{"lastStatus":"STOPPED","stopCode":"EssentialContainerExited","containers":[{"name":"worker","exitCode":0}]}]}""";
+
+    private const string StoppedByUs = """{"tasks":[{"lastStatus":"STOPPED","stopCode":"UserInitiated","stoppedReason":"Deployify: run-once job timed out","containers":[{"name":"worker","exitCode":137}]}]}""";
+
+    /// <summary>Out of time from the first look (no timeout), the task's looks being <paramref name="looks"/> in turn.</summary>
+    private static async Task<(JobRunResult Result, FakeProcessRunner Fake)> RunOutOfTimeAsync(params string[] looks)
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var n = 0;
+        var fake = Aws(Running).When(s => s.Args.Contains("describe-tasks"),
+            _ => new ProcessResult(0, looks[Math.Min(n++, looks.Length - 1)], ""));
+        var request = Request(dir);
+        request = new JobRunRequest { Manifest = request.Manifest, Config = request.Config, OutputDirectory = dir, Job = "worker", Timeout = TimeSpan.Zero };
+        return (await Target(fake).RunJobAsync(request, Ct), fake);
+    }
+
+    [Fact]
+    public async Task OutOfTime_ButEndedSinceTheLastLook_IsReportedAsItEnded_NotStopped()
+    {
+        var (result, fake) = await RunOutOfTimeAsync(Running, Exited);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("stop-task"));
+    }
+
+    [Fact]
+    public async Task OutOfTime_AndStillRunning_IsStopped()
+    {
+        var (result, fake) = await RunOutOfTimeAsync(Running, Running, StoppedByUs);
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldContain("it was stopped");
+        fake.Calls.ShouldContain(c => c.Args.Contains("stop-task"));
+    }
+
+    [Fact]
+    public async Task OutOfTime_ButEndedBeforeStopTaskReachedIt_IsReportedAsItEnded()
+    {
+        var (result, fake) = await RunOutOfTimeAsync(Running, Running, Exited);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        fake.Calls.ShouldContain(c => c.Args.Contains("stop-task"));
+    }
 }

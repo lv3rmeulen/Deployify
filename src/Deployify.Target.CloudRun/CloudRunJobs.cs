@@ -26,6 +26,9 @@ public sealed partial class CloudRunDeploymentTarget : IJobTarget
 
     internal static readonly TimeSpan JobPollInterval = TimeSpan.FromSeconds(10);
 
+    /// <summary>How long past its timeout a run is waited for before it is cancelled. Replaced in tests.</summary>
+    internal TimeSpan JobDeadlineGrace { get; init; } = TimeSpan.FromMinutes(2);
+
     public async Task<JobRunResult> RunJobAsync(JobRunRequest request, CancellationToken ct = default)
     {
         if (!await GcloudClient.IsAvailableAsync(Processes, ct))
@@ -93,22 +96,41 @@ public sealed partial class CloudRunDeploymentTarget : IJobTarget
         request.OnProgress?.Invoke($"started execution {execution}");
 
         // The task stops itself at timeoutSeconds; this is the backstop.
-        var deadline = DateTimeOffset.UtcNow + request.Timeout + TimeSpan.FromMinutes(2);
+        var deadline = DateTimeOffset.UtcNow + request.Timeout + JobDeadlineGrace;
         var watch = new JobRunWatch(request, JobRunWatch.CloudLostAfter);
+        Task<CloudRunExecutionStatus?> Look() => watch.LookAsync(() => client.DescribeExecutionAsync(execution, ct), ct);
+        async Task<JobRunResult> EndedAsync(CloudRunExecutionStatus status)
+            => status.Succeeded
+                ? JobRunResult.Succeeded(execution)
+                : JobRunResult.Failed(status.Message ?? "the execution failed", execution, await LogsAsync(client, cfg, svc.Name, execution));
+
+        var lookedAgain = false;
         while (true)
         {
-            var status = await watch.LookAsync(() => client.DescribeExecutionAsync(execution, ct), ct);
+            var status = await Look();
             if (status is { Done: true })
             {
-                return status.Succeeded
-                    ? JobRunResult.Succeeded(execution)
-                    : JobRunResult.Failed(status.Message ?? "the execution failed", execution, await LogsAsync(client, cfg, svc.Name, execution));
+                return await EndedAsync(status);
             }
 
             if (watch.Lost || DateTimeOffset.UtcNow >= deadline)
             {
+                // The run may have ended since that look, while the deadline passed: look again before cancelling it.
+                if (!watch.Lost && !lookedAgain)
+                {
+                    lookedAgain = true;
+                    continue;
+                }
+
                 var reason = await watch.GiveUpAsync("Cloud Run no longer knows the execution", "still running",
                     () => client.CancelExecutionAsync(execution, CancellationToken.None));
+
+                // And after: one that ended on its own before the cancel reached it is reported as it ended.
+                if (!watch.Lost && await Look() is { Done: true, Cancelled: false } endedFirst)
+                {
+                    return await EndedAsync(endedFirst);
+                }
+
                 return JobRunResult.Failed(reason, execution, await LogsAsync(client, cfg, svc.Name, execution));
             }
 
