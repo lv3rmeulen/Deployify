@@ -19,6 +19,12 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
 {
     private readonly IProcessRunner _runner = runner ?? ProcessRunner.Default;
 
+    /// <summary>
+    /// The Container App (or job) that runs <paramref name="service"/>. Every method here takes service
+    /// names and returns them; only the az command lines carry app names.
+    /// </summary>
+    public string App(string service) => AcaNames.App(config.AppPrefix, service);
+
     // ── Availability ──────────────────────────────────────────────────────────
 
     public static Task<bool> IsAvailableAsync(CancellationToken ct = default)
@@ -178,12 +184,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
 
         try
         {
-            var apps = JsonDocument.Parse(output).RootElement;
-            return
-            [
-                .. apps.EnumerateArray()
-                    .Select(a => a.GetProperty("name").GetString()!)
-            ];
+            return AcaOwnership.ParseServices(output, config.AppPrefix);
         }
         catch
         {
@@ -200,9 +201,9 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
 
         var args = running.Contains(appName)
             // Update via ARM template / YAML
-            ? BuildArgs("containerapp", "update", "--name", appName, "--resource-group", config.ResourceGroup,
+            ? BuildArgs("containerapp", "update", "--name", App(appName), "--resource-group", config.ResourceGroup,
                 "--yaml", appSpecPath, "--output", "json")
-            : BuildArgs("containerapp", "create", "--name", appName, "--resource-group", config.ResourceGroup,
+            : BuildArgs("containerapp", "create", "--name", App(appName), "--resource-group", config.ResourceGroup,
                 "--environment", config.EnvironmentName, "--yaml", appSpecPath, "--output", "json");
 
         var (exit, output) = await RunAsync(args, ct);
@@ -233,9 +234,16 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     /// </summary>
     private async Task TagAppAsync(string appName, string resourceId, CancellationToken ct)
     {
-        string[] tags = config.DeployifyEnvironment is { Length: > 0 } env
-            ? [$"{AcaOwnership.ManagedByTag}={AcaOwnership.ManagedByValue}", $"{AcaOwnership.EnvironmentTag}={env}"]
-            : [$"{AcaOwnership.ManagedByTag}={AcaOwnership.ManagedByValue}"];
+        List<string> tags =
+        [
+            $"{AcaOwnership.ManagedByTag}={AcaOwnership.ManagedByValue}",
+            $"{AcaOwnership.ServiceTag}={appName}"
+        ];
+        if (config.DeployifyEnvironment is { Length: > 0 } env)
+        {
+            tags.Add($"{AcaOwnership.EnvironmentTag}={env}");
+        }
+
         var (exit, output) = await RunAsync(BuildArgs(
             ["resource", "tag", "--ids", resourceId, "--is-incremental", "--tags", .. tags, "--output", "none"]), ct);
         if (exit != 0)
@@ -255,7 +263,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
             throw new InvalidOperationException($"Failed to list Container Apps in {config.ResourceGroup}: {output.Trim()}");
         }
 
-        return AcaOwnership.ParseManaged(output);
+        return AcaOwnership.ParseManaged(output, config.AppPrefix);
     }
 
     // ── Validate ─────────────────────────────────────────────────────────────
@@ -315,7 +323,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         string appName, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "revision", "list", "--name", appName,
+            "containerapp", "revision", "list", "--name", App(appName),
             "--resource-group", config.ResourceGroup, "--output", "json"), ct);
         if (exit != 0)
         {
@@ -343,7 +351,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task<string?> RestartRevisionAsync(string appName, string revision, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "revision", "restart", "--name", appName,
+            "containerapp", "revision", "restart", "--name", App(appName),
             "--resource-group", config.ResourceGroup, "--revision", revision), ct);
         if (exit == 0)
         {
@@ -366,7 +374,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         string appName, string revision, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "replica", "list", "--name", appName, "--resource-group", config.ResourceGroup,
+            "containerapp", "replica", "list", "--name", App(appName), "--resource-group", config.ResourceGroup,
             "--revision", revision, "--output", "json"), ct);
         if (exit != 0)
         {
@@ -400,7 +408,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     {
         var args = new List<string>
         {
-            "containerapp", "logs", "show", "--name", appName, "--resource-group", config.ResourceGroup,
+            "containerapp", "logs", "show", "--name", App(appName), "--resource-group", config.ResourceGroup,
             "--revision", revision, "--replica", replica, "--container", container,
             "--type", "console", "--format", "json",
             "--tail", tail.ToString(System.Globalization.CultureInfo.InvariantCulture)
@@ -423,7 +431,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task<AcaAppStatus?> GetAppAsync(string appName, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "show", "--name", appName, "--resource-group", config.ResourceGroup, "--output", "json"), ct);
+            "containerapp", "show", "--name", App(appName), "--resource-group", config.ResourceGroup, "--output", "json"), ct);
         if (exit != 0)
         {
             return IsNotFound(output)
@@ -438,7 +446,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task<AcaRevisionStatus?> GetRevisionAsync(string appName, string revision, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "revision", "show", "--name", appName, "--resource-group", config.ResourceGroup,
+            "containerapp", "revision", "show", "--name", App(appName), "--resource-group", config.ResourceGroup,
             "--revision", revision, "--output", "json"), ct);
         if (exit != 0)
         {
@@ -457,7 +465,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task CopyRevisionAsync(string appName, string fromRevision, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "revision", "copy", "--name", appName, "--resource-group", config.ResourceGroup,
+            "containerapp", "revision", "copy", "--name", App(appName), "--resource-group", config.ResourceGroup,
             "--from-revision", fromRevision, "--output", "json"), ct);
         if (exit != 0)
         {
@@ -473,7 +481,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     {
         var (exit, output) = await RunAsync(BuildArgs(
         [
-            "containerapp", "ingress", "traffic", "set", "--name", appName, "--resource-group", config.ResourceGroup,
+            "containerapp", "ingress", "traffic", "set", "--name", App(appName), "--resource-group", config.ResourceGroup,
             "--revision-weight", .. weights.Select(w => $"{w.Key}={w.Value.ToString(CultureInfo.InvariantCulture)}"),
             "--output", "none"
         ]), ct);
@@ -487,7 +495,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task AddLabelAsync(string appName, string label, string revision, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "revision", "label", "add", "--name", appName, "--resource-group", config.ResourceGroup,
+            "containerapp", "revision", "label", "add", "--name", App(appName), "--resource-group", config.ResourceGroup,
             "--label", label, "--revision", revision, "--no-prompt", "--yes", "--output", "none"), ct);
         if (exit != 0)
         {
@@ -499,7 +507,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task RemoveLabelAsync(string appName, string label, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "revision", "label", "remove", "--name", appName, "--resource-group", config.ResourceGroup,
+            "containerapp", "revision", "label", "remove", "--name", App(appName), "--resource-group", config.ResourceGroup,
             "--label", label, "--output", "none"), ct);
         if (exit != 0 && !output.Contains("not found", StringComparison.OrdinalIgnoreCase) &&
             !output.Contains("does not exist", StringComparison.OrdinalIgnoreCase))
@@ -512,7 +520,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task DeactivateRevisionAsync(string appName, string revision, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "revision", "deactivate", "--name", appName, "--resource-group", config.ResourceGroup,
+            "containerapp", "revision", "deactivate", "--name", App(appName), "--resource-group", config.ResourceGroup,
             "--revision", revision, "--output", "none"), ct);
         if (exit != 0)
         {
@@ -526,11 +534,11 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task<string> DeployJobAsync(string jobSpecPath, string jobName, CancellationToken ct = default)
     {
         var (showExit, _) = await RunAsync(BuildArgs(
-            "containerapp", "job", "show", "--name", jobName, "--resource-group", config.ResourceGroup, "--output", "none"), ct);
+            "containerapp", "job", "show", "--name", App(jobName), "--resource-group", config.ResourceGroup, "--output", "none"), ct);
         var args = showExit == 0
-            ? BuildArgs("containerapp", "job", "update", "--name", jobName, "--resource-group", config.ResourceGroup,
+            ? BuildArgs("containerapp", "job", "update", "--name", App(jobName), "--resource-group", config.ResourceGroup,
                 "--yaml", jobSpecPath, "--output", "json")
-            : BuildArgs("containerapp", "job", "create", "--name", jobName, "--resource-group", config.ResourceGroup,
+            : BuildArgs("containerapp", "job", "create", "--name", App(jobName), "--resource-group", config.ResourceGroup,
                 "--environment", config.EnvironmentName, "--yaml", jobSpecPath, "--output", "json");
         var (exit, output) = await RunAsync(args, ct);
         if (exit != 0)
@@ -557,7 +565,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task<string> StartJobAsync(string jobName, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "job", "start", "--name", jobName, "--resource-group", config.ResourceGroup, "--output", "json"), ct);
+            "containerapp", "job", "start", "--name", App(jobName), "--resource-group", config.ResourceGroup, "--output", "json"), ct);
         if (exit != 0)
         {
             throw new InvalidOperationException($"Failed to start Container Apps job '{jobName}': {output.Trim()}");
@@ -576,7 +584,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task<string?> GetJobExecutionStatusAsync(string jobName, string execution, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "job", "execution", "show", "--name", jobName, "--resource-group", config.ResourceGroup,
+            "containerapp", "job", "execution", "show", "--name", App(jobName), "--resource-group", config.ResourceGroup,
             "--job-execution-name", execution, "--output", "json"), ct);
         if (exit != 0)
         {
@@ -598,7 +606,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task StopJobExecutionAsync(string jobName, string execution, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "job", "stop", "--name", jobName, "--resource-group", config.ResourceGroup,
+            "containerapp", "job", "stop", "--name", App(jobName), "--resource-group", config.ResourceGroup,
             "--job-execution-name", execution, "--output", "none"), ct);
         if (exit != 0 && !IsNotFound(output))
         {
@@ -609,7 +617,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     public async Task DeleteAppAsync(string appName, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "delete", "--name", appName, "--resource-group", config.ResourceGroup, "--yes"), ct);
+            "containerapp", "delete", "--name", App(appName), "--resource-group", config.ResourceGroup, "--yes"), ct);
         if (exit != 0 && !IsNotFound(output))
         {
             throw new InvalidOperationException($"Failed to delete Container App '{appName}': {output.Trim()}");

@@ -346,7 +346,8 @@ public static class EnvCommand
                      TargetSettings.Defaults with
                      {
                          KubernetesNamespacePrefix = EnvironmentScopedSettings.NamespaceLabel(name),
-                         NomadJobPrefix = EnvironmentScopedSettings.NamespaceLabel(name)
+                         NomadJobPrefix = EnvironmentScopedSettings.NamespaceLabel(name),
+                         AcaAppPrefix = EnvironmentScopedSettings.NamespaceLabel(name)
                      }))
         {
             config.TargetConfig.TryAdd(key, section);
@@ -404,6 +405,13 @@ public static class EnvCommand
                 $"  Nomad jobs: [cyan]{jobPrefix}-<service>[/] (its own; change with [cyan]deployify env set {name} --nomad-job-prefix[/])");
         }
 
+        if (config.Extends is not null && AppPrefix(config) is { } appPrefix)
+        {
+            // Not the base's: see EnvironmentScopedSettings.
+            AnsiConsole.MarkupLineInterpolated(
+                $"  Container Apps: [cyan]{appPrefix}-<service>[/] (its own; change with [cyan]deployify env set {name} --aca-app-prefix[/])");
+        }
+
         if (activated)
         {
             AnsiConsole.MarkupLineInterpolated($"  Now active: [bold cyan]{name}[/]");
@@ -438,6 +446,12 @@ public static class EnvCommand
         public readonly Option<string?> NomadServiceProvider = new("--nomad-service-provider") { Description = "Service provider: nomad | consul." };
         public readonly Option<string?> NomadHealthCheckPath = new("--nomad-health-check-path") { Description = "HTTP path for service health checks." };
 
+        // Azure Container Apps
+        public readonly Option<string?> AcaAppPrefix = new("--aca-app-prefix")
+        {
+            Description = "Update what goes before the Container App names, on Azure Container Apps: services run as {prefix}-{service}. Lowercase letters, digits and '-' (empty string to remove)."
+        };
+
         // Kubernetes (and the targets that deploy its manifests)
         public readonly Option<string?> KubernetesPrefix = new("--kubernetes-namespace-prefix")
         {
@@ -470,6 +484,7 @@ public static class EnvCommand
             NomadAddress, NomadToken, NomadNamespace, NomadJobPrefix, NomadDatacenter,
             NomadRegistryUser, NomadRegistryPassword,
             NomadRegisterServices, NomadServiceProvider, NomadHealthCheckPath,
+            AcaAppPrefix,
             KubernetesPrefix,
             KubernetesHostSuffix,
             DeployDashboard, DashboardTag, DashboardPort, DashboardOtlpPort, DashboardToken,
@@ -564,12 +579,20 @@ public static class EnvCommand
             return 1;
         }
 
+        if (pr.GetValue(o.AcaAppPrefix) is { Length: > 0 } appPrefix && EnvironmentScopedSettings.NamespaceLabel(appPrefix) != appPrefix)
+        {
+            AnsiConsole.MarkupLineInterpolated(
+                $"[red]✗[/] --aca-app-prefix '{appPrefix}' can't start a Container App name: use lowercase letters, digits and single '-', such as '{EnvironmentScopedSettings.NamespaceLabel(appPrefix)}'.");
+            return 1;
+        }
+
         var changes = new Changes(pr);
         SetImageSettings(changes, o, config);
         SetDapr(changes, o, config);
         SetDashboard(changes, o, config);
         SetNomad(changes, o, config);
         SetNomadConsul(changes, o, config);
+        SetAca(changes, o, config);
         SetKubernetes(changes, o, config);
 
         if (changes.Names.Count == 0)
@@ -656,6 +679,30 @@ public static class EnvCommand
             config.TargetConfig["nomadconsul"] = JsonSerializer.SerializeToElement(nomad, TargetConfigJsonOptions.Default);
         }
     }
+
+    /// <summary>Applies the app prefix to an Azure Container Apps environment's <c>targetConfig.aca</c>; other targets ignore it.</summary>
+    private static void SetAca(Changes changes, SetOptions o, EnvironmentConfig config)
+    {
+        if (config.Target != DeploymentTargetType.AzureContainerApps ||
+            !config.TargetConfig.TryGetValue("aca", out var raw) || raw is not JsonElement element)
+        {
+            return;
+        }
+
+        var aca = element.Deserialize<AcaTargetConfig>(TargetConfigJsonOptions.Default)!;
+        var before = changes.Names.Count;
+        changes.SetOrClear(o.AcaAppPrefix, v => aca.AppPrefix = v);
+        if (changes.Names.Count > before)
+        {
+            config.TargetConfig["aca"] = JsonSerializer.SerializeToElement(aca, TargetConfigJsonOptions.Default);
+        }
+    }
+
+    /// <summary>The app prefix of an environment on Azure Container Apps; null for none, or on another target.</summary>
+    private static string? AppPrefix(EnvironmentConfig config)
+        => config.Target == DeploymentTargetType.AzureContainerApps && config.TargetConfig.TryGetValue("aca", out var a) && a is JsonElement aca
+            ? aca.Deserialize<AcaTargetConfig>(TargetConfigJsonOptions.Default)?.AppPrefix
+            : null;
 
     /// <summary>The job prefix of an environment on Nomad or Nomad + Consul; null for none, or on another target.</summary>
     private static string? JobPrefix(EnvironmentConfig config)
@@ -762,6 +809,7 @@ public static class EnvCommand
         string? NomadNamespace = null,
         string? NomadDatacenter = null,
         string? NomadJobPrefix = null,
+        string? AcaAppPrefix = null,
         string? KubernetesContext = null,
         string? KubernetesNamespacePrefix = null,
         string? KubernetesIngressDomain = null,
@@ -778,7 +826,7 @@ public static class EnvCommand
             DeploymentTargetType.Names.Kubernetes => Sections(("kubernetes", KubernetesSettings(settings))),
             DeploymentTargetType.Names.Compose => Sections(("compose", ComposeSettings(settings))),
             DeploymentTargetType.Names.AwsEcs => Sections(("ecs", new EcsTargetConfig())),
-            DeploymentTargetType.Names.AzureContainerApps => Sections(("aca", new AcaTargetConfig())),
+            DeploymentTargetType.Names.AzureContainerApps => Sections(("aca", new AcaTargetConfig { AppPrefix = settings.AcaAppPrefix })),
             DeploymentTargetType.Names.NomadConsul => Sections(("nomadconsul", new NomadConsulTargetConfig { JobPrefix = settings.NomadJobPrefix })),
             // Helm deploys the Kubernetes target's manifests, so it reads the same settings.
             DeploymentTargetType.Names.Helm => Sections(

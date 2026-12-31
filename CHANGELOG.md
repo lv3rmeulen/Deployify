@@ -520,6 +520,25 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: a PR environment (`env add --extends`) deployed over its base. It inherited the
+  base's resource group and Container Apps environment, where apps are named after their service, so
+  `pr-42` replaced the base's `api`, and destroying it deleted the base's apps. A new `aca.appPrefix`
+  names apps `{prefix}-{service}` (shortened with a hash past Container Apps' 32 characters), and an
+  extending environment now gets its own, like Nomad's `jobPrefix`; references between apps, Dapr app
+  IDs and preview addresses follow it. Apps are also tagged `deployify-service`, and an environment only
+  lists, plans, prunes and destroys its own prefix's apps. Change it with `env set <name> --aca-app-prefix`.
+  PR environments created before this release don't have one: give them one with `env set`, or remove
+  and add them again.
+- Azure Container Apps: Key Vault secrets are named after the Deployify environment
+  (`deployify-{environment}-…`), not the Container Apps environment. Environments that shared a vault
+  and a Container Apps environment name (`deployify-env` is the default) wrote the same secrets, so
+  deploying staging changed production's values, and PR environments from `env add --extends` wrote
+  their base's. Generated values stored under the old names, such as database passwords, are carried
+  over and copied to the new names on the next `apply`; app secrets are written again under the new
+  names. The old secrets are left in the vault for any environment that hasn't been applied yet. If
+  environments shared a vault, check that each one's stored values are its own after upgrading:
+  shared values were carried over as they were. Rolling back to a deploy made before the upgrade
+  leaves the old shared secrets untouched. An explicit `secretPrefix` is unchanged.
 - Azure Container Apps: `apply` (and run-once jobs) create the Container Apps environment when it doesn't
   exist, together with its resource group and Log Analytics workspace (`logAnalyticsWorkspaceName`), in
   `location`. The settings already said so, but nothing created them, so the first deploy to a new

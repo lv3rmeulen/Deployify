@@ -36,6 +36,19 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   virtual network, workload profiles or logs sent elsewhere, create the environment yourself; Deployify
   then uses it as it is and doesn't need `logAnalyticsWorkspaceName`.
 - `tenantId` isn't used: the tenant comes from `az login`.
+- `appPrefix` puts a prefix before the Container App names: with `"appPrefix": "pr-42"`, the service `api`
+  runs as the app `pr-42-api`, and other apps reach it at `http://pr-42-api`. A name longer than Container
+  Apps' 32 characters is shortened, with a hash to keep it unique. Environments that share a resource group
+  and Container Apps environment need different prefixes (or none for one of them): the apps of each are
+  their own, and `plan`, `destroy` and `prune` never see the others'. An environment created with
+  `env add --extends` gets `{environment}` (or `{environment}-{basePrefix}`) as its prefix, so a PR
+  environment runs next to its base instead of over it. Change it with `env set <name> --aca-app-prefix`;
+  changing it on an environment that is deployed leaves its old apps running under the old names, so
+  `destroy` the environment first. Dapr app IDs take the prefix too, since they are unique per Container
+  Apps environment: code that calls another service by a fixed app ID reaches the base's.
+- With the Key Vault secret backend, secret names start with `deployify-{environment}` (the Deployify
+  environment), or `secrets.keyVault.secretPrefix` when set. See
+  [parameters and secrets](/Deployify/guides/parameters-and-secrets/).
 - Only endpoints marked external in the AppHost get external ingress; everything else gets
   internal ingress.
 - With `acrLoginServer` set, apps pull from ACR using a managed identity: the user-assigned

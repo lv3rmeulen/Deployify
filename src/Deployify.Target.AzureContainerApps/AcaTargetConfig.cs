@@ -64,6 +64,14 @@ public sealed class AcaTargetConfig
     /// </summary>
     public string? AcrIdentityResourceId { get; set; }
 
+    /// <summary>
+    /// Prefix of the Container App names: <c>{appPrefix}-{service}</c> (shortened to 32 characters
+    /// with a hash when longer). Null: each app is named after its service. A PR environment from
+    /// <c>env add --extends</c> gets its own, so it runs next to its base in the same resource group
+    /// and Container Apps environment instead of over it.
+    /// </summary>
+    public string? AppPrefix { get; set; }
+
     /// <summary>Base port for services whose Aspire bindings carry no port.</summary>
     public int BasePort { get; set; } = 8080;
 

@@ -356,6 +356,38 @@ public sealed class EnvCommandTests
         (await Kubernetes(dir.Path, "pr-42", ct)).IngressHostSuffix.ShouldBeNull();
     }
 
+    [Fact]
+    public async Task APrEnvironmentOnContainerApps_GetsItsOwnAppPrefix_WhichEnvSetChanges()
+    {
+        // Apps are named after their service in the base's resource group: without a prefix, a PR
+        // environment would deploy over its base's apps.
+        using var dir = new TempDir();
+        var ct = TestContext.Current.CancellationToken;
+        await Harness.WriteMultiEnvStateAsync(dir.Path, ct);
+        (await Root().InvokeAsync($"env add preview --project-path {dir.Path} --target AzureContainerApps --non-interactive", ct)).ShouldBe(0);
+        (await AppPrefix("preview")).ShouldBeNull();
+        (await Root().InvokeAsync($"env add pr-42 --project-path {dir.Path} --extends preview", ct)).ShouldBe(0);
+        (await AppPrefix("pr-42")).ShouldBe("pr-42");
+
+        (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --aca-app-prefix review-42", ct)).ShouldBe(0);
+        (await AppPrefix("pr-42")).ShouldBe("review-42");
+
+        (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --aca-app-prefix Review_42", ct)).ShouldNotBe(0);
+        (await AppPrefix("pr-42")).ShouldBe("review-42");
+
+        (await Root().InvokeAsync(new[] { "env", "set", "pr-42", "--project-path", dir.Path, "--aca-app-prefix", "" }, ct)).ShouldBe(0);
+        (await AppPrefix("pr-42")).ShouldBeNull();
+
+        async Task<string?> AppPrefix(string environment)
+        {
+            var config = (JsonElement)(await new StateManager().LoadFileAsync(dir.Path, ct)).Environments[environment].TargetConfig["aca"]!;
+            return System.Linq.Enumerable.FirstOrDefault(config.EnumerateObject(),
+                p => p.Name.Equals("appPrefix", System.StringComparison.OrdinalIgnoreCase)) is { Value.ValueKind: JsonValueKind.String } p
+                ? p.Value.GetString()
+                : null;
+        }
+    }
+
     [Theory]
     [InlineData("Nomad", "nomad")]
     [InlineData("NomadConsul", "nomadconsul")]

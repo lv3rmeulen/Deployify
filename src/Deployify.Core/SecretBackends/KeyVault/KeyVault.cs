@@ -113,9 +113,20 @@ public static class KeyVaultSecrets
 /// Keeps generated parameter values as Key Vault secrets named <c>{prefix}-parameters-{key}</c>,
 /// tagged with the store prefix and the original key (Key Vault names can't hold <c>.</c>).
 /// </summary>
-public sealed class KeyVaultSecretStore(IKeyVaultClient client, string vaultName, string prefix) : ISecretStore
+/// <summary>
+/// Stored parameter values, one secret each (<c>{prefix}-parameters-{key}</c>), tagged with the prefix.
+/// With <paramref name="earlierPrefix"/>, values kept under a prefix this environment used before are
+/// carried over (see <see cref="ISecretStore.LoadCarriedOverAsync"/>) until this prefix holds them.
+/// </summary>
+public sealed class KeyVaultSecretStore(IKeyVaultClient client, string vaultName, string prefix, string? earlierPrefix = null)
+    : ISecretStore
 {
     public string Description => $"Key Vault {vaultName} ({prefix}-parameters-*)";
+
+    public async Task<IReadOnlyDictionary<string, SensitiveValue>> LoadCarriedOverAsync(CancellationToken ct = default)
+        => string.IsNullOrWhiteSpace(earlierPrefix) || earlierPrefix == prefix
+            ? new Dictionary<string, SensitiveValue>(StringComparer.Ordinal)
+            : await new KeyVaultSecretStore(client, vaultName, earlierPrefix).LoadAsync(ct);
 
     public async Task<IReadOnlyDictionary<string, SensitiveValue>> LoadAsync(CancellationToken ct = default)
     {

@@ -274,6 +274,100 @@ public sealed class KeyVaultSecretBackendTests
         loaded["pg-password.value"].Reveal().ShouldBe("generated-pw-1");
     }
 
+    // ── Prefix per Deployify environment ──────────────────────────────────────
+
+    [Fact]
+    public void Prefix_FollowsTheDeployifyEnvironment_AndNamesTheEarlierDefault()
+    {
+        var staging = Cfg();
+        staging.DeployifyEnvironment = "staging";
+
+        AcaKeyVault.Prefix(new KeyVaultConfig(), staging).ShouldBe("deployify-staging");
+        AcaKeyVault.EarlierPrefix(new KeyVaultConfig(), staging).ShouldBe("deployify-prod-env");
+
+        // An explicit prefix is kept as it is, and nothing is carried over.
+        AcaKeyVault.Prefix(new KeyVaultConfig { SecretPrefix = "shop" }, staging).ShouldBe("shop");
+        AcaKeyVault.EarlierPrefix(new KeyVaultConfig { SecretPrefix = "shop" }, staging).ShouldBeNull();
+
+        // A Container Apps environment named like the Deployify one had the same names already.
+        var same = Cfg();
+        same.EnvironmentName = "prod";
+        same.DeployifyEnvironment = "prod";
+        AcaKeyVault.EarlierPrefix(new KeyVaultConfig(), same).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task EnvironmentsSharingAVaultAndAContainerAppsEnvironmentName_KeepTheirOwnSecrets()
+    {
+        var kv = new FakeKeyVault();
+        var ct = TestContext.Current.CancellationToken;
+        foreach (var (name, password) in new[] { ("prod", "prod-pw"), ("staging", "staging-pw") })
+        {
+            var config = Config(password);
+            config.Name = name;
+            var cfg = Cfg();
+            cfg.EnvironmentName = "deployify-env"; // init's default, shared by both
+            cfg.DeployifyEnvironment = name;
+            await AcaDeploymentTarget.SyncSecretsAsync(await ApiAsync(config, cfg), config, cfg, kv, ct);
+        }
+
+        kv.Secrets["deployify-prod-api-connectionstrings-db"].Value.ShouldContain("prod-pw");
+        kv.Secrets["deployify-staging-api-connectionstrings-db"].Value.ShouldContain("staging-pw");
+        kv.Secrets.Keys.ShouldNotContain(k => k.StartsWith("deployify-deployify-env"));
+    }
+
+    [Fact]
+    public async Task Store_CarriesOverValuesKeptUnderTheEarlierPrefix_UntilItsOwnHoldsThem()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var kv = new FakeKeyVault();
+        kv.Secrets["deployify-deployify-env-parameters-pg-password-value"] = ("generated-long-ago", "v1",
+            new() { [KeyVaultSecrets.StoreTag] = "deployify-deployify-env", [KeyVaultSecrets.KeyTag] = "pg-password.value" });
+        var store = new KeyVaultSecretStore(kv, "shop-kv", "deployify-prod", "deployify-deployify-env");
+
+        var session = await GeneratedSecretSession.OpenAsync(store, ct: ct);
+
+        // Used in this run, so the database password doesn't change...
+        session.Values["pg-password.value"].ShouldBe("generated-long-ago");
+        session.Pending.ShouldBe(["pg-password.value"]);
+
+        // ...and written under this environment's own prefix on the next apply.
+        await session.FlushAsync(ct);
+        kv.Secrets["deployify-prod-parameters-pg-password-value"].Value.ShouldBe("generated-long-ago");
+        kv.Secrets["deployify-prod-parameters-pg-password-value"].Tags[KeyVaultSecrets.StoreTag].ShouldBe("deployify-prod");
+
+        // The earlier one stays: another environment may still read it. Once this store holds the
+        // value, the earlier one no longer counts, even when it changes.
+        kv.Secrets["deployify-deployify-env-parameters-pg-password-value"] = ("changed-by-another-env", "v9",
+            new() { [KeyVaultSecrets.StoreTag] = "deployify-deployify-env", [KeyVaultSecrets.KeyTag] = "pg-password.value" });
+        var next = await GeneratedSecretSession.OpenAsync(store, ct: ct);
+        next.Values["pg-password.value"].ShouldBe("generated-long-ago");
+        next.Pending.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Store_WithoutAnEarlierPrefix_CarriesNothingOver()
+    {
+        var kv = new FakeKeyVault();
+        kv.Secrets["x"] = ("v", "v1", new() { [KeyVaultSecrets.StoreTag] = "deployify-prod", [KeyVaultSecrets.KeyTag] = "x.value" });
+
+        (await new KeyVaultSecretStore(kv, "shop-kv", "deployify-prod").LoadCarriedOverAsync(TestContext.Current.CancellationToken))
+            .ShouldBeEmpty();
+        (await new KeyVaultSecretStore(kv, "shop-kv", "deployify-prod", "deployify-prod").LoadCarriedOverAsync(TestContext.Current.CancellationToken))
+            .ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Target_NamesItsStoreAfterTheDeployifyEnvironment()
+    {
+        var target = new AcaDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<AcaDeploymentTarget>.Instance);
+        var config = Config();
+        config.Name = "staging";
+        config.TargetConfig["aca"] = JsonSerializer.SerializeToElement(new { environmentName = "deployify-env" });
+
+        target.CreateSecretStore(config, NullLogger.Instance).Description.ShouldBe("Key Vault shop-kv (deployify-staging-parameters-*)");
+    }
+
     [Fact]
     public void Target_DeclaresKeyVaultAndItsStore()
     {

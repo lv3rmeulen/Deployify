@@ -127,6 +127,20 @@ public sealed class EnvironmentScopedSettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData("""{"TargetConfig":{"aca":{"resourceGroup":"shop-rg"}}}""", """{"TargetConfig":{"aca":{"resourceGroup":"shop-rg","appPrefix":"pr-42"}}}""")]
+    [InlineData("""{"TargetConfig":{"aca":{"ResourceGroup":"shop-rg"}}}""", """{"TargetConfig":{"aca":{"ResourceGroup":"shop-rg","AppPrefix":"pr-42"}}}""")]
+    [InlineData("""{"TargetConfig":{"aca":{"appPrefix":"shop"}}}""", """{"TargetConfig":{"aca":{"appPrefix":"pr-42-shop"}}}""")]
+    [InlineData("""{"Target":"AzureContainerApps"}""", """{"Target":"AzureContainerApps","TargetConfig":{"aca":{"AppPrefix":"pr-42"}}}""")]
+    public void Scope_GivesContainerApps_APrefixOfTheirOwn(string inherited, string expected)
+    {
+        // Apps are named after their service in the base's resource group: without a prefix, a PR
+        // environment replaces the base's apps.
+        var env = JsonNode.Parse(inherited)!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "PR_42");
+        env.ToJsonString().ShouldBe(expected);
+    }
+
+    [Theory]
     [InlineData("""{"TargetConfig":{"nomad":{"namespace":"apps"}}}""", """{"TargetConfig":{"nomad":{"namespace":"apps","jobPrefix":"pr-42"}}}""")]
     [InlineData("""{"TargetConfig":{"nomad":{"Namespace":"apps"}}}""", """{"TargetConfig":{"nomad":{"Namespace":"apps","JobPrefix":"pr-42"}}}""")]
     [InlineData("""{"TargetConfig":{"nomad":{"jobPrefix":"shop"}}}""", """{"TargetConfig":{"nomad":{"jobPrefix":"pr-42-shop"}}}""")]

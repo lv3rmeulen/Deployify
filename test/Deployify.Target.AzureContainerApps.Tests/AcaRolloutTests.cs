@@ -226,6 +226,34 @@ public sealed class AcaRolloutTests
         fake.Calls.ShouldContain(c => c.Args.Contains("copy"));
     }
 
+    [Fact]
+    public async Task Restore_LeavesSecretsOutsideThisEnvironmentsPrefixAlone()
+    {
+        // A snapshot from before the default prefix followed the Deployify environment names the
+        // shared deployify-test-env-* secrets, which another environment may still read.
+        var vault = new FakeKeyVault();
+        var tags = new System.Collections.Generic.Dictionary<string, string>();
+        var v1 = await vault.SetSecretAsync("shop-kv", "deployify-test-env-api-db", "old", tags, Ct);
+        await vault.SetSecretAsync("shop-kv", "deployify-test-env-api-db", "other-env", tags, Ct);
+        var fake = new FakeProcessRunner().When(["containerapp", "show"], Ok(App("api--v1", "api--v1")));
+        var target = new AcaDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<AcaDeploymentTarget>.Instance)
+        {
+            Runner = fake, KeyVaultClientFactory = _ => vault
+        };
+        var config = KeyVaultConfig();
+        config.Name = "staging";
+        var snapshot = new ServiceSnapshot
+        {
+            ServiceName = "api", Existed = true, Revision = "api--v1",
+            Data = new() { ["keyVaultVersions"] = "{\"deployify-test-env-api-db\":\"" + v1 + "\"}" }
+        };
+
+        await target.RestoreAsync(config, snapshot, Ct);
+
+        vault.Secrets["deployify-test-env-api-db"].Value.ShouldBe("other-env");
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("restart"));
+    }
+
     [Theory]
     [InlineData("ERROR: (AuthorizationFailed) The client has no rights.\n", "ERROR: (AuthorizationFailed) The client has no rights.")]
     [InlineData("", "az exited with code 1")]

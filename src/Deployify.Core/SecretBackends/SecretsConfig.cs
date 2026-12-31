@@ -136,7 +136,8 @@ public sealed class KeyVaultConfig
 
     /// <summary>
     /// Prefix for secret names, so several environments can share a vault. Defaults to
-    /// <c>deployify-{environment name}</c> on Container Apps.
+    /// <c>deployify-{Deployify environment name}</c> on Container Apps (earlier releases:
+    /// <c>deployify-{Container Apps environment name}</c>, whose values are carried over).
     /// </summary>
     public string? SecretPrefix { get; set; }
 

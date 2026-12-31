@@ -43,8 +43,10 @@ public sealed partial class AcaDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var keyVault = config.Secrets.KeyVault;
+        // Values stored under the earlier default prefix are carried over until this one holds them.
         return new KeyVaultSecretStore(
-            new AzureCliKeyVaultClient(cfg.SubscriptionId), KeyVaultSecrets.VaultName(keyVault), AcaKeyVault.Prefix(keyVault, cfg));
+            new AzureCliKeyVaultClient(cfg.SubscriptionId), KeyVaultSecrets.VaultName(keyVault), AcaKeyVault.Prefix(keyVault, cfg),
+            AcaKeyVault.EarlierPrefix(keyVault, cfg));
     }
 
     /// <summary>
@@ -415,8 +417,18 @@ public sealed partial class AcaDeploymentTarget(
         };
 
         var changed = false;
+        var mine = AcaKeyVault.Prefix(keyVault, cfg) + "-";
         foreach (var (name, version) in versions)
         {
+            // A snapshot from before the default prefix changed names secrets that other environments
+            // may still read; going back to it must not write them.
+            if (!name.StartsWith(mine, StringComparison.Ordinal))
+            {
+                logger.LogWarning("Not restoring Key Vault secret {Name}: it isn't under this environment's prefix {Prefix}.",
+                    name, mine.TrimEnd('-'));
+                continue;
+            }
+
             var current = await client.GetSecretAsync(vaultName, name, ct);
             if (current?.Version == version)
             {
@@ -607,7 +619,7 @@ public sealed partial class AcaDeploymentTarget(
             try
             {
                 await client.AddLabelAsync(service, CandidateLabel, candidate, ct);
-                url = LabelUrl(status.Fqdn, service, CandidateLabel);
+                url = LabelUrl(status.Fqdn, client.App(service), CandidateLabel);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -732,6 +744,7 @@ public sealed partial class AcaDeploymentTarget(
                     ["resourceGroup"] = cfg.ResourceGroup,
                     ["location"] = cfg.Location,
                     ["environment"] = cfg.EnvironmentName,
+                    ["app"] = AcaNames.App(cfg.AppPrefix, app.Name),
                     ["ingress"] = app.IngressType.ToString().ToLowerInvariant(),
                     ["minReplicas"] = app.MinReplicas.ToString(),
                     ["maxReplicas"] = app.MaxReplicas.ToString(),

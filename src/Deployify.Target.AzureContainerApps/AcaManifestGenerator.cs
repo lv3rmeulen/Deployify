@@ -36,12 +36,14 @@ public sealed class AcaManifestGenerator
         var ports = ServicePorts.Assign(manifest, acaConfig.BasePort);
 
         // Apps in one environment reach each other's HTTP ingress at http://<app-name>;
-        // the ingress listens on 80 and forwards to the target port.
+        // the ingress listens on 80 and forwards to the target port. With an appPrefix the app
+        // name isn't the service's, so references follow it to this environment's own app.
         var resolver = new PlaceholderResolver(manifest, ports, new EndpointStrategy
         {
+            Host = res => AcaNames.App(acaConfig.AppPrefix, res),
             Port = (res, binding, containerPort) =>
                 manifest.Resources[res].Bindings![binding].IsHttp ? 80 : containerPort,
-            Url = (res, _, scheme, _) => scheme is "http" or "https" ? $"http://{res}" : null
+            Url = (res, _, scheme, _) => scheme is "http" or "https" ? $"http://{AcaNames.App(acaConfig.AppPrefix, res)}" : null
         }, ParameterResolution.For(config));
 
         foreach (var (name, resource) in manifest.Resources)
@@ -93,7 +95,8 @@ public sealed class AcaManifestGenerator
             if (resource.HasDaprSidecar)
             {
                 app.DaprEnabled = true;
-                app.DaprAppId = resource.DaprAppId ?? name;
+                // App IDs are unique per Container Apps environment, so they take the prefix too.
+                app.DaprAppId = AcaNames.App(acaConfig.AppPrefix, resource.DaprAppId ?? name);
                 app.DaprAppPort = resource.HttpBinding is { } http ? ports[(name, http.Key)] : resource.DaprAppPort;
             }
 
@@ -185,7 +188,7 @@ public sealed class AcaManifestGenerator
         var spec = new Dictionary<string, object?>
         {
             ["location"] = acaConfig.Location,
-            ["name"] = app.Name,
+            ["name"] = AcaNames.App(acaConfig.AppPrefix, app.Name),
             ["type"] = "Microsoft.App/jobs",
             ["properties"] = properties
         };
@@ -284,7 +287,7 @@ public sealed class AcaManifestGenerator
         var spec = new Dictionary<string, object?>
         {
             ["location"] = acaConfig.Location,
-            ["name"] = app.Name,
+            ["name"] = AcaNames.App(acaConfig.AppPrefix, app.Name),
             ["type"] = "Microsoft.App/containerApps",
             ["properties"] = properties
         };

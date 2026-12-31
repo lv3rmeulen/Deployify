@@ -13,7 +13,8 @@ namespace Deployify.Core.State;
 /// environments would deploy over each other and over the base: the Kubernetes targets' namespaces
 /// (<c>{namespacePrefix}-{service}</c>, and destroying one would delete the others'), their Ingress and
 /// Route hosts, the jobs of the Nomad targets (named after their service in one Nomad namespace, and in
-/// Consul's catalog), secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, and the
+/// Consul's catalog), the Container Apps of the Azure Container Apps target (named after their service in one
+/// resource group), secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, and the
 /// folder an explicit <c>gitops.path</c> gives the Argo CD and Flux targets in their config repository.
 /// </summary>
 /// <remarks>
@@ -34,8 +35,9 @@ public static class EnvironmentScopedSettings
     {
         ScopeSecretPrefixes(inherited, NamespaceLabel(environment));
         ScopeGitOpsPath(inherited, NamespaceLabel(environment));
-        ScopeNomadJobPrefix(inherited, "nomad", DeploymentTargetType.Names.Nomad, NamespaceLabel(environment));
-        ScopeNomadJobPrefix(inherited, "nomadconsul", DeploymentTargetType.Names.NomadConsul, NamespaceLabel(environment));
+        ScopeNamePrefix(inherited, "nomad", DeploymentTargetType.Names.Nomad, "jobPrefix", NamespaceLabel(environment));
+        ScopeNamePrefix(inherited, "nomadconsul", DeploymentTargetType.Names.NomadConsul, "jobPrefix", NamespaceLabel(environment));
+        ScopeNamePrefix(inherited, "aca", DeploymentTargetType.Names.AzureContainerApps, "appPrefix", NamespaceLabel(environment));
         if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig)) is not { } targetKey ||
             inherited[targetKey] is not JsonObject targetConfig ||
             EnvironmentInheritance.FindKey(targetConfig, "kubernetes") is not { } kubernetesKey ||
@@ -81,12 +83,14 @@ public static class EnvironmentScopedSettings
     }
 
     /// <summary>
-    /// The Nomad targets' <c>jobPrefix</c> becomes <c>{label}</c>, or <c>{label}-{prefix}</c> when the base has one:
-    /// <c>pr-42</c> runs <c>pr-42-api</c> next to the base's <c>api</c>. A prefix and not a Nomad namespace,
-    /// because creating a namespace takes a management token, and Consul's catalog isn't divided by it.
+    /// A name prefix (<paramref name="key"/>) becomes <c>{label}</c>, or <c>{label}-{prefix}</c> when the base has
+    /// one: <c>pr-42</c> runs <c>pr-42-api</c> next to the base's <c>api</c>. The Nomad targets' <c>jobPrefix</c>: a
+    /// prefix and not a Nomad namespace, because creating a namespace takes a management token, and Consul's
+    /// catalog isn't divided by it. Azure Container Apps' <c>appPrefix</c>: a prefix and not a resource group and
+    /// Container Apps environment of its own, which take minutes to create and count against a quota.
     /// An environment on <paramref name="target"/> without a <paramref name="section"/> gets one for it.
     /// </summary>
-    private static void ScopeNomadJobPrefix(JsonObject inherited, string section, string target, string label)
+    private static void ScopeNamePrefix(JsonObject inherited, string section, string target, string key, string label)
     {
         var targetKey = EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig));
         var targetConfig = targetKey is null ? null : inherited[targetKey] as JsonObject;
@@ -108,7 +112,7 @@ public static class EnvironmentScopedSettings
             targetConfig[sectionKey ?? section] = nomad = [];
         }
 
-        var prefixKey = EnvironmentInheritance.FindKey(nomad, "jobPrefix");
+        var prefixKey = EnvironmentInheritance.FindKey(nomad, key);
         var prefix = prefixKey is not null && nomad[prefixKey] is JsonValue value &&
                      value.TryGetValue<string>(out var configured) && !string.IsNullOrWhiteSpace(configured)
             ? $"{label}-{configured.Trim()}"
@@ -116,7 +120,7 @@ public static class EnvironmentScopedSettings
 
         // Spelled like the section's other keys (the state file is camelCase; older ones aren't).
         var camel = nomad.Any(p => p.Key is [var first, ..] && char.IsLower(first));
-        nomad[prefixKey ?? (camel ? "jobPrefix" : "JobPrefix")] = prefix;
+        nomad[prefixKey ?? (camel ? key : char.ToUpperInvariant(key[0]) + key[1..])] = prefix;
     }
 
     /// <summary>

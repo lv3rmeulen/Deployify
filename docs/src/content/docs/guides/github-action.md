@@ -140,6 +140,9 @@ another pull request's namespaces or the base's. Its Ingress hosts are its own t
 On Nomad and Nomad + Consul each PR environment gets a `jobPrefix` of its own, so `pr-42` runs
 `pr-42-{service}` next to the base's jobs, with its own secrets and host volumes. See
 [Sharing a namespace](/Deployify/targets/nomad/#sharing-a-namespace) for what it still shares.
+On Azure Container Apps it gets an `appPrefix` of its own, so `pr-42` runs the apps `pr-42-{service}` in the
+base's resource group and Container Apps environment, next to the base's apps, with Key Vault secrets of
+its own.
 
 `preview` runs `deployify ci` against it and comments where the preview is. `preview-cleanup` runs
 `deployify destroy --auto-approve --volumes`, which takes the environment's data with it.

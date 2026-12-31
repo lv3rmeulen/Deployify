@@ -96,6 +96,9 @@ How the layers combine:
 - **Jobs of its own:** on Nomad and Nomad + Consul, it gets a
   [`jobPrefix`](/Deployify/targets/nomad/#sharing-a-namespace) set to `{environment}`, or
   `{environment}-{basePrefix}` when the base has one. Change it with `env set <name> --nomad-job-prefix`.
+- **Container Apps of its own:** on Azure Container Apps, it gets an
+  [`appPrefix`](/Deployify/targets/azure-container-apps/) set the same way, so its apps are named
+  `{prefix}-{service}`. Change it with `env set <name> --aca-app-prefix`.
 
 An `abstract` environment only holds settings to extend. Commands refuse to deploy it,
 `env use` refuses to switch to it, and `env list` marks it.
