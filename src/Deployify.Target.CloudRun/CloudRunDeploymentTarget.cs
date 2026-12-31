@@ -276,6 +276,45 @@ public sealed partial class CloudRunDeploymentTarget(
     private static bool OurEnvironment(CloudRunServiceStatus service, string? env)
         => env is null || !service.Labels.TryGetValue(CloudRunManifestGenerator.EnvironmentLabel, out var tagged) || tagged == env;
 
+    /// <summary>Labelled as Deployify's, by this environment or by a Deployify from before environment labels.</summary>
+    private static bool IsOurs(CloudRunServiceStatus resource, CloudRunTargetConfig cfg)
+        => resource.Labels.TryGetValue(CloudRunManifestGenerator.ManagedByLabel, out var managedBy) &&
+           managedBy == CloudRunManifestGenerator.ManagedByValue &&
+           OurEnvironment(resource, cfg.DeployifyEnvironment is { Length: > 0 } e ? CloudRunManifestGenerator.LabelValue(e) : null);
+
+    /// <summary>The project and region's labelled jobs, listed once per process (see <see cref="RemoveFormerJobAsync"/>).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<IReadOnlyList<CloudRunServiceStatus>>> _jobs = new();
+
+    /// <summary>
+    /// When a run-once project became a service: removes the job its runs left, which is this environment's and
+    /// has the service's name, so it isn't left behind.
+    /// </summary>
+    private async Task RemoveFormerJobAsync(CloudRunService svc, CloudRunTargetConfig cfg, CancellationToken ct)
+    {
+        var client = Client(cfg);
+        var key = $"{cfg.ProjectId}/{cfg.Region}";
+        var list = _jobs.GetOrAdd(key, _ => client.ListManagedJobsAsync(ct));
+        IReadOnlyList<CloudRunServiceStatus> jobs;
+        try
+        {
+            jobs = await list;
+        }
+        catch
+        {
+            _jobs.TryRemove(new(key, list));
+            throw;
+        }
+
+        if (jobs.FirstOrDefault(j => j.Name == svc.Name) is not { } former || !IsOurs(former, cfg))
+        {
+            return;
+        }
+
+        await client.DeleteJobAsync(svc.Name, ct);
+        _jobs[key] = Task.FromResult<IReadOnlyList<CloudRunServiceStatus>>([.. jobs.Where(j => j.Name != svc.Name)]);
+        logger.LogInformation("Deleted the Cloud Run job {Name} from when it ran once on each apply.", svc.Name);
+    }
+
     // ── Apply ─────────────────────────────────────────────────────────────────
 
     public async Task<IReadOnlyList<DeploymentResult>> ApplyAsync(
@@ -314,6 +353,7 @@ public sealed partial class CloudRunDeploymentTarget(
             throw new InvalidOperationException($"Service spec not found: {specPath}. Run 'deployify plan' first.");
         }
 
+        await RemoveFormerJobAsync(svc, cfg, ct);
         var versions = await SyncSecretsAsync(svc, config, cfg, ct);
         var spec = JsonNode.Parse(await File.ReadAllTextAsync(specPath, ct))!.AsObject();
         var deploy = CloudRunManifestGenerator.ForDeploy(spec, versions, stableRevision);
@@ -593,20 +633,36 @@ public sealed partial class CloudRunDeploymentTarget(
 
     // ── Lifecycle (destroy / prune) ───────────────────────────────────────────
 
+    /// <summary>
+    /// The labelled services, and the labelled jobs that run-once projects left between their runs: a job's name
+    /// is a service's name, so prune keeps the jobs the manifest still runs and removes the others, and destroy removes all.
+    /// </summary>
     public async Task<IReadOnlyList<ManagedService>> ListManagedAsync(EnvironmentConfig config, CancellationToken ct = default)
-        =>
-        [
-            .. (await Client(GetConfig(config)).ListManagedAsync(ct)).Select(s => new ManagedService(
-                s.Name, s.Url, s.Labels.TryGetValue(CloudRunManifestGenerator.EnvironmentLabel, out var env) ? env : null))
-        ];
+    {
+        var client = Client(GetConfig(config));
+        var services = (await client.ListManagedAsync(ct)).Select(s => new ManagedService(
+            s.Name, s.Url, s.Labels.TryGetValue(CloudRunManifestGenerator.EnvironmentLabel, out var env) ? env : null));
+        var jobs = (await client.ListManagedJobsAsync(ct)).Select(j => new ManagedService(
+            j.Name, null, j.Labels.TryGetValue(CloudRunManifestGenerator.EnvironmentLabel, out var env) ? env : null));
+        return [.. services.Concat(jobs).DistinctBy(s => s.Name, StringComparer.Ordinal)];
+    }
 
-    /// <summary>Deletes the service and, unless asked to keep them, its Secret Manager secrets.</summary>
+    /// <summary>
+    /// Deletes the service, this environment's job of the same name if there is one, and, unless asked to
+    /// keep them, their Secret Manager secrets.
+    /// </summary>
     public async Task DeleteServiceAsync(EnvironmentConfig config, string service, DeleteOptions options, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
         var client = Client(cfg);
         await client.DeleteServiceAsync(service, ct);
         logger.LogInformation("Deleted Cloud Run service {Name}.", service);
+        if (await client.DescribeJobAsync(service, ct) is { } job && IsOurs(job, cfg))
+        {
+            await client.DeleteJobAsync(service, ct);
+            logger.LogInformation("Deleted Cloud Run job {Name}.", service);
+        }
+
         if (options.KeepSecrets)
         {
             return;

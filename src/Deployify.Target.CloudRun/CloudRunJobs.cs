@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -49,6 +50,23 @@ public sealed partial class CloudRunDeploymentTarget : IJobTarget
         string execution;
         try
         {
+            // Before anything changes: the service and the job of this name must be this environment's, if they exist.
+            var service = await client.DescribeAsync(svc.Name, ct);
+            if (service is not null && !IsOurs(service, cfg))
+            {
+                return JobRunResult.Failed(
+                    $"a Cloud Run service named {svc.Name} is in {cfg.ProjectId} ({cfg.Region}), and it isn't one this environment " +
+                    $"deployed ({Owner(service)}). A job of the same name would replace it. Remove it yourself if it is no " +
+                    "longer needed, or run this project under another name.");
+            }
+
+            if (await client.DescribeJobAsync(svc.Name, ct) is { } existing && !IsOurs(existing, cfg))
+            {
+                return JobRunResult.Failed(
+                    $"a Cloud Run job named {svc.Name} is in {cfg.ProjectId} ({cfg.Region}), and it isn't one this environment " +
+                    $"created ({Owner(existing)}). Remove it yourself if it is no longer needed, or run this project under another name.");
+            }
+
             var versions = await SyncSecretsAsync(svc, request.Config, cfg, ct);
             var spec = CloudRunManifestGenerator.BuildJobSpec(svc, cfg, SecretPrefix(request.Config), versions, request.Timeout);
             var dir = Path.Combine(request.OutputDirectory, "jobs");
@@ -57,8 +75,8 @@ public sealed partial class CloudRunDeploymentTarget : IJobTarget
             await File.WriteAllTextAsync(path, spec.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n",
                 new UTF8Encoding(false), ct);
 
-            // The service of this name (from when the job ran as one) would keep running it.
-            if (await client.DescribeAsync(svc.Name, ct) is not null)
+            // This environment's service of this name (from when the job ran as one) would keep running it.
+            if (service is not null)
             {
                 await client.DeleteServiceAsync(svc.Name, ct);
                 request.OnProgress?.Invoke($"removed Cloud Run service {svc.Name} from when it ran as a service");
@@ -114,4 +132,10 @@ public sealed partial class CloudRunDeploymentTarget : IJobTarget
             return null;
         }
     }
+
+    private static string Owner(CloudRunServiceStatus resource)
+        => !resource.Labels.TryGetValue(CloudRunManifestGenerator.ManagedByLabel, out var managedBy) ||
+           managedBy != CloudRunManifestGenerator.ManagedByValue
+            ? "it has no deployify-managed-by label"
+            : $"it belongs to the Deployify environment '{resource.Labels.GetValueOrDefault(CloudRunManifestGenerator.EnvironmentLabel)}'";
 }

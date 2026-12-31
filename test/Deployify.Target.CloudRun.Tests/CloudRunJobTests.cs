@@ -119,4 +119,67 @@ public sealed class CloudRunJobTests
         looks.ShouldBe(3);
         fake.Calls.ShouldNotContain(c => c.Args.Contains("cancel"));
     }
+
+    // ── A service or job of the job's name ──────────────────────────────────
+
+    private static string Resource(string labels) => "{\"metadata\":{\"name\":\"migrate\",\"labels\":" + labels + "}}";
+
+    private const string Succeeded = """{"status":{"succeededCount":1,"conditions":[{"type":"Completed","status":"True"}]}}""";
+
+    [Theory]
+    [InlineData("""{"deployify-managed-by":"deployify","deployify-env":"prod"}""")]
+    [InlineData("""{"deployify-managed-by":"deployify"}""")]
+    public async Task ThisEnvironmentsServiceOfTheJobsName_IsReplacedByTheJob(string labels)
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Gcloud(Succeeded).When(["services", "describe"], new ProcessResult(0, Resource(labels), ""));
+
+        var result = await Fixtures.Target(fake).RunJobAsync(Request(dir, Fixtures.Config()), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        fake.Calls.ShouldContain(c => c.Args.Contains("services") && c.Args.Contains("delete"));
+    }
+
+    [Theory]
+    [InlineData("""{"deployify-managed-by":"deployify","deployify-env":"staging"}""", "'staging'")]
+    [InlineData("""{"team":"data"}""", "no deployify-managed-by label")]
+    public async Task AnotherServiceOfTheJobsName_IsLeftAlone_AndTheJobFails(string labels, string owner)
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Gcloud(Succeeded).When(["services", "describe"], new ProcessResult(0, Resource(labels), ""));
+
+        var result = await Fixtures.Target(fake).RunJobAsync(Request(dir, Fixtures.Config()), Ct);
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldContain("a Cloud Run service named migrate");
+        result.Detail!.ShouldContain(owner);
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("delete") || c.Args.Contains("replace") || c.Args.Contains("execute"));
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("secrets") && c.Args.Contains("add"));
+    }
+
+    [Fact]
+    public async Task AJobOfTheSameName_ThatIsntThisEnvironments_IsLeftAlone()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Gcloud(Succeeded).When(["jobs", "describe"], new ProcessResult(0, Resource("""{"team":"data"}"""), ""));
+
+        var result = await Fixtures.Target(fake).RunJobAsync(Request(dir, Fixtures.Config()), Ct);
+
+        result.Success.ShouldBeFalse();
+        result.Detail!.ShouldContain("a Cloud Run job named migrate");
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("replace") || c.Args.Contains("execute"));
+    }
+
+    [Fact]
+    public async Task ThisEnvironmentsJob_IsReplaced()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Gcloud(Succeeded).When(["jobs", "describe"],
+            new ProcessResult(0, Resource("""{"deployify-managed-by":"deployify","deployify-env":"prod"}"""), ""));
+
+        var result = await Fixtures.Target(fake).RunJobAsync(Request(dir, Fixtures.Config()), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        fake.Calls.ShouldContain(c => c.Args.Contains("jobs") && c.Args.Contains("replace"));
+    }
 }

@@ -162,6 +162,48 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
         }
     }
 
+    /// <summary>
+    /// Jobs in the project and region that carry Deployify's label, with their name and labels (the other
+    /// fields are a service's and stay empty). Throws when Cloud Run can't be asked.
+    /// </summary>
+    public async Task<IReadOnlyList<CloudRunServiceStatus>> ListManagedJobsAsync(CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, ["run", "jobs", "list", .. Scope(),
+            "--filter", $"metadata.labels.{CloudRunManifestGenerator.ManagedByLabel}={CloudRunManifestGenerator.ManagedByValue}",
+            "--format", "json"]);
+        if (!result.Ok)
+        {
+            throw new InvalidOperationException($"gcloud could not list Cloud Run jobs: {result.Stderr.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(result.Stdout) ? "[]" : result.Stdout);
+        return [.. doc.RootElement.EnumerateArray().Select(e => CloudRunServiceStatus.Parse(e.GetRawText()))];
+    }
+
+    /// <summary>The job's name and labels, or null when there is no such job. Throws when Cloud Run can't be asked.</summary>
+    public async Task<CloudRunServiceStatus?> DescribeJobAsync(string job, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, ["run", "jobs", "describe", job, .. Scope(), "--format", "json"]);
+        if (!result.Ok)
+        {
+            return IsNotFound(result.Stderr)
+                ? null
+                : throw new InvalidOperationException($"gcloud could not describe Cloud Run job {job}: {result.Stderr.Trim()}");
+        }
+
+        return TryParse(result.Stdout);
+    }
+
+    /// <summary>Deletes the job, with its executions. A job that is already gone is fine.</summary>
+    public async Task DeleteJobAsync(string job, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, ["run", "jobs", "delete", job, .. Scope()]);
+        if (!result.Ok && !IsNotFound(result.Stderr))
+        {
+            throw new InvalidOperationException($"gcloud could not delete Cloud Run job {job}: {result.Stderr.Trim()}");
+        }
+    }
+
     /// <summary>Starts one execution of a job without waiting (<c>run jobs execute --async</c>) and returns its name.</summary>
     public async Task<string> ExecuteJobAsync(string job, CancellationToken ct = default)
     {

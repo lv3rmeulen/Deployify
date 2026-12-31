@@ -247,6 +247,7 @@ public sealed partial class AcaDeploymentTarget(
         {
             await EnsureEnvironmentAsync(cfg, client, ct);
             await EnsureVolumesAsync(app, cfg, client, ct);
+            await RemoveFormerJobAsync(app, cfg, client, ct);
 
             // Secrets first: a new revision reads its Key Vault references when it starts.
             await SyncSecretsAsync(app, config, cfg, KeyVaultClientFactory(cfg.SubscriptionId), ct);
@@ -1202,13 +1203,66 @@ public sealed partial class AcaDeploymentTarget(
 
     // ── Lifecycle (destroy / prune) ───────────────────────────────────────────
 
+    /// <summary>
+    /// The tagged apps, and the tagged jobs that run-once projects left between their runs: a job's name is a
+    /// service's name, so prune keeps the jobs the manifest still runs and removes the others, and destroy removes all.
+    /// </summary>
     public async Task<IReadOnlyList<ManagedService>> ListManagedAsync(EnvironmentConfig config, CancellationToken ct = default)
-        => [.. (await Client(GetConfig(config)).GetManagedAppsAsync(ct)).Select(m => new ManagedService(m.Name, m.Id, m.Environment))];
+    {
+        var client = Client(GetConfig(config));
+        var apps = (await client.GetManagedAppsAsync(ct)).Select(m => new ManagedService(m.Name, m.Id, m.Environment));
+        var jobs = (await client.ListJobsAsync(ct)).Where(j => j.Managed)
+            .Select(j => new ManagedService(j.Job.Name, j.Job.Id, j.Job.Environment));
+        return [.. apps.Concat(jobs).DistinctBy(s => s.Name, StringComparer.Ordinal)];
+    }
 
+    /// <summary>Deletes the service's app, and this environment's job of the same name if there is one.</summary>
     public async Task DeleteServiceAsync(EnvironmentConfig config, string service, DeleteOptions options, CancellationToken ct = default)
     {
-        await Client(GetConfig(config)).DeleteAppAsync(service, ct);
+        var cfg = GetConfig(config);
+        var client = Client(cfg);
+        await client.DeleteAppAsync(service, ct);
         logger.LogInformation("Deleted Container App {Name}.", service);
+
+        var job = await client.GetJobOwnershipAsync(service, ct);
+        if (job.Exists && AcaOwnership.IsOurs(job.Managed, job.Environment, cfg.DeployifyEnvironment))
+        {
+            await client.DeleteJobAsync(service, ct);
+            logger.LogInformation("Deleted Container Apps job {Name}.", service);
+        }
+    }
+
+    /// <summary>The resource group's jobs, listed once per process (see <see cref="RemoveFormerJobAsync"/>).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<IReadOnlyList<(AcaManagedApp Job, bool Managed)>>> _jobs = new();
+
+    /// <summary>
+    /// When a run-once project became a service: removes the job its runs left, which is this environment's
+    /// and has the service's name, so it isn't left behind with its own identity, secrets and history.
+    /// </summary>
+    private async Task RemoveFormerJobAsync(AcaApp app, AcaTargetConfig cfg, AcaCliClient client, CancellationToken ct)
+    {
+        var key = $"{cfg.SubscriptionId}/{cfg.ResourceGroup}/{cfg.AppPrefix}";
+        var list = _jobs.GetOrAdd(key, _ => client.ListJobsAsync(ct));
+        IReadOnlyList<(AcaManagedApp Job, bool Managed)> jobs;
+        try
+        {
+            jobs = await list;
+        }
+        catch
+        {
+            _jobs.TryRemove(new(key, list));
+            throw;
+        }
+
+        var former = jobs.FirstOrDefault(j => j.Job.Name == app.Name);
+        if (former.Job is null || !AcaOwnership.IsOurs(former.Managed, former.Job.Environment, cfg.DeployifyEnvironment))
+        {
+            return;
+        }
+
+        await client.DeleteJobAsync(app.Name, ct);
+        _jobs[key] = Task.FromResult<IReadOnlyList<(AcaManagedApp Job, bool Managed)>>([.. jobs.Where(j => j.Job.Name != app.Name)]);
+        logger.LogInformation("Deleted the Container Apps job {Name} from when it ran once on each apply.", app.Name);
     }
 
     public Task<IReadOnlyList<string>> DescribeKeptAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)

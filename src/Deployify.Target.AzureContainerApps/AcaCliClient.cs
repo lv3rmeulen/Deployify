@@ -781,6 +781,42 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         }
     }
 
+    /// <summary>
+    /// The jobs of this prefix in the resource group, tagged or not (see <see cref="AcaOwnership.ParseJobs"/>).
+    /// Throws when Azure can't be asked.
+    /// </summary>
+    public async Task<IReadOnlyList<(AcaManagedApp Job, bool Managed)>> ListJobsAsync(CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "containerapp", "job", "list", "--resource-group", config.ResourceGroup, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            return output.Contains("ResourceGroupNotFound", StringComparison.OrdinalIgnoreCase)
+                ? []
+                : throw new InvalidOperationException($"Failed to list Container Apps jobs in {config.ResourceGroup}: {output.Trim()}");
+        }
+
+        try
+        {
+            return AcaOwnership.ParseJobs(output, config.AppPrefix);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"Could not read the Container Apps jobs in {config.ResourceGroup}: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>Deletes the job, with its executions' history. A job that is already gone is fine.</summary>
+    public async Task DeleteJobAsync(string jobName, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "containerapp", "job", "delete", "--name", App(jobName), "--resource-group", config.ResourceGroup, "--yes"), ct);
+        if (exit != 0 && !IsNotFound(output))
+        {
+            throw new InvalidOperationException($"Failed to delete Container Apps job '{jobName}': {output.Trim()}");
+        }
+    }
+
     /// <summary>Starts one execution of the job (<c>containerapp job start</c>) and returns its name.</summary>
     public async Task<string> StartJobAsync(string jobName, CancellationToken ct = default)
     {

@@ -520,6 +520,23 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: the Container Apps job of a run-once project is no longer left behind for good.
+  `destroy` and `prune` only looked at Container Apps, so a job stayed in the resource group after
+  `destroy`, after the project left the manifest, and after it became a service again, with its own
+  identity and secret references. Jobs now count as the environment's services for `destroy` and
+  `prune` (`prune` keeps the jobs the manifest still runs). The job of a project that became a service
+  is deleted on its first `apply` as a service. The job still stays between runs, so its execution history
+  stays, and its system-assigned identity keeps its access.
+- Cloud Run: likewise, the Cloud Run job of a run-once project is no longer left behind for good.
+  `destroy` and `prune` only looked at services. Labelled jobs now count as the environment's services
+  for both (`prune` keeps the jobs the manifest still runs), deleting a service also deletes this
+  environment's job of its name, and the job of a project that became a service is deleted on its first
+  `apply` as a service.
+- Cloud Run: a run-once job no longer deletes a Cloud Run service of its name that isn't its
+  environment's, and no longer replaces such a job. Now it only does so when the service or job carries
+  this environment's labels. Otherwise the run fails before anything changes, including its secrets, and
+  the error says who owns the service or job.
+
 - Azure Container Apps: a run-once job no longer deletes a Container App of its name that isn't its
   environment's. The job's run removed any app of that name, so it could delete an app that Deployify
   never deployed, or another environment's app in the same resource group. Now it only removes the app

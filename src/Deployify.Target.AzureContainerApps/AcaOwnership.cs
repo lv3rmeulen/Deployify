@@ -42,6 +42,39 @@ public static class AcaOwnership
     public static IReadOnlyList<AcaManagedApp> ParseManaged(string listJson, string? appPrefix = null)
         => [.. ParseList(listJson, appPrefix).Where(a => a.Managed).Select(a => new AcaManagedApp(a.Service, a.Id, a.Environment))];
 
+    /// <summary>
+    /// This prefix's jobs in an <c>az containerapp job list</c> response, tagged or not, each named after
+    /// its service (the job of a run-once project). <see cref="AcaManagedApp"/>'s ownership is in <c>Managed</c>.
+    /// </summary>
+    public static IReadOnlyList<(AcaManagedApp Job, bool Managed)> ParseJobs(string listJson, string? appPrefix = null)
+    {
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(listJson) ? "[]" : listJson);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("az containerapp job list did not return a list.");
+        }
+
+        var result = new List<(AcaManagedApp, bool)>();
+        foreach (var job in doc.RootElement.EnumerateArray())
+        {
+            var tags = job.TryGetProperty("tags", out var t) && t.ValueKind == JsonValueKind.Object ? t : default;
+            string? Tag(string name)
+                => tags.ValueKind == JsonValueKind.Object && tags.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+                    ? v.GetString()
+                    : null;
+
+            if (AcaNames.Service(appPrefix, job.GetProperty("name").GetString()!, Tag(ServiceTag)) is not { } service)
+            {
+                continue;
+            }
+
+            result.Add((new AcaManagedApp(service, job.TryGetProperty("id", out var id) ? id.GetString() ?? "" : "", Tag(EnvironmentTag)),
+                Tag(ManagedByTag) == ManagedByValue));
+        }
+
+        return result;
+    }
+
     /// <summary>The services of this prefix that have an app in an <c>az containerapp list</c> response, tagged or not.</summary>
     public static IReadOnlyList<string> ParseServices(string listJson, string? appPrefix = null)
         => [.. ParseList(listJson, appPrefix).Select(a => a.Service)];

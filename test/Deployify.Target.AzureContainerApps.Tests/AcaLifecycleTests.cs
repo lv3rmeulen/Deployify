@@ -98,4 +98,65 @@ public sealed class AcaLifecycleTests
         args.ShouldContain("--yes");
         (await Target(fake).DescribeKeptAsync(Prod(), new DeleteOptions(), Ct)).ShouldContain(k => k.Contains("test-env"));
     }
+
+    // ── Jobs that run-once projects leave between runs ──────────────────────
+
+    private static string Job(string name, string? tags)
+        => $$"""{"name":"{{name}}","id":"/subscriptions/s/resourceGroups/test-rg/providers/Microsoft.App/jobs/{{name}}","tags":{{tags ?? "null"}}}""";
+
+    [Fact]
+    public async Task ListManaged_IncludesTaggedJobs_OnceEach()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["containerapp", "list"], Ok($"[{App("api", Mine)}]"))
+            .When(["job", "list"], Ok($"[{Job("migrate", Mine)},{Job("api", Mine)},{Job("hand-made", null)}]"));
+
+        var managed = await Target(fake).ListManagedAsync(Prod(), Ct);
+
+        managed.Select(m => m.Name).ShouldBe(["api", "migrate"]);
+        managed.Single(m => m.Name == "migrate").TargetId!.ShouldEndWith("/jobs/migrate");
+    }
+
+    [Fact]
+    public async Task ListManaged_Throws_WhenJobsCantBeListed()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["containerapp", "list"], Ok("[]"))
+            .When(["job", "list"], new ProcessResult(1, "", "ERROR: Please run 'az login'"));
+
+        await Should.ThrowAsync<InvalidOperationException>(() => Target(fake).ListManagedAsync(Prod(), Ct));
+    }
+
+    [Theory]
+    [InlineData(Mine, true)]
+    [InlineData("""{"deployify-managed-by":"deployify","deployify-env":"staging"}""", false)]
+    [InlineData("null", false)]
+    public async Task Delete_DeletesThisEnvironmentsJobOfTheName(string tags, bool deleted)
+    {
+        var fake = new FakeProcessRunner().When(["job", "show"], Ok(tags));
+
+        await Target(fake).DeleteServiceAsync(Prod(), "migrate", new DeleteOptions(), Ct);
+
+        fake.Calls.Any(c => c.Args.Contains("job") && c.Args.Contains("delete")).ShouldBe(deleted);
+    }
+
+    [Fact]
+    public async Task Apply_DeletesTheJobOfAProjectThatBecameAService_AndListsJobsOnce()
+    {
+        using var dir = new AcaFixtures.TempDir();
+        var fake = new FakeProcessRunner()
+            .When(["containerapp", "list"], Ok("[]"))
+            .When(["job", "list"], Ok($"[{Job("worker", Mine)},{Job("api", null)}]"))
+            .When(["containerapp", "create"], Ok("""{"id":"/subscriptions/s/resourceGroups/test-rg/providers/Microsoft.App/containerApps/x"}"""));
+        var target = Target(fake);
+        var manifest = AcaFixtures.SimpleManifest();
+        await target.GenerateAsync(manifest, Prod(), dir.Path, Ct);
+
+        (await target.ApplyAsync(manifest, Prod(), dir.Path, Ct)).ShouldAllBe(r => r.Success);
+
+        var deletes = fake.Calls.Where(c => c.Args.Contains("job") && c.Args.Contains("delete")).ToList();
+        var delete = deletes.ShouldHaveSingleItem().Args.ToList();
+        delete[delete.IndexOf("--name") + 1].ShouldBe("worker");
+        fake.Calls.Count(c => c.Args.Contains("job") && c.Args.Contains("list")).ShouldBe(1);
+    }
 }
