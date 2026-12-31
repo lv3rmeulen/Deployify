@@ -46,23 +46,23 @@
       "TargetConfig": {
         "nomad": {
           "Namespace": "default",
+          "DeploymentMode": "Docker",
+          "ServiceProvider": "nomad",
+          "FixedPorts": false,
           "Datacenters": [
             "dc1"
           ],
-          "DeploymentMode": "Docker",
-          "RegistryAuth": "Secret",
-          "ServiceProvider": "nomad",
-          "RegisterServices": true,
-          "FixedPorts": false,
-          "HealthCheckType": "tcp",
           "AutoRevert": true,
-          "HealthCheckPath": "/health",
-          "HealthCheckInterval": "10s",
-          "HealthCheckTimeout": "2s",
           "BasePort": 8080,
           "DefaultCpu": 256,
           "DefaultMemory": 256,
-          "CreateVolumes": true
+          "CreateVolumes": true,
+          "RegistryAuth": "Secret",
+          "RegisterServices": true,
+          "HealthCheckType": "tcp",
+          "HealthCheckPath": "/health",
+          "HealthCheckInterval": "10s",
+          "HealthCheckTimeout": "2s"
         }
       },
       "Protected": false,

@@ -23,12 +23,12 @@ public sealed class NomadResourceSource : PollingResourceSource
     private const long BytesPerLogLine = 160;
 
     private readonly NomadClient _client;
-    private readonly INomadTargetSettings _config;
+    private readonly NomadTargetConfigBase _config;
     private readonly Dictionary<string, (long ModifyIndex, string Json)> _jobSpecs = new(StringComparer.Ordinal);
     private IReadOnlyDictionary<string, NomadResourceLocation> _locations =
         new Dictionary<string, NomadResourceLocation>(StringComparer.Ordinal);
 
-    internal NomadResourceSource(NomadClient client, INomadTargetSettings config, ResourceSourceOptions options, ILogger logger)
+    internal NomadResourceSource(NomadClient client, NomadTargetConfigBase config, ResourceSourceOptions options, ILogger logger)
         : base(options, logger)
     {
         _client = client;

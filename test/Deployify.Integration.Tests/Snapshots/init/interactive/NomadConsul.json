@@ -57,20 +57,20 @@
             "Address": "http://consul:8500",
             "Token": "env:NC_CONSUL"
           },
-          "Datacenters": [
-            "eu2"
-          ],
           "UpstreamBasePort": 15000,
           "EnableIngressGateway": true,
           "IngressGatewayName": "ingress-gateway",
+          "Datacenters": [
+            "eu2"
+          ],
+          "AutoRevert": true,
+          "BasePort": 8080,
           "DefaultCpu": 256,
           "DefaultMemory": 256,
           "CreateVolumes": true,
           "RegistryAuth": "Secret",
           "RegisterServices": true,
           "HealthCheckType": "tcp",
-          "AutoRevert": true,
-          "BasePort": 8080,
           "HealthCheckPath": "/health",
           "HealthCheckInterval": "10s",
           "HealthCheckTimeout": "2s"

@@ -36,27 +36,6 @@ public interface INomadJobModel
     List<string> Dependencies { get; }
 }
 
-/// <summary>What the shared Nomad target code reads from a target's settings.</summary>
-public interface INomadTargetSettings
-{
-    /// <summary>The Nomad address requests go to: the setting, NOMAD_ADDR or localhost.</summary>
-    string NomadApiAddress { get; }
-
-    /// <summary>The Nomad namespace of the jobs.</summary>
-    string JobNamespace { get; }
-
-    /// <summary>What goes before the name of every job (see <see cref="NomadJobNames"/>); null for nothing.</summary>
-    string? JobPrefix { get; }
-
-    List<string> Datacenters { get; }
-
-    /// <summary>Whether jobs carry <c>auto_revert</c>, so Nomad rolls a failed deployment back itself.</summary>
-    bool AutoRevert { get; }
-
-    /// <summary>Whether apply creates the host volumes Nomad doesn't have yet.</summary>
-    bool CreateVolumes { get; }
-}
-
 /// <summary>
 /// The deployment target behavior the Nomad and Nomad + Consul targets share: generating and
 /// validating job files, planning against the cluster, applying with secret revisions and host
@@ -66,7 +45,7 @@ public interface INomadTargetSettings
 public abstract class NomadTargetBase<TJob, TConfig>(ILogger logger, IPublisher publisher)
     : IDeploymentTarget, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IResourceSourceProvider, IServiceLogSource, IJobTarget
     where TJob : INomadJobModel
-    where TConfig : INomadTargetSettings
+    where TConfig : NomadTargetConfigBase
 {
     private readonly NomadRollout _rollout = new(logger);
 

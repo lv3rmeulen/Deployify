@@ -1,6 +1,10 @@
+using System;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Deployify.Core.Models;
+using Deployify.Target.Nomad;
 using Shouldly;
 using Xunit;
 
@@ -77,4 +81,32 @@ public sealed class NomadConsulTargetConfigTests
     [Fact]
     public void TheNamespace_IsDefault_WhenNeitherFormSetsIt()
         => Read("{}").NomadNamespace.ShouldBe("default");
+
+    /// <summary>
+    /// A setting that applies to both Nomad targets belongs in <see cref="NomadTargetConfigBase"/>, so
+    /// neither can miss it. When this fails for a new setting, move it there, or add it to the list if
+    /// it only makes sense on this target.
+    /// </summary>
+    [Fact]
+    public void OnlyWhatDiffersBetweenTheNomadTargets_IsOutsideTheSharedSettings()
+    {
+        OwnSettings(typeof(NomadTargetConfig)).ShouldBe(
+        [
+            "Address", "ArtifactStore", "CaCert", "CaPath", "ClientCert", "ClientKey", "DeploymentMode", "FixedPorts",
+            "InternalHostNetwork", "Namespace", "Region", "ServiceProvider", "TlsServerName", "TlsSkipVerify", "Token"
+        ]);
+        OwnSettings(typeof(NomadConsulTargetConfig)).ShouldBe(
+            ["Consul", "EnableIngressGateway", "IngressGatewayName", "Nomad", "UpstreamBasePort"]);
+
+        // The connection settings are flat on Nomad and in the nomad block here, under the same names.
+        OwnSettings(typeof(NomadConnection)).ShouldBeSubsetOf(OwnSettings(typeof(NomadTargetConfig)));
+
+        static string[] OwnSettings(Type type) =>
+        [
+            .. type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(p => p.GetCustomAttribute<JsonIgnoreAttribute>() is not { Condition: JsonIgnoreCondition.Always })
+                .Select(p => p.Name)
+                .Order(StringComparer.Ordinal)
+        ];
+    }
 }
