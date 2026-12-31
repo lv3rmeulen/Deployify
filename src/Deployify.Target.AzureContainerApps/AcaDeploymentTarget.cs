@@ -116,6 +116,7 @@ public sealed partial class AcaDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
+        CheckVolumes(apps, cfg);
         var paths = new List<string>();
         foreach (var app in apps)
         {
@@ -141,7 +142,12 @@ public sealed partial class AcaDeploymentTarget(
         foreach (var app in apps)
         {
             var path = await _generator.WriteAppSpecAsync(app, config, cfg, outputDirectory, ct);
-            var errors = await client.ValidateAppSpecAsync(path, ct);
+            var errors = (await client.ValidateAppSpecAsync(path, ct)).ToList();
+            if (app.Volumes.Count > 0 && AcaManifestGenerator.VolumeProblem([app], cfg) is { } problem)
+            {
+                errors.Add(problem);
+            }
+
             results.Add(new ValidationResult { ArtifactName = path, Errors = errors });
         }
 
@@ -158,6 +164,7 @@ public sealed partial class AcaDeploymentTarget(
     {
         var cfg = await ConfigWithSubscriptionAsync(config, ct);
         var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
+        CheckVolumes(apps, cfg);
 
         // Write specs to disk — apply reads these
         foreach (var app in apps)
@@ -239,6 +246,7 @@ public sealed partial class AcaDeploymentTarget(
         try
         {
             await EnsureEnvironmentAsync(cfg, client, ct);
+            await EnsureVolumesAsync(app, cfg, client, ct);
 
             // Secrets first: a new revision reads its Key Vault references when it starts.
             var secretsChanged = await SyncSecretsAsync(app, config, cfg, KeyVaultClientFactory(cfg.SubscriptionId), ct);
@@ -273,6 +281,67 @@ public sealed partial class AcaDeploymentTarget(
                 Success = false,
                 Error = ex.Message
             };
+        }
+    }
+
+    /// <summary>
+    /// Stops plan and generate when the apps' volumes can't be deployed as configured (see
+    /// <see cref="AcaManifestGenerator.VolumeProblem"/>), and warns about bind mounts, which are left out.
+    /// </summary>
+    private void CheckVolumes(IReadOnlyList<AcaApp> apps, AcaTargetConfig cfg)
+    {
+        foreach (var app in apps.Where(a => a.HasBindMounts))
+        {
+            logger.LogWarning(
+                "{Service} has bind mounts, which name files on this machine that a Container App can't reach; they are left out. " +
+                "Use a volume, or build the files into the image.", app.Name);
+        }
+
+        if (AcaManifestGenerator.VolumeProblem(apps, cfg) is { } problem)
+        {
+            throw new InvalidOperationException(problem);
+        }
+    }
+
+    /// <summary>Shares this process has made ready, by environment and storage name.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> _volumes = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Before an app with volumes is deployed: refuses them as <see cref="AcaTargetConfig.Volumes"/> says,
+    /// or, with Azure Files, makes each share ready, once per process.
+    /// </summary>
+    private async Task EnsureVolumesAsync(AcaApp app, AcaTargetConfig cfg, AcaCliClient client, CancellationToken ct)
+    {
+        if (app.Volumes.Count == 0)
+        {
+            return;
+        }
+
+        if (AcaManifestGenerator.VolumeProblem([app], cfg) is { } problem)
+        {
+            throw new InvalidOperationException(problem);
+        }
+
+        if (cfg.Volumes != AcaVolumeMode.AzureFiles)
+        {
+            return;
+        }
+
+        foreach (var volume in app.Volumes)
+        {
+            var share = AcaVolumes.ShareName(cfg, volume);
+            var storageName = AcaVolumes.StorageName(cfg, volume);
+            var key = $"{cfg.SubscriptionId}/{cfg.ResourceGroup}/{cfg.EnvironmentName}/{storageName}";
+            var ensure = _volumes.GetOrAdd(key, _ => client.EnsureVolumeAsync(share, storageName, volume.ReadOnly, ct));
+            try
+            {
+                await ensure;
+            }
+            catch
+            {
+                _volumes.TryRemove(new KeyValuePair<string, Task>(key, ensure));
+                throw;
+            }
         }
     }
 
@@ -761,6 +830,14 @@ public sealed partial class AcaDeploymentTarget(
                     ["location"] = cfg.Location,
                     ["environment"] = cfg.EnvironmentName,
                     ["app"] = AcaNames.App(cfg.AppPrefix, app.Name),
+                    ["volumes"] = app.Volumes.Count == 0
+                        ? "no"
+                        : cfg.Volumes switch
+                        {
+                            AcaVolumeMode.AzureFiles => string.Join(", ", app.Volumes.Select(v => $"{v.Target} (Azure Files share {AcaVolumes.ShareName(cfg, v)})")),
+                            AcaVolumeMode.Ephemeral => string.Join(", ", app.Volumes.Select(v => $"{v.Target} (EmptyDir, lost with the replica)")),
+                            _ => "refused (set aca.volumes)"
+                        },
                     ["ingress"] = app.IngressType.ToString().ToLowerInvariant(),
                     ["minReplicas"] = app.MinReplicas.ToString(),
                     ["maxReplicas"] = app.MaxReplicas.ToString(),
@@ -884,6 +961,7 @@ public sealed partial class AcaDeploymentTarget(
         [
             $"the resource group '{cfg.ResourceGroup}', the Container Apps environment '{cfg.EnvironmentName}' and its Log Analytics workspace",
             "Key Vault secrets (Deployify only references them)",
+            "Azure Files shares of volumes, with their data",
             "images in the registry"
         ]);
     }

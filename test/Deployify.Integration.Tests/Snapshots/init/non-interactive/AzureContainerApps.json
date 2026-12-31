@@ -60,6 +60,7 @@
           "DefaultMemory": "0.5Gi",
           "IngressType": "External",
           "AcrLoginServer": "shop.azurecr.io",
+          "Volumes": "Refuse",
           "BasePort": 8080
         }
       },

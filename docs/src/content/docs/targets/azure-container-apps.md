@@ -79,3 +79,25 @@ Init flags: `--aca-subscription`, `--aca-resource-group`, `--aca-location`, `--a
 Requires the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/) on `PATH`.
 
 Canary and blue-green run the app in multiple-revision mode and split traffic between revisions by exact percentages; the candidate is reachable at its `candidate` label. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
+
+## Volumes
+
+A Container App keeps nothing on its own disk: what a container writes is gone with the next revision
+or restart. So a container with volumes in the AppHost (a database's data, an upload folder) stops
+`plan`, `generate` and `apply` until `aca.volumes` says what to do with them:
+
+- `"AzureFiles"`: each volume becomes an Azure Files share in `aca.storageAccount` (a storage account
+  that exists; `aca.storageAccountResourceGroup` when it isn't in `resourceGroup`). `apply` creates the
+  share when it's missing, registers it on the Container Apps environment and mounts it. Shares are
+  named `{environment}-{volume}`, after the Deployify environment, so a PR environment never uses its
+  base's data. Whoever runs `apply` needs to read the account's keys. `destroy` leaves the shares,
+  with their data.
+- `"Ephemeral"`: each volume is an `EmptyDir`, kept while a replica runs and lost with it. For caches
+  and scratch space.
+
+Azure Files is an SMB share: it suits files, but not the data directory of PostgreSQL or MySQL, which
+need ownership and permissions that SMB doesn't keep. Use Azure Database for PostgreSQL or MySQL for
+those, and connection strings that point there.
+
+Bind mounts name files on the machine that runs Deployify, which a Container App can't reach. They
+are left out with a warning: build such files into the image, or use a volume.

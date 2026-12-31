@@ -43,6 +43,7 @@ public sealed partial class AcaDeploymentTarget : IJobTarget
             var spec = await _generator.WriteJobSpecAsync(app, request.Config, cfg, Path.Combine(request.OutputDirectory, "jobs"),
                 request.Timeout, ct);
             await EnsureEnvironmentAsync(cfg, client, ct);
+            await EnsureVolumesAsync(app, cfg, client, ct);
             await SyncSecretsAsync(app, request.Config, cfg, KeyVaultClientFactory(cfg.SubscriptionId), ct);
 
             // The app of this name (from when the job ran as a service) would keep running it.

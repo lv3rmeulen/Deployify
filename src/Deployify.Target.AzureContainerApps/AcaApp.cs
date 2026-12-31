@@ -49,6 +49,12 @@ public sealed class AcaApp
     /// <summary>Path of the generated bicep/json app spec file.</summary>
     public string? SpecFilePath { get; set; }
 
+    /// <summary>The container's volumes, from the manifest.</summary>
+    public List<AcaVolume> Volumes { get; set; } = [];
+
+    /// <summary>The container has bind mounts: files on the deploying machine, which are left out.</summary>
+    public bool HasBindMounts { get; set; }
+
     // ── Dapr ──────────────────────────────────────────────────────────────────
     public bool DaprEnabled { get; set; }
     public string? DaprAppId { get; set; }

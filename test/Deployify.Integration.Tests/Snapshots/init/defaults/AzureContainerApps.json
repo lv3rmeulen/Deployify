@@ -55,6 +55,7 @@
           "DefaultCpu": 0.25,
           "DefaultMemory": "0.5Gi",
           "IngressType": "External",
+          "Volumes": "Refuse",
           "BasePort": 8080
         }
       },

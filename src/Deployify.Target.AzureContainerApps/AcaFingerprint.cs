@@ -73,8 +73,10 @@ public static class AcaFingerprint
                 })]),
                 ["cpu"] = Num(Get(c, "resources"), "cpu"),
                 ["memory"] = Str(Get(c, "resources"), "memory"),
-                ["probes"] = Node(c, "probes")
+                ["probes"] = Node(c, "probes"),
+                ["volumeMounts"] = Node(c, "volumeMounts")
             })]),
+            ["volumes"] = Node(template, "volumes"),
             ["minReplicas"] = Num(Get(template, "scale"), "minReplicas"),
             ["maxReplicas"] = Num(Get(template, "scale"), "maxReplicas"),
             ["scaleRules"] = Node(Get(template, "scale"), "rules"),

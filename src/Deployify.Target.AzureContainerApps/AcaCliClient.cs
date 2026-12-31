@@ -137,6 +137,46 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         return true;
     }
 
+    /// <summary>
+    /// Makes an Azure Files share ready for a volume: creates it in the storage account when it doesn't
+    /// exist, and registers it on the Container Apps environment as <paramref name="storageName"/>
+    /// (which updates the registration of an existing one).
+    /// </summary>
+    public async Task EnsureVolumeAsync(string share, string storageName, bool readOnly, CancellationToken ct = default)
+    {
+        var account = config.StorageAccount ?? throw new InvalidOperationException("aca.storageAccount isn't set.");
+        var accountGroup = string.IsNullOrWhiteSpace(config.StorageAccountResourceGroup) ? config.ResourceGroup : config.StorageAccountResourceGroup;
+
+        var exists = (await RunOrThrowAsync($"look up Azure Files share '{share}' in storage account '{account}'", ct,
+        [
+            "storage", "share-rm", "exists", "--storage-account", account, "--resource-group", accountGroup,
+            "--name", share, "--query", "exists", "--output", "tsv"
+        ])).Trim();
+        if (!string.Equals(exists, "true", StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogInformation("Creating Azure Files share {Share} in storage account {Account}.", share, account);
+            await RunOrThrowAsync($"create Azure Files share '{share}' in storage account '{account}'", ct,
+            [
+                "storage", "share-rm", "create", "--storage-account", account, "--resource-group", accountGroup,
+                "--name", share, "--output", "none"
+            ]);
+        }
+
+        // The account key is a credential: neither its output nor the command that carries it is logged.
+        var key = (await RunOrThrowAsync($"read the key of storage account '{account}'", ct,
+        [
+            "storage", "account", "keys", "list", "--account-name", account, "--resource-group", accountGroup,
+            "--query", "[0].value", "--output", "tsv"
+        ], sensitive: true)).Trim();
+
+        await RunOrThrowAsync($"register Azure Files share '{share}' on Container Apps environment '{config.EnvironmentName}'", ct,
+        [
+            "containerapp", "env", "storage", "set", "--name", config.EnvironmentName, "--resource-group", config.ResourceGroup,
+            "--storage-name", storageName, "--azure-file-account-name", account, "--azure-file-account-key", key,
+            "--azure-file-share-name", share, "--access-mode", readOnly ? "ReadOnly" : "ReadWrite", "--output", "none"
+        ], sensitive: true);
+    }
+
     /// <summary>The Log Analytics workspace's ID (its customer ID), or null when it doesn't exist.</summary>
     private async Task<string?> GetWorkspaceIdAsync(CancellationToken ct)
     {

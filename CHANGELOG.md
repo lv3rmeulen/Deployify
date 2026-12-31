@@ -520,6 +520,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: volumes are no longer dropped without a word. A Container App keeps nothing on
+  its own disk, so a container's volume data (a database's, for one) was lost with every new revision
+  or restart. `plan`, `generate` and `apply` now stop when a container has volumes, until the new
+  `aca.volumes` setting says what to do: `"AzureFiles"` keeps each volume on an Azure Files share in
+  `aca.storageAccount`, named after the Deployify environment, and `"Ephemeral"` mounts an `EmptyDir`.
+  Bind mounts are left out with a warning.
 - Azure Container Apps: services with only TCP endpoints, such as Redis and Postgres, get internal TCP
   ingress on their port. They had no ingress, so no other app could reach them, although connection
   strings pointed at `<app>:<port>`. TCP endpoints next to an HTTP endpoint become additional ports.

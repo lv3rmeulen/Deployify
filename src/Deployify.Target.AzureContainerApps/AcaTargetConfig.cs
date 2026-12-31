@@ -72,6 +72,20 @@ public sealed class AcaTargetConfig
     /// </summary>
     public string? AppPrefix { get; set; }
 
+    /// <summary>
+    /// What happens to the volumes of the AppHost's containers. <see cref="AcaVolumeMode.Refuse"/> (the
+    /// default) stops plan and apply, since a Container App keeps nothing on its own disk;
+    /// <see cref="AcaVolumeMode.AzureFiles"/> gives each volume an Azure Files share in
+    /// <see cref="StorageAccount"/>; <see cref="AcaVolumeMode.Ephemeral"/> mounts an <c>EmptyDir</c>.
+    /// </summary>
+    public AcaVolumeMode Volumes { get; set; } = AcaVolumeMode.Refuse;
+
+    /// <summary>The storage account (it must exist) that holds the volumes' Azure Files shares.</summary>
+    public string? StorageAccount { get; set; }
+
+    /// <summary>The storage account's resource group; null: <see cref="ResourceGroup"/>.</summary>
+    public string? StorageAccountResourceGroup { get; set; }
+
     /// <summary>Base port for services whose Aspire bindings carry no port.</summary>
     public int BasePort { get; set; } = 8080;
 

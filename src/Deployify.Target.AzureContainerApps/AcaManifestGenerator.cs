@@ -91,6 +91,9 @@ public sealed class AcaManifestGenerator
                 }
             }
 
+            app.Volumes = [.. AcaVolumes.Read(name, resource)];
+            app.HasBindMounts = AcaVolumes.HasBindMounts(resource);
+
             // Only HTTP traffic wakes a Container App that has scaled to zero. An app without HTTP
             // ingress (a worker, or a database behind TCP ingress) would scale to zero and never start
             // again, so it keeps a replica running.
@@ -205,7 +208,9 @@ public sealed class AcaManifestGenerator
         var properties = new Dictionary<string, object?>
         {
             ["configuration"] = configuration,
-            ["template"] = new Dictionary<string, object> { ["containers"] = appTemplate["containers"] }
+            ["template"] = appTemplate.TryGetValue("volumes", out var jobVolumes)
+                ? new Dictionary<string, object> { ["containers"] = appTemplate["containers"], ["volumes"] = jobVolumes }
+                : new Dictionary<string, object> { ["containers"] = appTemplate["containers"] }
         };
         if (appProperties.TryGetValue("environmentId", out var environmentId))
         {
@@ -278,6 +283,14 @@ public sealed class AcaManifestGenerator
                 .ToList();
         }
 
+        var volumes = VolumesSpec(app, acaConfig);
+        if (volumes is not null)
+        {
+            container["volumeMounts"] = app.Volumes
+                .Select(v => new Dictionary<string, object> { ["volumeName"] = v.Name, ["mountPath"] = v.Target })
+                .ToArray();
+        }
+
         var template = new Dictionary<string, object>
         {
             ["containers"] = new[] { container },
@@ -287,6 +300,11 @@ public sealed class AcaManifestGenerator
                 ["maxReplicas"] = app.MaxReplicas
             }
         };
+
+        if (volumes is not null)
+        {
+            template["volumes"] = volumes;
+        }
 
         var properties = new Dictionary<string, object?>
         {
@@ -414,6 +432,46 @@ public sealed class AcaManifestGenerator
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The template's <c>volumes</c>: an Azure Files share or an <c>EmptyDir</c> per volume, as
+    /// <see cref="AcaTargetConfig.Volumes"/> says; null without volumes, or when they're refused.
+    /// </summary>
+    private static Dictionary<string, object>[]? VolumesSpec(AcaApp app, AcaTargetConfig acaConfig)
+        => app.Volumes.Count == 0 || acaConfig.Volumes == AcaVolumeMode.Refuse
+            ? null
+            : [.. app.Volumes.Select(v => acaConfig.Volumes == AcaVolumeMode.AzureFiles
+                ? new Dictionary<string, object>
+                {
+                    ["name"] = v.Name, ["storageType"] = "AzureFile", ["storageName"] = AcaVolumes.StorageName(acaConfig, v)
+                }
+                : new Dictionary<string, object> { ["name"] = v.Name, ["storageType"] = "EmptyDir" })];
+
+    /// <summary>
+    /// Why the apps can't be deployed as configured, or null: volumes while
+    /// <see cref="AcaTargetConfig.Volumes"/> refuses them, or Azure Files without a storage account.
+    /// </summary>
+    public static string? VolumeProblem(IEnumerable<AcaApp> apps, AcaTargetConfig acaConfig)
+    {
+        var withVolumes = apps.Where(a => a.Volumes.Count > 0).Select(a => a.Name).ToList();
+        if (withVolumes.Count == 0)
+        {
+            return null;
+        }
+
+        var services = string.Join(", ", withVolumes);
+        return acaConfig.Volumes switch
+        {
+            AcaVolumeMode.Refuse =>
+                $"{services} {(withVolumes.Count == 1 ? "has" : "have")} volumes, and a Container App keeps nothing on its own disk: " +
+                "their data would be lost with every new revision or restart. Set aca.volumes to \"AzureFiles\" (with aca.storageAccount) " +
+                "to keep it on Azure Files shares, or to \"Ephemeral\" if losing it is fine. A database is better off as an " +
+                "Azure managed database.",
+            AcaVolumeMode.AzureFiles when string.IsNullOrWhiteSpace(acaConfig.StorageAccount) =>
+                $"aca.volumes is \"AzureFiles\", but aca.storageAccount names no storage account for the shares of {services}.",
+            _ => null
+        };
     }
 
     private static Dictionary<string, object> PortMapping(AcaPort port) => new()
