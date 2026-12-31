@@ -114,7 +114,8 @@ public sealed partial class AcaDeploymentTarget(
         string outputDirectory,
         CancellationToken ct = default)
     {
-        var cfg = GetConfig(config);
+        var cfg = await ConfigWithSubscriptionAsync(config, ct);
+        WarnWithoutSubscription(cfg, "The generated specs have no properties.environmentId");
         var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
         CheckVolumes(apps, cfg);
         var paths = new List<string>();
@@ -134,7 +135,9 @@ public sealed partial class AcaDeploymentTarget(
         string outputDirectory,
         CancellationToken ct = default)
     {
-        var cfg = GetConfig(config);
+        var cfg = await ConfigWithSubscriptionAsync(config, ct);
+        var withoutSubscription = string.IsNullOrWhiteSpace(cfg.SubscriptionId);
+        WarnWithoutSubscription(cfg, "The specs have no properties.environmentId, so it isn't checked");
         var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
         var results = new List<ValidationResult>();
         var client = Client(cfg);
@@ -142,7 +145,7 @@ public sealed partial class AcaDeploymentTarget(
         foreach (var app in apps)
         {
             var path = await _generator.WriteAppSpecAsync(app, config, cfg, outputDirectory, ct);
-            var errors = (await client.ValidateAppSpecAsync(path, ct)).ToList();
+            var errors = (await client.ValidateAppSpecAsync(path, ct, requireEnvironmentId: !withoutSubscription)).ToList();
             if (app.Volumes.Count > 0 && AcaManifestGenerator.VolumeProblem([app], cfg) is { } problem)
             {
                 errors.Add(problem);
@@ -205,6 +208,20 @@ public sealed partial class AcaDeploymentTarget(
         }
 
         return cfg;
+    }
+
+    /// <summary>
+    /// When neither the config nor <c>az account show</c> names a subscription (no Azure CLI, or not signed in):
+    /// the environment ID can't be written into the specs.
+    /// </summary>
+    private void WarnWithoutSubscription(AcaTargetConfig cfg, string consequence)
+    {
+        if (string.IsNullOrWhiteSpace(cfg.SubscriptionId))
+        {
+            logger.LogWarning(
+                "{Consequence}: subscriptionId isn't set and the Azure CLI names no current subscription (is it installed and " +
+                "signed in?). Set aca.subscriptionId, or run 'az login'.", consequence);
+        }
     }
 
     // ── Apply ─────────────────────────────────────────────────────────────────

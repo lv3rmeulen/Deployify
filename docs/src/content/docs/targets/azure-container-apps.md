@@ -25,7 +25,9 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
 }
 ```
 
-- When `subscriptionId` is empty, the Azure CLI's current subscription (`az account show`) is used.
+- When `subscriptionId` is empty, the Azure CLI's current subscription (`az account show`) is used, by
+  `generate` and `validate` too. Without either (no Azure CLI, or not signed in), `generate` and
+  `validate` warn and write specs without `properties.environmentId`.
 - `apply` creates what's missing before it deploys the first app: the resource group, the Log Analytics
   workspace `logAnalyticsWorkspaceName` (default `deployify-logs`) in that resource group, and the Container
   Apps environment, which sends its logs to that workspace. All are created in `location` and tagged
@@ -72,7 +74,8 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
 - An app's HTTP ingress serves one of its HTTP endpoints: a plain `http` endpoint before `https`
   (ingress terminates TLS, and Aspire gives a project both), and, with `ingressType` `External`, an
   endpoint marked external before an internal one. Other apps reach that endpoint at `http://<app>`.
-  An endpoint with transport `http2` (gRPC) gets HTTP/2 ingress. Other HTTP endpoints on their own port,
+  The ingress transport is `auto`, which serves both HTTP/1.1 and HTTP/2. An endpoint with transport
+  `http2` (gRPC) gets `http2`. Other HTTP endpoints on their own port,
   such as a management or health endpoint, become additional ports of the app, reached at
   `http://<app>:<port>`. They are always internal.
 - A service with no HTTP endpoint but a TCP one, such as Redis or Postgres, gets internal TCP ingress

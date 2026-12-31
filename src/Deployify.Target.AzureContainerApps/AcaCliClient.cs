@@ -379,8 +379,12 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
 
     // ── Validate ─────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The required fields the spec lacks. <paramref name="requireEnvironmentId"/> false: the environment ID isn't
+    /// checked, for a spec written without a known subscription.
+    /// </summary>
     public async Task<IReadOnlyList<string>> ValidateAppSpecAsync(
-        string specPath, CancellationToken ct = default)
+        string specPath, CancellationToken ct = default, bool requireEnvironmentId = true)
     {
         var errors = new List<string>();
         try
@@ -405,7 +409,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
             }
             else
             {
-                if (!props.TryGetProperty("environmentId", out _))
+                if (requireEnvironmentId && !props.TryGetProperty("environmentId", out _))
                 {
                     errors.Add("Missing required field: properties.environmentId");
                 }

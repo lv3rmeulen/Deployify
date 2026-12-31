@@ -68,12 +68,12 @@ public sealed class AcaHttpBindingTests
     };
 
     [Fact]
-    public async Task Http2Binding_GetsHttp2Transport()
+    public async Task Http2Binding_GetsHttp2Transport_AndOthersAuto()
     {
         var specs = await SpecsAsync(Manifest(new() { ["http"] = Http(8080, transport: "http2") }));
 
         Ingress(specs["api"]).GetProperty("transport").GetString().ShouldBe("http2");
-        Ingress(specs["web"]).GetProperty("transport").GetString().ShouldBe("http");
+        Ingress(specs["web"]).GetProperty("transport").GetString().ShouldBe("auto");
     }
 
     [Fact]

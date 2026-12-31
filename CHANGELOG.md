@@ -520,8 +520,16 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: `generate` and `validate` take the Azure CLI's current subscription when
+  `subscriptionId` is empty, as `plan` and `apply` do. Their specs had no `properties.environmentId`,
+  so they differed from what `apply` deploys, and `validate` reported every spec as missing a required
+  field. When no subscription is known (no Azure CLI, or not signed in), both warn, and `validate` no
+  longer counts the missing environment ID as an error.
+
 - Azure Container Apps: gRPC and other HTTP/2 services work. HTTP ingress always used transport
   `http`, so an endpoint with transport `http2` couldn't be reached over HTTP/2. It now gets `http2`.
+  Other HTTP endpoints get `auto`, Container Apps' default, which serves both HTTP/1.1 and HTTP/2.
+  `diff` therefore shows every app with HTTP ingress as changed once.
 - Azure Container Apps: an app's other HTTP endpoints are reachable. Ingress served the first HTTP
   endpoint, and the others (a management or health endpoint on its own port) were left out of the app,
   while references to them resolved to the ingress endpoint. They are now additional ports of the

@@ -111,7 +111,7 @@ public sealed class AcaIngressTests
     {
         var api = Ingress((await SpecsAsync(new AcaTargetConfig()))["api"]);
 
-        api.GetProperty("transport").GetString().ShouldBe("http");
+        api.GetProperty("transport").GetString().ShouldBe("auto");
         api.GetProperty("targetPort").GetInt32().ShouldBe(8080);
         var extra = api.GetProperty("additionalPortMappings").EnumerateArray().ShouldHaveSingleItem();
         extra.GetProperty("targetPort").GetInt32().ShouldBe(9090);

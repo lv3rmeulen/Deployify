@@ -376,8 +376,8 @@ public sealed class AcaManifestGenerator
             ["configuration"] = BuildConfiguration(app, acaConfig, keyVault),
             ["template"] = template
         };
-        // Without a subscription ID the environment ID would be malformed. Plan and apply
-        // fill SubscriptionId from `az account show` when it isn't configured.
+        // Without a subscription ID the environment ID would be malformed. Generate, validate, plan
+        // and apply fill SubscriptionId from `az account show` when it isn't configured.
         if (!string.IsNullOrWhiteSpace(acaConfig.SubscriptionId))
         {
             properties["environmentId"] =
@@ -583,8 +583,9 @@ public sealed class AcaManifestGenerator
             {
                 ["external"] = app.IngressType == AcaIngressType.External && httpPort.IsExternal,
                 ["targetPort"] = httpPort.ContainerPort,
-                // gRPC needs HTTP/2 end to end; Aspire marks such a binding with transport http2.
-                ["transport"] = httpPort.Transport == "http2" ? "http2" : "http",
+                // auto (Container Apps' default) speaks HTTP/1.1 and HTTP/2. gRPC over plain HTTP/2 (h2c) needs
+                // http2 end to end; Aspire marks such a binding with transport http2.
+                ["transport"] = httpPort.Transport == "http2" ? "http2" : "auto",
                 // Internal calls use plain http://<app>; only external traffic is forced to HTTPS.
                 ["allowInsecure"] = !(app.IngressType == AcaIngressType.External && httpPort.IsExternal)
             };
