@@ -69,6 +69,12 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   changed value reaches every revision.
 - Only endpoints marked external in the AppHost get external ingress; everything else gets
   internal ingress.
+- An app's HTTP ingress serves one of its HTTP endpoints: a plain `http` endpoint before `https`
+  (ingress terminates TLS, and Aspire gives a project both), and, with `ingressType` `External`, an
+  endpoint marked external before an internal one. Other apps reach that endpoint at `http://<app>`.
+  An endpoint with transport `http2` (gRPC) gets HTTP/2 ingress. Other HTTP endpoints on their own port,
+  such as a management or health endpoint, become additional ports of the app, reached at
+  `http://<app>:<port>`. They are always internal.
 - A service with no HTTP endpoint but a TCP one, such as Redis or Postgres, gets internal TCP ingress
   on the port it listens on, so other apps reach it at `<app>:<port>` (`redis:6379`), as their
   connection strings say. TCP endpoints next to an HTTP one become additional TCP ports of the same

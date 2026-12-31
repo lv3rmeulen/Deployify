@@ -520,6 +520,16 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: gRPC and other HTTP/2 services work. HTTP ingress always used transport
+  `http`, so an endpoint with transport `http2` couldn't be reached over HTTP/2. It now gets `http2`.
+- Azure Container Apps: an app's other HTTP endpoints are reachable. Ingress served the first HTTP
+  endpoint, and the others (a management or health endpoint on its own port) were left out of the app,
+  while references to them resolved to the ingress endpoint. They are now additional ports of the
+  app, and references resolve to `http://<app>:<port>`. Ingress now serves a plain `http` endpoint
+  before `https`, and with external ingress, an endpoint marked external before an internal one. Before,
+  an internal endpoint listed first kept an app private even when another endpoint was marked external.
+  An `https` endpoint next to a plain one is still served by the ingress, which terminates TLS.
+
 - Azure Container Apps: the Container Apps job of a run-once project is no longer left behind for good.
   `destroy` and `prune` only looked at Container Apps, so a job stayed in the resource group after
   `destroy`, after the project left the manifest, and after it became a service again, with its own

@@ -79,4 +79,13 @@ public sealed class AcaPort
 
     /// <summary>Aspire marked the binding external (reachable from outside the environment).</summary>
     public bool IsExternal { get; set; }
+
+    /// <summary>The Aspire binding's scheme (<c>http</c>, <c>https</c>, <c>tcp</c>), when it has one.</summary>
+    public string? Scheme { get; set; }
+
+    /// <summary>The Aspire binding's transport: <c>http2</c> for gRPC and other HTTP/2-only services.</summary>
+    public string? Transport { get; set; }
+
+    /// <summary>The binding the app's HTTP ingress serves (see <see cref="AcaManifestGenerator.IngressBinding"/>).</summary>
+    public bool IsIngress { get; set; }
 }

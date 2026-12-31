@@ -38,12 +38,25 @@ public sealed class AcaManifestGenerator
         // Apps in one environment reach each other's HTTP ingress at http://<app-name>;
         // the ingress listens on 80 and forwards to the target port. With an appPrefix the app
         // name isn't the service's, so references follow it to this environment's own app.
+        // The binding the ingress serves is reached on port 80; another HTTP binding (a management or
+        // metrics endpoint) is an additional port, reached on its own port.
+        bool ViaIngress(string res, string binding)
+        {
+            var b = manifest.Resources[res].Bindings![binding];
+            return b.IsHttp && (IngressBinding(manifest.Resources[res], acaConfig.IngressType) is not { } ingress ||
+                                ingress == binding || ServedByIngress(b, manifest.Resources[res].Bindings![ingress],
+                                    ports[(res, binding)], ports[(res, ingress)]));
+        }
+
         var resolver = new PlaceholderResolver(manifest, ports, new EndpointStrategy
         {
             Host = res => AcaNames.App(acaConfig.AppPrefix, res),
-            Port = (res, binding, containerPort) =>
-                manifest.Resources[res].Bindings![binding].IsHttp ? 80 : containerPort,
-            Url = (res, _, scheme, _) => scheme is "http" or "https" ? $"http://{AcaNames.App(acaConfig.AppPrefix, res)}" : null
+            Port = (res, binding, containerPort) => ViaIngress(res, binding) ? 80 : containerPort,
+            Url = (res, binding, scheme, containerPort) => scheme is "http" or "https"
+                ? ViaIngress(res, binding)
+                    ? $"http://{AcaNames.App(acaConfig.AppPrefix, res)}"
+                    : $"http://{AcaNames.App(acaConfig.AppPrefix, res)}:{containerPort}"
+                : null
         }, ParameterResolution.For(config));
 
         foreach (var (name, resource) in manifest.Resources)
@@ -78,6 +91,7 @@ public sealed class AcaManifestGenerator
 
             if (resource.Bindings is not null)
             {
+                var ingress = IngressBinding(resource, acaConfig.IngressType);
                 foreach (var (label, binding) in resource.Bindings)
                 {
                     app.Ports.Add(new AcaPort
@@ -86,7 +100,10 @@ public sealed class AcaManifestGenerator
                         ContainerPort = ports[(name, label)],
                         Protocol = binding.IsHttp ? "http" : binding.Protocol?.ToLowerInvariant() ?? "tcp",
                         IsHttp = binding.IsHttp,
-                        IsExternal = binding.IsExternal
+                        IsExternal = binding.IsExternal,
+                        Scheme = binding.Scheme?.ToLowerInvariant(),
+                        Transport = binding.Transport?.ToLowerInvariant(),
+                        IsIngress = label == ingress
                     });
                 }
             }
@@ -121,6 +138,54 @@ public sealed class AcaManifestGenerator
     /// <summary>Whether the app gets HTTP ingress: an HTTP binding, and ingress not turned off.</summary>
     public static bool HasHttpIngress(AcaApp app)
         => app.IngressType != AcaIngressType.None && app.Ports.Any(p => p.IsHttp);
+
+    /// <summary>
+    /// The HTTP binding the app's ingress serves. Ingress terminates TLS, so a plain <c>http</c> binding comes
+    /// before <c>https</c> (Aspire gives a project both, and the container serves plain HTTP); with ingress
+    /// <c>External</c>, a binding Aspire marked external comes before an internal one. Null without HTTP bindings.
+    /// </summary>
+    public static string? IngressBinding(AspireResource resource, AcaIngressType ingressType)
+    {
+        var http = resource.Bindings?.Where(b => b.Value.IsHttp).ToList() ?? [];
+        if (http.Count == 0)
+        {
+            return null;
+        }
+
+        var plain = http.Where(b => !string.Equals(b.Value.Scheme, "https", StringComparison.OrdinalIgnoreCase)).ToList();
+        var candidates = plain.Count > 0 ? plain : http;
+        return (ingressType == AcaIngressType.External ? candidates.FirstOrDefault(b => b.Value.IsExternal).Key : null)
+               ?? candidates[0].Key;
+    }
+
+    /// <summary>
+    /// An HTTP binding the ingress already covers: an <c>https</c> binding next to a plain one (ingress
+    /// terminates TLS), or one on the ingress binding's own port.
+    /// </summary>
+    private static bool ServedByIngress(AspireBinding binding, AspireBinding ingress, int port, int ingressPort)
+        => port == ingressPort ||
+           (string.Equals(binding.Scheme, "https", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(ingress.Scheme, "https", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The ports next to the ingress binding's: the other HTTP bindings (a management or metrics endpoint)
+    /// and the TCP ones, each once. An <c>https</c> binding next to a plain one isn't among them, nor is a
+    /// binding on the ingress port.
+    /// </summary>
+    public static IReadOnlyList<AcaPort> AdditionalPorts(AcaApp app)
+    {
+        if (app.Ports.FirstOrDefault(p => p.IsIngress) is not { } ingress || app.IngressType == AcaIngressType.None)
+        {
+            return [];
+        }
+
+        var ingressHttps = string.Equals(ingress.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+        var http = app.Ports.Where(p => p.IsHttp && !p.IsIngress &&
+                                        (ingressHttps || !string.Equals(p.Scheme, "https", StringComparison.OrdinalIgnoreCase)));
+        return [.. http.Concat(TcpPorts(app))
+            .Where(p => p.ContainerPort != ingress.ContainerPort)
+            .DistinctBy(p => p.ContainerPort)];
+    }
 
     /// <summary>
     /// The TCP bindings Container Apps can expose: every binding that isn't HTTP, except UDP, which
@@ -511,14 +576,15 @@ public sealed class AcaManifestGenerator
 
         // Ingress: public only when Aspire marked the binding external; other HTTP services
         // get internal ingress so peers in the environment can still call them.
-        var httpPort = app.Ports.FirstOrDefault(p => p.IsHttp);
+        var httpPort = app.Ports.FirstOrDefault(p => p.IsIngress);
         if (app.IngressType != AcaIngressType.None && httpPort is not null)
         {
             var ingress = new Dictionary<string, object>
             {
                 ["external"] = app.IngressType == AcaIngressType.External && httpPort.IsExternal,
                 ["targetPort"] = httpPort.ContainerPort,
-                ["transport"] = "http",
+                // gRPC needs HTTP/2 end to end; Aspire marks such a binding with transport http2.
+                ["transport"] = httpPort.Transport == "http2" ? "http2" : "http",
                 // Internal calls use plain http://<app>; only external traffic is forced to HTTPS.
                 ["allowInsecure"] = !(app.IngressType == AcaIngressType.External && httpPort.IsExternal)
             };
@@ -532,8 +598,8 @@ public sealed class AcaManifestGenerator
                 ingress["traffic"] = new[] { new Dictionary<string, object> { ["latestRevision"] = true, ["weight"] = 100 } };
             }
 
-            // Other TCP bindings (a metrics or gRPC port next to the HTTP one) as extra ports.
-            if (TcpPorts(app) is { Count: > 0 } extra)
+            // Other HTTP and TCP bindings (a management, metrics or gRPC port next to the main one) as extra ports.
+            if (AdditionalPorts(app) is { Count: > 0 } extra)
             {
                 ingress["additionalPortMappings"] = extra.Select(PortMapping).ToArray();
             }
