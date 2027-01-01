@@ -89,6 +89,8 @@ public sealed class AcaManifestGenerator
             app.Env = env.Plain;
             app.SecretEnv = env.Secrets;
 
+            await ApplyCommandAsync(app, resource, resolver, ct);
+
             if (resource.Bindings is not null)
             {
                 var ingress = IngressBinding(resource, acaConfig.IngressType);
@@ -134,6 +136,65 @@ public sealed class AcaManifestGenerator
         Unresolved = [.. resolver.Unresolved];
         return apps;
     }
+
+    /// <summary>Env var that holds argument <paramref name="index"/> of an app's args when it holds a secret.</summary>
+    public static string SecretArgVariable(int index)
+        => $"DEPLOYIFY_ARG_{index.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+
+    /// <summary>
+    /// The container's command (the AppHost's entrypoint) and args, which replace the image's
+    /// <c>ENTRYPOINT</c> and <c>CMD</c> as they do under Docker. An argument that holds a secret goes into
+    /// an env var of its own, kept like the other secrets, and the argument becomes
+    /// <c>$(DEPLOYIFY_ARG_n)</c>, which Container Apps fills in when the container starts: an app's args
+    /// can be read by anyone who can read the app.
+    /// </summary>
+    private static async Task ApplyCommandAsync(
+        AcaApp app, AspireResource resource, PlaceholderResolver resolver, CancellationToken ct)
+    {
+        if (resource.ExtensionData is not { } ext)
+        {
+            return;
+        }
+
+        if (ext.TryGetValue("entrypoint", out var entrypoint) && entrypoint.ValueKind == JsonValueKind.String &&
+            entrypoint.GetString() is { Length: > 0 } command)
+        {
+            app.Command = [EscapeReferences(command)];
+        }
+
+        if (!ext.TryGetValue("args", out var args) || args.ValueKind != JsonValueKind.Array || args.GetArrayLength() == 0)
+        {
+            return;
+        }
+
+        app.Args = [];
+        foreach (var arg in args.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.String))
+        {
+            var value = await resolver.Expressions.ResolveAsync(arg.GetString()!, ct);
+            if (!value.IsSecret)
+            {
+                app.Args.Add(EscapeReferences(value.ToString()));
+                continue;
+            }
+
+            var variable = SecretArgVariable(app.Args.Count);
+            while (app.Env.ContainsKey(variable) || app.SecretEnv.ContainsKey(variable))
+            {
+                variable += "_";
+            }
+
+            app.SecretEnv[variable] = value;
+            app.Args.Add($"$({variable})");
+        }
+    }
+
+    /// <summary>
+    /// Container Apps reads <c>$(NAME)</c> in an env value, command or argument as an env var and <c>$$</c> as <c>$</c>,
+    /// as Kubernetes does, so those are doubled to reach the container as written. A single <c>$</c>
+    /// before anything else (a shell's <c>$NAME</c>) means nothing to it and stays as it is.
+    /// </summary>
+    internal static string EscapeReferences(string text)
+        => System.Text.RegularExpressions.Regex.Replace(text, @"\${2,}|\$(?=\()", m => m.Value + m.Value);
 
     /// <summary>Whether the app gets HTTP ingress: an HTTP binding, and ingress not turned off.</summary>
     public static bool HasHttpIngress(AcaApp app)
@@ -331,14 +392,25 @@ public sealed class AcaManifestGenerator
             }
         };
 
+        if (app.Command is { Count: > 0 })
+        {
+            container["command"] = app.Command;
+        }
+
+        if (app.Args is { Count: > 0 })
+        {
+            container["args"] = app.Args;
+        }
+
         var secretNames = SecretNames(app);
         if (app.Env.Count > 0 || app.SecretEnv.Count > 0)
         {
+            // Plain values are escaped; a secret's value isn't, since Container Apps doesn't expand what a secretRef holds.
             container["env"] = app.Env
                 .Select(kvp => new Dictionary<string, string>
                 {
                     ["name"] = kvp.Key,
-                    ["value"] = kvp.Value
+                    ["value"] = EscapeReferences(kvp.Value)
                 })
                 .Concat(app.SecretEnv.Keys.Select(key => new Dictionary<string, string>
                 {

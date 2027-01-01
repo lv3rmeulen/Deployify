@@ -51,7 +51,7 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
 - `diff`, `plan` and drift checks compare two hashes that each deploy keeps as tags on the app.
   `deployify-spec` is the spec Deployify deployed: a different one now (a new image tag, a changed
   setting) shows the app as changed. `deployify-live` is what Azure reported the app runs right after
-  that deploy (image, env, resources, scale, ingress, secret references, registries, Dapr and revision
+  that deploy (image, env, command, args, resources, scale, ingress, secret references, registries, Dapr and revision
   mode): when Azure reports something else now, the app was changed outside Deployify, in the portal
   or with `az`, and shows as changed with that reason. Traffic splits and revision status don't count.
   Secret values are in neither hash, so a changed secret value alone doesn't show. An app deployed
@@ -110,6 +110,19 @@ Init flags: `--aca-subscription`, `--aca-resource-group`, `--aca-location`, `--a
 Requires the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/) on `PATH`.
 
 Canary and blue-green run the app in multiple-revision mode and split traffic between revisions by exact percentages; the candidate is reachable at its `candidate` label. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
+
+## Entrypoint and args
+
+A resource's entrypoint and args from the AppHost (`WithEntrypoint`, `WithArgs`) become the container's
+`command` and `args`, replacing the image's `ENTRYPOINT` and `CMD` as Docker does. Run-once jobs get
+them too. Shell syntax such as `redis-server --requirepass $REDIS_PASSWORD` reaches the shell as
+written: Container Apps fills in `$(NAME)` itself, so Deployify writes that as `$$(NAME)`. An argument
+that holds a secret parameter goes into an environment variable of its own, kept by the secret backend
+like the other secrets, and the argument becomes `$(DEPLOYIFY_ARG_n)`, so no secret is written into the
+args.
+
+Plain environment variable values are escaped the same way, so a value such as `$(HOSTNAME)` arrives as
+that text, not as the value of another variable.
 
 ## Volumes
 

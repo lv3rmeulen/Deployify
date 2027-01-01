@@ -1105,6 +1105,9 @@ public sealed partial class AcaDeploymentTarget(
                     ["location"] = cfg.Location,
                     ["environment"] = cfg.EnvironmentName,
                     ["app"] = AcaNames.App(cfg.AppPrefix, app.Name),
+                    ["command"] = app.Command is null && app.Args is null
+                        ? "the image's own"
+                        : string.Join(' ', (app.Command ?? []).Concat(app.Args ?? [])),
                     ["volumes"] = app.Volumes.Count == 0
                         ? "no"
                         : cfg.Volumes switch

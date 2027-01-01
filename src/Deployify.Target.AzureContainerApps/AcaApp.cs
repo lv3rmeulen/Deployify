@@ -49,6 +49,18 @@ public sealed class AcaApp
     /// <summary>Path of the generated bicep/json app spec file.</summary>
     public string? SpecFilePath { get; set; }
 
+    /// <summary>
+    /// The AppHost's entrypoint, which replaces the image's <c>ENTRYPOINT</c>; null keeps the image's.
+    /// Escaped for Container Apps, like <see cref="Args"/>.
+    /// </summary>
+    public List<string>? Command { get; set; }
+
+    /// <summary>
+    /// The AppHost's args, which replace the image's <c>CMD</c>; null keeps the image's. An argument that
+    /// holds a secret is <c>$(DEPLOYIFY_ARG_n)</c>, an env var in <see cref="SecretEnv"/>.
+    /// </summary>
+    public List<string>? Args { get; set; }
+
     /// <summary>The container's volumes, from the manifest.</summary>
     public List<AcaVolume> Volumes { get; set; } = [];
 

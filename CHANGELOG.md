@@ -520,6 +520,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: a plain environment variable value with `$(NAME)` or `$$` in it reaches the app as
+  written. Container Apps replaced `$(NAME)` with the value of that variable and `$$` with `$`. Secret
+  values were never affected. A value that relied on this, in the AppHost or a service override, now
+  arrives as the literal text; reference the other resource or parameter in the AppHost instead.
+- Azure Container Apps: a container's entrypoint and args from the AppHost (`WithEntrypoint`, `WithArgs`)
+  reach the Container App or run-once job. They were dropped without a word, so the image's own command
+  ran: Aspire's Redis, which sets its password in them, ran without one. An argument that holds a secret
+  is kept as an app secret (or in Key Vault), not written into the args. Existing apps with an entrypoint
+  or args show as changed once, and the next `apply` gives them their command.
 - Azure Container Apps: a run-once job that ends just as its time runs out is reported as it ended.
   The run's state was read, then the deadline checked, so an execution that finished in between
   was stopped and reported as "still running … it was stopped". Its state is now read again before
