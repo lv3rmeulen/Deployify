@@ -213,7 +213,7 @@ public static class ManifestAudit
         var extra = new List<ManifestDiagnostic>(jobs.Problems);
         if (Jobs.JobRunner.Unsupported(target, jobs) is { } unsupported)
         {
-            extra.Add(new(jobs.Jobs[0].Name, null, ManifestDiagnosticSeverity.Error, unsupported));
+            extra.Add(new((jobs.Jobs.FirstOrDefault() ?? jobs.Scheduled[0]).Name, null, ManifestDiagnosticSeverity.Error, unsupported));
         }
 
         return extra.Count == 0

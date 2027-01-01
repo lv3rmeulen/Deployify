@@ -184,6 +184,66 @@ public sealed class AcaJobTests
         fake.Calls.ShouldContain(c => c.Args.Contains("job") && c.Args.Contains("update"));
     }
 
+    // ── Scheduled jobs ──
+
+    private static ScheduledJobRequest Scheduled(string dir)
+    {
+        var request = ProdRequest(dir);
+        return new ScheduledJobRequest
+        {
+            Manifest = request.Manifest, Config = request.Config, OutputDirectory = dir, Job = "worker", Schedule = "0 3 * * *",
+            Timeout = TimeSpan.FromMinutes(30)
+        };
+    }
+
+    [Fact]
+    public async Task AScheduledJob_GetsItsSchedule_AndIsNotStarted()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Az("Succeeded");
+
+        var result = await Target(fake).DeployScheduledJobAsync(Scheduled(dir), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        fake.Calls.ShouldContain(c => c.Args.Contains("job") && c.Args.Contains("create"));
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("start"));
+        var configuration = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dir, "jobs", "worker.containerappjob.json"), Ct))!["properties"]!["configuration"]!;
+        configuration["triggerType"]!.GetValue<string>().ShouldBe("Schedule");
+        configuration["scheduleTriggerConfig"]!["cronExpression"]!.GetValue<string>().ShouldBe("0 3 * * *");
+        configuration["manualTriggerConfig"].ShouldBeNull();
+        configuration["replicaTimeout"]!.GetValue<int>().ShouldBe(1800);
+    }
+
+    [Theory]
+    [InlineData("Manual", true)]
+    [InlineData("Schedule", false)]
+    public async Task AJobStartedAnotherWay_IsMadeAnew(string trigger, bool remade)
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Az("Succeeded")
+            .When(["job", "show"], new ProcessResult(0, Tags("prod").ToJsonString(), ""))
+            .When(s => s.Args.Contains("properties.configuration.triggerType"), _ => new ProcessResult(0, trigger + "\n", ""))
+            .When(["job", "update"], new ProcessResult(0, """{"id":"/subscriptions/s/resourceGroups/rg/providers/Microsoft.App/jobs/worker"}""", ""));
+
+        var result = await Target(fake).DeployScheduledJobAsync(Scheduled(dir), Ct);
+
+        result.Success.ShouldBeTrue(result.Detail);
+        fake.Calls.Any(c => c.Args.Contains("job") && c.Args.Contains("delete")).ShouldBe(remade);
+    }
+
+    [Fact]
+    public async Task ThePlaceholderOfAScheduledJob_HardlyEverRuns()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        await Target(Az("Succeeded")).DeployScheduledJobAsync(Scheduled(dir), Ct);
+
+        var path = await AcaDeploymentTarget.WritePlaceholderSpecAsync(Path.Combine(dir, "jobs", "worker.containerappjob.json"), "worker", job: true, Ct);
+
+        var configuration = JsonNode.Parse(await File.ReadAllTextAsync(path, Ct))!["properties"]!["configuration"]!;
+        configuration["triggerType"]!.GetValue<string>().ShouldBe("Schedule");
+        configuration["scheduleTriggerConfig"]!["cronExpression"]!.GetValue<string>().ShouldBe("0 0 1 1 *");
+    }
+
     // ── A run whose time is up ──────────────────────────────────────────────
 
     /// <summary>Out of time from the first look: no timeout, no grace.</summary>

@@ -36,6 +36,9 @@ public sealed class PlanResult
     /// </summary>
     public List<PlanJob> Jobs { get; set; } = [];
 
+    /// <summary>Scheduled jobs apply creates or updates, after every service. Like <see cref="Jobs"/>, they aren't compared.</summary>
+    public List<PlanScheduledJob> ScheduledJobs { get; set; } = [];
+
     public int CreateCount => ToCreate.Count;
     public int UpdateCount => ToUpdate.Count;
     public int DeleteCount => ToDelete.Count;
@@ -112,3 +115,6 @@ public enum DiffKind
 /// <c>WaitForCompletion</c>) and the other services.
 /// </summary>
 public sealed record PlanJob(string Name, IReadOnlyList<string> Needs, IReadOnlyList<string> After, IReadOnlyList<string> WaitedOnBy);
+
+/// <summary>A scheduled job, and when it runs: a cron expression, in UTC.</summary>
+public sealed record PlanScheduledJob(string Name, string Schedule);

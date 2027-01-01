@@ -7,14 +7,20 @@ using Deployify.Core.Models;
 namespace Deployify.Core.Jobs;
 
 /// <summary>
-/// The annotations Deployify puts on manifest resources for run-once jobs. They are Deployify's
+/// The annotations Deployify puts on manifest resources for jobs, run-once and scheduled. They are Deployify's
 /// own (<c>deployify.io/</c>), set when the manifest is loaded, and kept in the manifest Deployify
 /// records, so a manifest read back from state still knows its jobs.
 /// </summary>
 public static class JobAnnotations
 {
-    /// <summary><c>"true"</c> on a resource that runs once instead of as a service.</summary>
+    /// <summary><c>"true"</c> on a resource that runs to completion (once per apply, or on a <see cref="Schedule"/>) instead of as a service.</summary>
     public const string Job = "deployify.io/job";
+
+    /// <summary>The cron expression of a scheduled job, next to <see cref="Job"/>.</summary>
+    public const string Schedule = "deployify.io/schedule";
+
+    /// <summary>The name of the AppHost's schedules (<c>WithDeployifySchedule</c>) in the manifest entry's <c>settings</c>.</summary>
+    public const string ScheduleSetting = "schedule";
 
     /// <summary>Comma-separated resources this one waits for with <c>WaitForCompletion</c>.</summary>
     public const string WaitsForCompletion = "deployify.io/waits-for-completion";
@@ -44,7 +50,8 @@ public static class AspireManifestJobExtensions
     /// Reads the AppHost's waits from <c>deployify.v0</c> resources (removing them), records them
     /// on the resources that wait, and marks run-once jobs: resources something waits for with
     /// <c>WaitForCompletion</c>, and those <c>RunOnce</c> is true for in
-    /// <paramref name="config"/>'s service overrides, less those it is false for. Run after
+    /// <paramref name="config"/>'s service overrides, less those it is false for. A resource with a schedule, from the
+    /// overrides or else the AppHost, is a scheduled job, unless <c>RunOnce</c> says otherwise. Run after
     /// <see cref="AspireManifestExtensions.WithInferredReferences"/>, so jobs keep their references.
     /// </summary>
     public static AspireManifest WithJobs(this AspireManifest manifest, EnvironmentConfig config)
@@ -72,6 +79,17 @@ public static class AspireManifestJobExtensions
             }
         }
 
+        var schedules = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, resource) in resources)
+        {
+            var over = config.ServiceOverrides.GetValueOrDefault(name);
+            if (over?.RunOnce is null && (over?.Schedule ?? AppHostSchedule(resource)) is { } schedule)
+            {
+                jobs.Add(name);
+                schedules[name] = schedule.Trim();
+            }
+        }
+
         // Annotations set by an earlier load (a manifest read back from state) are replaced.
         foreach (var name in resources.Keys.ToList())
         {
@@ -82,7 +100,7 @@ public static class AspireManifestJobExtensions
                 .Select(w => w.WaitsFor).Distinct().Order(StringComparer.Ordinal).ToList();
             var isJob = jobs.Contains(name);
             var had = resource.Annotations is not null && resource.Annotations.Keys.Any(k =>
-                k is JobAnnotations.Job or JobAnnotations.WaitsFor or JobAnnotations.WaitsForCompletion);
+                k is JobAnnotations.Job or JobAnnotations.Schedule or JobAnnotations.WaitsFor or JobAnnotations.WaitsForCompletion);
             if (!isJob && completion.Count == 0 && other.Count == 0 && !had)
             {
                 continue;
@@ -91,11 +109,17 @@ public static class AspireManifestJobExtensions
             var copy = resource.Copy();
             var annotations = copy.Annotations ?? [];
             annotations.Remove(JobAnnotations.Job);
+            annotations.Remove(JobAnnotations.Schedule);
             annotations.Remove(JobAnnotations.WaitsFor);
             annotations.Remove(JobAnnotations.WaitsForCompletion);
             if (isJob)
             {
                 annotations[JobAnnotations.Job] = "true";
+            }
+
+            if (schedules.TryGetValue(name, out var cron))
+            {
+                annotations[JobAnnotations.Schedule] = cron;
             }
 
             if (completion.Count > 0)
@@ -159,9 +183,15 @@ public static class AspireManifestJobExtensions
         return new AspireManifest { Resources = resources, ExtensionData = manifest.ExtensionData };
     }
 
-    /// <summary>The manifest's run-once jobs, by name.</summary>
+    /// <summary>The manifest's jobs, run-once and scheduled, by name.</summary>
     public static IReadOnlyList<string> JobNames(this AspireManifest manifest)
         => [.. manifest.Resources.Where(kv => kv.Value.IsJob).Select(kv => kv.Key).Order(StringComparer.Ordinal)];
+
+    /// <summary>The cron expression the AppHost gives the resource, which <see cref="TargetSettings"/> put on it as JSON.</summary>
+    private static string? AppHostSchedule(AspireResource resource)
+        => resource.Annotations?.GetValueOrDefault(TargetSettings.Annotation(JobAnnotations.ScheduleSetting)) is { } json
+            ? JsonSerializer.Deserialize<string>(json)
+            : null;
 
     /// <summary>The waits in the manifest's <c>deployify.v0</c> resources; unreadable entries are skipped.</summary>
     internal static List<ManifestWait> ReadWaits(AspireManifest manifest)

@@ -371,7 +371,16 @@ public sealed class ServiceOverride
     /// </summary>
     public bool? RunOnce { get; set; }
 
-    /// <summary>How long a run-once job may take before the apply stops. Default 600 seconds.</summary>
+    /// <summary>
+    /// Runs this resource as a scheduled job instead of a service: a cron expression of five fields, in UTC, such as
+    /// <c>0 3 * * *</c>. It wins over the AppHost's <c>WithDeployifySchedule</c>. Null (the default) follows the AppHost.
+    /// </summary>
+    public string? Schedule { get; set; }
+
+    /// <summary>
+    /// How long one run of a job may take. A run-once job then stops the apply (default 600 seconds); a scheduled
+    /// job's run is stopped by the platform (default 1800).
+    /// </summary>
     public int? JobTimeoutSeconds { get; set; }
 
     /// <summary>

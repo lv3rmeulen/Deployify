@@ -159,7 +159,7 @@ endpoint, except gRPC ones (transport `http2`), and only for the types of probe 
   with those gives an app about 20 seconds to start before it is restarted, where Container Apps' own gives it 4
   minutes. Set `failureThreshold`, or leave the startup probe out.
 - Aspire turns down two probes with the same path on one service.
-- Run-once jobs get no probes. `deployify explain` shows each service's.
+- Jobs get no probes. `deployify explain` shows each service's.
 
 ## Settings per service
 
@@ -232,7 +232,7 @@ so production can be larger than staging:
 - **Taking a setting away** later doesn't always undo it: an update keeps what the spec leaves out, except in the
   container. To undo a setting in `Configuration`, `Scale` or another place, set it to what you want, such as an
   empty list of `rules`.
-- A [run-once job](/Deployify/guides/jobs/) gets the settings a job can have: its container, CPU and memory, other
+- A [job](/Deployify/guides/jobs/), run-once or [scheduled](/Deployify/guides/jobs/#scheduled-jobs), gets the settings a job can have: its container, CPU and memory, other
   containers, volumes, secrets, registries, identity, tags and workload profile.
 
 ## Entrypoint and args

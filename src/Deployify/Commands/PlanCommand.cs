@@ -135,6 +135,7 @@ public static class PlanCommand
                 _ => JsonSeverity.Info
             }, d.Message))],
         Jobs: [.. plan.Jobs.Select(j => new JsonPlanJob(j.Name, j.Needs, j.After, j.WaitedOnBy))],
+        ScheduledJobs: [.. plan.ScheduledJobs.Select(j => new JsonPlanScheduledJob(j.Name, j.Schedule))],
         Fingerprint: fingerprint);
 
     private static void PrintSection(IReadOnlyList<string> items, string heading, Color color)

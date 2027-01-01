@@ -6,16 +6,17 @@ using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Jobs;
+using Deployify.Core.Models;
 using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.AzureContainerApps;
 
 /// <summary>
-/// Run-once jobs on Azure Container Apps: a Container Apps job of the job's name in the same
-/// environment (so it reaches the apps by name), started by hand on every apply. Its container,
+/// Jobs on Azure Container Apps: a Container Apps job of the job's name in the same environment (so it reaches
+/// the apps by name). Apply starts a run-once job and waits for it; Azure starts a scheduled one. Its container,
 /// secrets (Key Vault included), registry and identity are what an app of that name would get.
 /// </summary>
-public sealed partial class AcaDeploymentTarget : IJobTarget
+public sealed partial class AcaDeploymentTarget : IJobTarget, IScheduledJobTarget
 {
     /// <summary>Waits between looks at a running execution. Replaced in tests.</summary>
     internal Func<TimeSpan, CancellationToken, Task> JobPollDelay { get; init; } = Task.Delay;
@@ -25,60 +26,26 @@ public sealed partial class AcaDeploymentTarget : IJobTarget
     /// <summary>How long past its timeout a run is waited for before it is stopped. Replaced in tests.</summary>
     internal TimeSpan JobDeadlineGrace { get; init; } = TimeSpan.FromMinutes(2);
 
+    public async Task<JobRunResult> DeployScheduledJobAsync(ScheduledJobRequest request, CancellationToken ct = default)
+    {
+        var (_, _, failure) = await DeployJobAsync(request.Manifest, request.Config, request.OutputDirectory, request.Job,
+            request.Timeout, request.Schedule, request.OnProgress, ct);
+        return failure ?? JobRunResult.Succeeded(runId: null);
+    }
+
     public async Task<JobRunResult> RunJobAsync(JobRunRequest request, CancellationToken ct = default)
     {
-        var cfg = GetConfig(request.Config);
-        if (string.IsNullOrWhiteSpace(cfg.SubscriptionId))
+        var (app, client, failure) = await DeployJobAsync(request.Manifest, request.Config, request.OutputDirectory, request.Job,
+            request.Timeout, schedule: null, request.OnProgress, ct);
+        if (failure is not null)
         {
-            cfg.SubscriptionId = await Client(cfg).GetCurrentSubscriptionAsync(ct) ?? string.Empty;
+            return failure;
         }
 
-        var app = (await _generator.GenerateAsync(request.Manifest, request.Config, cfg, ct)).FirstOrDefault(a => a.Name == request.Job);
-        if (app is null)
-        {
-            return JobRunResult.Failed("not a Container App in this manifest");
-        }
-
-        var client = Client(cfg);
         string execution;
         try
         {
-            var spec = await _generator.WriteJobSpecAsync(app, request.Config, cfg, Path.Combine(request.OutputDirectory, "jobs"),
-                request.Timeout, ct);
-
-            // Before anything changes: the app and the job of this name must be this environment's, if they exist.
-            var service = (await client.ListAppsAsync(ct)).FirstOrDefault(a => a.Service == app.Name);
-            if (service is not null && !AcaOwnership.IsOurs(service.Managed, service.Environment, cfg.DeployifyEnvironment))
-            {
-                return JobRunResult.Failed(
-                    $"a Container App named {client.App(app.Name)} is in {cfg.ResourceGroup}, and it isn't one this environment " +
-                    $"deployed ({Owner(service.Managed, service.Environment)}). A job of the same name would replace it. Remove " +
-                    "it yourself if it is no longer needed, or set appPrefix so this environment's names differ.");
-            }
-
-            var job = await client.GetJobOwnershipAsync(app.Name, ct);
-            if (job.Exists && !AcaOwnership.IsOurs(job.Managed, job.Environment, cfg.DeployifyEnvironment))
-            {
-                return JobRunResult.Failed(
-                    $"a Container Apps job named {client.App(app.Name)} is in {cfg.ResourceGroup}, and it isn't one this " +
-                    $"environment created ({Owner(job.Managed, job.Environment)}). Remove it yourself if it is no longer " +
-                    "needed, or set appPrefix so this environment's names differ.");
-            }
-
-            await EnsureEnvironmentAsync(cfg, client, ct);
-            await EnsureVolumesAsync(app, cfg, client, ct);
-            await SyncSecretsAsync(app, request.Config, cfg, KeyVaultClientFactory(cfg.SubscriptionId), ct);
-
-            // This environment's app of this name (from when the job ran as a service) would keep running it.
-            if (service is not null)
-            {
-                await client.DeleteAppAsync(app.Name, ct);
-                request.OnProgress?.Invoke($"removed Container App {app.Name} from when it ran as a service");
-            }
-
-            var granted = await EnsureSystemIdentityAsync(app, request.Config, cfg, client, spec, job: true, ct);
-            await DeployGrantedAsync(app.Name, granted, () => client.DeployJobAsync(spec, app.Name, ct), ct);
-            execution = await client.StartJobAsync(app.Name, ct);
+            execution = await client!.StartJobAsync(app!.Name, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -126,6 +93,83 @@ public sealed partial class AcaDeploymentTarget : IJobTarget
 
             await JobPollDelay(JobPollInterval, ct);
         }
+    }
+
+    /// <summary>
+    /// Creates or updates the Container Apps job, without starting it, or says why not. Nothing changes when an app or job of its
+    /// name isn't this environment's.
+    /// </summary>
+    private async Task<(AcaApp? App, AcaCliClient? Client, JobRunResult? Failure)> DeployJobAsync(
+        AspireManifest manifest, EnvironmentConfig config, string outputDirectory, string name, TimeSpan timeout, string? schedule,
+        Action<string>? onProgress, CancellationToken ct)
+    {
+        var cfg = GetConfig(config);
+        if (string.IsNullOrWhiteSpace(cfg.SubscriptionId))
+        {
+            cfg.SubscriptionId = await Client(cfg).GetCurrentSubscriptionAsync(ct) ?? string.Empty;
+        }
+
+        var app = (await _generator.GenerateAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == name);
+        if (app is null)
+        {
+            return (null, null, JobRunResult.Failed("not a Container App in this manifest"));
+        }
+
+        var client = Client(cfg);
+        try
+        {
+            var spec = await _generator.WriteJobSpecAsync(app, config, cfg, Path.Combine(outputDirectory, "jobs"),
+                timeout, ct, schedule);
+
+            // Before anything changes: the app and the job of this name must be this environment's, if they exist.
+            var service = (await client.ListAppsAsync(ct)).FirstOrDefault(a => a.Service == app.Name);
+            if (service is not null && !AcaOwnership.IsOurs(service.Managed, service.Environment, cfg.DeployifyEnvironment))
+            {
+                return Refused(
+                    $"a Container App named {client.App(app.Name)} is in {cfg.ResourceGroup}, and it isn't one this environment " +
+                    $"deployed ({Owner(service.Managed, service.Environment)}). A job of the same name would replace it. Remove " +
+                    "it yourself if it is no longer needed, or set appPrefix so this environment's names differ.");
+            }
+
+            var job = await client.GetJobOwnershipAsync(app.Name, ct);
+            if (job.Exists && !AcaOwnership.IsOurs(job.Managed, job.Environment, cfg.DeployifyEnvironment))
+            {
+                return Refused(
+                    $"a Container Apps job named {client.App(app.Name)} is in {cfg.ResourceGroup}, and it isn't one this " +
+                    $"environment created ({Owner(job.Managed, job.Environment)}). Remove it yourself if it is no longer " +
+                    "needed, or set appPrefix so this environment's names differ.");
+            }
+
+            await EnsureEnvironmentAsync(cfg, client, ct);
+            await EnsureVolumesAsync(app, cfg, client, ct);
+            await SyncSecretsAsync(app, config, cfg, KeyVaultClientFactory(cfg.SubscriptionId), ct);
+
+            // This environment's app of this name (from when the job ran as a service) would keep running it.
+            if (service is not null)
+            {
+                await client.DeleteAppAsync(app.Name, ct);
+                onProgress?.Invoke($"removed Container App {app.Name} from when it ran as a service");
+            }
+
+            // Azure doesn't say that a job can change what starts it, so one that does is made anew,
+            // once everything it needs is there.
+            var trigger = schedule is null ? "Manual" : "Schedule";
+            if (job.Exists && await client.GetJobTriggerAsync(app.Name, ct) is ("Manual" or "Schedule" or "Event") and var current && current != trigger)
+            {
+                await client.DeleteJobAsync(app.Name, ct);
+                onProgress?.Invoke($"removed Container Apps job {app.Name}, to make it anew as a {(schedule is null ? "run-once" : "scheduled")} one");
+            }
+
+            var granted = await EnsureSystemIdentityAsync(app, config, cfg, client, spec, job: true, ct);
+            await DeployGrantedAsync(app.Name, granted, () => client.DeployJobAsync(spec, app.Name, ct), ct);
+            return (app, client, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Refused(ex.Message);
+        }
+
+        static (AcaApp?, AcaCliClient?, JobRunResult?) Refused(string reason) => (null, null, JobRunResult.Failed(reason));
     }
 
     /// <summary>How the execution ended, for a final status; null while it runs (or its status is unknown).</summary>

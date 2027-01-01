@@ -48,10 +48,14 @@ internal sealed record JsonPlan(
     string? BlockedReason,
     IReadOnlyList<JsonManifestFinding> ManifestFindings,
     IReadOnlyList<JsonPlanJob> Jobs,
+    IReadOnlyList<JsonPlanScheduledJob> ScheduledJobs,
     string? Fingerprint);
 
 /// <summary>A run-once job apply runs, in order: after <c>needs</c> and the jobs in <c>after</c>.</summary>
 internal sealed record JsonPlanJob(string Name, IReadOnlyList<string> Needs, IReadOnlyList<string> After, IReadOnlyList<string> WaitedOnBy);
+
+/// <summary>A scheduled job apply deploys, after every service. <c>schedule</c> is a cron expression, in UTC.</summary>
+internal sealed record JsonPlanScheduledJob(string Name, string Schedule);
 
 internal sealed record JsonPlanUnknown(string Service, string Reason);
 

@@ -219,12 +219,14 @@ service.
 
 `runOnce` makes a resource a [run-once job](/Deployify/guides/jobs/) that runs on every apply, after
 the services it uses and before the others (`true`), or deploys a resource the AppHost waits for
-with `WaitForCompletion` as a service instead (`false`). `jobTimeoutSeconds` (default 600) is how
-long a job may run.
+with `WaitForCompletion` as a service instead (`false`). `schedule` makes
+it a [scheduled job](/Deployify/guides/jobs/#scheduled-jobs), or changes the schedule the AppHost gives it: a cron
+expression, in UTC. `jobTimeoutSeconds` is how long a job may run (default 600, or 1800 for a scheduled one).
 
 ```json
 "serviceOverrides": {
-  "migrations": { "runOnce": true, "jobTimeoutSeconds": 900 }
+  "migrations": { "runOnce": true, "jobTimeoutSeconds": 900 },
+  "cleanup":    { "schedule": "0 3 * * *" }
 }
 ```
 

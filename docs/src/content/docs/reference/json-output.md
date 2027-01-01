@@ -98,6 +98,9 @@ Every command writes the same envelope; `result` holds the command's own documen
   ],
   "jobs": [
     { "name": "migrations", "needs": ["postgres"], "after": [], "waitedOnBy": ["api"] }
+  ],
+  "scheduledJobs": [
+    { "name": "cleanup", "schedule": "0 3 * * *" }
   ]
 }
 ```
@@ -114,6 +117,7 @@ Every command writes the same envelope; `result` holds the command's own documen
 | `blocked` | `true` when `apply` would refuse because of `manifestFindings`: an error, or a warning with `--strict`. The exit code is then `1`, and `blockedReason` and `error` say why. |
 | `manifestFindings` | What the manifest audit found: resources that won't be deployed and parameters without a value, each with `severity` `info` (listed under `ignoreResources`), `warning` (nothing deployed depends on it) or `error` (a deployed service does). |
 | `jobs` | [Run-once jobs](/Deployify/guides/jobs/) `apply` runs, in order, on every apply: each after the services in `needs` (deployed and healthy first) and the jobs in `after`, and before the resources in `waitedOnBy` and every other service. Running a job isn't a change, so it doesn't affect `upToDate`. |
+| `scheduledJobs` | [Scheduled jobs](/Deployify/guides/jobs/#scheduled-jobs) `apply` creates or updates, after every service. `schedule` is a cron expression, in UTC. They aren't compared, so they don't affect `upToDate`. |
 | `fingerprint` | SHA-256 of what `apply` would deploy: the AppHost's manifest, the environment's settings (with its base environments merged in), the Deployify version and the plugin lock file. The image digests `promote` records are left out; `promote`'s own fingerprint covers those. Pass it to `apply --expect-fingerprint` to hold a later run to this plan: [see below](#holding-a-run-to-its-preview). |
 
 To gate a pipeline on changes, test `upToDate`, or use `deployify ci --fail-on-changes`.

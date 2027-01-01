@@ -6,7 +6,7 @@ using Deployify.Core.Models;
 
 namespace Deployify.Core.Jobs;
 
-/// <summary>One run-once job, with what has to happen before it.</summary>
+/// <summary>One job, with what has to happen before it.</summary>
 public sealed class PlannedJob
 {
     public required string Name { get; init; }
@@ -23,7 +23,10 @@ public sealed class PlannedJob
     /// <summary>Resources the AppHost has wait for this job with <c>WaitForCompletion</c>.</summary>
     public IReadOnlyList<string> WaitedOnBy { get; init; } = [];
 
-    /// <summary>How long the job may run before apply stops (<c>JobTimeoutSeconds</c>).</summary>
+    /// <summary>A scheduled job's cron expression; null for a run-once job.</summary>
+    public string? Schedule { get; init; }
+
+    /// <summary>How long the job may run (<c>JobTimeoutSeconds</c>).</summary>
     public TimeSpan Timeout { get; init; } = JobPlan.DefaultTimeout;
 }
 
@@ -31,23 +34,35 @@ public sealed class PlannedJob
 /// How the manifest's run-once jobs fit into an apply. Apply deploys
 /// <see cref="Prerequisites"/> first (waiting for them to be healthy), then runs
 /// <see cref="Jobs"/> in order, each to completion, then deploys everything else. A failed job
-/// stops the apply before the services that come after it.
+/// stops the apply before the services that come after it. The <see cref="Scheduled"/> jobs are deployed at the end.
 /// </summary>
 public sealed class JobPlan
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(10);
 
-    public static readonly JobPlan Empty = new([], [], []);
+    /// <summary>For one run of a scheduled job. Nobody waits for it, so it gets more time.</summary>
+    public static readonly TimeSpan DefaultScheduledTimeout = TimeSpan.FromMinutes(30);
 
-    private JobPlan(IReadOnlyList<PlannedJob> jobs, IReadOnlyList<string> prerequisites, IReadOnlyList<ManifestDiagnostic> problems)
+    public static readonly JobPlan Empty = new([], [], [], []);
+
+    private JobPlan(
+        IReadOnlyList<PlannedJob> jobs, IReadOnlyList<PlannedJob> scheduled, IReadOnlyList<string> prerequisites,
+        IReadOnlyList<ManifestDiagnostic> problems)
     {
         Jobs = jobs;
+        Scheduled = scheduled;
         Prerequisites = prerequisites;
         Problems = problems;
     }
 
-    /// <summary>The jobs in the order they run.</summary>
+    /// <summary>The run-once jobs in the order they run.</summary>
     public IReadOnlyList<PlannedJob> Jobs { get; }
+
+    /// <summary>
+    /// The scheduled jobs, by name. Apply deploys them last, so a deploy that fails or is rolled back leaves the
+    /// versions that were running on their schedule.
+    /// </summary>
+    public IReadOnlyList<PlannedJob> Scheduled { get; }
 
     /// <summary>Services deployed before the jobs: everything any job needs. Sorted by name.</summary>
     public IReadOnlyList<string> Prerequisites { get; }
@@ -55,6 +70,7 @@ public sealed class JobPlan
     /// <summary>Errors that stop a deploy: an impossible order, or a job that can't run.</summary>
     public IReadOnlyList<ManifestDiagnostic> Problems { get; }
 
+    /// <summary>Whether apply runs jobs; it says nothing about <see cref="Scheduled"/> ones.</summary>
     public bool HasJobs => Jobs.Count > 0;
 
     /// <summary>
@@ -74,11 +90,22 @@ public sealed class JobPlan
                 problems.Add(new(name, null, ManifestDiagnosticSeverity.Warning,
                     $"serviceOverrides.{name}.runOnce is set, but '{name}' isn't in the manifest; remove the setting."));
             }
+
+            if (over.Schedule is not null && !resources.ContainsKey(name))
+            {
+                problems.Add(new(name, null, ManifestDiagnosticSeverity.Warning,
+                    $"serviceOverrides.{name}.schedule is set, but '{name}' isn't in the manifest; remove the setting."));
+            }
+            else if (over.Schedule is not null && over.RunOnce is { } runOnce)
+            {
+                problems.Add(new(name, null, ManifestDiagnosticSeverity.Error,
+                    $"serviceOverrides.{name} has both a schedule and runOnce: {(runOnce ? "true" : "false")}. Keep the one you mean."));
+            }
         }
 
         if (jobNames.Count == 0)
         {
-            return problems.Count == 0 ? Empty : new JobPlan([], [], problems);
+            return problems.Count == 0 ? Empty : new JobPlan([], [], [], problems);
         }
 
         var jobs = jobNames.ToHashSet(StringComparer.Ordinal);
@@ -86,7 +113,7 @@ public sealed class JobPlan
         {
             var resource = resources[name];
             problems.Add(new(name, resource.Type, ManifestDiagnosticSeverity.Error,
-                $"'{name}' ({resource.Type}) is a run-once job ({Origin(name, config)}), but it has nothing to run: " +
+                $"'{name}' ({resource.Type}) is a {KindOf(name)} ({Origin(name, config, manifest)}), but it has nothing to run: " +
                 "only projects and containers with an image or a Dockerfile build can run as jobs."));
         }
 
@@ -96,8 +123,28 @@ public sealed class JobPlan
             foreach (var job in Direct(resource).Where(jobs.Contains))
             {
                 problems.Add(new(name, resource.Type, ManifestDiagnosticSeverity.Error,
-                    $"'{name}' uses '{job}', which is a run-once job ({Origin(job, config)}) and isn't running after apply. " +
+                    $"'{name}' uses '{job}', which is a {KindOf(job)} ({Origin(job, config, manifest)}) and isn't running after apply. " +
                     $"Remove the reference, or set serviceOverrides.{job}.runOnce to false to deploy '{job}' as a service."));
+            }
+        }
+
+        // Nothing can wait for a job that runs when its time comes.
+        foreach (var name in jobNames.Where(n => resources[n].JobSchedule is not null))
+        {
+            var resource = resources[name];
+            if (CronSchedule.Problem(resource.JobSchedule!) is { } wrong)
+            {
+                problems.Add(new(name, resource.Type, ManifestDiagnosticSeverity.Error,
+                    $"The schedule '{resource.JobSchedule}' of '{name}' ({Origin(name, config, manifest)}) isn't a cron expression: {wrong}."));
+            }
+
+            foreach (var (waiting, other) in resources.Where(kv => kv.Key != name && (
+                         JobAnnotations.Names(kv.Value, JobAnnotations.WaitsForCompletion).Contains(name) ||
+                         (kv.Value.IsJob && Direct(kv.Value).Contains(name)))).OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                problems.Add(new(waiting, other.Type, ManifestDiagnosticSeverity.Error,
+                    $"'{waiting}' waits for or uses '{name}', which runs on a schedule ({Origin(name, config, manifest)}), not during apply. " +
+                    $"Remove that from the AppHost, or set serviceOverrides.{name}.runOnce to true to run it on every apply instead."));
             }
         }
 
@@ -122,6 +169,7 @@ public sealed class JobPlan
             }
 
             config.ServiceOverrides.TryGetValue(job, out var over);
+            var schedule = resources[job].JobSchedule;
             planned[job] = new PlannedJob
             {
                 Name = job,
@@ -130,8 +178,17 @@ public sealed class JobPlan
                 WaitedOnBy = [.. resources
                     .Where(kv => kv.Key != job && JobAnnotations.Names(kv.Value, JobAnnotations.WaitsForCompletion).Contains(job))
                     .Select(kv => kv.Key).Order(StringComparer.Ordinal)],
-                Timeout = over?.JobTimeoutSeconds is > 0 and var seconds ? TimeSpan.FromSeconds(seconds) : DefaultTimeout
+                Schedule = schedule,
+                Timeout = over?.JobTimeoutSeconds is > 0 and var seconds ? TimeSpan.FromSeconds(seconds)
+                    : schedule is null ? DefaultTimeout : DefaultScheduledTimeout
             };
+        }
+
+        // Scheduled jobs come last, when everything they could need runs. They take no part in the order.
+        var scheduled = planned.Values.Where(j => j.Schedule is not null).OrderBy(j => j.Name, StringComparer.Ordinal).ToList();
+        foreach (var job in scheduled)
+        {
+            planned.Remove(job.Name);
         }
 
         // A service the jobs need can't itself wait for a job: it would have to run both before and after it.
@@ -151,7 +208,7 @@ public sealed class JobPlan
         var done = new HashSet<string>(StringComparer.Ordinal);
         while (done.Count < planned.Count)
         {
-            var next = planned.Values.Where(j => !done.Contains(j.Name) && j.After.All(done.Contains)).ToList();
+            var next = planned.Values.Where(j => !done.Contains(j.Name) && j.After.All(a => done.Contains(a) || !planned.ContainsKey(a))).ToList();
             if (next.Count == 0)
             {
                 var cycle = planned.Keys.Where(k => !done.Contains(k)).Order(StringComparer.Ordinal).ToList();
@@ -165,7 +222,9 @@ public sealed class JobPlan
             done.UnionWith(next.Select(j => j.Name));
         }
 
-        return new JobPlan(order, [.. prerequisites], problems);
+        return new JobPlan(order, scheduled, [.. prerequisites], problems);
+
+        string KindOf(string name) => resources[name].JobSchedule is null ? "run-once job" : "scheduled job";
 
         // What a resource uses directly: references (workloads, filled in from placeholders) and
         // the resources it waits for to start or be healthy.
@@ -212,9 +271,11 @@ public sealed class JobPlan
     }
 
     /// <summary>Where a job comes from, for messages.</summary>
-    private static string Origin(string name, EnvironmentConfig config)
+    private static string Origin(string name, EnvironmentConfig config, AspireManifest manifest)
         => config.ServiceOverrides.TryGetValue(name, out var o) && o.RunOnce == true
             ? $"serviceOverrides.{name}.runOnce"
+            : o?.Schedule is not null ? $"serviceOverrides.{name}.schedule"
+            : manifest.Resources.GetValueOrDefault(name)?.JobSchedule is not null ? "WithDeployifySchedule in the AppHost"
             : "the AppHost waits for it with WaitForCompletion";
 
     /// <summary>"migrations (after postgres)", one line per job, for plan output.</summary>
@@ -235,4 +296,7 @@ public sealed class JobPlan
             parts.Add(j.WaitedOnBy.Count > 0 ? $"before {string.Join(", ", j.WaitedOnBy)}" : "before the other services");
             return $"{j.Name} ({string.Join("; ", parts)})";
         });
+
+    /// <summary>"cleanup (0 3 * * * UTC)", one line per scheduled job, for plan output.</summary>
+    public IEnumerable<string> DescribeScheduled() => Scheduled.Select(j => $"{j.Name} ({j.Schedule} UTC)");
 }

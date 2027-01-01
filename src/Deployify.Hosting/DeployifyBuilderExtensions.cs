@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Pipelines;
+using Deployify.Core.Jobs;
 using Deployify.Hosting;
 using Deployify.Target.AzureContainerApps;
 
@@ -88,16 +89,51 @@ public static class DeployifyBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(configure);
 
-        // Without AddDeployify nothing would write the settings into the manifest, and they'd be ignored without a word.
+        RequireDeployify(builder, nameof(WithDeployifyContainerApp));
+        return builder.WithAnnotation(new DeployifyContainerAppAnnotation(configure), ResourceAnnotationMutationBehavior.Append);
+    }
+
+    /// <summary>
+    /// Deploys this resource as a scheduled job instead of a service: the platform starts it at the times of
+    /// <paramref name="cron"/>, and it runs until it exits. Deployify can do this on Azure Container Apps; on a target
+    /// that can't, a deploy stops before anything changes. An environment can set another schedule in its service
+    /// overrides. Needs <see cref="AddDeployify"/>, which writes it into the manifest. Locally the resource runs as it
+    /// always did, when the AppHost starts.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// builder.AddDotnetProject("cleanup", "../Cleanup/Cleanup.csproj")
+    ///     .WithReference(db)
+    ///     .WithDeployifySchedule("0 3 * * *"); // every night at 03:00 UTC
+    /// </code>
+    /// </example>
+    /// <param name="builder">A project or container that does its work and exits.</param>
+    /// <param name="cron">Five fields, in UTC: minute, hour, day of the month, month, day of the week.</param>
+    public static IResourceBuilder<T> WithDeployifySchedule<T>(this IResourceBuilder<T> builder, string cron)
+        where T : IResource
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(cron);
+        if (CronSchedule.Problem(cron) is { } problem)
+        {
+            throw new ArgumentException($"'{cron}' isn't a cron expression: {problem}.", nameof(cron));
+        }
+
+        RequireDeployify(builder, nameof(WithDeployifySchedule));
+        return builder.WithAnnotation(new DeployifyScheduleAnnotation(cron.Trim()), ResourceAnnotationMutationBehavior.Replace);
+    }
+
+    /// <summary>Without AddDeployify nothing would write the setting into the manifest, and it'd be ignored without a word.</summary>
+    private static void RequireDeployify<T>(IResourceBuilder<T> builder, string method)
+        where T : IResource
+    {
         if (builder.ApplicationBuilder.ExecutionContext.IsPublishMode)
         {
             builder.ApplicationBuilder.Eventing.Subscribe<BeforeStartEvent>((e, _) =>
                 e.Model.Resources.OfType<DeployifyEnvironmentResource>().Any()
                     ? System.Threading.Tasks.Task.CompletedTask
                     : throw new DistributedApplicationException(
-                        $"'{builder.Resource.Name}' uses WithDeployifyContainerApp, which needs builder.AddDeployify() in the AppHost."));
+                        $"'{builder.Resource.Name}' uses {method}, which needs builder.AddDeployify() in the AppHost."));
         }
-
-        return builder.WithAnnotation(new DeployifyContainerAppAnnotation(configure), ResourceAnnotationMutationBehavior.Append);
     }
 }

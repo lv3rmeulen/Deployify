@@ -31,11 +31,33 @@ internal static class PlanOutput
             line += $", [aqua]{plan.Jobs.Count} job(s) to run ({Markup.Escape(string.Join(", ", plan.Jobs.Select(j => j.Name)))})[/]";
         }
 
+        if (plan.ScheduledJobs.Count > 0)
+        {
+            line += $", [aqua]{plan.ScheduledJobs.Count} scheduled job(s) ({Markup.Escape(string.Join(", ", plan.ScheduledJobs.Select(j => j.Name)))})[/]";
+        }
+
         return line + ".";
     }
 
-    /// <summary>The "Runs once" section: each job, in order, with what comes before and after it.</summary>
+    /// <summary>The jobs: those that run once, in order, with what comes before and after each, and those on a schedule.</summary>
     public static void PrintJobs(PlanResult plan)
+    {
+        PrintRunOnce(plan);
+        if (plan.ScheduledJobs.Count == 0)
+        {
+            return;
+        }
+
+        AnsiConsole.MarkupLine("[aqua]▸ Runs on a schedule (UTC)[/]");
+        foreach (var job in plan.ScheduledJobs)
+        {
+            AnsiConsole.MarkupLineInterpolated($"  [bold aqua]{job.Name}[/] [dim]{job.Schedule}[/]");
+        }
+
+        AnsiConsole.WriteLine();
+    }
+
+    private static void PrintRunOnce(PlanResult plan)
     {
         if (plan.Jobs.Count == 0)
         {

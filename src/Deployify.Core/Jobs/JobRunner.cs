@@ -13,7 +13,7 @@ namespace Deployify.Core.Jobs;
 public static class JobRunner
 {
     /// <summary>
-    /// The message for a target that can't run jobs, or null when it can (or there are none).
+    /// The message for a target that can't run the jobs, or can't schedule them; null when it can (or there are none).
     /// Deploys stop on it before anything changes.
     /// </summary>
     public static string? Unsupported(IDeploymentTarget target, JobPlan plan)
@@ -21,7 +21,10 @@ public static class JobRunner
             ? $"{target.DisplayName} can't run run-once jobs yet, and this app has {Names(plan)}. " +
               $"Set serviceOverrides.{plan.Jobs[0].Name}.runOnce to false to deploy it as a service instead, " +
               "or run it yourself before deploying."
-            : null;
+            : plan.Scheduled.Count > 0 && target.GetCapability<IScheduledJobTarget>() is null
+                ? $"{target.DisplayName} can't run scheduled jobs yet, and '{plan.Scheduled[0].Name}' is one. Set " +
+                  $"serviceOverrides.{plan.Scheduled[0].Name}.runOnce to false to deploy it as a service instead, or to true to run it on every apply."
+                : null;
 
     /// <summary>
     /// Runs every job in <paramref name="plan"/>'s order, stopping at the first failure. Returns
@@ -88,10 +91,61 @@ public static class JobRunner
     }
 
     /// <summary>
+    /// Deploys the scheduled jobs, stopping at the first failure. Run once every service is deployed. Returns one
+    /// result per job it deployed.
+    /// </summary>
+    public static async Task<IReadOnlyList<DeploymentResult>> DeployScheduledAsync(
+        IDeploymentTarget target, AspireManifest manifest, EnvironmentConfig config, string outputDirectory,
+        JobPlan plan, Action<RolloutProgress>? report, CancellationToken ct)
+    {
+        var results = new List<DeploymentResult>();
+        if (plan.Scheduled.Count == 0)
+        {
+            return results;
+        }
+
+        var jobs = target.GetCapability<IScheduledJobTarget>()
+                   ?? throw new InvalidOperationException(Unsupported(target, plan));
+        foreach (var job in plan.Scheduled)
+        {
+            report?.Invoke(new RolloutProgress(RolloutProgressKind.Info, job.Name, $"deploying scheduled job ({job.Schedule} UTC)"));
+            JobRunResult deployed;
+            try
+            {
+                deployed = await jobs.DeployScheduledJobAsync(new ScheduledJobRequest
+                {
+                    Manifest = manifest.ForJob(job.Name),
+                    Config = config,
+                    OutputDirectory = outputDirectory,
+                    Job = job.Name,
+                    Schedule = job.Schedule!,
+                    Timeout = job.Timeout,
+                    OnProgress = line => report?.Invoke(new RolloutProgress(RolloutProgressKind.Info, job.Name, line))
+                }, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                deployed = JobRunResult.Failed(ex.Message);
+            }
+
+            var error = deployed.Success ? null : $"scheduled job not deployed: {deployed.Detail ?? "no reason given"}";
+            report?.Invoke(new RolloutProgress(deployed.Success ? RolloutProgressKind.Success : RolloutProgressKind.Error, job.Name,
+                error ?? "scheduled job deployed"));
+            results.Add(new DeploymentResult { ServiceName = job.Name, DeploymentId = deployed.RunId, Success = deployed.Success, Error = error });
+            if (!deployed.Success)
+            {
+                break;
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>
     /// A plain apply (no health-gated rollout) of a manifest with jobs: the services the jobs
     /// need, one at a time and each waited on until healthy where the target can tell; then the
     /// jobs; then the target's own apply of everything, which leaves those first services as they
-    /// are. Without jobs it is just <see cref="IDeploymentTarget.ApplyAsync"/>. A failure stops
+    /// are; then the scheduled jobs. Without jobs it is just <see cref="IDeploymentTarget.ApplyAsync"/>. A failure stops
     /// the apply where it is: nothing after a failed job is deployed.
     /// </summary>
     public static async Task<IReadOnlyList<DeploymentResult>> ApplyAsync(
@@ -100,7 +154,7 @@ public static class JobRunner
     {
         if (plan is not { HasJobs: true })
         {
-            return await target.ApplyAsync(manifest, config, outputDirectory, ct);
+            return await WithScheduledAsync(await target.ApplyAsync(manifest, config, outputDirectory, ct));
         }
 
         options ??= new RolloutOptions();
@@ -168,7 +222,24 @@ public static class JobRunner
 
         var rest = await target.ApplyAsync(manifest, config, outputDirectory, ct);
         var restNames = rest.Select(r => r.ServiceName).ToHashSet(StringComparer.Ordinal);
-        return [.. jobs, .. results.Where(r => !restNames.Contains(r.ServiceName)), .. rest];
+        return await WithScheduledAsync([.. jobs, .. results.Where(r => !restNames.Contains(r.ServiceName)), .. rest]);
+
+        async Task<IReadOnlyList<DeploymentResult>> WithScheduledAsync(IReadOnlyList<DeploymentResult> applied)
+        {
+            if (plan is not { Scheduled.Count: > 0 })
+            {
+                return applied;
+            }
+
+            if (applied.Any(r => !r.Success))
+            {
+                report?.Invoke(new RolloutProgress(RolloutProgressKind.Warning, null,
+                    "A service failed, so the scheduled jobs were not deployed."));
+                return applied;
+            }
+
+            return [.. applied, .. await DeployScheduledAsync(target, manifest, config, outputDirectory, plan, report, ct)];
+        }
     }
 
     private static string Names(JobPlan plan)

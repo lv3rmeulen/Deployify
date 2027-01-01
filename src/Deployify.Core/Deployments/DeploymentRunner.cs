@@ -217,6 +217,11 @@ public sealed class DeploymentRunner(DeploymentSession session)
                 Reporter.Info($"Runs once: {job}");
             }
 
+            foreach (var job in session.Jobs.DescribeScheduled())
+            {
+                Reporter.Info($"Runs on a schedule: {job}");
+            }
+
             await stage.CompleteAsync(Describe(plan),
                 plan.UnknownCount > 0 || plan.Skipped.Count > 0 ? DeploymentStageOutcome.Warning : DeploymentStageOutcome.Succeeded, ct);
         }

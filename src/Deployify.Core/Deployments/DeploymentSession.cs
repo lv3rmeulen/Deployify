@@ -102,6 +102,7 @@ public sealed record DeploymentSession(
     {
         plan.Skipped = [.. ManifestAudit.Skipped];
         plan.Jobs = [.. Jobs.Jobs.Select(j => new PlanJob(j.Name, j.Needs, j.After, j.WaitedOnBy))];
+        plan.ScheduledJobs = [.. Jobs.Scheduled.Select(j => new PlanScheduledJob(j.Name, j.Schedule!))];
         return plan;
     }
 

@@ -31,8 +31,9 @@ public sealed class RolloutRequest
     public Func<RolloutRecord, CancellationToken, Task>? OnJournalSaved { get; init; }
 
     /// <summary>
-    /// The manifest's run-once jobs. The services they need are rolled out first, then the jobs
-    /// run, then the other services; a failed job fails the rollout (and rolls back what it touched).
+    /// The manifest's jobs. The services the run-once ones need are rolled out first, then the jobs
+    /// run, then the other services, and last the scheduled jobs are deployed; a failed job fails the rollout (and rolls
+    /// back what it touched).
     /// </summary>
     public JobPlan? Jobs { get; init; }
 }
@@ -255,6 +256,11 @@ public sealed class RolloutEngine
                     failure = await ProgressAsync(svc, strategy);
                 }
             }
+
+            if (failure is null && jobPlan.Scheduled.Count > 0)
+            {
+                failure = await DeployScheduledAsync();
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -279,6 +285,19 @@ public sealed class RolloutEngine
                 await journal.LogAsync(r.ServiceName, r.Success
                     ? "job completed" + (r.DeploymentId is { } id ? $" ({id})" : "")
                     : r.Error ?? "job failed");
+            }
+
+            return results.FirstOrDefault(r => !r.Success) is { } failed ? $"{failed.ServiceName}: {failed.Error}" : null;
+        }
+
+        // The scheduled jobs, once everything is healthy: a rollout that fails leaves the ones that were there.
+        async Task<string?> DeployScheduledAsync()
+        {
+            var results = await JobRunner.DeployScheduledAsync(target, manifest, config, request.OutputDirectory, jobPlan,
+                p => request.OnProgress?.Invoke(p), ct);
+            foreach (var r in results)
+            {
+                await journal.LogAsync(r.ServiceName, r.Error ?? "scheduled job deployed");
             }
 
             return results.FirstOrDefault(r => !r.Success) is { } failed ? $"{failed.ServiceName}: {failed.Error}" : null;

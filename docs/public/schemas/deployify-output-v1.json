@@ -472,6 +472,26 @@
               }
             }
           }
+        },
+        "scheduledJobs": {
+          "type": "array",
+          "description": "Scheduled jobs, which apply creates or updates after every service and the platform then starts.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "schedule"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "schedule": {
+                "type": "string",
+                "description": "A cron expression of five fields, in UTC."
+              }
+            }
+          }
         }
       }
     },

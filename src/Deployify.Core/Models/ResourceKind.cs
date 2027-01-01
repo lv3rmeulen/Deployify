@@ -26,8 +26,8 @@ public enum ResourceKind
     Unknown,
 
     /// <summary>
-    /// A project or container that runs once, to completion, during apply (a database migration):
-    /// Aspire's <c>WaitForCompletion</c>, or <c>RunOnce</c> in the environment's service overrides.
+    /// A project or container that runs to completion: once during apply (a database migration; Aspire's
+    /// <c>WaitForCompletion</c>, or <c>RunOnce</c> in the environment's service overrides), or on a schedule.
     /// </summary>
     Job
 }

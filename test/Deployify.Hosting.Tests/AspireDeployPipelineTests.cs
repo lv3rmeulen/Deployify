@@ -279,6 +279,36 @@ public sealed class AspireDeployPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task AScheduledJob_ReachesTheTarget_AfterTheServices()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await WriteStateAsync(ct);
+        var target = FakeTarget(schedulesJobs: true);
+        ((IScheduledJobTarget)target).DeployScheduledJobAsync(default!, ct).ReturnsForAnyArgs(JobRunResult.Succeeded(null));
+        var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
+        builder.AddDotnetProject("api", WriteProject("Api"));
+        builder.AddDotnetProject("cleanup", WriteProject("Cleanup")).WithDeployifySchedule("0 3 * * *");
+        builder.AddDeployify(configure: o =>
+        {
+            o.AutoApprove = true;
+            o.ImageTag = "build-42";
+        }).Resource.ConfigureServices = s => s.AddSingleton<IDeploymentTargetFactory>(new DeploymentTargetFactory([target]));
+
+        await RunAsync(builder, ct);
+
+        var calls = target.ReceivedCalls().Where(c => c.GetMethodInfo().Name is "ApplyAsync" or "DeployScheduledJobAsync").ToList();
+        calls.Select(c => c.GetMethodInfo().Name).ShouldBe(["ApplyAsync", "DeployScheduledJobAsync"]);
+        ((AspireManifest)calls[0].GetArguments()[0]!).Resources["cleanup"].IsDeployable.ShouldBeFalse("it isn't a service");
+        var request = (ScheduledJobRequest)calls[1].GetArguments()[0]!;
+        (request.Job, request.Schedule).ShouldBe(("cleanup", "0 3 * * *"));
+    }
+
+    [Fact]
+    public void AScheduleThatIsntOne_IsAnErrorInTheAppHost()
+        => Should.Throw<ArgumentException>(() => CreateBuilder([]).AddDotnetProject("cleanup", WriteProject("Cleanup")).WithDeployifySchedule("daily"))
+            .Message.ShouldContain("cron");
+
+    [Fact]
     public async Task ContainerAppSettings_WithoutAddDeployify_AreAnError()
     {
         var builder = CreateBuilder(["--operation", "publish", "--step", "publish-manifest", "--output-path", Path.Combine(_appHost, "out")]);
@@ -321,9 +351,10 @@ public sealed class AspireDeployPipelineTests : IDisposable
             }
         }, _appHost, ct);
 
-    private static IDeploymentTarget FakeTarget(bool runsJobs = false)
+    private static IDeploymentTarget FakeTarget(bool runsJobs = false, bool schedulesJobs = false)
     {
-        var target = runsJobs ? Substitute.For<IDeploymentTarget, IJobTarget>() : Substitute.For<IDeploymentTarget>();
+        var target = schedulesJobs ? Substitute.For<IDeploymentTarget, IScheduledJobTarget>()
+            : runsJobs ? Substitute.For<IDeploymentTarget, IJobTarget>() : Substitute.For<IDeploymentTarget>();
         target.TargetType.Returns(DeploymentTargetType.Compose);
         target.DisplayName.Returns("Fake Compose");
         target.ExplainAsync(Arg.Any<AspireManifest>(), Arg.Any<EnvironmentConfig>(), Arg.Any<CancellationToken>())

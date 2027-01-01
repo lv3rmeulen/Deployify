@@ -81,5 +81,7 @@ Smaller limitations are described on the page they apply to:
   deploy with jobs stops before anything changes; set the job's `runOnce` to `false` to deploy it as
   a service. On ECS a job is a standalone task, which can't use Service Connect. A job runs on every
   apply, not only when it changed. ([Run-once jobs](/Deployify/guides/jobs/))
+- Only Azure Container Apps runs [scheduled jobs](/Deployify/guides/jobs/#scheduled-jobs). On any other target, a deploy
+  with one stops before anything changes.
 - Radius (plugin) runs databases as plain containers without persistent storage, doesn't use recipes
   yet, and a changed secret doesn't show in `plan`. ([Radius](/Deployify/targets/radius/))

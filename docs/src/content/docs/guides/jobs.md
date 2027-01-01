@@ -1,6 +1,6 @@
 ---
-title: "Run-once jobs (database migrations)"
-description: "Run a migration or seed project once on every apply, after what it needs and before the services that wait for it."
+title: "Jobs (database migrations, scheduled work)"
+description: "Run a migration or seed project once on every apply, after what it needs and before the services that wait for it, or a project on a schedule."
 ---
 
 Many Aspire apps have a project that does one thing and exits, such as applying database
@@ -71,6 +71,45 @@ service overrides:
 
 `plan --output json` has them under [`jobs`](/Deployify/reference/json-output/#plan).
 
+## Scheduled jobs
+
+A project that has to run at set times, such as a nightly clean-up, can be a scheduled job instead of a service
+with a timer. Azure Container Apps is the only target that runs them so far. On any other, a deploy with a scheduled job
+stops before anything changes.
+
+```csharp
+builder.AddDotnetProject("cleanup", "../Shop.Cleanup/Shop.Cleanup.csproj")
+    .WithReference(db)
+    .WithDeployifySchedule("0 3 * * *"); // every night at 03:00 UTC
+
+builder.AddDeployify();
+```
+
+Locally nothing changes: the project runs when the AppHost starts.
+
+The schedule is a cron expression of five fields, **in UTC**: minute, hour, day of the month, month and day of the week
+(0-6 from Sunday, or `MON`). Deployify checks it before it deploys. An environment can set another one, or make a resource a
+scheduled job without Deployify.Hosting:
+
+```json
+"serviceOverrides": {
+  "cleanup": { "schedule": "0 */6 * * *", "jobTimeoutSeconds": 3600 }
+}
+```
+
+- **Deploying** creates or updates the job and doesn't start a run. That happens last, when every service is deployed
+  and healthy. So a deploy that fails before it leaves the job as it was.
+- **A run** may take `jobTimeoutSeconds` (default 1800), after which the platform stops it. A run that fails isn't tried
+  again until the next time on the schedule, and doesn't show up in Deployify. Watch the job's executions in Azure.
+- **Make it safe to run twice**, and short enough to finish before the next run starts.
+- Nothing can wait for it or use its address: both stop the deploy.
+- `runOnce: true` runs it on every apply instead, and `runOnce: false` deploys it as a service. An
+  environment can't leave it out yet. Where it should hardly ever run, such as in staging, give it a schedule of once a
+  year: `"0 0 1 1 *"`.
+- **Removing it** from the AppHost doesn't stop it: it keeps running on its schedule until `deployify prune` (or
+  `apply --prune`) removes it.
+- `deployify rollback` doesn't bring back an earlier version of a job.
+
 ## Writing a job
 
 - **Make it safe to run again.** A job runs on every apply, not only when it changed. EF Core's
@@ -92,6 +131,9 @@ service overrides:
 | Nomad, Nomad + Consul | a `batch` job under the job's name, no restarts or rescheduling | It reads its secrets from `nomad/jobs/{job}` as a service would, and the variable is deleted when the run ends; with Consul Connect it keeps its sidecar and upstreams. Nomad's garbage collector removes the finished batch job. |
 | Host | the job's package, run once on the first host in `host.hosts` | No systemd unit or Windows service is installed. On Linux it runs as the deploy user; on Windows as the PowerShell session's account. |
 | IIS | the job's package, run once on the server | No site or app pool is created. It runs as the PowerShell session's account, not an app pool identity. |
+
+For [scheduled jobs](#scheduled-jobs), Container Apps uses the same kind of job with `triggerType: Schedule`. A job that
+switches between run-once and scheduled is removed and created again, which drops its executions' history.
 
 Plugin targets, Argo CD and Flux, Radius, Railway, Render, Fly.io and DigitalOcean can't run jobs
 yet: a deploy with jobs stops before anything changes, with an error naming the job. Set its

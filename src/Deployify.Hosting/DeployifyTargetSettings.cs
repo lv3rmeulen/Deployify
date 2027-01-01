@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Publishing;
+using Deployify.Core.Jobs;
 using Deployify.Core.Models;
 using Deployify.Target.AzureContainerApps;
 
@@ -13,9 +14,12 @@ namespace Deployify.Hosting;
 /// <summary>A callback from <c>WithDeployifyContainerApp</c>.</summary>
 internal sealed record DeployifyContainerAppAnnotation(Action<AcaServiceSettings> Configure) : IResourceAnnotation;
 
+/// <summary>The cron expression of <c>WithDeployifySchedule</c>.</summary>
+internal sealed record DeployifyScheduleAnnotation(string Cron) : IResourceAnnotation;
+
 /// <summary>
 /// Writes what Aspire's manifest leaves out about single resources into the Deployify resource's manifest entry:
-/// their health probes (<c>WithHttpProbe</c>) and their settings for a target. That way they also reach
+/// their health probes (<c>WithHttpProbe</c>), their schedule and their settings for a target. That way they also reach
 /// Deployify's own CLI, which only sees the manifest.
 /// </summary>
 internal static class DeployifyTargetSettings
@@ -24,12 +28,18 @@ internal static class DeployifyTargetSettings
     {
         var probes = new JsonObject();
         var containerApps = new JsonObject();
+        var schedules = new JsonObject();
         foreach (var resource in resources.OrderBy(r => r.Name, StringComparer.Ordinal))
         {
             var own = resource.Annotations.OfType<EndpointProbeAnnotation>().Select(Probe).ToList();
             if (own.Count > 0)
             {
                 probes[resource.Name] = JsonSerializer.SerializeToNode(own, ResourceProbe.JsonOptions);
+            }
+
+            if (resource.Annotations.OfType<DeployifyScheduleAnnotation>().LastOrDefault() is { } schedule)
+            {
+                schedules[resource.Name] = schedule.Cron;
             }
 
             var callbacks = resource.Annotations.OfType<DeployifyContainerAppAnnotation>().ToList();
@@ -49,6 +59,11 @@ internal static class DeployifyTargetSettings
         if (probes.Count > 0)
         {
             all[ResourceProbe.ManifestKey] = probes;
+        }
+
+        if (schedules.Count > 0)
+        {
+            all[JobAnnotations.ScheduleSetting] = schedules;
         }
 
         if (containerApps.Count > 0)

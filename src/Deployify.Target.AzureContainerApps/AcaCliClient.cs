@@ -840,7 +840,7 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         }
     }
 
-    // ── Jobs (run-once) ───────────────────────────────────────────────────────
+    // ── Jobs (run-once and scheduled) ───────────────────────────────────────────────────────
 
     /// <summary>Creates or updates a Container Apps job from its spec, tagged as Deployify's. Returns its resource ID.</summary>
     public async Task<string> DeployJobAsync(string jobSpecPath, string jobName, CancellationToken ct = default)
@@ -904,6 +904,12 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
             throw new InvalidOperationException($"Could not read the tags of the Container Apps job '{jobName}': {ex.Message}", ex);
         }
     }
+
+    /// <summary>What starts an existing job: <c>Manual</c>, <c>Schedule</c> or <c>Event</c>; empty when Azure doesn't say.</summary>
+    public async Task<string> GetJobTriggerAsync(string jobName, CancellationToken ct = default)
+        => (await RunOrThrowAsync($"read the trigger of the Container Apps job '{jobName}'", ct,
+            ["containerapp", "job", "show", "--name", App(jobName), "--resource-group", config.ResourceGroup,
+             "--query", "properties.configuration.triggerType", "--output", "tsv"])).Trim();
 
     /// <summary>
     /// The jobs of this prefix in the resource group, tagged or not (see <see cref="AcaOwnership.ParseJobs"/>).

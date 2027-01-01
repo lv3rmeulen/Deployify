@@ -360,13 +360,13 @@ public sealed class AcaManifestGenerator
 
     /// <summary>
     /// Writes <c>{outputDirectory}/{job}.containerappjob.json</c>: a Container Apps job
-    /// (<c>Microsoft.App/jobs</c>) started by hand, one replica, no retries, that gives up after
+    /// (<c>Microsoft.App/jobs</c>) started by hand, or at the times of <paramref name="schedule"/>; one replica, no retries, that gives up after
     /// <paramref name="timeout"/>. Its container, secrets, registry and identity are what the app
     /// of that name would get; it has no ingress, scale rules or Dapr.
     /// </summary>
     public async Task<string> WriteJobSpecAsync(
         AcaApp app, EnvironmentConfig config, AcaTargetConfig acaConfig, string outputDirectory, TimeSpan timeout,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? schedule = null)
     {
         Directory.CreateDirectory(outputDirectory);
         var keyVault = config.Secrets.Backend == SecretBackendType.KeyVault ? config.Secrets.KeyVault : null;
@@ -377,11 +377,17 @@ public sealed class AcaManifestGenerator
 
         var configuration = new Dictionary<string, object?>
         {
-            ["triggerType"] = "Manual",
+            ["triggerType"] = schedule is null ? "Manual" : "Schedule",
             ["replicaTimeout"] = (int)Math.Ceiling(timeout.TotalSeconds),
-            ["replicaRetryLimit"] = 0,
-            ["manualTriggerConfig"] = new Dictionary<string, object> { ["parallelism"] = 1, ["replicaCompletionCount"] = 1 }
+            ["replicaRetryLimit"] = 0
         };
+        var trigger = new Dictionary<string, object> { ["parallelism"] = 1, ["replicaCompletionCount"] = 1 };
+        if (schedule is not null)
+        {
+            trigger["cronExpression"] = schedule;
+        }
+
+        configuration[schedule is null ? "manualTriggerConfig" : "scheduleTriggerConfig"] = trigger;
         foreach (var key in new[] { "secrets", "registries" })
         {
             if (appConfiguration.TryGetValue(key, out var value))

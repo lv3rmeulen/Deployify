@@ -18,12 +18,15 @@ namespace Deployify.Target.AzureContainerApps;
 /// does, and the app's first revision already pulls its image and reads its secrets with it, so creating
 /// the app from its spec could never work. Instead, a new app is first created running a public placeholder
 /// image with nothing to pull or read; its identity then gets <c>AcrPull</c> on the registry and read access
-/// to the vault's secrets, and only then is the app deployed from its spec. The same goes for a run-once job.
+/// to the vault's secrets, and only then is the app deployed from its spec. The same goes for a job.
 /// </summary>
 public sealed partial class AcaDeploymentTarget
 {
     /// <summary>A public image that needs no registry credentials, the one <c>az containerapp up</c> starts with.</summary>
     internal const string PlaceholderImage = "mcr.microsoft.com/k8se/quickstart:latest";
+
+    /// <summary>Once a year, on January 1.</summary>
+    internal const string PlaceholderSchedule = "0 0 1 1 *";
 
     internal const string AcrPullRole = "AcrPull";
 
@@ -209,12 +212,18 @@ public sealed partial class AcaDeploymentTarget
         var configuration = new JsonObject();
         if (job)
         {
-            foreach (var key in new[] { "triggerType", "replicaTimeout", "replicaRetryLimit", "manualTriggerConfig" })
+            foreach (var key in new[] { "triggerType", "replicaTimeout", "replicaRetryLimit", "manualTriggerConfig", "scheduleTriggerConfig" })
             {
                 if (properties["configuration"]?[key] is { } value)
                 {
                     configuration[key] = value.DeepClone();
                 }
+            }
+
+            // A schedule that won't start the placeholder in the moment until the real job replaces it.
+            if (configuration["scheduleTriggerConfig"] is JsonObject schedule)
+            {
+                schedule["cronExpression"] = PlaceholderSchedule;
             }
         }
         else

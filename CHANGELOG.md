@@ -13,6 +13,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Scheduled jobs on Azure Container Apps. `WithDeployifySchedule("0 3 * * *")` in the AppHost (Deployify.Hosting), or
+  `schedule` in an environment's service overrides, deploys a project or container as a job that Azure starts at those
+  times (UTC) instead of as a service. Apply deploys it last, once every service is healthy. Other targets can't run one
+  yet, and stop before anything changes. See [scheduled jobs](https://lv3rmeulen.github.io/Deployify/guides/jobs/#scheduled-jobs).
 - HTTP health probes on Azure Container Apps. Aspire's `WithHttpProbe` (startup, readiness, liveness) now reaches
   the container: `AddDeployify()` writes the probes into the manifest, which Aspire leaves them out of.
   `aca.healthCheckPath` and `aca.healthCheckLivenessPath` set them for every service of an environment. A rollout's
