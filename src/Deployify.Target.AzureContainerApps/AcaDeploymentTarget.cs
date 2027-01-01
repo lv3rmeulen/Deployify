@@ -269,6 +269,8 @@ public sealed partial class AcaDeploymentTarget(
             results.Add(await ApplyOneAsync(app, config, cfg, client, outputDirectory, ct));
         }
 
+        await BindCustomDomainsAsync(apps.Where(a => results.Any(r => r.Success && r.ServiceName == a.Name)), cfg, client, ct);
+
         return results;
     }
 
@@ -749,7 +751,7 @@ public sealed partial class AcaDeploymentTarget(
     /// <summary>
     /// After every service passed its gate: deploys the apps that were given a replica for it with their
     /// own spec again, so they can scale to zero. That makes one more revision, of a template that just
-    /// proved itself.
+    /// proved itself. Then binds the custom domains the apps don't have yet.
     /// </summary>
     public async Task CompleteAsync(AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
@@ -769,6 +771,8 @@ public sealed partial class AcaDeploymentTarget(
                 failures.Add($"{service}: {error}");
             }
         }
+
+        await BindCustomDomainsAsync(await _generator.GenerateAsync(manifest, config, cfg, ct), cfg, client, ct);
 
         if (failures.Count > 0)
         {
@@ -1156,6 +1160,7 @@ public sealed partial class AcaDeploymentTarget(
                             _ => "refused (set aca.volumes)"
                         },
                     ["ingress"] = app.IngressType.ToString().ToLowerInvariant(),
+                    ["customDomains"] = app.CustomDomains.Count == 0 ? "no" : string.Join(", ", app.CustomDomains.Select(d => d.Name)),
                     ["minReplicas"] = app.MinReplicas.ToString(),
                     ["maxReplicas"] = app.MaxReplicas.ToString(),
                     ["cpu"] = $"{app.Cpu} cores",
@@ -1250,6 +1255,11 @@ public sealed partial class AcaDeploymentTarget(
                 {
                     ServiceName = app.Name, Kind = DiffKind.Changed, Field = "live", OldValue = live.DeployedLive, NewValue = live.Live,
                     Reason = "changed outside Deployify since its last deploy"
+                },
+                _ when app.CustomDomains.Where(d => !live.CustomDomains.Any(l => l.Satisfies(d))).Select(d => d.Name).ToList() is { Count: > 0 } domains => new DiffEntry
+                {
+                    ServiceName = app.Name, Kind = DiffKind.Changed, Field = "customDomains", NewValue = string.Join(", ", domains),
+                    Reason = "not bound yet; apply binds it once its DNS records are there"
                 },
                 _ => new DiffEntry { ServiceName = app.Name, Kind = DiffKind.Unchanged }
             });

@@ -144,6 +144,12 @@ public sealed class AcaManifestGenerator
             apps.Add(app);
         }
 
+        foreach (var shared in apps.SelectMany(a => a.CustomDomains.Select(d => (App: a, d.Name))).GroupBy(d => d.Name).Where(g => g.Count() > 1))
+        {
+            shared.Last().App.SettingsProblem ??=
+                $"The custom domain '{shared.Key}' is on {string.Join(" and ", shared.Select(d => d.App.Name))}; a domain leads to one app.";
+        }
+
         var daprAppIds = apps.Where(a => a.DaprEnabled).Select(a => a.DaprAppId!).Order(StringComparer.Ordinal).ToList();
         foreach (var app in apps.Where(a => a.DaprEnabled))
         {
@@ -181,6 +187,12 @@ public sealed class AcaManifestGenerator
 
             return value.ToString();
         });
+
+        // ingressType None: this environment gives no app ingress, so no domain either, whatever the AppHost asks for.
+        app.CustomDomains = app.IngressType == AcaIngressType.None
+            ? []
+            : [.. (settings.CustomDomains ?? []).Select(d => d.Normalized()).Where(d => d.Name.Length > 0).DistinctBy(d => d.Name)];
+        app.SettingsProblem ??= settings.DomainProblem(app);
 
         app.Cpu = settings.Cpu ?? app.Cpu;
         app.Memory = settings.Memory ?? app.Memory;

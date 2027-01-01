@@ -256,8 +256,7 @@ public sealed class AspireDeployPipelineTests : IDisposable
             .WithDeployifyContainerApp(app =>
             {
                 app.Cpu = 1;
-                app.Ingress["customDomains"] = new System.Text.Json.Nodes.JsonArray(
-                    new System.Text.Json.Nodes.JsonObject { ["name"] = domain.Resource.ValueExpression });
+                app.AddCustomDomain(domain);
             })
             .WithDeployifyContainerApp(app => app.MaxReplicas = 10);
         builder.AddDeployify(configure: o =>
@@ -272,7 +271,7 @@ public sealed class AspireDeployPipelineTests : IDisposable
         var settings = Deployify.Target.AzureContainerApps.AcaServiceSettings.FromManifest(manifest.Resources["api"])!;
         settings.Cpu.ShouldBe(1);
         settings.MaxReplicas.ShouldBe(10);
-        settings.Ingress["customDomains"]![0]!["name"]!.ToString().ShouldBe("{domain.value}");
+        settings.CustomDomains!.ShouldHaveSingleItem().Name.ShouldBe("{domain.value}");
 
         var probe = ResourceProbe.Read(manifest.Resources["api"]).ShouldHaveSingleItem();
         (probe.Type, probe.Endpoint, probe.Path, probe.FailureThreshold).ShouldBe(("readiness", "web", "/ready", 7));

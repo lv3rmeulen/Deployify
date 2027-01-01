@@ -23,6 +23,9 @@ public sealed record AcaListedApp(
     /// <summary>The ingress has ports next to its main one.</summary>
     public bool HasAdditionalPorts { get; init; }
 
+    /// <summary>The app's own domains.</summary>
+    public IReadOnlyList<AcaBoundDomain> CustomDomains { get; init; } = [];
+
     /// <summary>The app is in multiple-revision mode, as a canary or blue-green rollout needs.</summary>
     public bool MultipleRevisions { get; init; }
 
@@ -136,6 +139,7 @@ public static class AcaOwnership
                     ? [.. secrets.EnumerateArray().Select(s => AcaJson.Str(s, "name")).OfType<string>()]
                     : [],
                 HasIngress = ingress.ValueKind == JsonValueKind.Object,
+                CustomDomains = AcaBoundDomain.Parse(ingress),
                 HasAdditionalPorts = ingress.ValueKind == JsonValueKind.Object && ingress.TryGetProperty("additionalPortMappings", out var ports) &&
                                      ports.ValueKind == JsonValueKind.Array && ports.GetArrayLength() > 0,
                 MultipleRevisions = string.Equals(AcaJson.Str(configuration, "activeRevisionsMode"), "Multiple", System.StringComparison.OrdinalIgnoreCase)

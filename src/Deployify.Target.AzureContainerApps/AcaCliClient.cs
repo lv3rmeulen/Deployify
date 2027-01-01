@@ -786,6 +786,65 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         }
     }
 
+    // ── Custom domains ────────────────────────────────────────────────────────
+
+    /// <summary>What an app's custom domains need to know of it, or null when it doesn't exist. Throws when Azure can't be asked.</summary>
+    public async Task<AcaDomainHost?> GetDomainHostAsync(string appName, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "containerapp", "show", "--name", App(appName), "--resource-group", config.ResourceGroup, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            return IsNotFound(output)
+                ? null
+                : throw new InvalidOperationException($"Failed to read Container App '{appName}': {output.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        var properties = doc.RootElement.GetProperty("properties");
+        var ingress = properties.TryGetProperty("configuration", out var c) && c.ValueKind == JsonValueKind.Object && c.TryGetProperty("ingress", out var i) ? i : default;
+        return new AcaDomainHost(doc.RootElement.GetProperty("id").GetString()!, AcaJson.Str(ingress, "fqdn"),
+            AcaJson.Str(properties, "customDomainVerificationId"), AcaBoundDomain.Parse(ingress));
+    }
+
+    /// <summary>Azure's look at a domain's DNS records, for the app with <paramref name="appId"/>. The CLI has no command of its own for it.</summary>
+    public async Task<AcaHostnameAnalysis> AnalyzeHostnameAsync(string appId, string hostname, CancellationToken ct = default)
+        => AcaHostnameAnalysis.Parse(await RunOrThrowAsync($"check the DNS records of '{hostname}'", ct,
+        [
+            // The parameters apart from the URL: on Windows, az is a batch file, in which an & would end the command.
+            "rest", "--method", "post", "--url", $"{appId}/listCustomHostNameAnalysis",
+            "--url-parameters", "api-version=2024-03-01", $"customHostname={hostname}", "--output", "json"
+        ]));
+
+    /// <summary>The Container Apps environment's IP address, which the A record of a domain's root names.</summary>
+    public async Task<string> GetEnvironmentIpAsync(CancellationToken ct = default)
+        => (await RunOrThrowAsync($"read the IP address of Container Apps environment '{config.EnvironmentName}'", ct,
+        [
+            "containerapp", "env", "show", "--name", config.EnvironmentName, "--resource-group", config.ResourceGroup,
+            "--query", "properties.staticIp", "--output", "tsv"
+        ])).Trim();
+
+    /// <summary>Puts a domain on the app, without a certificate yet.</summary>
+    public Task AddHostnameAsync(string appName, string hostname, CancellationToken ct = default)
+        => RunOrThrowAsync($"add the domain '{hostname}' to '{appName}'", ct,
+        [
+            "containerapp", "hostname", "add", "--name", App(appName), "--resource-group", config.ResourceGroup,
+            "--hostname", hostname, "--output", "none"
+        ]);
+
+    /// <summary>
+    /// Binds a certificate to the app's domain, and adds the domain when the app doesn't have it. Without
+    /// <paramref name="certificate"/>, the environment's free one for this domain, which is asked for when there is none; that waits
+    /// until Azure has checked the domain the way <paramref name="validation"/> says.
+    /// </summary>
+    public Task BindHostnameAsync(string appName, string hostname, string? certificate, string? validation, CancellationToken ct = default)
+        => RunOrThrowAsync($"bind a certificate to '{hostname}'", ct,
+        [
+            "containerapp", "hostname", "bind", "--name", App(appName), "--resource-group", config.ResourceGroup,
+            "--hostname", hostname, "--environment", config.EnvironmentName,
+            .. certificate is null ? new[] { "--validation-method", validation! } : ["--certificate", certificate], "--output", "none"
+        ]);
+
     // ── Canary and blue-green ────────────────────────────────────────────────
 
     /// <summary>Sets the ingress traffic split (<c>az containerapp ingress traffic set --revision-weight</c>).</summary>

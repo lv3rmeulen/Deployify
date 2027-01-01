@@ -33,6 +33,27 @@ public sealed class AcaServiceSettings
     /// <summary>Maximum number of replicas.</summary>
     public int? MaxReplicas { get; set; }
 
+    /// <summary>
+    /// Domains of your own, each with a certificate (see <see cref="AddCustomDomain"/>). Null: none asked for. An
+    /// environment's list replaces the AppHost's; an empty one takes them away.
+    /// </summary>
+    public List<AcaCustomDomain>? CustomDomains { get; set; }
+
+    /// <summary>
+    /// Serves the app at <paramref name="domain"/> too, over HTTPS. Once the app runs and the domain's DNS records are
+    /// there, Deployify binds the domain; until then, apply says which records to create.
+    /// </summary>
+    /// <param name="domain">The domain, e.g. "www.example.com".</param>
+    /// <param name="certificate">
+    /// The name or resource ID of a certificate in the Container Apps environment; null for Azure's free one.
+    /// </param>
+    public AcaServiceSettings AddCustomDomain(string domain, string? certificate = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(domain);
+        (CustomDomains ??= []).Add(new AcaCustomDomain { Name = domain, Certificate = certificate });
+        return this;
+    }
+
     /// <summary>Anything else of the service's own container: <c>probes</c>, <c>volumeMounts</c>, …</summary>
     public JsonObject Container { get; set; } = [];
 
@@ -50,7 +71,7 @@ public sealed class AcaServiceSettings
     [JsonIgnore]
     public JsonObject Configuration => Child(Properties, "configuration");
 
-    /// <summary><c>properties.configuration.ingress</c>: <c>customDomains</c>, <c>stickySessions</c>, <c>ipSecurityRestrictions</c>, …</summary>
+    /// <summary><c>properties.configuration.ingress</c>: <c>stickySessions</c>, <c>ipSecurityRestrictions</c>, …</summary>
     [JsonIgnore]
     public JsonObject Ingress => Child(Configuration, "ingress");
 
@@ -108,6 +129,7 @@ public sealed class AcaServiceSettings
         {
             Cpu = high.Cpu ?? low.Cpu, Memory = high.Memory ?? low.Memory,
             MinReplicas = high.MinReplicas ?? low.MinReplicas, MaxReplicas = high.MaxReplicas ?? low.MaxReplicas,
+            CustomDomains = high.CustomDomains ?? low.CustomDomains,
             Container = low.Container, Resource = low.Resource
         };
     }
@@ -121,7 +143,8 @@ public sealed class AcaServiceSettings
         var copy = new AcaServiceSettings
         {
             Cpu = Cpu, Memory = Memory, MinReplicas = MinReplicas, MaxReplicas = MaxReplicas,
-            Container = Container.DeepClone().AsObject(), Resource = Resource.DeepClone().AsObject()
+            Container = Container.DeepClone().AsObject(), Resource = Resource.DeepClone().AsObject(),
+            CustomDomains = CustomDomains?.Select(d => d.Normalized()).ToList()
         };
         if (copy.Container["resources"] is JsonObject resources)
         {
@@ -216,6 +239,40 @@ public sealed class AcaServiceSettings
             : null;
     }
 
+    /// <summary>Why <paramref name="app"/> can't have its custom domains, or null. For after <see cref="ResolveAsync(Func{string, Task{string}})"/>.</summary>
+    internal string? DomainProblem(AcaApp app)
+    {
+        if (app.CustomDomains.Count == 0)
+        {
+            return null;
+        }
+
+        var of = $"The Container App settings of '{app.Name}'";
+        if (app.CustomDomains.Select(d => d.Problem()).FirstOrDefault(p => p is not null) is { } problem)
+        {
+            return $"{of} have a custom domain that can't be used: {problem}.";
+        }
+
+        var ingress = Resource["properties"]?["configuration"]?["ingress"];
+        if (ingress?["customDomains"] is not null)
+        {
+            return $"{of} have custom domains both in 'customDomains' and in ingress. Use the first: Deployify can't bind a domain of the other.";
+        }
+
+        if (!AcaManifestGenerator.HasHttpIngress(app))
+        {
+            return $"{of} have a custom domain, but the service has no HTTP endpoint. Add one in the AppHost.";
+        }
+
+        var isPublic = ingress?["external"] is JsonValue external && external.TryGetValue<bool>(out var set)
+            ? set
+            : app.IngressType == AcaIngressType.External && app.Ports.Any(p => p is { IsIngress: true, IsExternal: true });
+        return isPublic || app.CustomDomains.FirstOrDefault(d => d.IsManaged) is not { } managed
+            ? null
+            : $"{of} ask for a free certificate for '{managed.Name}', but the service isn't public, so Azure can't check the domain. " +
+              "Mark its endpoint external in the AppHost (WithExternalHttpEndpoints), or give the domain a certificate of your own.";
+    }
+
     private static readonly (string Path, string Why)[] s_reserved =
     [
         ("name", "The app is named after its service and aca.appPrefix."),
@@ -235,6 +292,11 @@ public sealed class AcaServiceSettings
     {
         await ResolveAsync(Container, resolve);
         await ResolveAsync(Resource, resolve);
+        foreach (var domain in CustomDomains ?? [])
+        {
+            domain.Name = domain.Name.Contains('{') ? await resolve(domain.Name) : domain.Name;
+            domain.Certificate = domain.Certificate?.Contains('{') == true ? await resolve(domain.Certificate) : domain.Certificate;
+        }
     }
 
     private static async Task ResolveAsync(JsonNode? node, Func<string, Task<string>> resolve)

@@ -52,6 +52,9 @@ public sealed class AcaApp
     /// <summary>The service's own settings, which are laid over its generated spec; null without any.</summary>
     public AcaServiceSettings? Settings { get; set; }
 
+    /// <summary>The app's own domains, from its <see cref="Settings"/>.</summary>
+    public IReadOnlyList<AcaCustomDomain> CustomDomains { get; set; } = [];
+
     /// <summary>Why the app can't be deployed with its <see cref="Settings"/>, or null.</summary>
     public string? SettingsProblem { get; set; }
 

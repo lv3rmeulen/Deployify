@@ -13,6 +13,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Custom domains on Azure Container Apps, with Azure's free certificate or one of your own. `app.AddCustomDomain("www.example.com")`
+  in `WithDeployifyContainerApp`, or `customDomains` in `aca.services`. Once the app is healthy, apply checks the domain's
+  DNS records: it says which to create when they aren't there, and otherwise asks Azure for the certificate and binds
+  it. See [custom domains](https://lv3rmeulen.github.io/Deployify/targets/azure-container-apps/#custom-domains).
 - Scheduled jobs on Azure Container Apps. `WithDeployifySchedule("0 3 * * *")` in the AppHost (Deployify.Hosting), or
   `schedule` in an environment's service overrides, deploys a project or container as a job that Azure starts at those
   times (UTC) instead of as a service. Apply deploys it last, once every service is healthy. Other targets can't run one

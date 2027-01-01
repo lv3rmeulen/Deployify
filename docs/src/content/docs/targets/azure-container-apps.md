@@ -211,6 +211,7 @@ so production can be larger than staging:
 |---|---|---|
 | `Cpu`, `Memory` | `cpu`, `memory` | With only one of them set, the other follows at 2Gi per core, which Consumption apps need |
 | `MinReplicas`, `MaxReplicas` | `minReplicas`, `maxReplicas` | A service override's `count` wins over the AppHost's maximum |
+| `CustomDomains`, `AddCustomDomain` | `customDomains` | The service's own [domains](#custom-domains) |
 | `Container` | `container` | The service's own container: `volumeMounts`, [`probes`](#health-probes), … |
 | `Resource` | `resource` | The whole Container App: `identity`, `tags`, `properties` |
 | `Properties`, `Configuration`, `Ingress`, `Template`, `Scale` | | Places in `Resource`: `Scale` is `properties.template.scale` |
@@ -234,6 +235,56 @@ so production can be larger than staging:
   empty list of `rules`.
 - A [job](/Deployify/guides/jobs/), run-once or [scheduled](/Deployify/guides/jobs/#scheduled-jobs), gets the settings a job can have: its container, CPU and memory, other
   containers, volumes, secrets, registries, identity, tags and workload profile.
+
+## Custom domains
+
+A public service can have domains of your own, with a free certificate that Azure renews:
+
+```csharp
+var domain = builder.AddParameter("domain");
+
+builder.AddDotnetProject("web", "../Web/Web.csproj")
+    .WithExternalHttpEndpoints()
+    .WithDeployifyContainerApp(app => app.AddCustomDomain(domain)); // or "www.example.com"
+
+builder.AddDeployify();
+```
+
+Or for one environment, where the list replaces the AppHost's, and `[]` means no domains:
+
+```json
+"aca": {
+  "services": {
+    "web": { "customDomains": [ "www.example.com", { "name": "shop.example.com", "certificate": "my-cert" } ] }
+  }
+}
+```
+
+The DNS records name the app, so a first deploy comes before them:
+
+1. Run `apply`. It deploys the app, and warns with the records the domain needs: a `CNAME` to the app (an `A` record
+   for the root of a domain, such as `example.com`) and a `TXT` record that proves the domain is yours.
+2. Create them where you manage the domain.
+3. Run `apply` again. It finds the records, asks Azure for the certificate and binds it. Azure takes a few minutes for
+   that, and can take 20. Until then, `plan` and `diff` show the service as changed, with the field `customDomains`.
+
+Later deploys leave the domain as it is.
+
+- **A problem with a domain never fails a deploy**, since the app works without it. `apply` warns, and tries again the
+  next time.
+- **The free certificate** needs a record that leads straight to the app, also for its renewals. A proxy in between,
+  such as Cloudflare's, doesn't work. If the domain has `CAA` records, one must allow `digicert.com`. See
+  [Azure's requirements](https://learn.microsoft.com/en-us/azure/container-apps/custom-domains-managed-certificates).
+- **A certificate of your own**, for a wildcard (`*.example.com`) or a domain behind a proxy: upload it to the
+  Container Apps environment, and give its name or resource ID as `certificate`, or as the second argument of
+  `AddCustomDomain`. Another name later replaces the bound certificate. Deployify doesn't upload or renew it.
+- A domain without a `certificate` keeps whatever certificate it already has, so one you bound by hand stays.
+- Deployify picks Azure's check, `CNAME` or `HTTP`, by the record it finds. To choose it yourself, and skip the look at
+  the record, set `validation` on the domain.
+- **Other environments**: a domain leads to one app, so give a staging or PR environment its own, or `[]`. Deployify
+  doesn't take a domain from another app in the same Container Apps environment.
+- **Taking a domain away** from the settings doesn't remove it from the app: use `az containerapp hostname delete`.
+- Domains belong to the app, not to a revision, so a rollback doesn't touch them.
 
 ## Entrypoint and args
 

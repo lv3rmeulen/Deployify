@@ -94,6 +94,31 @@ public static class DeployifyBuilderExtensions
     }
 
     /// <summary>
+    /// Serves the Container App at a domain of your own, from a parameter, so each environment has its own domain. An
+    /// environment without one sets the service's <c>customDomains</c> to <c>[]</c> under <c>aca.services</c>.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// var domain = builder.AddParameter("domain");
+    /// builder.AddDotnetProject("web", "../Web/Web.csproj")
+    ///     .WithExternalHttpEndpoints()
+    ///     .WithDeployifyContainerApp(app => app.AddCustomDomain(domain));
+    /// </code>
+    /// </example>
+    /// <param name="settings">The settings in the callback of <c>WithDeployifyContainerApp</c>.</param>
+    /// <param name="domain">Holds the domain, e.g. "www.example.com".</param>
+    /// <param name="certificate">
+    /// Holds the name or resource ID of a certificate in the Container Apps environment. Left out: Azure's free one.
+    /// </param>
+    public static AcaServiceSettings AddCustomDomain(
+        this AcaServiceSettings settings, IResourceBuilder<ParameterResource> domain, IResourceBuilder<ParameterResource>? certificate = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(domain);
+        return settings.AddCustomDomain(domain.Resource.ValueExpression, certificate?.Resource.ValueExpression);
+    }
+
+    /// <summary>
     /// Deploys this resource as a scheduled job instead of a service: the platform starts it at the times of
     /// <paramref name="cron"/>, and it runs until it exits. Deployify can do this on Azure Container Apps; on a target
     /// that can't, a deploy stops before anything changes. An environment can set another schedule in its service
