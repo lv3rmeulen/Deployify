@@ -100,8 +100,18 @@ public static class PublishCommand
                 return 0;
             }
 
-            await ConsoleStatus.RunAsync("Publishing...",
-                () => target.PublishAsync(manifest, config, resolved.AppHostDirectory, ct));
+            try
+            {
+                await ConsoleStatus.RunAsync("Publishing...",
+                    () => target.PublishAsync(manifest, config, resolved.AppHostDirectory, ct));
+            }
+            catch (InvalidOperationException ex)
+            {
+                // What is missing or went wrong, in words: no Docker, no registry, a failed build.
+                AnsiConsole.MarkupLineInterpolated($"[red]✗[/] {ex.Message}");
+                return 1;
+            }
+
             await resolved.RecordPublishedImagesAsync(manifest, ct);
 
             foreach (var (reference, image) in config.PublishedImages.Recorded)

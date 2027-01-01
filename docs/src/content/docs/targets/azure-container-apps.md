@@ -34,6 +34,11 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   `deployify-managed-by=deployify`; `plan` says when the environment doesn't exist yet. The signed-in
   account needs the rights to create them (Contributor on the resource group, or on the subscription
   when the resource group doesn't exist). `destroy` leaves all three in place.
+- **The container registry**: when `containerRegistry` is in the registry that `acrLoginServer` names, `publish` (and a
+  deploy that publishes) creates that registry before it pushes the first image: tier Basic, in `resourceGroup`, without
+  an admin user. It signs Docker or Podman in to it each time. Names are shared by all of Azure, so choose one nobody has;
+  `deployify init` suggests one. A registry Deployify didn't create is used as it is, also when the signed-in account may
+  push to it but not look at it, and you sign in to it yourself (`az acr login`).
 - An environment Deployify creates is a Consumption environment without a custom virtual network. For a
   virtual network, workload profiles or logs sent elsewhere, create the environment yourself; Deployify
   then uses it as it is and doesn't need `logAnalyticsWorkspaceName`.
@@ -396,12 +401,12 @@ A Container App keeps nothing on its own disk: what a container writes is gone w
 or restart. So a container with volumes in the AppHost (a database's data, an upload folder) stops
 `plan`, `generate` and `apply` until `aca.volumes` says what to do with them:
 
-- `"AzureFiles"`: each volume becomes an Azure Files share in `aca.storageAccount` (a storage account
-  that exists; `aca.storageAccountResourceGroup` when it isn't in `resourceGroup`). `apply` creates the
-  share when it's missing, registers it on the Container Apps environment and mounts it. Shares are
+- `"AzureFiles"`: each volume becomes an Azure Files share in the storage account `aca.storageAccount`, in
+  `resourceGroup` or `aca.storageAccountResourceGroup`. Leave it out and Deployify uses one of its own. `apply` creates
+  the account (standard performance, locally redundant) and the share when they're missing, registers it on the Container Apps environment and mounts it. Shares are
   named `{environment}-{volume}`, after the Deployify environment, so a PR environment never uses its
-  base's data. Whoever runs `apply` needs to read the account's keys. `destroy` leaves the shares,
-  with their data.
+  base's data. Whoever runs `apply` needs to read the account's keys. `destroy` leaves the
+  account and the shares, with their data.
 - `"Ephemeral"`: each volume is an `EmptyDir`, kept while a replica runs and lost with it. For caches
   and scratch space.
 

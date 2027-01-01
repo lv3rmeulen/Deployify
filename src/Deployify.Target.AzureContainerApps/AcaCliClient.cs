@@ -144,8 +144,8 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     /// </summary>
     public async Task EnsureVolumeAsync(string share, string storageName, bool readOnly, CancellationToken ct = default)
     {
-        var account = config.StorageAccount ?? throw new InvalidOperationException("aca.storageAccount isn't set.");
-        var accountGroup = string.IsNullOrWhiteSpace(config.StorageAccountResourceGroup) ? config.ResourceGroup : config.StorageAccountResourceGroup;
+        var account = AcaVolumes.Account(config);
+        var accountGroup = AcaVolumes.AccountGroup(config);
 
         var exists = (await RunOrThrowAsync($"look up Azure Files share '{share}' in storage account '{account}'", ct,
         [
@@ -786,6 +786,79 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         }
     }
 
+    // ── Registry and storage account ─────────────────────────────────────────
+
+    private static string[] ManagedTags => ["--tags", $"{AcaOwnership.ManagedByTag}={AcaOwnership.ManagedByValue}"];
+
+    /// <summary>Whether Deployify created the registry; null when this sign-in sees no registry of that name. Throws when Azure can't be asked.</summary>
+    public async Task<bool?> IsRegistryManagedAsync(string registry, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs("acr", "show", "--name", registry, "--query", "tags", "--output", "json"), ct);
+        if (exit != 0)
+        {
+            return IsNotFound(output) ? null : throw new InvalidOperationException($"Failed to read the container registry '{registry}': {output.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(output) ? "null" : output);
+        return AcaJson.Str(doc.RootElement, AcaOwnership.ManagedByTag) == AcaOwnership.ManagedByValue;
+    }
+
+    /// <summary>
+    /// Whether nobody in all of Azure has a registry (<c>acr</c>) or storage account (<c>storage account</c>) of this
+    /// name. False also when Azure doesn't say, so what may exist is never created.
+    /// </summary>
+    public async Task<bool> IsNameFreeAsync(string kind, string name, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs([.. kind.Split(' '), "check-name", "--name", name, "--query", "nameAvailable", "--output", "tsv"]), ct);
+        return exit == 0 && string.Equals(output.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Creates the registry in the apps' resource group: the cheapest tier, and no admin user, since apps pull with an identity.</summary>
+    public Task CreateRegistryAsync(string registry, CancellationToken ct = default)
+        => RunOrThrowAsync($"create the container registry '{registry}'", ct,
+        [
+            "acr", "create", "--name", registry, "--resource-group", config.ResourceGroup, "--location", config.Location,
+            "--sku", "Basic", "--admin-enabled", "false", .. ManagedTags, "--output", "none"
+        ]);
+
+    /// <summary>Signs Docker (or Podman) in to the registry, for three hours. Returns null, or why it couldn't.</summary>
+    public async Task<string?> LoginToRegistryAsync(string registry, bool podman, CancellationToken ct = default)
+    {
+        var result = await _runner.RunAsync(new ProcessSpec("az", BuildArgs("acr", "login", "--name", registry))
+        {
+            Log = logger, Env = podman ? new Dictionary<string, string?> { ["DOCKER_COMMAND"] = "podman" } : null
+        }, ct);
+        return result.Ok ? null : result.ErrorOrOutput.Trim();
+    }
+
+    /// <summary>Creates the storage account of the volumes' shares when it doesn't exist.</summary>
+    public async Task EnsureStorageAccountAsync(CancellationToken ct = default)
+    {
+        var (account, group) = (AcaVolumes.Account(config), AcaVolumes.AccountGroup(config));
+        var (exit, output) = await RunAsync(BuildArgs("storage", "account", "show", "--name", account, "--resource-group", group, "--output", "none"), ct);
+        if (exit == 0 || !IsNotFound(output) && !output.Contains("ResourceGroupNotFound", StringComparison.OrdinalIgnoreCase))
+        {
+            return; // it exists, or this sign-in may not look: what uses it next says what is wrong
+        }
+
+        if (!await IsNameFreeAsync("storage account", account, ct))
+        {
+            throw new InvalidOperationException(
+                $"The storage account '{account}' for volumes isn't in resource group '{group}', and it can't be created: the name is taken. " +
+                "If it is yours, name its resource group in aca.storageAccountResourceGroup; otherwise choose another name for aca.storageAccount.");
+        }
+
+        await EnsureGroupAsync(group, ct);
+        logger.LogInformation("Creating storage account {Account} in {Group} for volumes.", account, group);
+        await RunOrThrowAsync($"create the storage account '{account}'", ct,
+        [
+            // The account key has to work: Container Apps mounts Azure Files with nothing else.
+            "storage", "account", "create", "--name", account, "--resource-group", group, "--location", config.Location,
+            "--sku", "Standard_LRS", "--kind", "StorageV2", "--https-only", "true", "--min-tls-version", "TLS1_2",
+            "--allow-blob-public-access", "false", "--allow-shared-key-access", "true", .. ManagedTags, "--output", "none"
+        ]);
+    }
+
     // ── The AppHost's Azure resources ───────────────────────────────────────────
 
     /// <summary>
@@ -898,7 +971,10 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         }
     }
 
-    /// <summary>Creates the resource group when it's missing, tagged as this Deployify environment's.</summary>
+    /// <summary>
+    /// Creates the resource group when it's missing, tagged as Deployify's. One for an environment's Azure resources alone
+    /// also gets that environment's tag, which lets destroy delete it; the apps' own group never does.
+    /// </summary>
     public async Task EnsureGroupAsync(string group, CancellationToken ct = default)
     {
         var exists = await RunOrThrowAsync($"look up resource group '{group}'", ct, ["group", "exists", "--name", group, "--output", "tsv"]);
@@ -909,7 +985,8 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
 
         logger.LogInformation("Creating resource group {Group} in {Location}.", group, config.Location);
         List<string> tags = [$"{AcaOwnership.ManagedByTag}={AcaOwnership.ManagedByValue}"];
-        if (config.DeployifyEnvironment is { Length: > 0 } env)
+        if (config.DeployifyEnvironment is { Length: > 0 } env &&
+            string.Equals(group, config.AzureGroup, StringComparison.OrdinalIgnoreCase) && !string.Equals(group, config.ResourceGroup, StringComparison.OrdinalIgnoreCase))
         {
             tags.Add($"{AcaOwnership.EnvironmentTag}={env}");
         }

@@ -106,15 +106,53 @@ public sealed class AcaVolumeTests
         results.Single(r => r.ArtifactName.EndsWith("api.containerapp.json")).Errors.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task AzureFiles_WithoutAStorageAccount_Stops()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("shopfiles")]
+    public async Task AMissingStorageAccount_IsCreatedOnce_BeforeItsShares(string? named)
     {
         using var dir = new AcaFixtures.TempDir();
+        var fake = Azure().When(["storage", "account", "show"], new ProcessResult(3, "", "(ResourceNotFound) was not found"))
+            .When(["storage", "account", "check-name"], new ProcessResult(0, "true\n", ""));
+        var target = Target(fake);
+        var config = Config(volumes: "AzureFiles", storageAccount: named);
+        await target.PlanAsync(Manifest(), config, dir.Path, Ct);
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("storage"), "plan creates nothing");
 
-        var ex = await Should.ThrowAsync<System.InvalidOperationException>(
-            () => Target(Azure()).PlanAsync(Manifest(), Config(volumes: "AzureFiles"), dir.Path, Ct));
+        (await target.ApplyAsync(Manifest(), config, dir.Path, Ct)).ShouldAllBe(r => r.Success);
 
-        ex.Message.ShouldContain("aca.storageAccount");
+        var create = fake.Single("storage", "account", "create").Args.ToList();
+        var name = create[create.IndexOf("--name") + 1];
+        name.ShouldMatch(named ?? "^deployify[a-f0-9]{13}$");
+        string.Join(' ', create).ShouldContain("--allow-blob-public-access false --allow-shared-key-access true");
+        fake.Calls.FindIndex(c => c.Args.Contains("share-rm")).ShouldBeGreaterThan(fake.Calls.FindIndex(c => c.Args.SequenceEqual(create)));
+        fake.Calls.Where(c => c.Args.Contains("--storage-account")).ShouldAllBe(c => c.Args.Contains(name));
+    }
+
+    [Fact]
+    public async Task AStorageAccountSomewhereElse_IsAnError_ThatSaysWhatToSet()
+    {
+        using var dir = new AcaFixtures.TempDir();
+        var fake = Azure().When(["storage", "account", "show"], new ProcessResult(3, "", "(ResourceNotFound) was not found"))
+            .When(["storage", "account", "check-name"], new ProcessResult(0, "false\n", ""));
+        var target = Target(fake);
+        var config = Config(volumes: "AzureFiles", storageAccount: "shopfiles");
+        await target.PlanAsync(Manifest(), config, dir.Path, Ct);
+
+        (await target.ApplyAsync(Manifest(), config, dir.Path, Ct)).Single(r => !r.Success).Error!.ShouldContain("aca.storageAccountResourceGroup");
+
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("storage") && c.Args.Contains("create"));
+    }
+
+    [Fact]
+    public void AnAccountDeployifyNames_IsTheSameForEveryEnvironmentOfAResourceGroup()
+    {
+        string Account(string subscription, string group, string environment)
+            => AcaVolumes.Account(new AcaTargetConfig { SubscriptionId = subscription, ResourceGroup = group, DeployifyEnvironment = environment });
+
+        Account("s", "shop", "prod").ShouldBe(Account("S", "Shop", "pr-42"));
+        Account("s", "shop", "prod").ShouldNotBe(Account("s", "other", "prod"));
+        Account("s", "shop", "prod").Length.ShouldBeLessThanOrEqualTo(24);
     }
 
     // ── Ephemeral ─────────────────────────────────────────────────────────────

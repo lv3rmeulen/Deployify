@@ -85,7 +85,7 @@ deployify init [options]
 | `--aca-resource-group` | Azure resource group. | `deployify-rg` |
 | `--aca-location` | Azure region. | `eastus` |
 | `--aca-environment` | Container Apps environment name. | `deployify-env` |
-| `--aca-acr` | Azure Container Registry login server. |  |
+| `--aca-acr` | Azure Container Registry login server, such as myregistry.azurecr.io. Publish creates the registry when it doesn't exist. |  |
 | `--cloudrun-project` | Google Cloud project ID. |  |
 | `--cloudrun-region` | Cloud Run region. | `us-central1` |
 | `--cloudrun-service-account` | Service account the services run as (blank: the default compute service account). |  |

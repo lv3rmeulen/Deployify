@@ -211,6 +211,8 @@ public static class InitCommand
                     },
                     TargetConfig = flows.Find(target)?.FromOptions(target, pr, new InitContext(name, directory)) ?? []
                 };
+                config.ContainerRegistry ??= flows.Find(target)?.Registry(config.TargetConfig);
+
                 // Add to (or replace) this one environment; keep any others already defined.
                 stateFile = stateManager.Exists(directory)
                     ? await stateManager.LoadFileAsync(directory, ct)
@@ -351,12 +353,12 @@ public static class InitCommand
         var flow = new TargetInitFlows().Find(target);
         var targetConfig = flow is null
             ? []
-            : await flow.PromptAsync(target, new InitContext(envName, directory), ct);
+            : await flow.PromptAsync(target, new InitContext(envName, directory, string.IsNullOrWhiteSpace(registry) ? null : registry), ct);
 
         return new EnvironmentConfig
         {
             Target = target,
-            ContainerRegistry = string.IsNullOrWhiteSpace(registry) ? null : registry,
+            ContainerRegistry = string.IsNullOrWhiteSpace(registry) ? flow?.Registry(targetConfig) : registry,
             ImageTag = tag,
             OutputPath = outPath,
             AppHostPath = directory,

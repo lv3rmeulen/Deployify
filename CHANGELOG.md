@@ -13,6 +13,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Azure Container Apps: a first deploy no longer needs a registry or storage account made by hand. Publish creates the
+  registry in `aca.acrLoginServer` when it doesn't exist and signs Docker in to it, and apply creates the storage account
+  for volumes on Azure Files. `aca.storageAccount` is optional now. `deployify init` offers to set up a registry, and uses
+  it for the images. Existing registries and accounts are left as they are.
 - Azure resources from the AppHost on Azure Container Apps: `AddAzureStorage`, `AddAzurePostgresFlexibleServer`, `AddBicepTemplate`
   and the others. Apply deploys the Bicep modules that Aspire writes for them, in the order they need each other and only
   the changed ones, and gives the apps their addresses and a managed identity with access. Plan and diff show them. **An
@@ -491,6 +495,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- Azure Container Apps: publishing images without a `containerRegistry` stops with an error that says what to set. Before,
+  the images stayed on the machine that built them, and Azure failed to pull them.
 - `init` and the docs say which target to pick when Consul is there only for service discovery: `Nomad`
   with `serviceProvider: consul`. `NomadConsul`, whose name suggested it, deploys a full Consul Connect
   service mesh. The target IDs and settings stay the same.
@@ -559,6 +565,7 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- `deployify publish` shows what is wrong in one line, such as Docker not running, instead of a stack trace.
 - A user name or password in a connection URI is percent-encoded, as Aspire asks for (`annotated.string` with the filter
   `uri`), on every target. Before, a password with a character such as `@`, `/` or `+` broke variables like `DB_URI`;
   the passwords Aspire generates can have them. Connection strings without a URI weren't affected. The next apply

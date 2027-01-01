@@ -318,7 +318,7 @@ public sealed class InitCommandSnapshotTests : IDisposable
             "OpenShift" => 4, // server (oc login's kubeconfig), context, namespace prefix, route domain
             "Compose" => 2,
             "AwsEcs" => 6,
-            "AzureContainerApps" => 5,
+            "AzureContainerApps" => 4,
             "CloudRun" => 3,
             "NomadConsul" => 7,
             _ => 0
@@ -338,6 +338,12 @@ public sealed class InitCommandSnapshotTests : IDisposable
             Enter();
         }
 
+        if (target == "AzureContainerApps")
+        {
+            Text("n"); // no registry of Deployify's, whose name is different each time
+            Enter();
+        }
+
         var config = await InitCommand.PromptEnvironmentConfigAsync("prod", _dir.Path, TestContext.Current.CancellationToken);
         await new StateManager().SaveFileAsync(new DeployifyStateFile
         {
@@ -346,6 +352,35 @@ public sealed class InitCommandSnapshotTests : IDisposable
         }, _dir.Path, TestContext.Current.CancellationToken);
 
         Snapshot.Verify($"init/interactive-defaults/{target}.json", ReadState());
+    }
+
+    /// <summary>With nothing but defaults, the images go to a registry that the first publish creates.</summary>
+    [Fact]
+    public async Task Interactive_ContainerApps_SetsUpARegistry()
+    {
+        _console.Interactive();
+        Pick(Array.IndexOf(s_choices, "AzureContainerApps"));
+        for (var i = 0; i < 13; i++)
+        {
+            Enter(); // 7 common questions, 4 about Azure, create a registry: yes, its name
+        }
+
+        var config = await InitCommand.PromptEnvironmentConfigAsync("prod", _dir.Path, TestContext.Current.CancellationToken);
+
+        config.ContainerRegistry!.ShouldMatch(@"^deployify[a-f0-9]{8}\.azurecr\.io$");
+        ((Target.AzureContainerApps.AcaTargetConfig)config.TargetConfig["aca"]!).AcrLoginServer.ShouldBe(config.ContainerRegistry);
+    }
+
+    [Theory]
+    [InlineData("", "shop1.azurecr.io")]
+    [InlineData(" --container-registry ghcr.io/shop", "ghcr.io/shop")]
+    public async Task NonInteractive_ContainerApps_PushesToItsRegistry_UnlessToldOtherwise(string registry, string expected)
+    {
+        (await new RootCommand("t") { InitCommand.Build() }.InvokeAsync(
+            $"init --non-interactive --project-path {_dir.Path} --env-name prod --target AzureContainerApps --aca-acr shop1.azurecr.io{registry}",
+            TestContext.Current.CancellationToken)).ShouldBe(0, _console.Output);
+
+        (await new StateManager().LoadFileAsync(_dir.Path, TestContext.Current.CancellationToken)).Environments["prod"].ContainerRegistry.ShouldBe(expected);
     }
 
     [Fact]

@@ -78,6 +78,19 @@ public static class AcaVolumes
            binds.ValueKind == JsonValueKind.Array && binds.GetArrayLength() > 0;
 
     /// <summary>
+    /// The storage account of the shares: <see cref="AcaTargetConfig.StorageAccount"/>, or else a name of Deployify's own.
+    /// Account names are shared by all of Azure, so that one follows from the subscription and the resource group.
+    /// </summary>
+    public static string Account(AcaTargetConfig cfg)
+        => !string.IsNullOrWhiteSpace(cfg.StorageAccount)
+            ? cfg.StorageAccount.Trim()
+            : "deployify" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{cfg.SubscriptionId}/{AccountGroup(cfg)}".ToLowerInvariant())))[..13];
+
+    /// <summary>The storage account's resource group.</summary>
+    public static string AccountGroup(AcaTargetConfig cfg)
+        => string.IsNullOrWhiteSpace(cfg.StorageAccountResourceGroup) ? cfg.ResourceGroup : cfg.StorageAccountResourceGroup;
+
+    /// <summary>
     /// The Azure Files share of a volume: per Deployify environment, so environments sharing a storage
     /// account (a PR environment and its base) never share data. At most 63 characters.
     /// </summary>

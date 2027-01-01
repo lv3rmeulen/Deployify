@@ -203,7 +203,7 @@ Grant the identity's principal ID (`az identity show ... --query principalId`) t
 | Role | Scope | For |
 |---|---|---|
 | Contributor | the resource group of the Container Apps environment | creating and updating container apps |
-| AcrPush | the container registry | publishing images |
+| AcrPush | the container registry | publishing images to a registry that exists; to have Deployify create it, Contributor on the resource group is enough |
 | Key Vault Secrets Officer | the vault | the `KeyVault` secret backend |
 | Managed Identity Operator | the apps' user-assigned identities, if they live in another resource group | attaching `identityResourceId` and `acrIdentityResourceId` to apps |
 | Storage Blob Data Contributor | the state container | [remote state in Azure Blob](/Deployify/concepts/state/#remote-state) without a SAS token |

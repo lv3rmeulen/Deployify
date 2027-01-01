@@ -49,7 +49,8 @@ public sealed class AcaTargetConfig
     public AcaIngressType IngressType { get; set; } = AcaIngressType.External;
 
     /// <summary>
-    /// Azure Container Registry login server, e.g. myregistry.azurecr.io.
+    /// Azure Container Registry login server, e.g. myregistry.azurecr.io. Publish creates the registry when it doesn't
+    /// exist, if the images go there (<c>containerRegistry</c>).
     /// Used to configure ACR pull credentials on the environment.
     /// </summary>
     public string? AcrLoginServer { get; set; }
@@ -81,7 +82,10 @@ public sealed class AcaTargetConfig
     /// </summary>
     public AcaVolumeMode Volumes { get; set; } = AcaVolumeMode.Refuse;
 
-    /// <summary>The storage account (it must exist) that holds the volumes' Azure Files shares.</summary>
+    /// <summary>
+    /// The storage account that holds the volumes' Azure Files shares; apply creates it when it doesn't exist. Null: one
+    /// that Deployify names.
+    /// </summary>
     public string? StorageAccount { get; set; }
 
     /// <summary>The storage account's resource group; null: <see cref="ResourceGroup"/>.</summary>

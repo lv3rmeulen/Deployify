@@ -211,7 +211,8 @@ public sealed partial class AcaDeploymentTarget(
             {
                 logger.LogInformation(
                     "Container Apps environment {Environment} doesn't exist yet; apply creates it in {Location}, with resource group {Group} " +
-                    "and Log Analytics workspace {Workspace} if those are missing too.",
+                    "and Log Analytics workspace {Workspace} if those are missing too, as it does a storage account for volumes. Publish does the same for " +
+                    "the container registry.",
                     cfg.EnvironmentName, cfg.Location, cfg.ResourceGroup, cfg.LogAnalyticsWorkspaceName);
             }
         }
@@ -384,7 +385,7 @@ public sealed partial class AcaDeploymentTarget(
         }
     }
 
-    /// <summary>Shares this process has made ready, by environment and storage name.</summary>
+    /// <summary>Shares this process has made ready, by environment and storage name, and the storage account they are in.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> _volumes = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -408,12 +409,24 @@ public sealed partial class AcaDeploymentTarget(
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(cfg.SubscriptionId))
+        {
+            // Part of the storage account's name, when Deployify chooses that.
+            cfg.SubscriptionId = await client.GetCurrentSubscriptionAsync(ct) ?? string.Empty;
+        }
+
+        await EnsureOnceAsync($"{cfg.SubscriptionId}/{AcaVolumes.Account(cfg)}", () => client.EnsureStorageAccountAsync(ct));
         foreach (var volume in app.Volumes)
         {
             var share = AcaVolumes.ShareName(cfg, volume);
             var storageName = AcaVolumes.StorageName(cfg, volume);
             var key = $"{cfg.SubscriptionId}/{cfg.ResourceGroup}/{cfg.EnvironmentName}/{storageName}";
-            var ensure = _volumes.GetOrAdd(key, _ => client.EnsureVolumeAsync(share, storageName, volume.ReadOnly, ct));
+            await EnsureOnceAsync(key, () => client.EnsureVolumeAsync(share, storageName, volume.ReadOnly, ct));
+        }
+
+        async Task EnsureOnceAsync(string key, Func<Task> make)
+        {
+            var ensure = _volumes.GetOrAdd(key, _ => make());
             try
             {
                 await ensure;
@@ -1114,15 +1127,6 @@ public sealed partial class AcaDeploymentTarget(
         return null;
     }
 
-    // ── Publish ───────────────────────────────────────────────────────────────
-
-    public async Task PublishAsync(
-        AspireManifest manifest,
-        EnvironmentConfig config,
-        string appHostDirectory,
-        CancellationToken ct = default)
-        => await publisher.PublishAsync(manifest, config, appHostDirectory, ct);
-
     // ── Explain ───────────────────────────────────────────────────────────────
 
     public async Task<IReadOnlyList<ServiceExplanation>> ExplainAsync(
@@ -1349,10 +1353,10 @@ public sealed partial class AcaDeploymentTarget(
         [
             $"the resource group '{cfg.ResourceGroup}', the Container Apps environment '{cfg.EnvironmentName}' and its Log Analytics workspace",
             "Key Vault secrets (Deployify only references them)",
-            "Azure Files shares of volumes, with their data",
+            "Azure Files shares of volumes, with their data and their storage account",
             AzureKept(cfg, options),
             "Dapr components of the Container Apps environment",
-            "images in the registry"
+            "the container registry, with its images"
         ]);
     }
 

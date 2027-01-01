@@ -129,7 +129,7 @@
 --aca-environment : String = deployify-env
     Container Apps environment name.
 --aca-acr : String
-    Azure Container Registry login server.
+    Azure Container Registry login server, such as myregistry.azurecr.io. Publish creates the registry when it doesn't exist.
 --cloudrun-project : String
     Google Cloud project ID.
 --cloudrun-region : String = us-central1

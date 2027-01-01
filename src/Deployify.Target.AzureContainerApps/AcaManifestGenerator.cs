@@ -725,7 +725,7 @@ public sealed class AcaManifestGenerator
 
     /// <summary>
     /// Why the apps can't be deployed as configured, or null: volumes while
-    /// <see cref="AcaTargetConfig.Volumes"/> refuses them, or Azure Files without a storage account.
+    /// <see cref="AcaTargetConfig.Volumes"/> refuses them.
     /// </summary>
     public static string? VolumeProblem(IEnumerable<AcaApp> apps, AcaTargetConfig acaConfig)
     {
@@ -740,11 +740,9 @@ public sealed class AcaManifestGenerator
         {
             AcaVolumeMode.Refuse =>
                 $"{services} {(withVolumes.Count == 1 ? "has" : "have")} volumes, and a Container App keeps nothing on its own disk: " +
-                "their data would be lost with every new revision or restart. Set aca.volumes to \"AzureFiles\" (with aca.storageAccount) " +
+                "their data would be lost with every new revision or restart. Set aca.volumes to \"AzureFiles\" " +
                 "to keep it on Azure Files shares, or to \"Ephemeral\" if losing it is fine. A database is better off as an " +
                 "Azure managed database.",
-            AcaVolumeMode.AzureFiles when string.IsNullOrWhiteSpace(acaConfig.StorageAccount) =>
-                $"aca.volumes is \"AzureFiles\", but aca.storageAccount names no storage account for the shares of {services}.",
             _ => null
         };
     }

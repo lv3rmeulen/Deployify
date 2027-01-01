@@ -33,12 +33,19 @@ internal interface ITargetInitFlow
 
     /// <summary>The target config (key → section) from interactive prompts.</summary>
     Task<Dictionary<string, object?>> PromptAsync(DeploymentTargetType target, InitContext context, CancellationToken ct);
+
+    /// <summary>
+    /// The registry the target config already names, for when none was given for the images: without one they would
+    /// stay on this machine. Null when the target has no registry of its own.
+    /// </summary>
+    string? Registry(Dictionary<string, object?> targetConfig) => null;
 }
 
 /// <summary>What a flow needs to know about the environment being set up.</summary>
 /// <param name="EnvironmentName">Name of the environment, used for default names.</param>
 /// <param name="Directory">Directory of deployify-state.json.</param>
-internal sealed record InitContext(string EnvironmentName, string Directory);
+/// <param name="ContainerRegistry">Where the images go, as answered so far; null for nowhere.</param>
+internal sealed record InitContext(string EnvironmentName, string Directory, string? ContainerRegistry = null);
 
 /// <summary>A flag that holds a secret, with the variable to suggest instead.</summary>
 /// <param name="ReadWhenOmitted">Whether the target reads <paramref name="EnvVar"/> on its own when the flag is left out.</param>
