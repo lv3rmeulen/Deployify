@@ -65,12 +65,18 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   to the version it just wrote, under a name of its own (`connectionstrings--db-1a2b3c4d`), so a
   changed secret makes a new revision: a canary or blue-green candidate runs the new value while the
   running revision keeps the old one, and a rollback brings back the old value with the old revision.
-  The app keeps the secrets its active revisions and five newest revisions use, and drops older ones;
-  the Key Vault versions themselves stay. The spec files `plan` writes are version-less; only the
+  The Key Vault versions themselves stay. The spec files `plan` writes are version-less; only the
   copy `apply` deploys is pinned. With the inline backend, secret values are part of the app, so a
   changed value reaches every revision.
+- With either backend, the app keeps the secrets that its active revisions and five newest revisions use, so a
+  rollback works, and `apply` drops older ones. A secret that a service stopped using thus stays until five
+  newer revisions exist; to remove it at once, deploy and then run `az containerapp secret remove`. Secrets that
+  no revision's environment uses, such as a registry password set up by hand, are left alone.
 - Only endpoints marked external in the AppHost get external ingress; everything else gets
   internal ingress.
+- A service without an endpoint, or any service with `ingressType` `None`, has no ingress. When its app still has
+  one, `apply` turns it off before it deploys the new version, and fails if it can't; `plan` and `diff` show the
+  app as changed. A rollback doesn't turn ingress on again: run `apply` with the earlier AppHost for that.
 - An app's HTTP ingress serves one of its HTTP endpoints: a plain `http` endpoint before `https`
   (ingress terminates TLS, and Aspire gives a project both), and, with `ingressType` `External`, an
   endpoint marked external before an internal one. Other apps reach that endpoint at `http://<app>`.
@@ -123,6 +129,51 @@ args.
 
 Plain environment variable values are escaped the same way, so a value such as `$(HOSTNAME)` arrives as
 that text, not as the value of another variable.
+
+## Dapr
+
+A service with a Dapr sidecar gets Container Apps' own Dapr integration
+(`properties.configuration.dapr`), with its app ID, port and protocol. Run-once jobs get no sidecar.
+
+- The sidecar calls the endpoint that the AppHost's Dapr `AppPort` names, or else the first HTTP endpoint
+  that fits its `AppProtocol` (`http` or `grpc`). Without an `AppProtocol`, an endpoint with transport
+  `http2` is called over gRPC and any other over HTTP. Container Apps has no other protocols (`https`,
+  `grpcs`, `h2c`), so those stop `plan` and `generate`.
+- Dapr settings belong to the app, not to a revision: a change to them makes no new revision but
+  restarts the running ones, so it doesn't go through a canary or blue-green rollout.
+- A service that no longer has a sidecar gets Dapr turned off by the next `apply`. In a canary or blue-green
+  rollout that waits until the new revision is promoted, since the running one may still use its sidecar.
+  A rollback doesn't turn Dapr on again: run `apply` with the earlier AppHost for that.
+- Container Apps runs its own Dapr version: `dapr.configPath`, `dapr.daprVersion`, the Dapr ports and
+  `dapr.logLevel` have no effect here.
+
+### Components
+
+`dapr.componentsPath` names a folder next to `deployify-state.json` with ordinary Dapr component files
+(`kind: Component`, `.yaml` or `.yml`). `apply` converts them to Container Apps' format and creates them
+in the Container Apps environment before the first Dapr app, secret stores first. `generate` writes the
+converted files (`{component}.daprcomponent.json`), and `plan` and `generate` stop on a component that
+Container Apps can't have. `plan` and `diff` don't list components that will change.
+
+- **Secrets.** A `secretKeyRef` needs a secret store component that Container Apps supports, such as
+  `secretstores.azure.keyvault`, named in `auth.secretStore`. Container Apps refers to a secret by its
+  name only, so `name` and `key` must be the same. The Kubernetes, local file and local environment
+  secret stores and `envRef` aren't supported.
+- **Scopes** are Dapr app IDs as the AppHost has them; Deployify adds the `appPrefix`. A component
+  without scopes is scoped to all Dapr apps of this Deployify environment. In Container Apps, it would
+  otherwise load in every Dapr app of the Container Apps environment.
+- **Sharing.** A component's name is unique in a Container Apps environment. When environments share
+  one, such as a PR environment and its base, an environment with an `appPrefix` gets access to a
+  component that has the same settings, and so uses the same broker or store. It never changes one that
+  apps outside it use: `apply` then fails its Dapr services. Give such an environment its own
+  `environmentName` if it needs other settings. An environment without an `appPrefix` can change a shared
+  component: the other apps keep their access, and `apply` warns.
+- **Changes.** When a component changes, apps whose deploy makes no new revision are restarted, so their
+  sidecars read it. Every revision uses the same components: a change doesn't go through a canary or
+  blue-green rollout, and a rollback doesn't undo it.
+- **Removal.** Deployify never deletes a component, also when its file is gone or on `destroy`. Use
+  `az containerapp env dapr-component remove`.
+- Other Dapr files, such as a `Subscription`, are left out with a warning. Subscribe in the app's code instead.
 
 ## Volumes
 

@@ -177,6 +177,40 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         ], sensitive: true);
     }
 
+    // ── Dapr components ───────────────────────────────────────────────────────
+
+    /// <summary>The Dapr components of the Container Apps environment. Throws when Azure can't be asked.</summary>
+    public async Task<IReadOnlyList<AcaDaprComponent>> ListDaprComponentsAsync(CancellationToken ct = default)
+        => AcaDaprComponents.ParseList(await RunOrThrowAsync($"list the Dapr components of Container Apps environment '{config.EnvironmentName}'", ct,
+        [
+            "containerapp", "env", "dapr-component", "list", "--name", config.EnvironmentName,
+            "--resource-group", config.ResourceGroup, "--output", "json"
+        ]));
+
+    /// <summary>Creates or replaces a Dapr component in the Container Apps environment.</summary>
+    public async Task SetDaprComponentAsync(AcaDaprComponent component, CancellationToken ct = default)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"deployify-{Guid.NewGuid():N}.daprcomponent.json");
+        try
+        {
+            await File.WriteAllTextAsync(path, component.ToJson(), new System.Text.UTF8Encoding(false), ct);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            await RunOrThrowAsync($"deploy Dapr component '{component.Name}' to Container Apps environment '{config.EnvironmentName}'", ct,
+            [
+                "containerapp", "env", "dapr-component", "set", "--name", config.EnvironmentName, "--resource-group", config.ResourceGroup,
+                "--dapr-component-name", component.Name, "--yaml", path, "--output", "none"
+            ]);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     /// <summary>The Log Analytics workspace's ID (its customer ID), or null when it doesn't exist.</summary>
     private async Task<string?> GetWorkspaceIdAsync(CancellationToken ct)
     {
@@ -244,25 +278,127 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
 
     // ── Create / update app ───────────────────────────────────────────────────
 
+    /// <summary>
+    /// What an update must also do because <c>az containerapp update --yaml</c> only changes what the spec has, and
+    /// drops its nulls: a setting the spec no longer has would stay. <c>DropIngress</c>: ingress has to be disabled
+    /// by a command of its own. <c>Path</c>: a temp copy of the spec that turns the other leftovers off, or null
+    /// when there are none.
+    /// </summary>
+    private async Task<(string? Path, bool DropIngress)> LeftoversAsync(
+        AcaListedApp existing, string appName, string specPath, bool keepDapr, CancellationToken ct)
+    {
+        var spec = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(specPath, ct))!;
+        if (spec["properties"]?["configuration"] is not System.Text.Json.Nodes.JsonObject configuration)
+        {
+            return (null, false);
+        }
+
+        var ingress = configuration["ingress"] as System.Text.Json.Nodes.JsonObject;
+        var changed = false;
+        if (existing.DaprEnabled && !keepDapr && !configuration.ContainsKey("dapr"))
+        {
+            configuration["dapr"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = false };
+            changed = true;
+        }
+
+        if (existing.HasAdditionalPorts && ingress is not null && !ingress.ContainsKey("additionalPortMappings"))
+        {
+            ingress["additionalPortMappings"] = new System.Text.Json.Nodes.JsonArray();
+            changed = true;
+        }
+
+        // Left from a canary, it would keep the old revision running next to the new one.
+        if (existing.MultipleRevisions && !configuration.ContainsKey("activeRevisionsMode"))
+        {
+            configuration["activeRevisionsMode"] = "Single";
+            changed = true;
+        }
+
+        // A spec with secrets replaces the app's, and one without leaves them all.
+        var secrets = configuration["secrets"] as System.Text.Json.Nodes.JsonArray;
+        var wanted = (secrets ?? []).Select(s => s?["name"]?.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        if (existing.SecretNames.Any(name => !wanted.Contains(name)))
+        {
+            var keep = (await GetSecretsToKeepAsync(appName, AcaDeploymentTarget.RevisionsKeepingSecrets, ct))
+                .Where(s => !wanted.Contains(s["name"]!.GetValue<string>())).ToList();
+            if (secrets is null ? keep.Count < existing.SecretNames.Count : keep.Count > 0)
+            {
+                secrets ??= [];
+                foreach (var secret in keep)
+                {
+                    secrets.Add(secret);
+                }
+
+                configuration["secrets"] = secrets.Parent is null ? secrets : secrets.DeepClone();
+                changed = true;
+            }
+        }
+
+        var dropIngress = existing.HasIngress && ingress is null;
+        if (!changed)
+        {
+            return (null, dropIngress);
+        }
+
+        var path = Path.Combine(Path.GetTempPath(), $"deployify-{Guid.NewGuid():N}.containerapp.json");
+        await File.WriteAllTextAsync(path, "", ct);
+        if (!OperatingSystem.IsWindows())
+        {
+            // Before the content: the spec can hold inline secrets.
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        await File.WriteAllTextAsync(path, spec.ToJsonString(), new System.Text.UTF8Encoding(false), ct);
+        return (path, dropIngress);
+    }
+
     public Task<string> DeployAppAsync(string appSpecPath, string appName, CancellationToken ct = default)
         => DeployAppAsync(appSpecPath, appName, specHash: null, ct);
 
     /// <summary>
     /// Creates or updates the app from its spec and tags it: as Deployify's, and with
     /// <paramref name="specHash"/> and the fingerprint of what Azure now runs (see <see cref="AcaFingerprint"/>).
+    /// Turns off what an existing app has and the spec doesn't (see <see cref="LeftoversAsync"/>); Dapr not with <paramref name="keepDapr"/>: a canary or
+    /// blue-green candidate shares the setting with the running revision, which may still need its sidecar.
     /// </summary>
-    public async Task<string> DeployAppAsync(string appSpecPath, string appName, string? specHash, CancellationToken ct = default)
+    public async Task<string> DeployAppAsync(string appSpecPath, string appName, string? specHash, CancellationToken ct = default, bool keepDapr = false)
     {
-        var running = await GetRunningAppNamesAsync(ct);
+        var existing = (await ListAppsAsync(ct)).FirstOrDefault(a => a.Service == appName);
+        var (adjusted, dropIngress) = existing is null ? (null, false) : await LeftoversAsync(existing, appName, appSpecPath, keepDapr, ct);
 
-        var args = running.Contains(appName)
+        var args = existing is not null
             // Update via ARM template / YAML
             ? BuildArgs("containerapp", "update", "--name", App(appName), "--resource-group", config.ResourceGroup,
-                "--yaml", appSpecPath, "--output", "json")
+                "--yaml", adjusted ?? appSpecPath, "--output", "json")
             : BuildArgs("containerapp", "create", "--name", App(appName), "--resource-group", config.ResourceGroup,
                 "--environment", config.EnvironmentName, "--yaml", appSpecPath, "--output", "json");
 
-        var (exit, output) = await RunAsync(args, ct);
+        int exit;
+        string output;
+        try
+        {
+            if (dropIngress)
+            {
+                // Before the update: with ingress on, Container Apps probes its port, and a new revision that no
+                // longer listens there would never be ready. A failure stops the deploy, so an app that should
+                // not be reachable is never reported as deployed.
+                await RunOrThrowAsync($"turn off ingress on Container App '{App(appName)}'", ct,
+                [
+                    "containerapp", "ingress", "disable", "--name", App(appName), "--resource-group", config.ResourceGroup, "--output", "none"
+                ]);
+                logger.LogInformation("Turned off ingress on Container App {Name}, which has no endpoint anymore.", appName);
+            }
+
+            (exit, output) = await RunAsync(args, ct);
+        }
+        finally
+        {
+            if (adjusted is not null)
+            {
+                File.Delete(adjusted);
+            }
+        }
+
         if (exit != 0)
         {
             throw new InvalidOperationException(
@@ -461,80 +597,64 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
     }
 
     /// <summary>
-    /// The Key Vault secrets of the app's configuration that revisions still use: the active ones, and
-    /// the <paramref name="recent"/> newest, which a rollback may copy. Each is a configuration entry
-    /// (<c>name</c>, <c>keyVaultUrl</c>, <c>identity</c>). Empty for an app that doesn't exist yet.
-    /// Throws when Azure can't be asked, since leaving them out would break running revisions.
+    /// The app's secrets that a deploy has to keep, as entries for its spec. Dropped are only the ones whose last
+    /// users are inactive revisions older than the <paramref name="recent"/> newest: active revisions read theirs,
+    /// and a rollback copies a recent one. A secret that no revision's env refers to isn't Deployify's (a registry
+    /// password or a sign-in secret set up by hand) and is kept. An inline secret's entry only has its name: Azure
+    /// doesn't return the value, and <c>az containerapp update</c> fills in the one the app has.
     /// </summary>
-    public async Task<IReadOnlyList<System.Text.Json.Nodes.JsonObject>> GetKeyVaultSecretsInUseAsync(
+    public async Task<IReadOnlyList<System.Text.Json.Nodes.JsonObject>> GetSecretsToKeepAsync(
         string appName, int recent, CancellationToken ct = default)
     {
-        var (showExit, shown) = await RunAsync(BuildArgs(
-            "containerapp", "show", "--name", App(appName), "--resource-group", config.ResourceGroup, "--output", "json"), ct);
-        if (showExit != 0)
-        {
-            return IsNotFound(shown)
-                ? []
-                : throw new InvalidOperationException($"Failed to read Container App '{appName}': {shown.Trim()}");
-        }
-
-        var configured = new Dictionary<string, System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);
-        if (System.Text.Json.Nodes.JsonNode.Parse(shown)?["properties"]?["configuration"]?["secrets"] is System.Text.Json.Nodes.JsonArray secrets)
-        {
-            foreach (var secret in secrets.OfType<System.Text.Json.Nodes.JsonObject>())
-            {
-                // Only Key Vault references can be carried over: Azure never returns a secret's value.
-                if (secret["name"]?.GetValue<string>() is { } name && secret["keyVaultUrl"] is not null)
-                {
-                    configured[name] = new System.Text.Json.Nodes.JsonObject
-                    {
-                        ["name"] = name,
-                        ["keyVaultUrl"] = secret["keyVaultUrl"]!.DeepClone(),
-                        ["identity"] = secret["identity"]?.DeepClone()
-                    };
-                }
-            }
-        }
-
-        if (configured.Count == 0)
+        var shown = await RunOrThrowAsync($"read Container App '{appName}'", ct,
+        [
+            "containerapp", "show", "--name", App(appName), "--resource-group", config.ResourceGroup, "--output", "json"
+        ]);
+        if (System.Text.Json.Nodes.JsonNode.Parse(shown)?["properties"]?["configuration"]?["secrets"]
+            is not System.Text.Json.Nodes.JsonArray { Count: > 0 } secrets)
         {
             return [];
         }
 
-        var (exit, output) = await RunAsync(BuildArgs(
-            "containerapp", "revision", "list", "--name", App(appName), "--resource-group", config.ResourceGroup,
-            "--all", "--output", "json"), ct);
-        if (exit != 0)
-        {
-            throw new InvalidOperationException($"Failed to list the revisions of '{appName}': {output.Trim()}");
-        }
-
+        var output = await RunOrThrowAsync($"list the revisions of '{appName}'", ct,
+        [
+            "containerapp", "revision", "list", "--name", App(appName), "--resource-group", config.ResourceGroup, "--all", "--output", "json"
+        ]);
         var revisions = System.Text.Json.Nodes.JsonNode.Parse(output) as System.Text.Json.Nodes.JsonArray ?? [];
-        var used = new HashSet<string>(StringComparer.Ordinal);
+        var inUse = new HashSet<string>(StringComparer.Ordinal);
+        var wasInUse = new HashSet<string>(StringComparer.Ordinal);
         var ordered = revisions.OfType<System.Text.Json.Nodes.JsonObject>()
             .OrderByDescending(r => r["properties"]?["createdTime"]?.GetValue<string>() ?? "", StringComparer.Ordinal)
-            .Select((r, i) => (Revision: r, Index: i));
-        foreach (var (revision, index) in ordered)
+            .Select((r, i) => (Properties: r["properties"], Index: i));
+        foreach (var (properties, index) in ordered)
         {
-            var props = revision["properties"];
-            if (index >= recent && props?["active"]?.GetValue<bool>() != true)
+            var names = index < recent || properties?["active"]?.GetValue<bool>() == true ? inUse : wasInUse;
+            if (properties?["template"]?["containers"] is System.Text.Json.Nodes.JsonArray containers)
+            {
+                names.UnionWith(containers.SelectMany(c => c?["env"] as System.Text.Json.Nodes.JsonArray ?? [])
+                    .Select(env => env?["secretRef"]?.GetValue<string>()).OfType<string>());
+            }
+        }
+
+        var keep = new List<System.Text.Json.Nodes.JsonObject>();
+        foreach (var secret in secrets.OfType<System.Text.Json.Nodes.JsonObject>())
+        {
+            if (secret["name"]?.GetValue<string>() is not { } name || (wasInUse.Contains(name) && !inUse.Contains(name)))
             {
                 continue;
             }
 
-            if (props?["template"]?["containers"] is System.Text.Json.Nodes.JsonArray containers)
+            var entry = new System.Text.Json.Nodes.JsonObject { ["name"] = name };
+            if (secret["keyVaultUrl"] is { } url)
             {
-                foreach (var env in containers.SelectMany(c => c?["env"] as System.Text.Json.Nodes.JsonArray ?? []))
-                {
-                    if (env?["secretRef"]?.GetValue<string>() is { } secretRef)
-                    {
-                        used.Add(secretRef);
-                    }
-                }
+                entry["keyVaultUrl"] = url.DeepClone();
+                entry["identity"] = secret["identity"]?.DeepClone();
             }
+
+            keep.Add(entry);
         }
 
-        return [.. configured.Where(kv => used.Contains(kv.Key)).Select(kv => kv.Value)];
+        return keep;
     }
 
     /// <summary>

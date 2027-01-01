@@ -166,7 +166,7 @@ public static class DaprSidecar
     /// host's network; otherwise it shares the group's network namespace and reaches the app on localhost.
     /// </summary>
     public static NomadTask Task(
-        string jobName, string? appId, int? appPort, DaprSidecarPorts ports, string version,
+        string jobName, string? appId, DaprEndpoint app, DaprSidecarPorts ports, string version,
         DaprConfig dapr, DaprFiles files, string driver, bool hostNetwork, NomadResources? resources = null)
     {
         var args = new List<string>
@@ -178,9 +178,14 @@ public static class DaprSidecar
             "--metrics-port", ports.Metrics.ToString(CultureInfo.InvariantCulture),
             "--log-level", dapr.LogLevel
         };
-        if (appPort.HasValue)
+        if (app.Port is { } appPort)
         {
-            args.AddRange(["--app-port", appPort.Value.ToString(CultureInfo.InvariantCulture)]);
+            args.AddRange(["--app-port", appPort.ToString(CultureInfo.InvariantCulture)]);
+        }
+
+        if (app.Protocol is { } protocol)
+        {
+            args.AddRange(["--app-protocol", protocol]);
         }
 
         if (files.ResourcesPath is not null)

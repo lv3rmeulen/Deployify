@@ -63,6 +63,8 @@ public sealed class NomadJob : INomadJobModel
     public bool DaprEnabled { get; set; }
     public string? DaprAppId { get; set; }
     public int? DaprAppPort { get; set; }
+    /// <summary>The protocol the sidecar speaks to the app; null for HTTP, Dapr's default. See <see cref="Deployify.Core.Models.DaprEndpoint"/>.</summary>
+    public string? DaprAppProtocol { get; set; }
     public DaprSidecarPorts DaprPorts { get; set; } = new(3500, 50001, DaprSidecar.BaseMetricsPort);
     public DaprFiles DaprFiles { get; set; } = DaprFiles.None;
     public string DaprVersion { get; set; } = "latest";

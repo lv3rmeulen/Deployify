@@ -32,7 +32,7 @@ public sealed class DaprTests
                     Type = "dapr.v0",
                     Dapr = new AspireDaprConfig
                     {
-                        Application = "api", AppId = "api", AppPort = 8080,
+                        Application = "api", AppId = "api", AppPort = 8080, AppProtocol = "grpc",
                         DaprHttpPort = 3500, DaprGrpcPort = 50001
                     }
                 }
@@ -42,6 +42,7 @@ public sealed class DaprTests
         var result = manifest.WithDaprIfEnabled(config);
         result.Resources.ContainsKey("api-dapr").ShouldBeFalse();
         result.Resources["api"].HasDaprSidecar.ShouldBeTrue();
+        result.Resources["api"].DaprAppProtocol.ShouldBe("grpc");
     }
 
     [Fact]

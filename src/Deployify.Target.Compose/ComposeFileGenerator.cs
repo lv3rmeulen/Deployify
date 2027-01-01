@@ -87,7 +87,7 @@ public sealed partial class ComposeFileGenerator
             {
                 svc.DaprEnabled = true;
                 svc.DaprAppId = resource.DaprAppId ?? name;
-                svc.DaprAppPort = resource.HttpBinding is { } http ? ports[(name, http.Key)] : resource.DaprAppPort;
+                (svc.DaprAppPort, svc.DaprAppProtocol) = DaprEndpoint.For(resource, label => ports[(name, label)]);
                 if (resource.Annotations!.TryGetValue(DaprConstants.HttpPortAnnotation, out var hp)
                     && int.TryParse(hp, out var httpP))
                 {
@@ -386,6 +386,11 @@ public sealed partial class ComposeFileGenerator
         if (svc.DaprAppPort.HasValue)
         {
             command.AddRange(["--app-port", svc.DaprAppPort.Value.ToString(CultureInfo.InvariantCulture)]);
+        }
+
+        if (svc.DaprAppProtocol is { } protocol)
+        {
+            command.AddRange(["--app-protocol", protocol]);
         }
 
         return new ComposeServiceDefinition

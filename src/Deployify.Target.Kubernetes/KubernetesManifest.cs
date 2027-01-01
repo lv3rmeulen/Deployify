@@ -263,6 +263,8 @@ public sealed class KubernetesServiceManifest
     public bool DaprEnabled { get; set; }
     public string? DaprAppId { get; set; }
     public int? DaprAppPort { get; set; }
+    /// <summary>The protocol the sidecar speaks to the app; null for HTTP, Dapr's default. See <see cref="Deployify.Core.Models.DaprEndpoint"/>.</summary>
+    public string? DaprAppProtocol { get; set; }
     public int DaprHttpPort { get; set; } = 3500;
     public int DaprGrpcPort { get; set; } = 50001;
 

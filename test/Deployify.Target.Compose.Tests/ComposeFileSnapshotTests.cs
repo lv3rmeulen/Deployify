@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Deployify.Core.Models;
 using Deployify.Tests.Shared;
+using Shouldly;
 using Xunit;
 
 namespace Deployify.Target.Compose.Tests;
@@ -93,5 +94,27 @@ public sealed class ComposeFileSnapshotTests
                 File.ReadAllText, StringComparer.Ordinal);
         Snapshot.Verify($"compose/{scenario}", files,
             (name, content) => name.EndsWith(".yml", StringComparison.Ordinal) ? YamlSemantics.Normalize(content) : content);
+    }
+
+    [Fact]
+    public async Task AGrpcApp_IsCalledOverGrpc_OnItsGrpcEndpoint()
+    {
+        var manifest = Fixtures.SingleService("api");
+        manifest.Resources["api"].Bindings = new() { ["http"] = new() { Scheme = "http", Protocol = "tcp", Transport = "http", TargetPort = 8080 }, ["grpc"] = new() { Scheme = "http", Protocol = "tcp", Transport = "http2", TargetPort = 5000 } };
+        manifest.Resources["api"].Annotations = new() { ["dapr/enabled"] = "true", ["dapr/app-protocol"] = "grpc" };
+        var target = new ComposeDeploymentTarget(
+            NSubstitute.Substitute.For<Deployify.Core.Interfaces.IPublisher>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ComposeDeploymentTarget>.Instance);
+        var folder = Path.Combine(Path.GetTempPath(), "deployify-dapr-" + Path.GetRandomFileName());
+        try
+        {
+            var files = await target.GenerateAsync(manifest, Fixtures.ComposeConfig(), folder, TestContext.Current.CancellationToken);
+            var yaml = string.Join("\n", files.Where(f => f.EndsWith(".yml") || f.EndsWith(".yaml")).Select(File.ReadAllText));
+            System.Text.RegularExpressions.Regex.IsMatch(yaml, @"--app-port\W+5000\W+--app-protocol\W+grpc").ShouldBeTrue(yaml);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 }

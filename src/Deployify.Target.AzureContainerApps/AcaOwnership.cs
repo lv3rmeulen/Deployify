@@ -12,7 +12,23 @@ public sealed record AcaManagedApp(string Name, string Id, string? Environment);
 /// its last deploy, and the fingerprint of what it runs now.
 /// </summary>
 public sealed record AcaListedApp(
-    string Service, string Id, string? Environment, bool Managed, string? DeployedSpec, string? DeployedLive, string Live);
+    string Service, string Id, string? Environment, bool Managed, string? DeployedSpec, string? DeployedLive, string Live)
+{
+    /// <summary>Dapr is on for the app.</summary>
+    public bool DaprEnabled { get; init; }
+
+    /// <summary>The app has ingress, public or internal.</summary>
+    public bool HasIngress { get; init; }
+
+    /// <summary>The ingress has ports next to its main one.</summary>
+    public bool HasAdditionalPorts { get; init; }
+
+    /// <summary>The app is in multiple-revision mode, as a canary or blue-green rollout needs.</summary>
+    public bool MultipleRevisions { get; init; }
+
+    /// <summary>The names of the app's secrets.</summary>
+    public IReadOnlyList<string> SecretNames { get; init; } = [];
+}
 
 /// <summary>
 /// The Azure tags that mark a Container App as Deployify's. Apps are tagged after every deploy,
@@ -102,6 +118,8 @@ public static class AcaOwnership
                 continue; // another environment's app
             }
 
+            var configuration = Object(Object(app, "properties"), "configuration");
+            var ingress = Object(configuration, "ingress");
             result.Add(new AcaListedApp(
                 service,
                 app.TryGetProperty("id", out var id) ? id.GetString() ?? "" : "",
@@ -109,9 +127,25 @@ public static class AcaOwnership
                 Tag(ManagedByTag) == ManagedByValue,
                 Tag(AcaFingerprint.SpecTag),
                 Tag(AcaFingerprint.LiveTag),
-                AcaFingerprint.Live(app)));
+                AcaFingerprint.Live(app))
+            {
+                DaprEnabled = Object(configuration, "dapr") is { ValueKind: JsonValueKind.Object } dapr &&
+                              dapr.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True,
+                SecretNames = configuration.ValueKind == JsonValueKind.Object && configuration.TryGetProperty("secrets", out var secrets) &&
+                              secrets.ValueKind == JsonValueKind.Array
+                    ? [.. secrets.EnumerateArray().Select(s => AcaJson.Str(s, "name")).OfType<string>()]
+                    : [],
+                HasIngress = ingress.ValueKind == JsonValueKind.Object,
+                HasAdditionalPorts = ingress.ValueKind == JsonValueKind.Object && ingress.TryGetProperty("additionalPortMappings", out var ports) &&
+                                     ports.ValueKind == JsonValueKind.Array && ports.GetArrayLength() > 0,
+                MultipleRevisions = string.Equals(AcaJson.Str(configuration, "activeRevisionsMode"), "Multiple", System.StringComparison.OrdinalIgnoreCase)
+            });
         }
 
         return result;
     }
+
+    /// <summary>The object named <paramref name="name"/>, or an undefined element when there is none.</summary>
+    private static JsonElement Object(JsonElement e, string name)
+        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Object ? v : default;
 }

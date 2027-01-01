@@ -115,6 +115,11 @@ public sealed class AspireResource
             int.TryParse(p, out var port)
             ? port : null;
 
+    /// <summary>The protocol the app speaks to its Dapr sidecar (<c>http</c>, <c>grpc</c>, …), when the AppHost says.</summary>
+    public string? DaprAppProtocol
+        => Annotations is not null && Annotations.TryGetValue(DaprConstants.AppProtocolAnnotation, out var protocol)
+            ? protocol : null;
+
     // ── Type helpers ──────────────────────────────────────────────────────────
 
     /// <summary>
@@ -489,6 +494,11 @@ public static class AspireManifestExtensions
                 if (daprCfg.AppPort.HasValue)
                 {
                     annotations[DaprConstants.AppPortAnnotation] = daprCfg.AppPort.Value.ToString();
+                }
+
+                if (!string.IsNullOrWhiteSpace(daprCfg.AppProtocol))
+                {
+                    annotations[DaprConstants.AppProtocolAnnotation] = daprCfg.AppProtocol;
                 }
 
                 if (daprCfg.DaprHttpPort.HasValue)

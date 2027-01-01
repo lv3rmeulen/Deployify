@@ -127,10 +127,22 @@ public sealed class AcaManifestGenerator
                 app.DaprEnabled = true;
                 // App IDs are unique per Container Apps environment, so they take the prefix too.
                 app.DaprAppId = AcaNames.App(acaConfig.AppPrefix, resource.DaprAppId ?? name);
-                app.DaprAppPort = resource.HttpBinding is { } http ? ports[(name, http.Key)] : resource.DaprAppPort;
+                (app.DaprAppPort, app.DaprAppProtocol) = DaprEndpoint.For(resource, label => ports[(name, label)]);
+                if (app.DaprAppProtocol is not (null or "grpc"))
+                {
+                    app.DaprProblem =
+                        $"'{name}' sets the Dapr app protocol '{app.DaprAppProtocol}', but Container Apps' sidecars only speak http and grpc " +
+                        "to an app, without TLS. Set AppProtocol to one of those in the AppHost.";
+                }
             }
 
             apps.Add(app);
+        }
+
+        var daprAppIds = apps.Where(a => a.DaprEnabled).Select(a => a.DaprAppId!).Order(StringComparer.Ordinal).ToList();
+        foreach (var app in apps.Where(a => a.DaprEnabled))
+        {
+            app.DaprAppIds = daprAppIds;
         }
 
         Unresolved = [.. resolver.Unresolved];
@@ -195,6 +207,9 @@ public sealed class AcaManifestGenerator
     /// </summary>
     internal static string EscapeReferences(string text)
         => System.Text.RegularExpressions.Regex.Replace(text, @"\${2,}|\$(?=\()", m => m.Value + m.Value);
+
+    /// <summary>Whether the app gets ingress at all: HTTP, or else TCP.</summary>
+    public static bool HasIngress(AcaApp app) => HasHttpIngress(app) || TcpPorts(app).Count > 0;
 
     /// <summary>Whether the app gets HTTP ingress: an HTTP binding, and ingress not turned off.</summary>
     public static bool HasHttpIngress(AcaApp app)
@@ -456,16 +471,6 @@ public sealed class AcaManifestGenerator
                 $"/subscriptions/{acaConfig.SubscriptionId}/resourceGroups/{acaConfig.ResourceGroup}/providers/Microsoft.App/managedEnvironments/{acaConfig.EnvironmentName}";
         }
 
-        if (app.DaprEnabled)
-        {
-            properties["dapr"] = new Dictionary<string, object?>
-            {
-                ["enabled"] = true,
-                ["appId"] = app.DaprAppId ?? app.Name,
-                ["appPort"] = app.DaprAppPort
-            };
-        }
-
         var spec = new Dictionary<string, object?>
         {
             ["location"] = acaConfig.Location,
@@ -713,6 +718,26 @@ public sealed class AcaManifestGenerator
                     ["identity"] = acaConfig.AcrIdentityResourceId ?? "system"
                 }
             };
+        }
+
+        // Dapr is part of the configuration: directly under properties, Container Apps doesn't read it
+        // and the app runs without a sidecar.
+        if (app.DaprEnabled)
+        {
+            var dapr = new Dictionary<string, object?>
+            {
+                ["enabled"] = true,
+                ["appId"] = app.DaprAppId ?? app.Name,
+                // Written out although http is the default: an update keeps what the spec leaves out, such as an earlier grpc.
+                ["appProtocol"] = app.DaprAppProtocol ?? "http"
+            };
+            // A worker listens on no port: Dapr then only serves the app's own calls.
+            if (app.DaprAppPort is { } appPort)
+            {
+                dapr["appPort"] = appPort;
+            }
+
+            config["dapr"] = dapr;
         }
 
         return config;

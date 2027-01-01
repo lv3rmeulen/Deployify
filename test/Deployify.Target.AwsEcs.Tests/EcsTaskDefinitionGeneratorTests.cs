@@ -300,4 +300,21 @@ public sealed class EcsTaskDefinitionGeneratorTests
         path1.ShouldBe(path2);
         Directory.GetFiles(dir.Path, "*.taskdef.json").Length.ShouldBe(1);
     }
+
+    [Fact]
+    public async Task AGrpcApp_IsCalledOverGrpc_OnItsGrpcEndpoint()
+    {
+        using var dir = new EcsFixtures.TempDir();
+        var generator = new EcsTaskDefinitionGenerator();
+        var manifest = EcsFixtures.SingleService("api");
+        manifest.Resources["api"].Bindings = new() { ["http"] = new() { Scheme = "http", Protocol = "tcp", Transport = "http", TargetPort = 8080 }, ["grpc"] = new() { Scheme = "http", Protocol = "tcp", Transport = "http2", TargetPort = 5000 } };
+        manifest.Resources["api"].Annotations = new() { ["dapr/enabled"] = "true", ["dapr/app-protocol"] = "grpc" };
+        var service = (await generator.GenerateAsync(manifest, EcsFixtures.EcsConfig(), new EcsTargetConfig(), TestContext.Current.CancellationToken))[0];
+
+        var path = await generator.WriteTaskDefinitionAsync(
+            service, EcsFixtures.EcsConfig(), new EcsTargetConfig(), dir.Path, TestContext.Current.CancellationToken);
+
+        System.Text.RegularExpressions.Regex.IsMatch(
+            System.IO.File.ReadAllText(path), @"--app-port\W+5000\W+--app-protocol\W+grpc").ShouldBeTrue();
+    }
 }

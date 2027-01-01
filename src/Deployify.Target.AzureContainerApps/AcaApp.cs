@@ -71,6 +71,15 @@ public sealed class AcaApp
     public bool DaprEnabled { get; set; }
     public string? DaprAppId { get; set; }
     public int? DaprAppPort { get; set; }
+
+    /// <summary><c>grpc</c> when the app serves its sidecar's calls over gRPC; null for HTTP, Dapr's default.</summary>
+    public string? DaprAppProtocol { get; set; }
+
+    /// <summary>Why Container Apps can't run this app's sidecar as the AppHost has it, or null.</summary>
+    public string? DaprProblem { get; set; }
+
+    /// <summary>The Dapr app IDs of all this environment's apps, which its Dapr components are scoped to.</summary>
+    public IReadOnlyList<string> DaprAppIds { get; set; } = [];
 }
 
 public sealed class AcaPort

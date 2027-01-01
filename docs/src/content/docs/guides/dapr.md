@@ -34,12 +34,22 @@ Each target then handles the sidecar in the platform-native way:
 | **NomadConsul** | Same as Nomad, shares the bridge network with the app and Connect sidecar |
 | **Kubernetes** | `dapr.io/*` annotations on the pod template — Dapr control plane injects the sidecar automatically |
 | **Compose** | `<service>-dapr` container with `network_mode: service:<name>` so it shares the app's network namespace |
-| **ACA** | Native `dapr:` property on the Container App spec |
+| **ACA** | Container Apps' own Dapr integration, with the [components](/Deployify/targets/azure-container-apps/#components) in the Container Apps environment |
 | **ECS** | `<service>-dapr` essential=false sidecar container in the task definition |
 
 ## Aspire Dapr integration
 
 If you use the Aspire Dapr integration (`builder.AddDapr()`), your manifest will already contain `dapr/enabled` annotations. Deployify reads these automatically — you do not need to set `deployDapr: true`. The annotations from the manifest take precedence over any defaults from `DaprConfig`.
+
+## App port and protocol
+
+The sidecar calls your app on one of its endpoints: the one the Dapr `AppPort` in the AppHost names, or else
+the first HTTP endpoint that fits its `AppProtocol`. Without an `AppProtocol`, an endpoint with transport
+`http2` is called over gRPC and any other over HTTP. If such an endpoint isn't a gRPC service, set
+`AppProtocol` to `http`, or to `h2c` for plain HTTP/2.
+
+`grpc` and `http` work on every target with Dapr. `https`, `grpcs` and `h2c` need Dapr 1.11 or later, and
+Azure Container Apps doesn't have them.
 
 ## State file
 
@@ -69,7 +79,7 @@ If you use the Aspire Dapr integration (`builder.AddDapr()`), your manifest will
 | `dapr.daprVersion` | `latest` | Tag for `daprio/daprd` |
 | `dapr.daprHttpPort` | `3500` | Base Dapr HTTP port (incremented per service) |
 | `dapr.daprGrpcPort` | `50001` | Base Dapr gRPC port (incremented per service) |
-| `dapr.componentsPath` | `null` | Path to Dapr components directory. On Nomad and Nomad + Consul, see [components on Nomad](#components-and-configuration-on-nomad) |
+| `dapr.componentsPath` | `null` | Path to Dapr components directory. On Azure Container Apps, see [its components](/Deployify/targets/azure-container-apps/#components). On Nomad and Nomad + Consul, see [components on Nomad](#components-and-configuration-on-nomad) |
 | `dapr.configPath` | `null` | Path to Dapr config file. On Nomad and Nomad + Consul, see [components on Nomad](#components-and-configuration-on-nomad) |
 | `dapr.logLevel` | `info` | Sidecar log level |
 

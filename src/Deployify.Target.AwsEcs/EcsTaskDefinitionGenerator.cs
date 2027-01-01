@@ -80,7 +80,7 @@ public sealed class EcsTaskDefinitionGenerator
             {
                 svc.DaprEnabled = true;
                 svc.DaprAppId = resource.DaprAppId ?? name;
-                svc.DaprAppPort = resource.HttpBinding is { } http ? ports[(name, http.Key)] : resource.DaprAppPort;
+                (svc.DaprAppPort, svc.DaprAppProtocol) = DaprEndpoint.For(resource, label => ports[(name, label)]);
                 if (resource.Annotations!.TryGetValue(DaprConstants.HttpPortAnnotation, out var hp)
                     && int.TryParse(hp, out var httpP))
                 {
@@ -291,6 +291,11 @@ public sealed class EcsTaskDefinitionGenerator
             {
                 daprArgs.Add("--app-port");
                 daprArgs.Add(service.DaprAppPort.Value.ToString());
+            }
+
+            if (service.DaprAppProtocol is { } protocol)
+            {
+                daprArgs.AddRange(["--app-protocol", protocol]);
             }
 
             if (config.Dapr.ComponentsPath is not null)

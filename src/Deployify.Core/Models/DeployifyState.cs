@@ -313,8 +313,8 @@ public sealed class DaprConfig
     public int DaprGrpcPort { get; set; } = 50001;
 
     /// <summary>
-    /// Path to Dapr components directory (for Nomad and Compose).
-    /// Mounted into the sidecar container at runtime.
+    /// Path to Dapr components directory. Mounted into the sidecar container at runtime (Nomad, Compose);
+    /// on Azure Container Apps, its components are created in the Container Apps environment.
     /// </summary>
     public string? ComponentsPath { get; set; }
 
@@ -337,6 +337,7 @@ public static class DaprConstants
     public const string SidecarImage = "daprio/daprd";
     public const string AppIdAnnotation = "dapr/app-id";
     public const string AppPortAnnotation = "dapr/app-port";
+    public const string AppProtocolAnnotation = "dapr/app-protocol";
     public const string EnabledAnnotation = "dapr/enabled";
     public const string HttpPortAnnotation = "dapr/http-port";
     public const string GrpcPortAnnotation = "dapr/grpc-port";

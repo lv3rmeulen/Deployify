@@ -173,9 +173,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 job.DaprAppId = resource.DaprAppId ?? name;
                 // The port from Aspire's launch profile is not what the container listens on
                 // in a deployment; use the port this job actually serves HTTP on.
-                job.DaprAppPort = resource.HttpBinding is { } http
-                    ? ports[(name, http.Key)]
-                    : resource.DaprAppPort;
+                (job.DaprAppPort, job.DaprAppProtocol) = DaprEndpoint.For(resource, label => ports[(name, label)]);
                 job.DaprPorts = daprPorts[name];
                 job.DaprFiles = daprFiles;
                 job.DaprVersion = config.Dapr.DaprVersion;
@@ -258,7 +256,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
         // Dapr sidecar (container runtimes only).
         if (daprSidecar)
         {
-            tasks.Add(DaprSidecar.Task(job.Name, job.DaprAppId, job.DaprAppPort, job.DaprPorts,
+            tasks.Add(DaprSidecar.Task(job.Name, job.DaprAppId, new DaprEndpoint(job.DaprAppPort, job.DaprAppProtocol), job.DaprPorts,
                 job.DaprVersion, config.Dapr, job.DaprFiles, driver, hostNetwork: job.UseHostNetwork,
                 NomadServiceSettings.DaprResources(job.Name, nc.Services, nc.DefaultDaprCpu, nc.DefaultDaprMemory)));
         }

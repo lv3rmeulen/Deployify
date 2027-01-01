@@ -329,4 +329,21 @@ public sealed class KubernetesCommandAndVolumeTests
         relabel.Stdin!.ShouldNotContain("data-only");
         relabel.Stdin!.ShouldContain("\"deployify/service\":\"pg\"");
     }
+
+    // ── Dapr ─────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AGrpcApp_TellsDaprItsPortAndProtocol()
+    {
+        using var dir = new TempDir();
+        var manifest = Manifest("\"args\": []");
+        manifest.Resources["pg"].Bindings = new() { ["http"] = new() { Scheme = "http", Protocol = "tcp", Transport = "http", TargetPort = 8080 }, ["grpc"] = new() { Scheme = "http", Protocol = "tcp", Transport = "http2", TargetPort = 5000 } };
+        manifest.Resources["pg"].Annotations = new() { ["dapr/enabled"] = "true", ["dapr/app-protocol"] = "grpc" };
+
+        var files = await new KubernetesManifestGenerator().WriteYamlAsync(await GenerateAsync(manifest, Config()), dir.Path, Ct);
+
+        var deployment = File.ReadAllText(files.Single(f => f.EndsWith("deployment.yaml", StringComparison.Ordinal)));
+        deployment.ShouldMatch("dapr.io/app-port: [\"']5000[\"']");
+        deployment.ShouldMatch("dapr.io/app-protocol: [\"']?grpc[\"']?");
+    }
 }

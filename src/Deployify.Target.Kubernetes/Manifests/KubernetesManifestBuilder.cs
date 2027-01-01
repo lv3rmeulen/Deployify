@@ -300,6 +300,11 @@ internal static class KubernetesManifestBuilder
             {
                 annotations["dapr.io/app-port"] = svc.DaprAppPort.Value.ToString(CultureInfo.InvariantCulture);
             }
+
+            if (svc.DaprAppProtocol is { } protocol)
+            {
+                annotations["dapr.io/app-protocol"] = protocol;
+            }
         }
 
         if (svc.UsesVaultAgent)

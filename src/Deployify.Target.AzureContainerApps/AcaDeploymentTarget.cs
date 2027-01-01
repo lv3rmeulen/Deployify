@@ -118,11 +118,15 @@ public sealed partial class AcaDeploymentTarget(
         WarnWithoutSubscription(cfg, "The generated specs have no properties.environmentId");
         var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
         CheckVolumes(apps, cfg);
+        CheckDapr(apps);
+        var components = LoadDaprComponents(apps, config, cfg);
         var paths = new List<string>();
         foreach (var app in apps)
         {
             paths.Add(await _generator.WriteAppSpecAsync(app, config, cfg, outputDirectory, ct));
         }
+
+        paths.AddRange(await WriteDaprComponentsAsync(components, outputDirectory, ct));
 
         return paths;
     }
@@ -151,7 +155,21 @@ public sealed partial class AcaDeploymentTarget(
                 errors.Add(problem);
             }
 
+            if (app.DaprProblem is not null)
+            {
+                errors.Add(app.DaprProblem);
+            }
+
             results.Add(new ValidationResult { ArtifactName = path, Errors = errors });
+        }
+
+        try
+        {
+            LoadDaprComponents(apps, config, cfg);
+        }
+        catch (InvalidOperationException ex)
+        {
+            results.Add(new ValidationResult { ArtifactName = config.Dapr.ComponentsPath!, Errors = [ex.Message] });
         }
 
         return results;
@@ -168,6 +186,8 @@ public sealed partial class AcaDeploymentTarget(
         var cfg = await ConfigWithSubscriptionAsync(config, ct);
         var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
         CheckVolumes(apps, cfg);
+        CheckDapr(apps);
+        LoadDaprComponents(apps, config, cfg);
 
         // Write specs to disk — apply reads these
         foreach (var app in apps)
@@ -247,7 +267,7 @@ public sealed partial class AcaDeploymentTarget(
 
     private async Task<DeploymentResult> ApplyOneAsync(
         AcaApp app, EnvironmentConfig config, AcaTargetConfig cfg, AcaCliClient client, string outputDirectory,
-        CancellationToken ct, string? specPathOverride = null)
+        CancellationToken ct, string? specPathOverride = null, bool candidate = false)
     {
         var specPath = specPathOverride ?? Path.Combine(outputDirectory, $"{app.Name}.containerapp.json");
         if (!File.Exists(specPath))
@@ -264,6 +284,8 @@ public sealed partial class AcaDeploymentTarget(
         {
             await EnsureEnvironmentAsync(cfg, client, ct);
             await EnsureVolumesAsync(app, cfg, client, ct);
+            var componentsChanged = await EnsureDaprComponentsAsync(app, config, cfg, client, ct);
+            var revisionBefore = await RevisionBeforeDaprChangeAsync(app, componentsChanged, cfg, client, ct);
             await RemoveFormerJobAsync(app, cfg, client, ct);
 
             // Secrets first: a new revision reads its Key Vault references when it starts.
@@ -278,12 +300,12 @@ public sealed partial class AcaDeploymentTarget(
 
             // Each revision gets the secret versions it was deployed with: a changed secret makes a new
             // revision, and the revisions before it keep theirs (see PinSecretsAsync).
-            var pinned = await PinSecretsAsync(app, config, client, specPath, ct);
+            var pinned = await PinSecretsAsync(app, config, specPath, ct);
             string resourceId;
             try
             {
                 resourceId = await DeployGrantedAsync(app.Name, granted,
-                    () => client.DeployAppAsync(pinned ?? specPath, app.Name, specHash, ct), ct);
+                    () => client.DeployAppAsync(pinned ?? specPath, app.Name, specHash, ct, keepDapr: candidate), ct);
             }
             finally
             {
@@ -294,6 +316,7 @@ public sealed partial class AcaDeploymentTarget(
             }
 
             logger.LogInformation("Deployed Container App '{Name}' → {Id}", app.Name, resourceId);
+            await RestartForDaprAsync(app, revisionBefore, client, ct);
 
             return new DeploymentResult
             {
@@ -383,12 +406,11 @@ public sealed partial class AcaDeploymentTarget(
     /// version <see cref="SyncSecretsAsync"/> recorded, under a name of its own
     /// (<c>connectionstrings--db-1a2b3c4d</c>), and the env vars refer to those names. A changed secret
     /// is then a changed template, which makes a new revision; a candidate runs the new value next to the
-    /// stable revision, which keeps the old one. Secrets of the app that active revisions and the
-    /// <see cref="RevisionsKeepingSecrets"/> newest ones still use are kept, so they go on running and a
-    /// rollback can copy them. Null when there is nothing to pin.
+    /// stable revision, which keeps the old one: the deploy keeps the secrets of recent revisions
+    /// (<see cref="AcaCliClient.GetSecretsToKeepAsync"/>). Null when there is nothing to pin.
     /// </summary>
-    private async Task<string?> PinSecretsAsync(
-        AcaApp app, EnvironmentConfig config, AcaCliClient client, string specPath, CancellationToken ct)
+    private static async Task<string?> PinSecretsAsync(
+        AcaApp app, EnvironmentConfig config, string specPath, CancellationToken ct)
     {
         if (config.Secrets.Backend != SecretBackendType.KeyVault || app.SecretEnv.Count == 0)
         {
@@ -426,16 +448,6 @@ public sealed partial class AcaDeploymentTarget(
                 {
                     env["secretRef"] = pinnedName;
                 }
-            }
-        }
-
-        // A spec replaces the app's secrets: keep those that running and recent revisions still read.
-        var present = secrets.OfType<System.Text.Json.Nodes.JsonObject>().Select(s => s["name"]?.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
-        foreach (var inUse in await client.GetKeyVaultSecretsInUseAsync(app.Name, RevisionsKeepingSecrets, ct))
-        {
-            if (present.Add(inUse["name"]!.GetValue<string>()))
-            {
-                secrets.Add(inUse);
             }
         }
 
@@ -885,7 +897,7 @@ public sealed partial class AcaDeploymentTarget(
         DeploymentResult result;
         try
         {
-            result = await ApplyOneAsync(app, config, cfg, client, outputDirectory, ct, candidateSpec);
+            result = await ApplyOneAsync(app, config, cfg, client, outputDirectory, ct, candidateSpec, candidate: true);
         }
         finally
         {
@@ -1202,6 +1214,11 @@ public sealed partial class AcaDeploymentTarget(
                 {
                     ServiceName = app.Name, Kind = DiffKind.Changed, Field = "spec", OldValue = live.DeployedSpec, NewValue = spec
                 },
+                _ when live.HasIngress && !AcaManifestGenerator.HasIngress(app) => new DiffEntry
+                {
+                    ServiceName = app.Name, Kind = DiffKind.Changed, Field = "ingress", OldValue = "on", NewValue = "off",
+                    Reason = "it still has ingress, although it has no endpoint anymore"
+                },
                 _ when live.DeployedLive != live.Live => new DiffEntry
                 {
                     ServiceName = app.Name, Kind = DiffKind.Changed, Field = "live", OldValue = live.DeployedLive, NewValue = live.Live,
@@ -1293,6 +1310,7 @@ public sealed partial class AcaDeploymentTarget(
             $"the resource group '{cfg.ResourceGroup}', the Container Apps environment '{cfg.EnvironmentName}' and its Log Analytics workspace",
             "Key Vault secrets (Deployify only references them)",
             "Azure Files shares of volumes, with their data",
+            "Dapr components of the Container Apps environment",
             "images in the registry"
         ]);
     }

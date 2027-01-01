@@ -666,4 +666,17 @@ public sealed class ConsulJobFileContentTests
         job.Config().ContainsKey("auth").ShouldBeFalse();
         job.Task().ContainsKey("Secrets").ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task AGrpcApp_IsCalledOverGrpc_OnItsGrpcEndpoint()
+    {
+        var manifest = Fixtures.SimpleManifest();
+        manifest.Resources["api"].Bindings = new() { ["http"] = new() { Scheme = "http", Protocol = "tcp", Transport = "http", TargetPort = 8080 }, ["grpc"] = new() { Scheme = "http", Protocol = "tcp", Transport = "http2", TargetPort = 5000 } };
+        manifest.Resources["api"].Annotations = new() { ["dapr/enabled"] = "true", ["dapr/app-protocol"] = "grpc" };
+
+        var args = NomadJobJson.Strings((await JobAsync(manifest, "api", Fixtures.DefaultConsulCfg())).Config("api-dapr")["args"]).ToList();
+
+        args[args.IndexOf("--app-port") + 1].ShouldBe("5000");
+        args[args.IndexOf("--app-protocol") + 1].ShouldBe("grpc");
+    }
 }

@@ -520,6 +520,37 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: secrets a service no longer uses are removed from its app. When it stopped using
+  secrets altogether, the old values stayed on the app for good. They now go once the active and the five
+  newest revisions no longer use them. Until then they are kept with inline secrets too, as they already
+  were with Key Vault: dropping one of several at once broke a rollback to the revision that used it.
+- Azure Container Apps: **an app that lost its last endpoint stays reachable no longer.** `apply` left its
+  ingress on, public if it was public, and reported success, also with `ingressType` set to `None`: an
+  update keeps every setting the new spec leaves out. Ingress is now turned off before the update, and
+  the deploy fails when that fails. Additional ports that are gone and a canary's multiple-revision mode
+  are turned off too. **Check apps that lost their endpoints**: `plan` shows them as changed, and the next
+  `apply` closes them, including ingress turned on by hand.
+- Azure Container Apps: taking Dapr away from a service turns it off. An update of a Container App keeps
+  every setting the new spec leaves out, so the sidecar would have kept running.
+- Kubernetes, Helm, OpenShift, Argo CD, Flux, Nomad, Nomad + Consul, Docker Compose and AWS ECS: Dapr
+  calls reach gRPC services. The sidecar was never told that an app speaks gRPC and called it over HTTP.
+  It now gets the AppHost's Dapr `AppProtocol`, or `grpc` for an endpoint with transport `http2`, and
+  calls the endpoint that fits it or that `AppPort` names, not always the first HTTP endpoint. The next
+  `apply` rolls out services for which this changes the sidecar's settings.
+- Azure Container Apps: Dapr calls reach gRPC services. Container Apps was never told that an app speaks
+  gRPC, so its sidecar called it over HTTP. The AppHost's Dapr `AppProtocol` is used, or `grpc` for an
+  endpoint with transport `http2`, and the sidecar calls the endpoint that fits it or that `AppPort` names,
+  not always the first HTTP endpoint. `https`, `grpcs` and `h2c`, which Container Apps doesn't have, stop
+  `plan` and `generate`.
+- Azure Container Apps: `dapr.componentsPath` is no longer ignored. `apply` converts the folder's Dapr
+  components to Container Apps' format and creates them in the Container Apps environment, scoped to this
+  environment's Dapr apps. Environments that share a Container Apps environment can share a component, but
+  a PR environment never changes one its base uses. A folder that doesn't exist, or a component Container
+  Apps can't have, now stops `plan`, `generate` and `apply`.
+- Azure Container Apps: services with Dapr get their sidecar. Its settings were written to
+  `properties.dapr` instead of `properties.configuration.dapr`, where Container Apps reads them.
+  Services with Dapr show as changed once. Enabling Dapr on the next `apply` restarts an app's
+  running revisions.
 - Azure Container Apps: a plain environment variable value with `$(NAME)` or `$$` in it reaches the app as
   written. Container Apps replaced `$(NAME)` with the value of that variable and `$$` with `$`. Secret
   values were never affected. A value that relied on this, in the AppHost or a service override, now
