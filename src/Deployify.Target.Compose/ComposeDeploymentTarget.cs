@@ -36,7 +36,7 @@ public sealed partial class ComposeDeploymentTarget(
     IPublisher publisher,
     ILogger<ComposeDeploymentTarget> logger) : IDeploymentTarget, IRolloutTarget, IResourceLifecycle, IServiceLogSource
 {
-    private readonly ComposeFileGenerator _generator = new();
+    private readonly ComposeFileGenerator _generator = new(logger);
 
     /// <summary>Starts docker; replaceable in tests.</summary>
     internal IProcessRunner Processes { get; init; } = ProcessRunner.Default;
@@ -625,7 +625,8 @@ public sealed partial class ComposeDeploymentTarget(
                         ? $"{svc.NamedVolumes.Count} named, {svc.BindMounts.Count} bind"
                         : "none",
                     ["network"] = cfg.ProjectName,
-                    ["type"] = svc.IsProjectService ? "project" : "container"
+                    ["type"] = svc.IsProjectService ? "project" : "container",
+                    ["healthcheck"] = svc.HealthCheck?.ToString() ?? "none"
                 }
             })
         ];

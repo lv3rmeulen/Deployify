@@ -287,7 +287,7 @@ public sealed partial class FlyDeploymentTarget
                                $" (deployify logs {app.Resource}).";
                     case "started":
                         sawStarted = true;
-                        var expected = app.HealthCheckPath is null ? 0 : 1;
+                        var expected = app.HealthCheck is null ? 0 : 1;
                         var failing = machine.Checks.Where(c => c.Status != "passing").ToList();
                         if (machine.Checks.Count >= expected && failing.Count == 0)
                         {

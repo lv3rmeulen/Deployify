@@ -82,6 +82,31 @@ Notes:
   `healthyDeadline` (see below) of its start, so a service that starts slowly, or whose image takes long
   to pull, gets the time it needs. A task that hangs in that time isn't restarted either: set
   `healthCheckGrace`, such as `"healthCheckGrace": "1m"`, to have Nomad step in sooner.
+- **Health probes per service.** Aspire's `WithHttpProbe` in the AppHost gives one service HTTP checks of its own:
+
+  ```csharp
+  #pragma warning disable ASPIREPROBES001 // experimental in Aspire
+  builder.AddDotnetProject("api", "../Api/Api.csproj")
+      .WithHttpProbe(ProbeType.Readiness, "/health")
+      .WithHttpProbe(ProbeType.Liveness, "/alive");
+  #pragma warning restore ASPIREPROBES001
+
+  builder.AddDeployify();
+  ```
+
+  This needs `AddDeployify()`, since Aspire's own manifest leaves probes out, and `registerServices`. The paths
+  have to work in production, as above.
+  - **Readiness** becomes a check that a rollout waits for and that never restarts the task. **Liveness** becomes one
+    that restarts it after `failureThreshold` failures. The check of `healthCheckType` keeps doing the half the AppHost
+    leaves out, and is gone when the AppHost has both. `"healthCheckType": "none"` turns all of them off.
+  - **Startup**: Nomad has no such probe, so its path isn't called. The time it allows (`initialDelaySeconds` plus
+    `periodSeconds` × `failureThreshold`) is the least a task gets before a failing check restarts it, also when
+    `healthCheckGrace` is shorter. A rollout still gives a task no more than `healthyDeadline`.
+  - `successThreshold`, and the `failureThreshold` of a readiness probe, only work with Consul
+    (`"serviceProvider": "consul"`, or the `NomadConsul` target). Nomad's own services have neither, and change state on
+    every result.
+  - A probe on a project's `https` endpoint calls the `http` one, since its container serves plain HTTP. On a
+    container it calls HTTPS, without checking the certificate.
 - **Update timings.** Every job's update block waits `minHealthyTime` (default `30s`) before a new
   allocation counts as healthy, gives it `healthyDeadline` (`10m`) to get there, and fails the
   deployment when no allocation has become healthy for `progressDeadline` (`15m`, `0` for no

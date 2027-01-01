@@ -437,6 +437,11 @@ public sealed partial class FlyDeploymentTarget(IPublisher publisher, ILogger<Fl
                 info["private"] = $"{a.Name}.flycast";
             }
 
+            if (a.HealthCheck is { } check)
+            {
+                info["healthCheck"] = $"{check.Path} on {check.Port}";
+            }
+
             if (a.Volume is { } volume)
             {
                 info["volume"] = $"{volume.SizeGB} GB at {volume.MountPath}, one per Machine";

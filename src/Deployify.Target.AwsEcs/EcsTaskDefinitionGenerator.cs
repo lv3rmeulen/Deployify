@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Expressions;
 using Deployify.Core.Models;
 using Deployify.Core.SecretBackends;
+using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.AwsEcs;
 
@@ -22,8 +23,10 @@ namespace Deployify.Target.AwsEcs;
 /// The JSON matches the RegisterTaskDefinition API shape so it can be
 /// passed directly to `aws ecs register-task-definition --cli-input-json`.
 /// </summary>
-public sealed class EcsTaskDefinitionGenerator
+public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
 {
+    private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
+
     public async Task<IReadOnlyList<EcsService>> GenerateAsync(
         AspireManifest manifest,
         EnvironmentConfig config,
@@ -75,6 +78,8 @@ public sealed class EcsTaskDefinitionGenerator
                 }
             }
 
+            ApplyProbes(svc, resource, ecsConfig, label => ports[(name, label)]);
+
             // Dapr
             if (resource.HasDaprSidecar)
             {
@@ -101,6 +106,29 @@ public sealed class EcsTaskDefinitionGenerator
 
         Unresolved = [.. resolver.Unresolved];
         return services;
+    }
+
+    private void ApplyProbes(EcsService svc, AspireResource resource, EcsTargetConfig ecsConfig, Func<string, int> port)
+    {
+        var probes = HttpProbe.Read(svc.Name, resource, port);
+        if (ecsConfig.GenerateHealthChecks)
+        {
+            svc.HealthCheck = HttpProbes.One(svc.Name, probes, "ECS", restarts: true, _ => true, "", Warn);
+            svc.StartSeconds = HttpProbes.StartSeconds(probes);
+        }
+        else if (probes.Count > 0)
+        {
+            Warn($"{svc.Name}: its health probes are left out: ECS runs a check inside the container, which needs a shell there. " +
+                 "If its image has one, set ecs.generateHealthChecks to true.");
+        }
+
+        void Warn(string message)
+        {
+            if (_warned.Add(message))
+            {
+                logger?.LogWarning("{Message}", message);
+            }
+        }
     }
 
     /// <summary>Placeholders from the last <see cref="Generate"/> call that could not be resolved.</summary>
@@ -233,6 +261,19 @@ public sealed class EcsTaskDefinitionGenerator
                 ["protocol"] = p.Protocol,
                 ["name"] = p.Name
             }).ToList();
+        }
+
+        if (service.HealthCheck is { Settings: var probe })
+        {
+            // Within the limits of the ECS API, which turns down anything outside them.
+            containerDef["healthCheck"] = new Dictionary<string, object>
+            {
+                ["command"] = new[] { "CMD-SHELL", HttpProbes.ShellCommand(service.HealthCheck) },
+                ["interval"] = Math.Clamp(probe.PeriodSeconds ?? 30, 5, 300),
+                ["timeout"] = Math.Clamp(probe.TimeoutSeconds ?? 5, 2, 60),
+                ["retries"] = Math.Clamp(probe.FailureThreshold ?? 3, 1, 10),
+                ["startPeriod"] = Math.Clamp(Math.Max(probe.InitialDelaySeconds ?? 0, service.StartSeconds), 0, 300)
+            };
         }
 
         if (service.Env.Count > 0)

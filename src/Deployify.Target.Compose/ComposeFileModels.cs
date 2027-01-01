@@ -33,6 +33,7 @@ internal sealed class ComposeServiceDefinition
     public List<string>? EnvFile { get; init; }
     public Dictionary<string, Quoted>? Environment { get; init; }
     public List<string>? Volumes { get; init; }
+    public ComposeHealthcheck? Healthcheck { get; init; }
     public string? NetworkMode { get; init; }
     public List<string>? Networks { get; init; }
 
@@ -41,6 +42,15 @@ internal sealed class ComposeServiceDefinition
     /// <see cref="ComposeDependency"/>).
     /// </summary>
     public object? DependsOn { get; init; }
+}
+
+internal sealed class ComposeHealthcheck
+{
+    public required List<Quoted> Test { get; init; }
+    public string? Interval { get; init; }
+    public string? Timeout { get; init; }
+    public int? Retries { get; init; }
+    public string? StartPeriod { get; init; }
 }
 
 internal sealed class ComposeDependency

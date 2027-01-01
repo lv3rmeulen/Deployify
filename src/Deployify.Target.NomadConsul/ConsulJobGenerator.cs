@@ -176,6 +176,8 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 job.SecretEnv[k] = v;
             }
 
+            job.Probes = NomadProbes.Read(name, resource, SanitizeLabel);
+
             job.Entrypoint = JobGenerator.ReadEntrypoint(resource);
             var argsHaveSecret = false;
             foreach (var arg in ReadArgs(resource))
@@ -313,7 +315,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 ?
                 [
                     Service(job, cfg, RolloutStrategies.For(config, job.Name).IsProgressive),
-                    .. job.Ports.Skip(1).Select(p => BindingService(p, RolloutStrategies.For(config, job.Name).IsProgressive))
+                    .. job.Ports.Skip(1).Select(p => BindingService(job, p, cfg, RolloutStrategies.For(config, job.Name).IsProgressive))
                 ]
                 : null,
             Tasks = tasks
@@ -322,16 +324,16 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
 
     private static NomadService Service(ConsulJob job, NomadConsulTargetConfig cfg, bool canaryTags = false)
     {
-        NomadServiceCheck? check = null;
+        List<NomadServiceCheck> checks = [];
         // The service's own port (its HTTP one, or its first), unless that is a UDP port: nothing accepts a TCP
         // connection there, and Consul can't tell whether it works. Another port of the task then stands in.
         if (cfg.RegisterServices && job.Ports.FirstOrDefault(p => !p.IsUdp) is { } servicePort)
         {
             var checkType = HealthCheckTypes.ForPort(cfg.HealthCheckType, servicePort.IsHttp);
-            if (checkType != "none")
+            if (checkType != "none" && !NomadProbes.ReplaceEnvironmentCheck(job.Probes))
             {
                 var http = checkType == "http";
-                check = new NomadServiceCheck
+                checks.Add(new NomadServiceCheck
                 {
                     Type = http ? "http" : "tcp",
                     Path = http ? cfg.HealthCheckPath : null,
@@ -343,9 +345,14 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                     PortLabel = http ? null : servicePort.ContainerPort.ToString(CultureInfo.InvariantCulture),
                     Interval = NomadDuration.Parse(cfg.HealthCheckInterval),
                     Timeout = NomadDuration.Parse(cfg.HealthCheckTimeout),
-                    CheckRestart = JobGenerator.CheckRestart(cfg.HealthCheckGrace, cfg.Update)
-                };
+                    CheckRestart = NomadProbes.EnvironmentRestart(cfg, job.Probes)
+                });
             }
+        }
+
+        if (job.Ports.Count > 0)
+        {
+            checks.AddRange(ProbeChecks(job, job.Ports[0], cfg));
         }
 
         return new NomadService
@@ -353,7 +360,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
             Name = job.JobId,
             // Connect proxies to the container port, so register the number itself.
             PortLabel = job.Ports.Count > 0 ? job.Ports[0].ContainerPort.ToString(CultureInfo.InvariantCulture) : null,
-            Checks = check is null ? null : [check],
+            Checks = checks.Count > 0 ? checks : null,
             CanaryTags = canaryTags ? [JobGenerator.CanaryTag] : null,
             Connect = new NomadConsulConnect
             {
@@ -377,14 +384,30 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
         };
     }
 
-    /// <summary>A further binding's Connect service: its container port behind a sidecar of its own, no check.</summary>
-    private static NomadService BindingService(ConsulPort port, bool canaryTags) => new()
+    /// <summary>A further binding's Connect service: its container port behind a sidecar of its own, checked only by the AppHost's probes.</summary>
+    private static NomadService BindingService(ConsulJob job, ConsulPort port, NomadConsulTargetConfig cfg, bool canaryTags) => new()
     {
         Name = port.ServiceName,
+        Checks = ProbeChecks(job, port, cfg) is { Count: > 0 } checks ? checks : null,
         PortLabel = port.ContainerPort.ToString(CultureInfo.InvariantCulture),
         CanaryTags = canaryTags ? [JobGenerator.CanaryTag] : null,
         Connect = new NomadConsulConnect { SidecarService = new NomadSidecarService() }
     };
+
+    /// <summary>
+    /// The checks of the AppHost's probes on <paramref name="port"/>. An exposed check goes to the port of the service
+    /// it belongs to, so each probe sits on its own endpoint's service. The sidecar exposes plain HTTP only: a container
+    /// that speaks HTTPS is called on the allocation's own address, as by a TCP check.
+    /// </summary>
+    private static List<NomadServiceCheck> ProbeChecks(ConsulJob job, ConsulPort port, NomadConsulTargetConfig cfg)
+        => !cfg.RegisterServices || HealthCheckTypes.Parse(cfg.HealthCheckType) == HealthCheckTypes.None
+            ? []
+            :
+            [
+                .. job.Probes.Where(p => p.Port == port.Label && p.Settings.Type != ResourceProbe.Startup)
+                    .Select(p => NomadProbes.Check(p, cfg, job.Probes, consul: true,
+                        p.Https ? port.ContainerPort.ToString(CultureInfo.InvariantCulture) : null, p.Https ? "alloc" : null, expose: !p.Https))
+            ];
 
     private static NomadTask MainTask(ConsulJob job, EnvironmentConfig config, NomadConsulTargetConfig cfg, string driver)
     {

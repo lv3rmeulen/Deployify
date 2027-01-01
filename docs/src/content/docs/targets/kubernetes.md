@@ -176,6 +176,40 @@ for PR environments). Set `ingressClassName` to your controller's class (`nginx`
 
 `ingressAnnotations` are added to every Ingress, for whatever your controller reads there.
 
+## Health probes
+
+Without any settings, each pod gets a TCP readiness and liveness probe, which check that its port is open.
+`healthCheckType` and its paths (above) change that for every service. To give one service its own HTTP probes,
+use Aspire's `WithHttpProbe` in the AppHost:
+
+```csharp
+#pragma warning disable ASPIREPROBES001 // experimental in Aspire
+builder.AddDotnetProject("api", "../Api/Api.csproj")
+    .WithHttpProbe(ProbeType.Readiness, "/health")
+    .WithHttpProbe(ProbeType.Liveness, "/alive")
+    .WithHttpProbe(ProbeType.Startup, "/started", failureThreshold: 60);
+#pragma warning restore ASPIREPROBES001
+
+builder.AddDeployify();
+```
+
+Aspire's manifest leaves probes out, so this needs `AddDeployify()`, which writes them into it. Helm, OpenShift,
+OVHcloud, Argo CD and Flux deployments get them too. For other targets, see
+[health probes](/Deployify/guides/health-probes/).
+
+- A probe from the AppHost replaces the environment's probe of its type, with its own timing. The other types
+  keep the environment's. `"healthCheckType": "none"` turns all of them off.
+- **The path has to work in production.** Aspire's ServiceDefaults map `/health` and `/alive` only in the
+  Development environment. A pod that answers them with a 404 never becomes ready, or is restarted over and over.
+- **Aspire's default timing is short**: a call every 5 seconds, 1 second to answer, and 3 failures. A startup
+  probe with those gives an app about 20 seconds to start before it is restarted. Raise `failureThreshold` for
+  an app that needs longer.
+- A probe on a project's `https` endpoint calls the `http` one, since its pod serves plain HTTP. On a container it
+  calls HTTPS; Kubernetes doesn't check the certificate.
+- Only a readiness probe can have a `successThreshold` above 1. `plan` stops on any other.
+- Aspire turns down two probes with the same path on one service.
+- Run-once jobs get no probes. `deployify explain` shows each service's.
+
 ## Entrypoint, args and volumes
 
 A container's entrypoint and args from the AppHost (`WithEntrypoint`, `WithArgs`) become the

@@ -37,6 +37,9 @@ public sealed class GeneratedComponent
     public string? Route { get; init; }
     public int InstanceCount { get; init; } = 1;
     public string? InstanceSize { get; init; }
+
+    /// <summary>The component's HTTP checks, for display; empty without any.</summary>
+    public string HealthChecks { get; init; } = "";
     public List<string> Ports { get; init; } = [];
     public Dictionary<string, string> DisplayEnv { get; init; } = [];
     public List<string> Dependencies { get; init; } = [];
@@ -191,6 +194,13 @@ public sealed class AppSpecGenerator
             var instanceCount = overrides?.Count ?? serviceCfg?.InstanceCount ?? cfg.DefaultInstanceCount;
             var instanceSize = serviceCfg?.InstanceSize ?? cfg.DefaultInstanceSize;
 
+            // HealthCheckPath is the environment's: a path replaces the AppHost's readiness probe, "" turns every check off.
+            var probes = serviceCfg?.HealthCheckPath == "" ? [] : Probes(name, resource, label => ports[(name, label)], warnings);
+            var readiness = serviceCfg?.HealthCheckPath is { Length: > 0 } path
+                ? new HealthCheckSpec { HttpPath = path, Port = kind == ComponentKind.PublicService ? null : httpPort }
+                : Check(probes, ResourceProbe.Readiness);
+            var liveness = Check(probes, ResourceProbe.Liveness);
+
             WarnAboutDifferences(name, resource, warnings);
 
             if (kind == ComponentKind.Worker)
@@ -209,9 +219,8 @@ public sealed class AppSpecGenerator
                     Image = img,
                     HttpPort = kind == ComponentKind.PublicService ? httpPort : null,
                     InternalPorts = internalPorts.Count > 0 ? internalPorts : null,
-                    HealthCheck = serviceCfg?.HealthCheckPath is { Length: > 0 } path
-                        ? new HealthCheckSpec { HttpPath = path, Port = kind == ComponentKind.PublicService ? null : httpPort }
-                        : null
+                    HealthCheck = readiness,
+                    LivenessHealthCheck = liveness
                 }, instanceSize, instanceCount, e);
 
                 services.Add(Service(source, envs));
@@ -227,6 +236,8 @@ public sealed class AppSpecGenerator
                 Route = kind == ComponentKind.PublicService ? routes.GetValueOrDefault(name) : null,
                 InstanceCount = instanceCount,
                 InstanceSize = instanceSize,
+                HealthChecks = string.Join(", ", new[] { (Type: "readiness", Spec: readiness), (Type: "liveness", Spec: liveness) }
+                    .Where(c => c.Spec is not null).Select(c => $"{c.Type} {c.Spec!.HttpPath}")),
                 Ports = [.. new[] { httpPort }.OfType<int>().Concat(otherPorts).Distinct().Select(p => p.ToString())],
                 DisplayEnv = ResolvedEnvironment.ForDisplay(env.Plain, env.Secrets),
                 Dependencies = resource.References?.Select(r => r.Name).ToList() ?? []
@@ -324,6 +335,43 @@ public sealed class AppSpecGenerator
         }
 
         return result;
+    }
+
+    /// <summary>The AppHost's probes, without those App Platform can't call: it has no HTTPS checks.</summary>
+    private static List<HttpProbe> Probes(string name, AspireResource resource, Func<string, int> port, List<string> warnings)
+    {
+        var all = HttpProbe.Read(name, resource, port);
+        foreach (var probe in all.Where(p => p.Https))
+        {
+            warnings.Add($"{name}: its {probe} is left out: App Platform only checks over HTTP, without TLS.");
+        }
+
+        return [.. all.Where(p => !p.Https)];
+    }
+
+    /// <summary>
+    /// The check of one type, within App Platform's limits. It has no startup probe: the time one gives the app is
+    /// the least the liveness check waits.
+    /// </summary>
+    private static HealthCheckSpec? Check(IReadOnlyList<HttpProbe> probes, string type)
+    {
+        if (probes.FirstOrDefault(p => p.Type == type) is not { Settings: var settings } probe)
+        {
+            return null;
+        }
+
+        static int? Within(int? value, int max) => value >= 1 ? Math.Min(value.Value, max) : null;
+        var liveness = type == ResourceProbe.Liveness;
+        return new HealthCheckSpec
+        {
+            HttpPath = probe.Path,
+            Port = probe.Port,
+            InitialDelaySeconds = Within((int)Math.Min(3600, Math.Max(settings.InitialDelaySeconds ?? 0, liveness ? HttpProbes.StartSeconds(probes) : 0)), 3600),
+            PeriodSeconds = Within(settings.PeriodSeconds, 300),
+            TimeoutSeconds = Within(settings.TimeoutSeconds, 120),
+            SuccessThreshold = liveness ? null : Within(settings.SuccessThreshold, 50),
+            FailureThreshold = Within(settings.FailureThreshold, 50)
+        };
     }
 
     /// <summary>

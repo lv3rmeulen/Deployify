@@ -117,6 +117,50 @@ Requires the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/) on `PATH`
 
 Canary and blue-green run the app in multiple-revision mode and split traffic between revisions by exact percentages; the candidate is reachable at its `candidate` label. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
 
+## Health probes
+
+Container Apps checks each app with probes, and the [health gate](/Deployify/guides/rollouts/) of a rollout waits
+for them. Without any of your own, an app with ingress only has Container Apps' TCP probes, which check that its
+port is open. Give a service HTTP probes in the AppHost, with Aspire's own `WithHttpProbe`:
+
+```csharp
+#pragma warning disable ASPIREPROBES001 // experimental in Aspire
+builder.AddDotnetProject("api", "../Api/Api.csproj")
+    .WithHttpProbe(ProbeType.Readiness, "/health")
+    .WithHttpProbe(ProbeType.Liveness, "/alive")
+    .WithHttpProbe(ProbeType.Startup, "/started", failureThreshold: 60);
+#pragma warning restore ASPIREPROBES001
+
+builder.AddDeployify();
+```
+
+Aspire's manifest leaves probes out, so this needs `AddDeployify()`, which writes them into it. Without it, or for
+every service at once, set the paths for the environment:
+
+```json
+"aca": { "healthCheckPath": "/health", "healthCheckLivenessPath": "/alive" }
+```
+
+`healthCheckPath` is the readiness probe's. Both are unset by default. They apply to services with an HTTP
+endpoint, except gRPC ones (transport `http2`), and only for the types of probe the AppHost doesn't give the service.
+
+- **The path has to work in production.** Aspire's ServiceDefaults map `/health` and `/alive` only in the
+  Development environment. An app that answers them with a 404 never becomes ready, or is restarted over and over.
+- **Liveness** restarts the app when it fails. Use a path that doesn't check a database or another service:
+  restarting doesn't bring those back.
+- For the types that are left, Container Apps adds its TCP probes.
+- A probe on a project's `https` endpoint calls the `http` one, since the container serves no TLS. On a container
+  it calls HTTPS.
+- A probe can't wait more than 60 seconds before its first call; for a slow start, raise the startup probe's
+  `failureThreshold`.
+- To change a probe in one environment, or for a TCP probe or HTTP headers, use `container.probes` in the service's
+  [settings](#settings-per-service). A probe there replaces the one of its type.
+- **Aspire's default timing is short**: a call every 5 seconds, 1 second to answer, and 3 failures. A startup probe
+  with those gives an app about 20 seconds to start before it is restarted, where Container Apps' own gives it 4
+  minutes. Set `failureThreshold`, or leave the startup probe out.
+- Aspire turns down two probes with the same path on one service.
+- Run-once jobs get no probes. `deployify explain` shows each service's.
+
 ## Settings per service
 
 `defaultCpu`, `defaultMemory`, `minReplicas` and `maxReplicas` apply to every service. A service gets its own
@@ -134,10 +178,10 @@ builder.AddDotnetProject("api", "../Api/Api.csproj")
 
         // Any other property, by its name in Azure's template reference.
         app.Ingress["stickySessions"] = new JsonObject { ["affinity"] = "sticky" };
-        app.Container["probes"] = new JsonArray(new JsonObject
+        app.Scale["rules"] = new JsonArray(new JsonObject
         {
-            ["type"] = "Readiness",
-            ["httpGet"] = new JsonObject { ["path"] = "/health", ["port"] = 8080 }
+            ["name"] = "busy",
+            ["http"] = new JsonObject { ["metadata"] = new JsonObject { ["concurrentRequests"] = "50" } }
         });
     });
 
@@ -167,7 +211,7 @@ so production can be larger than staging:
 |---|---|---|
 | `Cpu`, `Memory` | `cpu`, `memory` | With only one of them set, the other follows at 2Gi per core, which Consumption apps need |
 | `MinReplicas`, `MaxReplicas` | `minReplicas`, `maxReplicas` | A service override's `count` wins over the AppHost's maximum |
-| `Container` | `container` | The service's own container: `probes`, `volumeMounts`, … |
+| `Container` | `container` | The service's own container: `volumeMounts`, [`probes`](#health-probes), … |
 | `Resource` | `resource` | The whole Container App: `identity`, `tags`, `properties` |
 | `Properties`, `Configuration`, `Ingress`, `Template`, `Scale` | | Places in `Resource`: `Scale` is `properties.template.scale` |
 
@@ -177,7 +221,7 @@ so production can be larger than staging:
   misspelled property, so look at what `deployify generate` writes, and at the app after its first deploy.
 - The settings are laid over the spec that Deployify generates. Objects merge, and lists whose items have a name
   (env vars, secrets, containers, volumes) merge by it, so a container added to `Template["containers"]` is a
-  sidecar. Other lists are replaced, and `null` removes a property.
+  sidecar. A probe replaces the one of its type. Other lists are replaced, and `null` removes a property.
 - A string can hold a parameter: `domain.Resource.ValueExpression` for `var domain = builder.AddParameter("domain")`.
   A secret parameter is refused, since the settings can be read by anyone who can read the app. Give it to the
   service as an environment variable.

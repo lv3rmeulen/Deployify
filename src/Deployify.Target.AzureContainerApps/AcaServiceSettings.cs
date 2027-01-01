@@ -319,12 +319,18 @@ public sealed class AcaServiceSettings
 /// <summary>Lays one piece of a Container App spec over another.</summary>
 internal static class AcaSpecMerge
 {
+    /// <summary>
+    /// What tells the items apart that replace each other whole: probes, one of each type. Merged, one would have
+    /// both an HTTP and a TCP check.
+    /// </summary>
+    private const string WholeItemKey = "type";
+
     /// <summary>What tells the items of a list apart: env vars, secrets, containers and volumes; registries; volume mounts.</summary>
     private static readonly string[] s_keys = ["name", "server", "mountPath"];
 
     /// <summary>
     /// Objects merge, and lists whose items have a name (or a registry's server, a mount's path) merge by it, so
-    /// what Deployify generated stays. Anything else is replaced; null removes. Empty objects change nothing.
+    /// what Deployify generated stays. Probes replace the one of their type. Anything else is replaced; null removes. Empty objects change nothing.
     /// </summary>
     public static void Merge(JsonObject target, JsonObject over, bool keepNulls = false)
     {
@@ -350,8 +356,15 @@ internal static class AcaSpecMerge
                 case JsonArray items when target[name] is JsonArray existing && Key(existing, items) is { } key:
                     foreach (var item in items.Select(i => i!.AsObject()))
                     {
-                        if (existing.FirstOrDefault(e => e![key]!.ToString() == item[key]!.ToString()) is JsonObject same)
+                        if (existing.FirstOrDefault(e => string.Equals(e![key]!.ToString(), item[key]!.ToString(),
+                                key == WholeItemKey ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) is JsonObject same)
                         {
+                            if (key == WholeItemKey)
+                            {
+                                existing[existing.IndexOf(same)] = item.DeepClone();
+                                continue;
+                            }
+
                             Merge(same, item, keepNulls);
                         }
                         else
@@ -369,5 +382,5 @@ internal static class AcaSpecMerge
     }
 
     private static string? Key(JsonArray a, JsonArray b)
-        => s_keys.FirstOrDefault(key => a.Concat(b).All(i => i is JsonObject o && o[key] is not null));
+        => s_keys.Append(WholeItemKey).FirstOrDefault(key => a.Concat(b).All(i => i is JsonObject o && o[key] is not null));
 }

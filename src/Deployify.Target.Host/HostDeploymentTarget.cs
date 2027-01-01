@@ -680,6 +680,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
                         host.EffectiveOs == HostOs.Windows ? s.UnitName : s.UnitName + ".service",
                     ["folder"] = $"{host.EffectiveRoot}{separator}{s.Name}{separator}releases",
                     ["runtime"] = $"{host.EffectiveRuntime}, {(host.SelfContained ? "self-contained" : "framework-dependent")}",
+                    ["healthCheck"] = s.Ports.Count == 0 ? "the process keeps running" : s.HealthPath ?? host.HealthPath,
                     ["type"] = "project"
                 }
             })

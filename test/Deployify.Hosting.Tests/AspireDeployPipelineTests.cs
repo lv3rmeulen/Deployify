@@ -240,7 +240,7 @@ public sealed class AspireDeployPipelineTests : IDisposable
     }
 
     [Fact]
-    public async Task ContainerAppSettings_ReachTheTarget_ThroughTheManifest()
+    public async Task ContainerAppSettingsAndProbes_ReachTheTarget_ThroughTheManifest()
     {
         var ct = TestContext.Current.CancellationToken;
         // A parameter only these settings use needs a value like any other.
@@ -249,6 +249,10 @@ public sealed class AspireDeployPipelineTests : IDisposable
         var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
         var domain = builder.AddParameter("domain", "shop.example.com");
         builder.AddDotnetProject("api", WriteProject("Api"))
+            .WithHttpEndpoint(name: "web")
+#pragma warning disable ASPIREPROBES001
+            .WithHttpProbe(ProbeType.Readiness, "/ready", failureThreshold: 7, endpointName: "web")
+#pragma warning restore ASPIREPROBES001
             .WithDeployifyContainerApp(app =>
             {
                 app.Cpu = 1;
@@ -269,6 +273,9 @@ public sealed class AspireDeployPipelineTests : IDisposable
         settings.Cpu.ShouldBe(1);
         settings.MaxReplicas.ShouldBe(10);
         settings.Ingress["customDomains"]![0]!["name"]!.ToString().ShouldBe("{domain.value}");
+
+        var probe = ResourceProbe.Read(manifest.Resources["api"]).ShouldHaveSingleItem();
+        (probe.Type, probe.Endpoint, probe.Path, probe.FailureThreshold).ShouldBe(("readiness", "web", "/ready", 7));
     }
 
     [Fact]

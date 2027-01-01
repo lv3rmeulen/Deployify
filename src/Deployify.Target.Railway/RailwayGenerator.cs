@@ -199,6 +199,16 @@ public sealed class RailwayGenerator
                 env.SetPlain(key, value);
             }
 
+            // The environment's path wins, and "" turns the check off.
+            var (httpPort, isPublic, otherPorts, tcpPublic) = Ports(name, resource, ports);
+            var healthCheckPath = serviceCfg?.HealthCheckPath ?? HttpProbes.One(name, HttpProbe.Read(name, resource, label => ports[(name, label)]),
+                "Railway", restarts: true, p => p.Port == httpPort && !p.Https, "the service's main HTTP port", warnings.Add)?.Path;
+            if (healthCheckPath is { Length: > 0 } && httpPort is { } checkedPort && !env.Plain.ContainsKey("PORT") && !env.Secrets.ContainsKey("PORT"))
+            {
+                // Railway sends its health check to the port in PORT, and otherwise picks one the app doesn't listen on.
+                env.SetPlain("PORT", checkedPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+
             var variables = new JsonObject();
             foreach (var (key, value) in env.Plain.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             {
@@ -211,7 +221,6 @@ public sealed class RailwayGenerator
             }
 
             // Ports: Railway's generated domain routes public HTTP to one port; everything else is private.
-            var (httpPort, isPublic, otherPorts, tcpPublic) = Ports(name, resource, ports);
             var tcpProxies = new JsonObject();
             if (tcpPublic.Count > 0 && (serviceCfg?.TcpProxy ?? true))
             {
@@ -238,7 +247,7 @@ public sealed class RailwayGenerator
             var replicas = overrides?.Count ?? serviceCfg?.Replicas ?? cfg.DefaultReplicas;
             var region = serviceCfg?.Region ?? cfg.Region;
             var deploy = new JsonObject();
-            if (serviceCfg?.HealthCheckPath is { Length: > 0 } path)
+            if (healthCheckPath is { Length: > 0 } path)
             {
                 deploy["healthcheckPath"] = path.StartsWith('/') ? path : "/" + path;
             }

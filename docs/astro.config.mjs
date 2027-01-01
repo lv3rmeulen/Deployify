@@ -33,6 +33,7 @@ export default defineConfig({
 					items: [
 						'guides/deploying',
 						'guides/rollouts',
+						'guides/health-probes',
 						'guides/rollout-strategies',
 						'guides/jobs',
 						'guides/prune-and-destroy',

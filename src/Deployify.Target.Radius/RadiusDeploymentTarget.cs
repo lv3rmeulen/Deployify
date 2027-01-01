@@ -270,6 +270,11 @@ public sealed partial class RadiusDeploymentTarget(IPublisher publisher, IProces
                     info["route"] = c.Route;
                 }
 
+                if (c.Probes.Count > 0)
+                {
+                    info["probes"] = string.Join(", ", c.Probes);
+                }
+
                 var (image, tag) = SplitImage(c.Image);
                 return new ServiceExplanation
                 {

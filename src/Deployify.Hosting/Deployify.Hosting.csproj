@@ -10,8 +10,8 @@
     <PackageTags>aspire;deployment;nomad;kubernetes;compose;ecs;containerapps;helm;gitops</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IsPackable>true</IsPackable>
-    <!-- Aspire's pipeline and interaction APIs are experimental; Aspire.Hosting is pinned in Directory.Packages.props. -->
-    <NoWarn>$(NoWarn);ASPIREPIPELINES001;ASPIREINTERACTION001</NoWarn>
+    <!-- Aspire's pipeline, interaction and probe APIs are experimental; Aspire.Hosting is pinned in Directory.Packages.props. -->
+    <NoWarn>$(NoWarn);ASPIREPIPELINES001;ASPIREINTERACTION001;ASPIREPROBES001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

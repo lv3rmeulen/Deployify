@@ -98,6 +98,23 @@ public sealed class AcaTargetConfig
     public System.Collections.Generic.Dictionary<string, AcaServiceSettings>? Services { get; set; }
 
     /// <summary>
+    /// HTTP path of every service's readiness probe, such as "/health"; a service with its own (the AppHost's
+    /// <c>WithHttpProbe</c>) keeps that. Unset (the default), Container Apps only checks that the ingress port is
+    /// open. Not on by default because Aspire's ServiceDefaults only map /health in the Development environment, so
+    /// a Production app would never become ready.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? HealthCheckPath { get; set; }
+
+    /// <summary>
+    /// HTTP path of every service's liveness probe, such as "/alive". Unset (the default), liveness only checks that
+    /// the port is open: a failing liveness probe restarts the app, which doesn't bring back a database that is down,
+    /// so don't use a path that checks the app's dependencies.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? HealthCheckLivenessPath { get; set; }
+
+    /// <summary>
     /// The Deployify environment this config belongs to. Not part of the config file: filled in
     /// from the environment's name, and written to every app as the deployify-env tag.
     /// </summary>

@@ -36,7 +36,7 @@ public sealed partial class EcsDeploymentTarget(
     ILogger<EcsDeploymentTarget> logger)
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, IRolloutStrategyTarget, IResourceLifecycle, IServiceLogSource
 {
-    private readonly EcsTaskDefinitionGenerator _generator = new();
+    private readonly EcsTaskDefinitionGenerator _generator = new(logger);
 
     /// <summary>Process runner for the aws CLI; tests swap in a fake.</summary>
     internal IProcessRunner? Runner { get; init; }
@@ -554,7 +554,8 @@ public sealed partial class EcsDeploymentTarget(
                     ["launchType"] = cfg.LaunchType.ToString(),
                     ["cpu"] = $"{svc.Cpu} units",
                     ["memory"] = $"{svc.Memory} MiB",
-                    ["type"] = svc.IsProjectService ? "project" : "container"
+                    ["type"] = svc.IsProjectService ? "project" : "container",
+                    ["healthCheck"] = svc.HealthCheck?.ToString() ?? "none"
                 }
             })
         ];

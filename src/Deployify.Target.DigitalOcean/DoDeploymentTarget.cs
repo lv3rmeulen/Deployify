@@ -392,6 +392,11 @@ public sealed partial class DoDeploymentTarget(IPublisher publisher, ILogger<DoD
                     info["instanceSize"] = c.InstanceSize ?? "";
                 }
 
+                if (c.HealthChecks.Length > 0)
+                {
+                    info["healthChecks"] = c.HealthChecks;
+                }
+
                 var (image, tag) = c.Image is null ? (null, null) : SplitForDisplay(c.Image);
                 return new ServiceExplanation
                 {

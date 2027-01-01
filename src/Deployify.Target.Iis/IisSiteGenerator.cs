@@ -102,6 +102,9 @@ public sealed class IisSiteGenerator
                 Env = new Dictionary<string, string>(env.Plain, StringComparer.Ordinal),
                 SecretEnv = new Dictionary<string, ResolvedValue>(env.Secrets, StringComparer.Ordinal),
                 SecretKeys = [.. env.Secrets.Keys.Order(StringComparer.Ordinal)],
+                // The gate never restarts a site, so the readiness probe is the one it wants. IIS has one port per site.
+                HealthPath = HttpProbes.One(name, HttpProbe.Read(name, resource, label => ports[(name, label)]), "the health gate", restarts: false,
+                    _ => true, "", _ => { })?.Path,
                 AppPoolIdentity = iis.AppPoolIdentity,
                 AlwaysRunning = iis.AlwaysRunning,
                 CertificateThumbprint = string.IsNullOrWhiteSpace(iis.CertificateThumbprint) ? null : iis.CertificateThumbprint.Replace(" ", ""),

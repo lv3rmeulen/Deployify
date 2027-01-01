@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -44,6 +45,9 @@ namespace Deployify.Target.Iis;
 public sealed partial class IisDeploymentTarget(ILogger<IisDeploymentTarget> logger) : IDeploymentTarget, IRolloutTarget, IResourceLifecycle, IServiceLogSource
 {
     private readonly IisSiteGenerator _generator = new();
+
+    /// <summary>The path of each site's probe in the AppHost, for the health gate, which only gets a service name.</summary>
+    private readonly ConcurrentDictionary<(string? Environment, string Service), string?> _healthPaths = new();
 
     /// <summary>Starts PowerShell and dotnet; replaceable in tests.</summary>
     internal IProcessRunner Processes { get; init; } = ProcessRunner.Default;
@@ -154,6 +158,11 @@ public sealed partial class IisDeploymentTarget(ILogger<IisDeploymentTarget> log
         foreach (var (name, reason) in _generator.Skipped)
         {
             logger.LogWarning("{Name} is not deployed to IIS: {Reason}.", name, reason);
+        }
+
+        foreach (var site in sites)
+        {
+            _healthPaths[(config.Name, site.Service)] = site.HealthPath;
         }
 
         return sites;
@@ -427,7 +436,8 @@ public sealed partial class IisDeploymentTarget(ILogger<IisDeploymentTarget> log
         {
             ["siteName"] = await SiteNameAsync(config, iis, service, ct),
             ["release"] = revision,
-            ["healthPath"] = string.IsNullOrWhiteSpace(iis.HealthPath) ? "/" : iis.HealthPath
+            ["healthPath"] = _healthPaths.GetValueOrDefault((config.Name, service)) is { } probe ? probe
+                : string.IsNullOrWhiteSpace(iis.HealthPath) ? "/" : iis.HealthPath
         };
 
         var result = await Remote(iis).RunAsync("Health", request, sensitive: false, ct);
@@ -560,6 +570,7 @@ public sealed partial class IisDeploymentTarget(ILogger<IisDeploymentTarget> log
                     ["site"] = site.SiteName,
                     ["appPool"] = $"{site.SiteName} ({site.AppPoolIdentity}, {(site.AlwaysRunning ? "always running" : "on demand")})",
                     ["folder"] = $@"{iis.SitesRoot.TrimEnd('\\')}\{site.SiteName}\releases",
+                    ["healthCheck"] = site.HealthPath ?? iis.HealthPath,
                     ["type"] = "project"
                 }
             })

@@ -32,6 +32,9 @@ public sealed class NomadJob : INomadJobModel
     /// <summary>The services (job IDs) set to run no instance (<c>count: 0</c>), whose address the task doesn't wait for.</summary>
     public IReadOnlySet<string> StoppedServices { get; set; } = new HashSet<string>();
     public List<NomadPort> Ports { get; set; } = [];
+
+    /// <summary>The AppHost's probes, at most one of each type. See <see cref="NomadProbes"/>.</summary>
+    public List<NomadProbe> Probes { get; set; } = [];
     public List<string> Dependencies { get; set; } = [];
 
     /// <summary>The AppHost's entrypoint (<c>WithEntrypoint</c>), or null for the image's.</summary>

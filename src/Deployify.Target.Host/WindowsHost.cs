@@ -214,13 +214,13 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
 
     public async Task<HealthObservation> HealthAsync(HostService service, string release, CancellationToken ct)
     {
-        var path = string.IsNullOrWhiteSpace(config.HealthPath) ? "/" : config.HealthPath.Trim();
+        var path = service.HealthPath ?? (string.IsNullOrWhiteSpace(config.HealthPath) ? "/" : config.HealthPath.Trim());
         var request = new JsonObject
         {
             ["name"] = service.Name,
             ["unitName"] = service.UnitName,
             ["release"] = release,
-            ["port"] = service.Ports.Count > 0 ? service.Ports[0] : null,
+            ["port"] = service.Ports.Count > 0 ? service.HealthPort ?? service.Ports[0] : null,
             ["healthHost"] = LinuxHost.HealthHost(config.ListenAddress),
             ["path"] = path.StartsWith('/') ? path : "/" + path,
             ["startup"] = Math.Max(0, config.StartupSeconds)

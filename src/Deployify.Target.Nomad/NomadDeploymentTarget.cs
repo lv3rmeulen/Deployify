@@ -61,7 +61,9 @@ public sealed class NomadDeploymentTarget(
                     .ToDictionary(kv => kv.Key, kv => ServiceDiscovery.ForDisplay(kv.Value)),
                 Ports = [.. j.Ports.Select(p => p.To.HasValue ? $"{p.Label}:{p.To}" : p.Label)],
                 Dependencies = j.Dependencies,
-                AdditionalInfo = new Dictionary<string, string> { ["job"] = j.JobId, ["namespace"] = cfg.Namespace, ["datacenters"] = string.Join(", ", cfg.Datacenters), ["mode"] = cfg.DeploymentMode.ToString(), ["volumes"] = DescribeVolumes(j.Volumes) }
+                AdditionalInfo = NomadProbes.Describe(
+                    new Dictionary<string, string> { ["job"] = j.JobId, ["namespace"] = cfg.Namespace, ["datacenters"] = string.Join(", ", cfg.Datacenters), ["mode"] = cfg.DeploymentMode.ToString(), ["volumes"] = DescribeVolumes(j.Volumes) },
+                    cfg, j.Probes)
             })
         ];
     }

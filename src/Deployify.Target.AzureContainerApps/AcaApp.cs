@@ -55,6 +55,9 @@ public sealed class AcaApp
     /// <summary>Why the app can't be deployed with its <see cref="Settings"/>, or null.</summary>
     public string? SettingsProblem { get; set; }
 
+    /// <summary>The container's HTTP probes; Container Apps adds TCP ones for the types that are missing.</summary>
+    public IReadOnlyList<AcaProbe> Probes { get; set; } = [];
+
     /// <summary>
     /// The AppHost's entrypoint, which replaces the image's <c>ENTRYPOINT</c>; null keeps the image's.
     /// Escaped for Container Apps, like <see cref="Args"/>.

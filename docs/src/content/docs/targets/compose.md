@@ -22,8 +22,8 @@ Generates a `docker-compose.yml` (and optionally a merged override file and `.en
 
 Init flags: `--compose-project`, `--compose-restart`
 
-`generateHealthChecks` is off by default: the images `dotnet publish` produces contain neither
-`curl` nor `wget`, so a generated health check would mark every service unhealthy. Turn it on
-only when your images include a tool the check can use.
+`generateHealthChecks` writes a healthcheck for each service with a [health probe](/Deployify/guides/health-probes/) in the
+AppHost. It is off by default: Compose runs the check inside the container, so the image needs a shell. .NET's
+default images have one, chiseled images don't, and a container without one would always be unhealthy.
 
 Only the `Rolling` strategy is available: there's no traffic splitting on one host. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).

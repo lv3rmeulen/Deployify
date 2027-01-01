@@ -1144,6 +1144,9 @@ public sealed partial class AcaDeploymentTarget(
                     ["command"] = app.Command is null && app.Args is null
                         ? "the image's own"
                         : string.Join(' ', (app.Command ?? []).Concat(app.Args ?? [])),
+                    ["probes"] = app.Settings?.Container.ContainsKey("probes") == true ? "changed by the service's settings"
+                        : app.Probes.Count > 0 ? string.Join(", ", app.Probes)
+                        : AcaManifestGenerator.HasIngress(app) ? "TCP (Container Apps' own)" : "no",
                     ["volumes"] = app.Volumes.Count == 0
                         ? "no"
                         : cfg.Volumes switch

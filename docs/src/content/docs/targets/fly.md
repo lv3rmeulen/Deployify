@@ -106,7 +106,7 @@ You can set `Services.<name>.Expose` to `Public`, `Private` or `None` to choose 
 | `Instances` | Machine count. |
 | `Regions` | The regions the Machines are spread over, in turn (default: the primary region). Three Machines over `["ams", "iad"]` puts two in `ams` and one in `iad`. |
 | `CpuKind`, `Cpus`, `MemoryMb` | The Machine size, instead of the defaults. `plan` checks it against Fly's limits. |
-| `HealthCheckPath` | An HTTP path Fly checks. A Machine only counts as healthy once its check passes. |
+| `HealthCheckPath` | An HTTP path Fly checks. A Machine only counts as healthy once its check passes. Default: the AppHost's [health probe](/Deployify/guides/health-probes/); `""` for no check. |
 | `AutoStop` | `Off` (the default), `Stop` or `Suspend`. Fly Proxy stops idle Machines and starts them again on the next request. |
 | `MinMachinesRunning` | With `AutoStop`, how many Machines stay running in the primary region. |
 | `CustomDomains` | Custom domains of a public app. Fly issues the certificate once each domain's DNS record points at the app (`fly certs check <domain> --app <app>` shows what's missing). |

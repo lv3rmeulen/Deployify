@@ -134,7 +134,7 @@ public abstract class NomadTargetConfigBase
 
     /// <summary>
     /// Health check type: "tcp" (default) checks the service's port is open, "http" calls
-    /// <see cref="HealthCheckPath"/>, "none" registers the service without a check.
+    /// <see cref="HealthCheckPath"/>, "none" registers the service without a check, also one of the AppHost.
     /// TCP is the default because Aspire's ServiceDefaults only map /health in the
     /// Development environment, so an HTTP check fails in a Production container.
     /// With "http", non-HTTP services (Redis, Postgres, …) get a TCP check.

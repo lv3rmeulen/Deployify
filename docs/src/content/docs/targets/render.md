@@ -96,7 +96,7 @@ the type of a service that exists, so `plan` stops when the type changes; delete
 | `Type` | `Web`, `Private` or `Worker`. |
 | `Plan` | Instance type. Private services and workers can't use `free`. |
 | `Instances` | Instance count. |
-| `HealthCheckPath` | The path Render checks before a new deploy of a web service takes traffic. |
+| `HealthCheckPath` | The path Render checks before a new deploy of a web service takes traffic. Default: the AppHost's [health probe](/Deployify/guides/health-probes/); `""` for no check. |
 | `CustomDomains` | Custom domains of a web service. Render serves each one once its DNS record points at the service. |
 | `RenderSubdomain` | `false` turns off the web service's `onrender.com` subdomain. |
 | `DiskSizeGB` | Size of the disk for a resource with a volume (default 1). Disks can only grow. |
@@ -200,7 +200,8 @@ first and then starts one deploy of the image, so a change never deploys twice.
   custom domains). A service the rollout created is deleted.
 - `deployify rollback` uses the same rollback.
 
-Set `HealthCheckPath` on a web service so Render checks it before switching traffic.
+Give a web service a [health probe](/Deployify/guides/health-probes/) in the AppHost, or set `HealthCheckPath`, so Render checks
+it before switching traffic.
 
 ## Not supported (yet)
 

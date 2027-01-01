@@ -111,6 +111,9 @@ public sealed class HostServiceGenerator
                 plain["DOTNET_ROOT"] = host.DotnetRoot;
             }
 
+            // The gate never restarts a service, so the readiness probe is the one it wants. It is only ever plain HTTP.
+            var probe = HttpProbes.One(name, HttpProbe.Read(name, resource, label => ports[(name, label)]), "the health gate", restarts: false,
+                p => httpPorts.Contains(p.Port), "http ports", _ => { });
             var serviceName = prefix + name;
             services.Add(new HostService
             {
@@ -121,6 +124,8 @@ public sealed class HostServiceGenerator
                 ProjectPath = resource.Path is null ? null : FolderPackage.ResolveProjectPath(appHostDirectory, resource.Path),
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
                 Ports = httpPorts,
+                HealthPath = probe?.Path,
+                HealthPort = probe?.Port,
                 Env = plain,
                 SecretEnv = new Dictionary<string, ResolvedValue>(env.Secrets, StringComparer.Ordinal),
                 SecretKeys = [.. env.Secrets.Keys.Order(StringComparer.Ordinal)],

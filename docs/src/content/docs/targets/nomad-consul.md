@@ -55,7 +55,8 @@ No service port is mapped to the host: the Connect sidecar is the only way into 
 Consul's mTLS and intentions apply to every connection. From outside the mesh, services are
 reached only through the ingress gateway. A `tcp` health check connects to the allocation's own
 address (`address_mode = "alloc"`), which only its node can reach, and an `http` check goes through
-the sidecar (`expose`). When Consul denies by default, add the intentions in
+the sidecar (`expose`). The probes of the AppHost (`WithHttpProbe`, see [`Nomad`](/Deployify/targets/nomad/)) go
+through the sidecar of their own endpoint, except one on HTTPS, which connects as a `tcp` check does. When Consul denies by default, add the intentions in
 [Intentions with deny-by-default](#intentions-with-deny-by-default).
 
 In a health-gated rollout, a version Nomad calls healthy must also pass the service's Consul check

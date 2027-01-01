@@ -94,7 +94,8 @@ public sealed class KubernetesTargetConfig
 
     /// <summary>
     /// Liveness/readiness probe type: "tcp" (default) checks the port is open, "http" calls
-    /// <see cref="HealthCheckPath"/>, "none" adds no probes. TCP is the default because
+    /// <see cref="HealthCheckPath"/>, "none" adds no probes. A probe of the AppHost
+    /// (<c>WithHttpProbe</c>) replaces the one of its type, except with "none". TCP is the default because
     /// Aspire's ServiceDefaults only map /health in the Development environment, so an
     /// HTTP probe would restart a Production pod in a loop.
     /// Any other value is an error.

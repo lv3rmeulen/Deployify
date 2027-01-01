@@ -147,7 +147,7 @@ public sealed class NomadConsulDeploymentTarget(
                 Env = ResolvedEnvironment.ForDisplay(job.Env, job.SecretEnv),
                 Ports = [.. job.Ports.Select(p => $"{p.Label}:{p.ContainerPort}/{p.Protocol}")],
                 Dependencies = job.Dependencies,
-                AdditionalInfo = new Dictionary<string, string>
+                AdditionalInfo = NomadProbes.Describe(new Dictionary<string, string>
                 {
                     ["job"] = job.JobId,
                     ["nomadNamespace"] = cfg.NomadNamespace,
@@ -162,7 +162,7 @@ public sealed class NomadConsulDeploymentTarget(
                         ? cfg.IngressGatewayName
                         : "disabled",
                     ["volumes"] = DescribeVolumes(job.Volumes)
-                }
+                }, cfg, job.Probes)
             })
         ];
     }

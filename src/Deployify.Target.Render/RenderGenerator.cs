@@ -399,6 +399,15 @@ public sealed class RenderGenerator
                 warnings.Add($"{name}: Render only checks the health of web services, so HealthCheckPath is ignored.");
             }
 
+            // The environment's path wins, and "" turns the check off.
+            var healthCheckPath = type != RenderServiceType.Web || serviceCfg?.HealthCheckPath == "" ? null
+                : serviceCfg?.HealthCheckPath;
+            if (serviceCfg?.HealthCheckPath is null)
+            {
+                healthCheckPath = HttpProbes.One(name, HttpProbe.Read(name, resource, label => ports[(name, label)]), "Render", restarts: true,
+                    p => type == RenderServiceType.Web && p.Port == httpPort && !p.Https, "the HTTP port of a web service", warnings.Add)?.Path;
+            }
+
             WarnAboutDifferences(name, resource, warnings);
 
             var all = new SortedDictionary<string, string>(env.Plain, StringComparer.Ordinal);
@@ -420,7 +429,7 @@ public sealed class RenderGenerator
                 ImagePath = image is null ? "" : RenderNames.ImagePath(image, ServiceImage.Tag(name, config)),
                 Plan = plan,
                 Instances = disk is null ? Math.Max(instances, 1) : 1,
-                HealthCheckPath = type == RenderServiceType.Web ? serviceCfg?.HealthCheckPath : null,
+                HealthCheckPath = healthCheckPath,
                 RenderSubdomain = serviceCfg?.RenderSubdomain ?? true,
                 PreDeployCommand = serviceCfg?.PreDeployCommand,
                 Disk = disk,

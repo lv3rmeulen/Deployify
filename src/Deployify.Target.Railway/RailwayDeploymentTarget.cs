@@ -424,6 +424,11 @@ public sealed partial class RailwayDeploymentTarget(IPublisher publisher, ILogge
                     info["volume"] = volume.Description;
                 }
 
+                if ((string?)r.Node["deploy"]?["healthcheckPath"] is { } path)
+                {
+                    info["healthCheck"] = path;
+                }
+
                 if (r.CustomDomains.Count > 0)
                 {
                     info["customDomains"] = string.Join(", ", r.CustomDomains);

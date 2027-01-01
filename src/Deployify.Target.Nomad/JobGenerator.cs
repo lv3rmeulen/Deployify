@@ -167,6 +167,8 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 }
             }
 
+            job.Probes = NomadProbes.Read(name, resource, SanitizeLabel);
+
             if (resource.HasDaprSidecar)
             {
                 job.DaprEnabled = true;
@@ -378,6 +380,26 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             tags.AddRange(ServiceDiscovery.AddressTags(job.Ports.Select(p => p.Label)));
         }
 
+        var checks = new List<NomadServiceCheck>();
+        if (checkType != HealthCheckTypes.None && !NomadProbes.ReplaceEnvironmentCheck(job.Probes))
+        {
+            checks.Add(new NomadServiceCheck
+            {
+                Type = checkType == "http" ? "http" : "tcp",
+                Path = checkType == "http" ? nc.HealthCheckPath : null,
+                Interval = NomadDuration.Parse(nc.HealthCheckInterval),
+                Timeout = NomadDuration.Parse(nc.HealthCheckTimeout),
+                CheckRestart = NomadProbes.EnvironmentRestart(nc, job.Probes)
+            });
+        }
+
+        if (HealthCheckTypes.Parse(nc.HealthCheckType) != HealthCheckTypes.None)
+        {
+            var consul = string.Equals(nc.ServiceProvider, "consul", StringComparison.OrdinalIgnoreCase);
+            checks.AddRange(job.Probes.Where(p => p.Settings.Type != ResourceProbe.Startup)
+                .Select(p => NomadProbes.Check(p, nc, job.Probes, consul, CheckPort(job, servicePort, p.Port))));
+        }
+
         return new NomadService
         {
             Name = job.JobId,
@@ -386,20 +408,23 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
             Tags = tags.Count > 0 ? tags : null,
             // Canary allocations register these instead of their tags, so they carry the ports too.
             CanaryTags = canaryTags ? [CanaryTag, .. tags] : null,
-            Checks = checkType == "none"
-                ? null
-                :
-                [
-                    new NomadServiceCheck
-                    {
-                        Type = checkType == "http" ? "http" : "tcp",
-                        Path = checkType == "http" ? nc.HealthCheckPath : null,
-                        Interval = NomadDuration.Parse(nc.HealthCheckInterval),
-                        Timeout = NomadDuration.Parse(nc.HealthCheckTimeout),
-                        CheckRestart = CheckRestart(nc.HealthCheckGrace, nc.Update)
-                    }
-                ]
+            Checks = checks.Count > 0 ? checks : null
         };
+    }
+
+    /// <summary>
+    /// The port label of a check, or null for the service's own port. Endpoints that share a fixed port share one
+    /// reservation (see <see cref="FixedPorts"/>), so the check takes the label of that.
+    /// </summary>
+    private static string? CheckPort(NomadJob job, NomadPort servicePort, string label)
+    {
+        if (!job.DynamicPorts)
+        {
+            var port = job.Ports.First(p => p.Label == label).Static;
+            label = FixedPorts(job).First(p => p.Static == port).Label;
+        }
+
+        return label == servicePort.Label ? null : label;
     }
 
     /// <summary>

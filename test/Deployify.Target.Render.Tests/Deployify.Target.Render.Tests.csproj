@@ -23,5 +23,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\Snapshot.cs" Link="Shared\Snapshot.cs" />
+    <Compile Include="..\Shared\Probes.cs" Link="Shared\Probes.cs" />
   </ItemGroup>
 </Project>

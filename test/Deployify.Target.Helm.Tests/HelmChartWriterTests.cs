@@ -63,6 +63,21 @@ public sealed class HelmChartWriterTests
     }
 
     [Fact]
+    public async Task TheChart_HasTheAppHostsProbes()
+    {
+        var manifest = Fixtures.Manifest();
+        var api = manifest.Resources["api"];
+        api.Annotations = new()
+        {
+            [TargetSettings.Annotation(ResourceProbe.ManifestKey)] = System.Text.Json.JsonSerializer.Serialize(
+                new[] { new ResourceProbe("readiness", api.Bindings!.Keys.First(), "/ready") }, ResourceProbe.JsonOptions)
+        };
+        using var dir = await GenerateAsync(manifest: manifest);
+
+        File.ReadAllText(dir.File("helm", "api", "templates", "deployment.yaml")).ShouldContain("path: \"/ready\"");
+    }
+
+    [Fact]
     public async Task Generate_ContactsNothing()
     {
         var fake = new FakeProcessRunner();

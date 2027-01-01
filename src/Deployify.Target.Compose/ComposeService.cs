@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Deployify.Core.Expressions;
+using Deployify.Core.Models;
 
 namespace Deployify.Target.Compose;
 
@@ -39,6 +40,12 @@ public sealed class ComposeService
     public string RestartPolicy { get; set; } = "unless-stopped";
 
     public bool IsProjectService { get; set; }
+
+    /// <summary>The AppHost's probe the container's healthcheck makes, or null for no healthcheck.</summary>
+    public HttpProbe? HealthCheck { get; set; }
+
+    /// <summary>The seconds the AppHost's startup probe gives the service, in which a failed healthcheck doesn't count.</summary>
+    public long StartSeconds { get; set; }
 
     /// <summary>Path of the generated per-service compose file.</summary>
     public string? ComposeFilePath { get; set; }

@@ -36,6 +36,12 @@ public sealed class EcsService
 
     public bool IsProjectService { get; set; }
 
+    /// <summary>The AppHost's probe the container's health check makes, or null for no health check.</summary>
+    public Deployify.Core.Models.HttpProbe? HealthCheck { get; set; }
+
+    /// <summary>The seconds the AppHost's startup probe gives the service, in which a failed check doesn't count.</summary>
+    public long StartSeconds { get; set; }
+
     /// <summary>Path of the generated task definition JSON file.</summary>
     public string? TaskDefinitionPath { get; set; }
 

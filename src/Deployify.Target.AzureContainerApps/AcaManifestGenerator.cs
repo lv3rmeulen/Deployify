@@ -115,6 +115,9 @@ public sealed class AcaManifestGenerator
 
             await ApplySettingsAsync(app, resource, overrides, acaConfig, resolver, ct);
 
+            (app.Probes, var probeProblem) = AcaProbes.For(name, resource, acaConfig, label => ports[(name, label)]);
+            app.SettingsProblem ??= probeProblem;
+
             // Only HTTP traffic wakes a Container App that has scaled to zero. An app without HTTP
             // ingress (a worker, or a database behind TCP ingress) would scale to zero and never start
             // again, so it keeps a replica running, unless a scale rule of its own (a queue) can wake it.
@@ -411,7 +414,12 @@ public sealed class AcaManifestGenerator
             spec["identity"] = identity;
         }
 
-        var json = ToJson(spec, job => app.Settings?.ApplyToJob(job));
+        var json = ToJson(spec, job =>
+        {
+            app.Settings?.ApplyToJob(job);
+            // A job runs to its end; a probe would only stop one that is busy, or that doesn't listen on a port.
+            (job["properties"]!["template"]!["containers"]![0] as System.Text.Json.Nodes.JsonObject)!.Remove("probes");
+        });
         var path = Path.Combine(outputDirectory, $"{app.Name}.containerappjob.json");
         await File.WriteAllTextAsync(path, json, new UTF8Encoding(false), ct);
         if (app.SecretEnv.Count > 0 && keyVault is null && !OperatingSystem.IsWindows())
@@ -484,6 +492,11 @@ public sealed class AcaManifestGenerator
                     ["secretRef"] = secretNames[key]
                 }))
                 .ToList();
+        }
+
+        if (app.Probes.Count > 0)
+        {
+            container["probes"] = app.Probes.Select(p => p.ToSpec()).ToArray();
         }
 
         var volumes = VolumesSpec(app, acaConfig);

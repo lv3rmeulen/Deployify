@@ -75,7 +75,8 @@ public sealed class DesiredApp
     /// <summary>The port public HTTPS traffic goes to.</summary>
     public int? HttpPort { get; init; }
 
-    public string? HealthCheckPath { get; init; }
+    /// <summary>The HTTP check Fly runs on every Machine, or null.</summary>
+    public FlyHealthCheck? HealthCheck { get; init; }
 
     public FlyAutoStop AutoStop { get; init; }
 
@@ -134,21 +135,19 @@ public sealed class DesiredApp
             config["services"] = new JsonArray([.. Services()]);
         }
 
-        if (HealthCheckPath is not null && HttpPort is { } port)
+        if (HealthCheck is { } check)
         {
-            config["checks"] = new JsonObject
+            var http = new JsonObject { ["type"] = "http", ["port"] = check.Port, ["method"] = "GET", ["path"] = check.Path };
+            if (check.Https)
             {
-                ["http"] = new JsonObject
-                {
-                    ["type"] = "http",
-                    ["port"] = port,
-                    ["method"] = "GET",
-                    ["path"] = HealthCheckPath,
-                    ["interval"] = "15s",
-                    ["timeout"] = "5s",
-                    ["grace_period"] = "10s"
-                }
-            };
+                http["protocol"] = "https";
+                http["tls_skip_verify"] = true;
+            }
+
+            http["interval"] = check.Interval;
+            http["timeout"] = check.Timeout;
+            http["grace_period"] = check.GracePeriod;
+            config["checks"] = new JsonObject { ["http"] = http };
         }
 
         return config;
@@ -306,9 +305,9 @@ public sealed class GeneratedFly
                 node["ports"] = new JsonArray([.. a.Ports.Select(p => (JsonNode)JsonValue.Create(p))]);
             }
 
-            if (a.HealthCheckPath is not null)
+            if (a.HealthCheck is not null)
             {
-                node["healthCheckPath"] = a.HealthCheckPath;
+                node["healthCheckPath"] = a.HealthCheck.Path;
             }
 
             if (a.AutoStop != FlyAutoStop.Off)
@@ -568,6 +567,14 @@ public sealed class FlyGenerator
                 problems.Add($"{name}: HealthCheckPath needs an HTTP endpoint to check.");
             }
 
+            // The environment's path wins, and "" turns the check off.
+            var healthCheck = appCfg?.HealthCheckPath switch
+            {
+                null => FlyHealthCheck.From(name, HttpProbe.Read(name, resource, label => ports[(name, label)]), warnings),
+                "" => null,
+                var path => httpPort is { } checkedPort ? new FlyHealthCheck(checkedPort, path) : null
+            };
+
             if (appCfg?.AutoStop is { } stop && stop != FlyAutoStop.Off && exposure == FlyExposure.None)
             {
                 warnings.Add($"{name}: AutoStop only stops Machines that Fly Proxy sends traffic to; this app has none, so it is ignored.");
@@ -610,7 +617,7 @@ public sealed class FlyGenerator
                 Ports = exposure == FlyExposure.None ? [] : allPorts,
                 HttpPorts = httpPorts,
                 HttpPort = httpPort,
-                HealthCheckPath = httpPort is null ? null : appCfg?.HealthCheckPath,
+                HealthCheck = healthCheck,
                 AutoStop = exposure == FlyExposure.None ? FlyAutoStop.Off : appCfg?.AutoStop ?? FlyAutoStop.Off,
                 MinMachinesRunning = appCfg?.MinMachinesRunning,
                 Volume = volume,
@@ -910,17 +917,23 @@ public static class FlyToml
             }
         }
 
-        if (app.HealthCheckPath is not null && app.HttpPort is { } checkPort)
+        if (app.HealthCheck is { } check)
         {
             s.AppendLine();
             s.AppendLine("[checks.http]");
             s.AppendLine("  type = \"http\"");
-            s.AppendLine($"  port = {checkPort.ToString(CultureInfo.InvariantCulture)}");
+            s.AppendLine($"  port = {check.Port.ToString(CultureInfo.InvariantCulture)}");
             s.AppendLine("  method = \"GET\"");
-            s.AppendLine($"  path = {Q(app.HealthCheckPath)}");
-            s.AppendLine("  interval = \"15s\"");
-            s.AppendLine("  timeout = \"5s\"");
-            s.AppendLine("  grace_period = \"10s\"");
+            s.AppendLine($"  path = {Q(check.Path)}");
+            if (check.Https)
+            {
+                s.AppendLine("  protocol = \"https\"");
+                s.AppendLine("  tls_skip_verify = true");
+            }
+
+            s.AppendLine($"  interval = {Q(check.Interval)}");
+            s.AppendLine($"  timeout = {Q(check.Timeout)}");
+            s.AppendLine($"  grace_period = {Q(check.GracePeriod)}");
         }
 
         if (app.Volume is { } volume)

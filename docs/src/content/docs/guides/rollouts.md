@@ -78,8 +78,9 @@ an app the rollout created is deleted. With the Key Vault secret backend, the ap
 back first: the journal records each secret's version (never its value), and the rollback writes
 that version's value back as the newest version, since apps reference secrets without a version.
 Other app-level settings outside the revision template (ingress, secret definitions) are not
-rolled back. Without probes, Container Apps can only report whether
-containers start, so add probes to get a meaningful gate.
+rolled back. Without [HTTP probes](/Deployify/targets/azure-container-apps/#health-probes),
+Container Apps only checks that the app's port is open (or, without ingress, that its container
+starts), so add them to get a meaningful gate.
 
 On Google Cloud Run, a deploy is identified by the service's generation until Cloud Run names the
 new revision; it is healthy once Cloud Run has picked up the change, the new revision is ready and

@@ -81,8 +81,13 @@ public sealed class NomadService
 
 public sealed class NomadServiceCheck
 {
+    public string? Name { get; init; }
     public required string Type { get; init; }
     public string? Path { get; init; }
+
+    /// <summary>"https" when the container itself speaks it; null for http.</summary>
+    public string? Protocol { get; init; }
+    public bool? TLSSkipVerify { get; init; }
     public string? PortLabel { get; init; }
 
     /// <summary>"alloc" checks the allocation's own address (bridge networking) rather than a host port.</summary>
@@ -90,6 +95,10 @@ public sealed class NomadServiceCheck
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Expose { get; init; }
     public required long Interval { get; init; }
     public required long Timeout { get; init; }
+
+    /// <summary>Consul only: Nomad turns down a job that sets either with its own service provider.</summary>
+    public int? SuccessBeforePassing { get; init; }
+    public int? FailuresBeforeCritical { get; init; }
     public NomadCheckRestart? CheckRestart { get; init; }
 }
 

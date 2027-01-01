@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Expressions;
 using Deployify.Core.Models;
 using Deployify.Core.SecretBackends;
+using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.CloudRun;
 
@@ -34,6 +35,9 @@ public sealed class CloudRunService
     /// <summary>Env vars whose value contains a secret parameter; each becomes a Secret Manager secret.</summary>
     public Dictionary<string, ResolvedValue> SecretEnv { get; set; } = [];
 
+    /// <summary>The AppHost's probes Cloud Run can call, at most one of each type.</summary>
+    public IReadOnlyList<HttpProbe> Probes { get; set; } = [];
+
     public List<string> Dependencies { get; set; } = [];
     public bool IsProject { get; set; }
     public RolloutStrategy Rollout { get; set; } = RolloutStrategy.Rolling;
@@ -45,8 +49,13 @@ public sealed class CloudRunService
 /// Services reach each other at their <c>https://{service}-{projectNumber}.{region}.run.app</c>
 /// address. Secret env vars are Secret Manager references, never values.
 /// </summary>
-public sealed class CloudRunManifestGenerator
+public sealed class CloudRunManifestGenerator(ILogger? logger = null)
 {
+    /// <summary>The longest Cloud Run lets a startup probe try: failureThreshold × periodSeconds.</summary>
+    private const int MaxStartupSeconds = 600;
+
+    private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
+
     public const string ManagedByLabel = "deployify-managed-by";
     public const string ManagedByValue = "deployify";
     public const string EnvironmentLabel = "deployify-env";
@@ -112,6 +121,7 @@ public sealed class CloudRunManifestGenerator
                 SecretEnv = env.Secrets,
                 Dependencies = resource.References?.Select(r => r.Name).ToList() ?? [],
                 IsProject = resource.IsProject,
+                Probes = http is { } main ? Probes(name, resource, label => ports[(name, label)], ports[(name, main.Key)]) : [],
                 Rollout = RolloutStrategies.For(config, name)
             });
         }
@@ -125,6 +135,59 @@ public sealed class CloudRunManifestGenerator
 
         Unresolved = [.. resolver.Unresolved];
         return services;
+    }
+
+    /// <summary>The AppHost's probes, without those Cloud Run can't call: it only calls the service's own port, over HTTP.</summary>
+    private List<HttpProbe> Probes(string service, AspireResource resource, Func<string, int> port, int servicePort)
+    {
+        var all = HttpProbe.Read(service, resource, port);
+        var usable = all.Where(p => p.Port == servicePort && !p.Https).ToList();
+        foreach (var probe in all.Except(usable).Where(p => _warned.Add($"{service}/{p.Type}")))
+        {
+            logger?.LogWarning("The {Probe} of {Service} is left out: Cloud Run only calls the service's own port, without TLS.", probe, service);
+        }
+
+        if (usable.FirstOrDefault(p => p.Type == ResourceProbe.Startup) is { } startup && Period(startup) * (startup.Settings.FailureThreshold ?? 3) > MaxStartupSeconds)
+        {
+            throw new InvalidOperationException(
+                $"The startup probe of '{service}' tries for {Period(startup) * (startup.Settings.FailureThreshold ?? 3)} seconds, and Cloud Run " +
+                $"allows {MaxStartupSeconds} (failureThreshold × periodSeconds).");
+        }
+
+        return usable;
+    }
+
+    /// <summary>The probe's period, no shorter than its timeout: Cloud Run turns that down.</summary>
+    private static int Period(HttpProbe probe)
+        => Math.Max(probe.Settings.PeriodSeconds is >= 1 and var period ? period : 10, probe.Settings.TimeoutSeconds ?? 1);
+
+    private static JsonObject ProbeSpec(HttpProbe probe)
+    {
+        var spec = new JsonObject
+        {
+            ["httpGet"] = new JsonObject { ["path"] = probe.Path, ["port"] = probe.Port },
+            ["periodSeconds"] = Period(probe)
+        };
+        void Add(string name, int? value)
+        {
+            if (value >= 1)
+            {
+                spec[name] = value.Value;
+            }
+        }
+
+        Add("timeoutSeconds", probe.Settings.TimeoutSeconds);
+        Add("failureThreshold", probe.Settings.FailureThreshold);
+        if (probe.Type == ResourceProbe.Readiness)
+        {
+            Add("successThreshold", probe.Settings.SuccessThreshold); // and it has no initial delay
+        }
+        else
+        {
+            Add("initialDelaySeconds", probe.Settings.InitialDelaySeconds);
+        }
+
+        return spec;
     }
 
     /// <summary>Placeholders from the last <see cref="GenerateAsync"/> that could not be resolved.</summary>
@@ -185,6 +248,11 @@ public sealed class CloudRunManifestGenerator
         if (env.Count > 0)
         {
             container["env"] = env;
+        }
+
+        foreach (var probe in svc.Probes)
+        {
+            container[$"{probe.Type}Probe"] = ProbeSpec(probe);
         }
 
         var templateAnnotations = new JsonObject

@@ -219,14 +219,14 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
 
     public async Task<HealthObservation> HealthAsync(HostService service, string release, CancellationToken ct)
     {
-        var path = string.IsNullOrWhiteSpace(config.HealthPath) ? "/" : config.HealthPath.Trim();
+        var path = service.HealthPath ?? (string.IsNullOrWhiteSpace(config.HealthPath) ? "/" : config.HealthPath.Trim());
         var result = await RunAsync("health", new Dictionary<string, string>
         {
             ["name"] = service.Name,
             ["unit"] = service.UnitName,
             ["service"] = service.Service,
             ["release"] = release,
-            ["port"] = service.Ports.Count > 0 ? service.Ports[0].ToString(CultureInfo.InvariantCulture) : "",
+            ["port"] = service.Ports.Count > 0 ? (service.HealthPort ?? service.Ports[0]).ToString(CultureInfo.InvariantCulture) : "",
             ["healthhost"] = HealthHost(config.ListenAddress),
             ["path"] = path.StartsWith('/') ? path : "/" + path,
             ["startup"] = Math.Max(0, config.StartupSeconds).ToString(CultureInfo.InvariantCulture)

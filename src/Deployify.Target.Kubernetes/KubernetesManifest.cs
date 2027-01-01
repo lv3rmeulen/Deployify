@@ -276,6 +276,9 @@ public sealed class KubernetesServiceManifest
 
     /// <summary>Liveness path; null means liveness checks the port only. See KubernetesTargetConfig.HealthCheckLivenessPath.</summary>
     public string? HealthCheckLivenessPath { get; set; }
+
+    /// <summary>The AppHost's probes, at most one of each type. They replace the ones above, unless the type is "none".</summary>
+    public List<KubernetesProbe> Probes { get; set; } = [];
 }
 
 /// <summary>A volume of a service: the claim Deployify creates for it and where the container sees it.</summary>

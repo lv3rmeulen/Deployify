@@ -13,6 +13,24 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- HTTP health probes on Azure Container Apps. Aspire's `WithHttpProbe` (startup, readiness, liveness) now reaches
+  the container: `AddDeployify()` writes the probes into the manifest, which Aspire leaves them out of.
+  `aca.healthCheckPath` and `aca.healthCheckLivenessPath` set them for every service of an environment. A rollout's
+  health gate then waits for the app to report itself ready, not just for an open port. **An AppHost that already
+  uses `WithHttpProbe` gets its probes on the next deploy**: check that their paths work in Production.
+- Aspire's `WithHttpProbe` on Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux: with `AddDeployify()` in the
+  AppHost, its startup, readiness and liveness probes reach the pod with their own timing. Each replaces the
+  environment's probe of the same type; `healthCheckType: "none"` turns all of them off. **An AppHost that already
+  uses `WithHttpProbe` gets its probes on the next deploy** here too.
+- Aspire's `WithHttpProbe` on Nomad and Nomad + Consul. A readiness probe becomes a check that never restarts the task,
+  a liveness probe one that does, and a startup probe the least time a task gets before a restart. Each replaces
+  that half of the `healthCheckType` check. **An AppHost that already uses `WithHttpProbe` gets these checks on the
+  next deploy.**
+- Aspire's `WithHttpProbe` on every other target: startup, readiness and liveness probes on Cloud Run; the health and
+  liveness checks of DigitalOcean and Radius; the one health check of Fly, Render and Railway; and what the health gate
+  requests on the host target and IIS. On Compose and ECS, `generateHealthChecks` writes a check that runs inside the
+  container, for images with a shell. See the new health probes guide. **An AppHost that already uses `WithHttpProbe`
+  gets these checks on the next deploy** (not on Compose and ECS, where it's off by default).
 - CPU, memory, replicas and any other property of a single Azure Container App. In the AppHost,
   `WithDeployifyContainerApp(app => { app.Cpu = 1; app.Ingress["stickySessions"] = …; })` (Deployify.Hosting)
   lays settings over the generated app: health probes, custom domains, scale rules, sidecars, workload
@@ -526,6 +544,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Railway: a `HealthCheckPath` now reaches the app. Railway sends the check to the port in `PORT`, which nothing set, so
+  an app that listened on another port never passed it. Deployify sets `PORT` to the service's HTTP port when it has a
+  health check, unless the AppHost already sets it.
 - Azure Container Apps: secrets a service no longer uses are removed from its app. When it stopped using
   secrets altogether, the old values stayed on the app for good. They now go once the active and the five
   newest revisions no longer use them. Until then they are kept with inline secrets too, as they already

@@ -31,6 +31,9 @@ Generates ECS task definition JSON files and registers/updates services via the 
   Without it, inter-service URLs can't be resolved on ECS.
 - `waitForStable` (default `true`) makes `apply` wait until each service reaches a steady
   state, so a task that crash-loops is reported as a failure instead of a success.
+- `generateHealthChecks` (default `false`) writes a container health check for each service with a
+  [health probe](/Deployify/guides/health-probes/) in the AppHost. ECS runs it inside the container, so the image needs a
+  shell, and replaces a task whose check fails.
 - Secret env vars are SSM Parameter Store SecureStrings under `secretsPrefix` by default. With
   `"secrets": { "backend": "SecretsManager" }` they go to one Secrets Manager secret per service
   instead; `secretsKmsKeyId` picks the KMS key. See

@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Expressions;
 using Deployify.Core.Models;
 using Deployify.Yaml;
+using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.Compose;
 
@@ -23,8 +24,10 @@ namespace Deployify.Target.Compose;
 /// Plus a merged file:
 ///   {outputDir}/compose.yml                 — all services combined
 /// </summary>
-public sealed partial class ComposeFileGenerator
+public sealed partial class ComposeFileGenerator(ILogger? logger = null)
 {
+    private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
+
     private static readonly UTF8Encoding s_utf8NoBom = new(false);
 
     public async Task<IReadOnlyList<ComposeService>> GenerateAsync(
@@ -77,6 +80,20 @@ public sealed partial class ComposeFileGenerator
                         IsHttp = binding.IsHttp
                     });
                 }
+            }
+
+            var probes = HttpProbe.Read(name, resource, label => ports[(name, label)]);
+            if (composeConfig.GenerateHealthChecks)
+            {
+                // Docker never restarts an unhealthy container, so the readiness probe is the one to check.
+                svc.HealthCheck = HttpProbes.One(name, probes, "Compose", restarts: false, _ => true, "", _ => { });
+                svc.StartSeconds = HttpProbes.StartSeconds(probes);
+            }
+            else if (probes.Count > 0 && _warned.Add(name))
+            {
+                logger?.LogWarning(
+                    "The health probes of {Service} are left out: Compose runs a check inside the container, which needs a shell there. " +
+                    "If its image has one, set compose.generateHealthChecks to true.", name);
             }
 
             svc.DependsOn = resource.References?.Select(r => r.Name)
@@ -277,6 +294,7 @@ public sealed partial class ComposeFileGenerator
             EnvFile = HasEnv(svc) && cfg.GenerateEnvFile ? [envFileRef] : null,
             Environment = environment,
             Volumes = svc.NamedVolumes.Count > 0 || svc.BindMounts.Count > 0 ? [.. svc.NamedVolumes, .. svc.BindMounts] : null,
+            Healthcheck = Healthcheck(svc),
             Networks = [cfg.ProjectName],
             // Wait for the container to start. (A service_healthy condition would need an
             // in-container healthcheck command, which most images can't run.)
@@ -289,6 +307,24 @@ public sealed partial class ComposeFileGenerator
         {
             services[$"{svc.Name}-dapr"] = DaprSidecar(svc, cfg);
         }
+    }
+
+    private static ComposeHealthcheck? Healthcheck(ComposeService svc)
+    {
+        if (svc.HealthCheck is not { Settings: var settings } probe)
+        {
+            return null;
+        }
+
+        static string? Seconds(long? value) => value >= 1 ? value.Value.ToString(CultureInfo.InvariantCulture) + "s" : null;
+        return new ComposeHealthcheck
+        {
+            Test = [new Quoted("CMD-SHELL"), new Quoted(EscapeInterpolation(HttpProbes.ShellCommand(probe)))],
+            Interval = Seconds(settings.PeriodSeconds),
+            Timeout = Seconds(settings.TimeoutSeconds),
+            Retries = settings.FailureThreshold >= 1 ? settings.FailureThreshold : null,
+            StartPeriod = Seconds(Math.Max(settings.InitialDelaySeconds ?? 0, svc.StartSeconds))
+        };
     }
 
     private static async Task WriteEnvFileAsync(

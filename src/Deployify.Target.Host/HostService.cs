@@ -30,6 +30,14 @@ public sealed class HostService
     /// <summary>The http ports the service listens on; the first is the one the health gate requests.</summary>
     public List<int> Ports { get; set; } = [];
 
+    /// <summary>The path of the AppHost's probe, which the health gate requests instead of <see cref="HostTargetConfig.HealthPath"/>, or null.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HealthPath { get; set; }
+
+    /// <summary>The port of <see cref="HealthPath"/>; the first of <see cref="Ports"/> when null.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? HealthPort { get; set; }
+
     /// <summary>Environment variables without secrets.</summary>
     public Dictionary<string, string> Env { get; set; } = [];
 

@@ -23,6 +23,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\Snapshot.cs" Link="Shared\Snapshot.cs" />
+    <Compile Include="..\Shared\Probes.cs" Link="Shared\Probes.cs" />
   </ItemGroup>
   <ItemGroup>
     <!-- A manifest Aspire 13.6.5 wrote for an AppHost with AddPostgres().AddDatabase() and AddRedis(). -->

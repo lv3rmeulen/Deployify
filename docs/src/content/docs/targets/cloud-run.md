@@ -82,6 +82,9 @@ all the traffic. `gcloud run services replace --async` hands the change to Cloud
 revision that served before (`gcloud run services update-traffic --to-revisions`). A service the
 rollout created is deleted.
 
+The AppHost's [health probes](/Deployify/guides/health-probes/) become the revision's startup, readiness and liveness probes.
+Without a startup probe, Cloud Run only waits for the port to open.
+
 [Canary and blue-green](/Deployify/guides/rollout-strategies/) use exact traffic splits between
 revisions. The candidate is tagged `candidate`, which makes it reachable at
 `https://candidate---<service host>` before it gets any traffic.

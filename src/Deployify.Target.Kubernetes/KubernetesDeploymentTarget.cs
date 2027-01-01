@@ -463,6 +463,11 @@ public sealed partial class KubernetesDeploymentTarget(
             }
         };
 
+        if (svc.Probes.Count > 0 && svc.HealthCheckType != HealthCheckTypes.None)
+        {
+            explanation.AdditionalInfo["probes"] = string.Join(", ", svc.Probes);
+        }
+
         // Only with Routes or restricted pods turned on (the OpenShift target), so plain
         // Kubernetes explanations stay as they were.
         if (svc.HasRoute)

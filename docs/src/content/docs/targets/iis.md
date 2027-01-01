@@ -139,7 +139,8 @@ here, so run `deployify publish` before `plan` when the plan should show code ch
 `apply` and `ci` deploy one wave of sites at a time and wait for each to become healthy, as on the
 other targets (see [health-gated rollouts](/Deployify/guides/rollouts/)). A site is healthy when
 its pool and site are started and a request from the server to `healthPath` gets a response below
-500. Set `healthPath` to an endpoint that checks your dependencies, such as `/health`. Note that
+500. A site with a [health probe](/Deployify/guides/health-probes/) in the AppHost is asked for that path instead.
+Set `healthPath` to an endpoint that checks your dependencies, such as `/health`. Note that
 Aspire's service defaults only map `/health` in Development unless you change that.
 
 If a site fails, the rollout switches every site it touched back to the release it ran before, with

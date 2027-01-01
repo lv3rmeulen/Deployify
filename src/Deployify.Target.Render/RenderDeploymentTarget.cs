@@ -472,6 +472,11 @@ public sealed partial class RenderDeploymentTarget(IPublisher publisher, ILogger
                 ["render"] = $"{s.ApiType} '{s.Name}' in {render.Project}/{render.Environment}",
                 ["plan"] = s.Plan
             };
+            if (s.HealthCheckPath is { } path)
+            {
+                info["healthCheck"] = path;
+            }
+
             if (s.Disk is { } disk)
             {
                 info["disk"] = $"{disk.SizeGB} GB at {disk.MountPath}";

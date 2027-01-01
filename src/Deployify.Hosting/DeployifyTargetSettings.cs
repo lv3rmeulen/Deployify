@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Publishing;
+using Deployify.Core.Models;
 using Deployify.Target.AzureContainerApps;
 
 namespace Deployify.Hosting;
@@ -11,39 +14,68 @@ namespace Deployify.Hosting;
 internal sealed record DeployifyContainerAppAnnotation(Action<AcaServiceSettings> Configure) : IResourceAnnotation;
 
 /// <summary>
-/// Writes the settings the AppHost gives its resources for a target into the Deployify resource's manifest entry,
-/// so they also reach Deployify's own CLI, which only sees the manifest.
+/// Writes what Aspire's manifest leaves out about single resources into the Deployify resource's manifest entry:
+/// their health probes (<c>WithHttpProbe</c>) and their settings for a target. That way they also reach
+/// Deployify's own CLI, which only sees the manifest.
 /// </summary>
 internal static class DeployifyTargetSettings
 {
     public static void Write(ManifestPublishingContext context, IEnumerable<IResource> resources)
     {
-        var containerApps = resources
-            .Select(r => (r.Name, Callbacks: r.Annotations.OfType<DeployifyContainerAppAnnotation>().ToList()))
-            .Where(r => r.Callbacks.Count > 0)
-            .OrderBy(r => r.Name, StringComparer.Ordinal)
-            .ToList();
-        if (containerApps.Count == 0)
+        var probes = new JsonObject();
+        var containerApps = new JsonObject();
+        foreach (var resource in resources.OrderBy(r => r.Name, StringComparer.Ordinal))
         {
-            return;
-        }
-
-        var writer = context.Writer;
-        writer.WriteStartObject("settings");
-        writer.WriteStartObject(AcaServiceSettings.ManifestKey);
-        foreach (var (name, callbacks) in containerApps)
-        {
-            var settings = new AcaServiceSettings();
-            foreach (var callback in callbacks)
+            var own = resource.Annotations.OfType<EndpointProbeAnnotation>().Select(Probe).ToList();
+            if (own.Count > 0)
             {
-                callback.Configure(settings);
+                probes[resource.Name] = JsonSerializer.SerializeToNode(own, ResourceProbe.JsonOptions);
             }
 
-            writer.WritePropertyName(name);
-            settings.ToManifest().WriteTo(writer);
+            var callbacks = resource.Annotations.OfType<DeployifyContainerAppAnnotation>().ToList();
+            if (callbacks.Count > 0)
+            {
+                var settings = new AcaServiceSettings();
+                foreach (var callback in callbacks)
+                {
+                    callback.Configure(settings);
+                }
+
+                containerApps[resource.Name] = settings.ToManifest();
+            }
         }
 
-        writer.WriteEndObject();
-        writer.WriteEndObject();
+        var all = new JsonObject();
+        if (probes.Count > 0)
+        {
+            all[ResourceProbe.ManifestKey] = probes;
+        }
+
+        if (containerApps.Count > 0)
+        {
+            all[AcaServiceSettings.ManifestKey] = containerApps;
+        }
+
+        if (all.Count > 0)
+        {
+            context.Writer.WritePropertyName("settings");
+            all.WriteTo(context.Writer);
+        }
     }
+
+    private static ResourceProbe Probe(EndpointProbeAnnotation probe) => new(
+        probe.Type switch
+        {
+            ProbeType.Startup => ResourceProbe.Startup,
+            ProbeType.Readiness => ResourceProbe.Readiness,
+            _ => ResourceProbe.Liveness
+        },
+        probe.EndpointReference.EndpointName, probe.Path)
+    {
+        InitialDelaySeconds = probe.InitialDelaySeconds,
+        PeriodSeconds = probe.PeriodSeconds,
+        TimeoutSeconds = probe.TimeoutSeconds,
+        FailureThreshold = probe.FailureThreshold,
+        SuccessThreshold = probe.SuccessThreshold
+    };
 }

@@ -42,6 +42,9 @@ public sealed class ConsulJob : INomadJobModel
     /// </summary>
     public List<ConsulPort> Ports { get; set; } = [];
 
+    /// <summary>The AppHost's probes, at most one of each type. See <see cref="NomadProbes"/>.</summary>
+    public List<NomadProbe> Probes { get; set; } = [];
+
     /// <summary>
     /// Names of other services this job depends on. Each entry becomes a
     /// Connect upstream stanza bound to a loopback port inside the group.

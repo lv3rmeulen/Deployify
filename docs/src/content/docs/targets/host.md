@@ -198,6 +198,7 @@ when the plan should show code changes.
   for a service with an http endpoint. A worker without one is healthy once it has kept running
   for `startupSeconds` (default 10).
 
+A service with a [health probe](/Deployify/guides/health-probes/) in the AppHost is asked for that path instead of `healthPath`.
 Set `healthPath` to an endpoint that checks your dependencies, such as `/health`. Note that Aspire's
 service defaults only map `/health` in Development unless you change that.
 `hostHealthTimeoutSeconds` (default 120) is how long `apply` waits on one host before giving up on

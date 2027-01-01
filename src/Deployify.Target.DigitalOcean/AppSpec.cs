@@ -62,6 +62,11 @@ public sealed class HealthCheckSpec
 {
     public string? HttpPath { get; set; }
     public int? Port { get; set; }
+    public int? InitialDelaySeconds { get; set; }
+    public int? PeriodSeconds { get; set; }
+    public int? TimeoutSeconds { get; set; }
+    public int? SuccessThreshold { get; set; }
+    public int? FailureThreshold { get; set; }
 }
 
 public abstract class ComponentSpec
@@ -88,6 +93,10 @@ public sealed class ServiceSpec : ComponentSpec
 
     [JsonPropertyOrder(3)]
     public HealthCheckSpec? HealthCheck { get; set; }
+
+    /// <summary>Restarts the component when it fails, where <see cref="HealthCheck"/> only decides on traffic and deploys.</summary>
+    [JsonPropertyOrder(4)]
+    public HealthCheckSpec? LivenessHealthCheck { get; set; }
 }
 
 public sealed class WorkerSpec : ComponentSpec;

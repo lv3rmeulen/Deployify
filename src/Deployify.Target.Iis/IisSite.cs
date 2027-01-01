@@ -23,6 +23,10 @@ public sealed class IisSite
 
     public List<IisBinding> Bindings { get; set; } = [];
 
+    /// <summary>The path of the AppHost's probe, which the health gate requests instead of <see cref="IisTargetConfig.HealthPath"/>, or null.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HealthPath { get; set; }
+
     /// <summary>Environment variables without secrets, set on the site through the ASP.NET Core Module.</summary>
     public Dictionary<string, string> Env { get; set; } = [];
 

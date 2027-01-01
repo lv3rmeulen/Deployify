@@ -511,9 +511,15 @@ internal static class KubernetesManifestBuilder
         // Probes: TCP by default; HTTP only on an HTTP port when explicitly configured. Liveness
         // gets its own path or stays TCP: the readiness path usually checks dependencies, and a
         // failing liveness probe restarts the pod (see KubernetesTargetConfig.HealthCheckLivenessPath).
+        // A probe of the AppHost replaces the one of its type.
         var probePort = svc.Ports.FirstOrDefault(p => p.IsHttp) ?? svc.Ports.FirstOrDefault();
-        Probe? Probe(int delay, int period, string? path)
+        Probe? Probe(string type, int delay, int period, string? path)
         {
+            if (AppHostProbe(svc, type) is { } own)
+            {
+                return own;
+            }
+
             if (probePort is null || svc.HealthCheckType == HealthCheckTypes.None)
             {
                 return null;
@@ -552,13 +558,35 @@ internal static class KubernetesManifestBuilder
                 Requests = new ResourceList { Cpu = svc.CpuRequest, Memory = svc.MemoryRequest },
                 Limits = new ResourceList { Cpu = svc.CpuLimit, Memory = svc.MemoryLimit }
             },
-            LivenessProbe = Probe(15, 20, svc.HealthCheckLivenessPath),
-            ReadinessProbe = Probe(5, 10, svc.HealthCheckPath),
+            StartupProbe = AppHostProbe(svc, ResourceProbe.Startup),
+            LivenessProbe = Probe(ResourceProbe.Liveness, 15, 20, svc.HealthCheckLivenessPath),
+            ReadinessProbe = Probe(ResourceProbe.Readiness, 5, 10, svc.HealthCheckPath),
             VolumeMounts = NullIfEmpty(VolumeMounts(svc)),
             // No runAsUser: OpenShift assigns each namespace its own UID range and rejects any other.
             SecurityContext = svc.RestrictedPodSecurity
                 ? new ContainerSecurityContext { AllowPrivilegeEscalation = false, Capabilities = new Capabilities { Drop = ["ALL"] } }
                 : null
+        };
+    }
+
+    /// <summary>The probe the AppHost gives the service (<c>WithHttpProbe</c>), or null: it has none, or probes are off.</summary>
+    private static Probe? AppHostProbe(KubernetesServiceManifest svc, string type)
+    {
+        if (svc.HealthCheckType == HealthCheckTypes.None || svc.Probes.FirstOrDefault(p => p.Settings.Type == type) is not { } probe)
+        {
+            return null;
+        }
+
+        // Below the minimum means "not set": Kubernetes would turn a period of 0 down.
+        static int? AtLeast(int min, int? value) => value >= min ? value : null;
+        return new Probe
+        {
+            HttpGet = new HttpGetAction { Path = probe.Path, Port = probe.Port, Scheme = probe.Https ? "HTTPS" : null },
+            InitialDelaySeconds = AtLeast(0, probe.Settings.InitialDelaySeconds),
+            PeriodSeconds = AtLeast(1, probe.Settings.PeriodSeconds),
+            TimeoutSeconds = AtLeast(1, probe.Settings.TimeoutSeconds),
+            FailureThreshold = AtLeast(1, probe.Settings.FailureThreshold),
+            SuccessThreshold = AtLeast(1, probe.Settings.SuccessThreshold)
         };
     }
 

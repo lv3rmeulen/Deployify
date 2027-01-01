@@ -33,7 +33,7 @@ public sealed partial class CloudRunDeploymentTarget(
     ILogger<CloudRunDeploymentTarget> logger)
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource
 {
-    private readonly CloudRunManifestGenerator _generator = new();
+    private readonly CloudRunManifestGenerator _generator = new(logger);
     private readonly ConcurrentDictionary<string, string?> _projectNumbers = new(StringComparer.Ordinal);
 
     /// <summary>The revision each running candidate shares the traffic with, from its snapshot.</summary>
@@ -411,7 +411,8 @@ public sealed partial class CloudRunDeploymentTarget(
                     ["cpu"] = svc.Cpu,
                     ["memory"] = svc.Memory,
                     ["rollout"] = svc.Rollout.Describe(),
-                    ["type"] = svc.IsProject ? "project" : "container"
+                    ["type"] = svc.IsProject ? "project" : "container",
+                    ["probes"] = svc.Probes.Count > 0 ? string.Join(", ", svc.Probes) : "none"
                 }
             })
         ];

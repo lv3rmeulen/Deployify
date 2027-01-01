@@ -112,12 +112,13 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                     "Read it from configuration instead.");
             }
 
+            var portsByEndpoint = new Dictionary<string, KubernetesPort>(StringComparer.Ordinal);
             if (resource.Bindings is not null)
             {
                 var portNames = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var (label, binding) in resource.Bindings)
                 {
-                    svc.Ports.Add(new KubernetesPort
+                    var port = new KubernetesPort
                     {
                         Name = KubernetesNames.PortName(label, portNames),
                         ContainerPort = ports[(name, label)],
@@ -125,9 +126,13 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                         IsHttp = binding.IsHttp,
                         IsExternal = binding.IsExternal,
                         Scheme = binding.Scheme
-                    });
+                    };
+                    svc.Ports.Add(port);
+                    portsByEndpoint[label] = port;
                 }
             }
+
+            svc.Probes = KubernetesProbes.For(name, resource, portsByEndpoint);
 
             // Ingress — only for an external HTTP binding when a base domain is configured
             var externalHttp = resource.Bindings?.Any(b => b.Value.IsHttp && b.Value.IsExternal) == true;

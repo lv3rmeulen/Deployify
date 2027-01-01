@@ -89,6 +89,14 @@ public sealed class EcsTargetConfig
     /// </summary>
     public bool DeploymentCircuitBreaker { get; set; } = true;
 
+    /// <summary>
+    /// Write a container health check for each service the AppHost gives a health probe (<c>WithHttpProbe</c>). Off by
+    /// default: ECS runs the check inside the container, where it needs a shell, and replaces a task whose check
+    /// fails. A container without a shell, such as a chiseled .NET image, would be replaced over and over.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool GenerateHealthChecks { get; set; }
+
     /// <summary>Base port for services whose Aspire bindings carry no port.</summary>
     public int BasePort { get; set; } = 8080;
 

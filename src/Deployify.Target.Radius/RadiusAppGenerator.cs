@@ -32,6 +32,9 @@ public sealed class GeneratedContainer
     public bool IsPublic { get; init; }
     public string? Route { get; init; }
     public string? HealthCheckPath { get; init; }
+
+    /// <summary>The AppHost's probes; <see cref="HealthCheckPath"/> wins over its readiness probe.</summary>
+    public IReadOnlyList<HttpProbe> Probes { get; init; } = [];
     public SortedDictionary<string, string> PlainEnv { get; init; } = new(StringComparer.Ordinal);
 
     /// <summary>Environment variable to the name of the Bicep parameter that holds its value.</summary>
@@ -283,6 +286,11 @@ public sealed class GeneratedApp
             sb.AppendLine("      }");
         }
 
+        foreach (var probe in c.Probes.Where(p => p.Type != ResourceProbe.Startup))
+        {
+            AppendProbe(sb, probe, c.Probes);
+        }
+
         sb.AppendLine("    }");
         if (c.Replicas != 1)
         {
@@ -293,6 +301,28 @@ public sealed class GeneratedApp
 
         sb.AppendLine("  }");
         sb.AppendLine("}");
+    }
+
+    /// <summary>Radius has no startup probe: the time one gives the app is the least the liveness probe waits.</summary>
+    private static void AppendProbe(StringBuilder sb, HttpProbe probe, IReadOnlyList<HttpProbe> probes)
+    {
+        void Add(string name, long? value)
+        {
+            if (value >= 1)
+            {
+                sb.AppendLine($"        {name}: {value}");
+            }
+        }
+
+        sb.AppendLine($"      {probe.Type}Probe: {{");
+        sb.AppendLine("        kind: 'httpGet'");
+        sb.AppendLine($"        containerPort: {probe.Port}");
+        sb.AppendLine($"        path: {Bicep.Str(probe.Path)}");
+        Add("initialDelaySeconds", Math.Max(probe.Settings.InitialDelaySeconds ?? 0, probe.Type == ResourceProbe.Liveness ? HttpProbes.StartSeconds(probes) : 0));
+        Add("periodSeconds", probe.Settings.PeriodSeconds);
+        Add("timeoutSeconds", probe.Settings.TimeoutSeconds);
+        Add("failureThreshold", probe.Settings.FailureThreshold);
+        sb.AppendLine("      }");
     }
 
     private void AppendGateway(StringBuilder sb)
@@ -442,6 +472,7 @@ public sealed class RadiusAppGenerator
                 IsPublic = isPublic,
                 Route = isPublic ? routes.GetValueOrDefault(name) : null,
                 HealthCheckPath = serviceCfg?.HealthCheckPath,
+                Probes = Probes(name, resource, serviceCfg?.HealthCheckPath, label => ports[(name, label)], warnings),
                 PlainEnv = new SortedDictionary<string, string>(env.Plain, StringComparer.Ordinal),
                 SecretEnv = secretEnv,
                 DisplayEnv = ResolvedEnvironment.ForDisplay(env.Plain, env.Secrets),
@@ -462,7 +493,7 @@ public sealed class RadiusAppGenerator
                          "set TargetConfig.radius.Services.<name>.Route.");
         }
 
-        foreach (var container in containers.Where(c => c.HealthCheckPath is not null && c.HttpPort is null))
+        foreach (var container in containers.Where(c => c.HealthCheckPath is { Length: > 0 } && c.HttpPort is null))
         {
             warnings.Add($"{container.Resource}: HealthCheckPath is set but the service has no HTTP binding; no readiness probe is written.");
         }
@@ -573,6 +604,26 @@ public sealed class RadiusAppGenerator
         var bindings = resource.Bindings ?? [];
         var hasHttp = bindings.Any(b => b.Value.Scheme == "http");
         return [.. bindings.Where(b => !(resource.IsProject && hasHttp && b.Value.Scheme == "https"))];
+    }
+
+    /// <summary>
+    /// The AppHost's probes, without those Radius can't call. The environment's <paramref name="path"/> replaces the
+    /// readiness probe; empty, it turns every probe off.
+    /// </summary>
+    private static List<HttpProbe> Probes(string name, AspireResource resource, string? path, Func<string, int> port, List<string> warnings)
+    {
+        if (path == "")
+        {
+            return [];
+        }
+
+        var all = HttpProbe.Read(name, resource, port);
+        foreach (var probe in all.Where(p => p.Https))
+        {
+            warnings.Add($"{name}: its {probe} is left out: Radius only probes over HTTP, without TLS.");
+        }
+
+        return [.. all.Where(p => !p.Https && (path is null || p.Type != ResourceProbe.Readiness))];
     }
 
     /// <summary>The binding that carries HTTP (external ones first, http before https) and its container port.</summary>

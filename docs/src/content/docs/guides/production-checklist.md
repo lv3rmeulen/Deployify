@@ -106,10 +106,12 @@ A gate is only as good as the check behind it:
 - **Map a health endpoint in production.** Aspire's `MapDefaultEndpoints()` only maps `/health`
   in the Development environment, so HTTP checks fail in production unless you map it yourself.
   Then use it: `healthCheckType: "http"` on Nomad and Kubernetes (on Kubernetes, map `/alive` too
-  and set `healthCheckLivenessPath`, or liveness stays a TCP check), `healthPath` on IIS and the host target, probes on
-  Azure Container Apps (without them, Container Apps only reports whether containers start).
-- **Compose** generates no health checks by default (`generateHealthChecks`), because the images
-  `dotnet publish` builds contain neither `curl` nor `wget`. Without one, the gate only checks
+  and set `healthCheckLivenessPath`, or liveness stays a TCP check), `healthPath` on IIS and the host target, and
+  `healthCheckPath` on [Azure Container Apps](/Deployify/targets/azure-container-apps/#health-probes)
+  (without them, Container Apps only checks that the port is open). Or give services
+  their own [health probes](/Deployify/guides/health-probes/) in the AppHost, which every target uses.
+- **Compose** generates no health checks by default (`generateHealthChecks`), because
+  the check needs a shell in the image. Without one, the gate only checks
   that containers run the new image and don't restart. Don't `docker image prune` between
   deploys: a rollback needs the old image.
 - **Kubernetes** rollouts need `kubectl` on the runner. Without it, `apply` falls back to the API

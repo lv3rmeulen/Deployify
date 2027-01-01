@@ -208,7 +208,9 @@ and Deployify waits for its new deployment to succeed before moving on:
   the rollout, and so are the services that rolled out before it.
 - A new service whose deployment fails is taken out of service and kept for the next try.
 
-Set `Services.<name>.HealthCheckPath` so Railway checks a service before it takes traffic.
+Give a service a [health probe](/Deployify/guides/health-probes/) in the AppHost, or set `Services.<name>.HealthCheckPath`, so
+Railway checks it before it takes traffic. Railway calls the port in `PORT`, which Deployify then sets to the
+service's HTTP port, unless the AppHost sets it.
 `deployify rollback` uses the same rollback. A rollback brings back the old deployment's image and
 variables, so `plan` shows the difference with the manifest until the next deploy.
 

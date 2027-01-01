@@ -63,7 +63,7 @@ Deployify uses whatever `rad` is signed in to; it stores no credentials.
 | `RadPath` | The `rad` executable. Default `rad`. |
 | `DefaultReplicas` | Replicas of every service without an override. A `serviceOverrides` `Count` wins. |
 | `GatewayHostname` | Public host name of the gateway. Default: Radius assigns one. |
-| `Services.<name>` | `Replicas`, `Route` (public path prefix) and `HealthCheckPath` (readiness probe). |
+| `Services.<name>` | `Replicas`, `Route` (public path prefix) and `HealthCheckPath`, which replaces the AppHost's readiness [probe](/Deployify/guides/health-probes/) (`""` turns its probes off). |
 | `BicepExtension` | The line that loads Radius's Bicep types. Default `extension radius`; older Radius releases need `import radius as radius`. |
 | `WriteBicepConfig` | Write a `bicepconfig.json` next to the Bicep file when there is none. Default `true`. |
 | `DeployTimeoutMinutes` | How long `rad deploy` may run. Default 30. |

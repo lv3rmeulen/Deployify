@@ -7,7 +7,7 @@ using Deployify.Core.Jobs;
 namespace Deployify.Core.Models;
 
 /// <summary>
-/// Settings the AppHost gives a resource for one deployment target. <c>AddDeployify()</c> writes them into its
+/// Settings the AppHost gives a resource for one deployment target, or for all of them (<see cref="ResourceProbe"/>). <c>AddDeployify()</c> writes them into its
 /// manifest entry (<c>"settings": { "{target}": { "{resource}": { … } } }</c>), and loading the manifest puts each
 /// on its resource as an annotation, which a manifest read back from state still has.
 /// </summary>

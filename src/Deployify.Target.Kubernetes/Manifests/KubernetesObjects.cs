@@ -168,6 +168,7 @@ internal sealed class Container
     public List<EnvFromSource>? EnvFrom { get; init; }
     public List<EnvVar>? Env { get; init; }
     public required ResourceRequirements Resources { get; init; }
+    public Probe? StartupProbe { get; init; }
     public Probe? LivenessProbe { get; init; }
     public Probe? ReadinessProbe { get; init; }
     public List<VolumeMount>? VolumeMounts { get; init; }
@@ -226,14 +227,18 @@ internal sealed class Probe
 {
     public HttpGetAction? HttpGet { get; init; }
     public TcpSocketAction? TcpSocket { get; init; }
-    public required int InitialDelaySeconds { get; init; }
-    public required int PeriodSeconds { get; init; }
+    public int? InitialDelaySeconds { get; init; }
+    public int? PeriodSeconds { get; init; }
+    public int? TimeoutSeconds { get; init; }
+    public int? FailureThreshold { get; init; }
+    public int? SuccessThreshold { get; init; }
 }
 
 internal sealed class HttpGetAction
 {
     public required Quoted Path { get; init; }
     public required string Port { get; init; }
+    public string? Scheme { get; init; }
 }
 
 internal sealed class TcpSocketAction

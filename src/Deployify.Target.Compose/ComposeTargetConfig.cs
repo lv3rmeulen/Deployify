@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Deployify.Core.Models;
 
 namespace Deployify.Target.Compose;
 
@@ -32,15 +33,10 @@ public sealed class ComposeTargetConfig
     public string RestartPolicy { get; set; } = "unless-stopped";
 
     /// <summary>
-    /// Generate health checks for services that have HTTP bindings.
+    /// Write a healthcheck for each service the AppHost gives a health probe (<c>WithHttpProbe</c>). Off by default:
+    /// Compose runs the check inside the container, where it needs a shell (see <see cref="HttpProbes.ShellCommand"/>).
+    /// A container without one, such as a chiseled .NET image, would always be unhealthy.
     /// </summary>
-    /// <remarks>
-    /// Kept for compatibility; Deployify no longer writes healthchecks. A Compose
-    /// healthcheck runs a command inside the container, and the .NET runtime images (and
-    /// many others) ship without wget, curl or nc, so every check would fail and every
-    /// <c>service_healthy</c> dependency would block forever. Dependencies now wait for
-    /// <c>service_started</c>.
-    /// </remarks>
     public bool GenerateHealthChecks { get; set; } = false;
 
     /// <summary>Base port for services whose Aspire bindings carry no port.</summary>
