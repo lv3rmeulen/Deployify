@@ -1,0 +1,188 @@
+@page "/"
+@inherits ApplicationsPage
+@inject IOptions<MultiControlPlaneOptions> Options
+
+<PageTitle>Applications · Deployify</PageTitle>
+
+@{
+    var items = Attention.For(Applications, Now);
+    var environments = Applications.Sum(a => a.Snapshot.Environments.Count);
+    var columns = Options.Value.ColumnNames;
+}
+
+<header class="page-head">
+    <div>
+        <h1>Applications</h1>
+        <p>@Count(Applications.Count, "application"), @Count(environments, "environment"). <LiveMark /></p>
+    </div>
+    @if (Registry.IsAdministrator(Actor))
+    {
+        <div class="actions">
+            <button type="button" class="btn" @onclick="() => _managing = true">Manage applications…</button>
+        </div>
+    }
+</header>
+
+@if (_managing && Actor is not null)
+{
+    <ManageApplications Actor="Actor" Changed="ReloadApplicationsAsync" Closed="() => _managing = false" />
+}
+
+<section class="card" aria-labelledby="attention">
+    <div class="card-head">
+        <h2 id="attention">Needs attention</h2>
+        <span class="small muted">@Attention.Summary(items)</span>
+    </div>
+    @if (items.Count == 0)
+    {
+        <p class="empty">@(Applications.Count == 0 ? "No applications yet." : Applications.All(a => a.IsReady) ? "Nothing right now." : "Reading deployment state…")</p>
+    }
+    @foreach (var item in items)
+    {
+        <div class="row attention">
+            <span class="@KindCss(item.Kind)">@item.Kind</span>
+            <strong class="attention-app">@item.Application</strong>
+            <div class="attention-text">@item.Text<div class="tiny muted">@item.Detail</div></div>
+            @if (item.Request is { } request)
+            {
+                <a class="btn @(CanDecide(item, request) ? "primary" : "")" href="@item.Href">@(CanDecide(item, request) ? "Review" : "Open")</a>
+            }
+            else
+            {
+                <a class="btn" href="@item.Href">Open</a>
+            }
+        </div>
+    }
+</section>
+
+<section class="card" aria-labelledby="all">
+    <div class="card-head">
+        <h2 id="all">All applications</h2>
+        <div class="actions" style="align-items: center">
+            <label for="find" class="small muted">Find</label>
+            <input id="find" type="search" placeholder="Name or target" @bind="_find" @bind:event="oninput" />
+            <button type="button" class="btn small @(_onlyOpen ? "" : "on")" aria-pressed="@(!_onlyOpen ? "true" : "false")" @onclick="() => _onlyOpen = false">All</button>
+            <button type="button" class="btn small @(_onlyOpen ? "on" : "")" aria-pressed="@(_onlyOpen ? "true" : "false")" @onclick="() => _onlyOpen = true">Needs attention</button>
+        </div>
+    </div>
+    @{
+        var shown = Applications.Where(a => Matches(a) && (!_onlyOpen || items.Any(i => i.ApplicationId == a.Id))).ToList();
+    }
+    @if (shown.Count == 0)
+    {
+        <p class="empty">@(Applications.Count == 0 ? "No applications yet. Add the first one with Manage applications." : "No application matches.")</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table class="apps">
+                <thead>
+                    <tr>
+                        <th scope="col">Application</th>
+                        <th scope="col">Target</th>
+                        @foreach (var column in columns)
+                        {
+                            <th scope="col" class="env-col env-name">@column</th>
+                        }
+                        <th scope="col">Last release</th>
+                        <th scope="col">Open</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var app in shown)
+                    {
+                        var snapshot = app.Snapshot;
+                        var row = EnvironmentCells.Row(snapshot, columns, app.Options.Columns);
+                        var mine = items.Where(i => i.ApplicationId == app.Id).ToList();
+                        var last = snapshot.Environments.Select(e => e.LastRelease).OfType<ReleaseView>().MaxBy(r => r.At);
+                        <tr @key="app.Id">
+                            <td>
+                                <a class="app-name" href="@Links.Application(app.Id)">@app.Name</a>
+                                <div class="sub">@app.Options.Repository</div>
+                            </td>
+                            <td>
+                                @string.Join(", ", snapshot.Environments.Select(e => e.Target).Distinct())
+                                <div class="sub">@Access(app)</div>
+                            </td>
+                            @foreach (var cell in row.Columns)
+                            {
+                                <td class="env-col">
+                                    @if (cell is null)
+                                    {
+                                        <div class="env none">–<span>Not set up</span></div>
+                                    }
+                                    else
+                                    {
+                                        <div class="env @cell.Css" title="@cell.Environment"><strong>@cell.Version</strong><span>@cell.Status</span></div>
+                                    }
+                                </td>
+                            }
+                            <td>
+                                @if (last is not null)
+                                {
+                                    @($"{Format.Words(last.Kind)} to {last.Environment}")
+                                    <div class="sub">@Format.Ago(last.At, Now)@(last.Actor is null ? "" : $" by {last.Actor}")</div>
+                                }
+                                else
+                                {
+                                    <span class="muted">None yet</span>
+                                }
+                            </td>
+                            <td>
+                                @if (mine.Count == 0)
+                                {
+                                    <span class="badge ok">Nothing open</span>
+                                }
+                                else
+                                {
+                                    <span class="@KindCss(mine[0].Kind)">@Attention.Summary(mine)</span>
+                                }
+                                @if (row.Others.Count > 0)
+                                {
+                                    <div class="sub" title="@string.Join(", ", row.Others.Select(o => o.Environment))">+ @Count(row.Others.Count, "other environment")</div>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private string _find = "";
+    private bool _onlyOpen;
+    private bool _managing;
+
+    private bool Matches(ApplicationRuntime app)
+    {
+        var find = _find.Trim();
+        return find.Length == 0 ||
+               app.Name.Contains(find, StringComparison.OrdinalIgnoreCase) ||
+               app.Options.Repository?.Contains(find, StringComparison.OrdinalIgnoreCase) == true ||
+               app.Snapshot.Environments.Any(e => e.Target.Contains(find, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private bool CanDecide(AttentionItem item, RequestSummary request)
+        => Actor is not null && Applications.FirstOrDefault(a => a.Id == item.ApplicationId) is { } app &&
+           Actor.Matches(app.Settings.Policy(request.Environment).Approvers) && request.RequestedById is not null && !Actor.Is(request.RequestedById);
+
+    private string Access(ApplicationRuntime app)
+    {
+        var policies = app.Snapshot.Environments.Select(e => app.Settings.Policy(e.Name)).ToList();
+        return Actor is null ? ""
+            : policies.Any(p => Actor.Matches(p.Approvers)) ? "You can approve"
+            : policies.Any(p => AccessPolicy.CanRequest(Actor, p)) ? "You can deploy"
+            : "View only";
+    }
+
+    private static string KindCss(AttentionKind kind) => kind switch
+    {
+        AttentionKind.Approval => "badge info",
+        AttentionKind.Drift => "badge warn",
+        _ => "badge bad"
+    };
+
+    private static string Count(int n, string what) => $"{n} {what}{(n == 1 ? "" : "s")}";
+}

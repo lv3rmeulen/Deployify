@@ -1,0 +1,73 @@
+@page "/requests"
+@inherits ApplicationsPage
+
+<PageTitle>Requests · Deployify</PageTitle>
+
+@{
+    var requests = Applications
+        .Where(a => string.IsNullOrEmpty(AppQuery) || string.Equals(a.Id, AppQuery, StringComparison.OrdinalIgnoreCase))
+        .SelectMany(a => a.Requests.List().Select(r => (App: a, Request: r)))
+        .OrderByDescending(x => x.Request.Status == RequestStatus.Pending)
+        .ThenByDescending(x => x.Request.RequestedAt)
+        .Take(200)
+        .ToList();
+}
+
+<header class="page-head">
+    <div>
+        <h1>Requests</h1>
+        <p>Promotions and rollbacks in every application, the ones that wait for approval first. <LiveMark /></p>
+    </div>
+</header>
+
+<ApplicationPicker Applications="Applications" Selected="@AppQuery" Page="requests" />
+
+<section class="card" aria-label="Requests">
+    @if (requests.Count == 0)
+    {
+        <p class="empty">No requests yet.</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th scope="col">Application</th><th scope="col">Request</th><th scope="col">Requested</th><th scope="col">Approvals</th><th scope="col">Status</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var (app, r) in requests)
+                    {
+                        <tr @key="(app.Id, r.Environment, r.Id)">
+                            <td><a href="@Links.Application(app.Id)">@app.Name</a></td>
+                            <td>
+                                <a href="@Links.Request(app.Id, r.Environment, r.Id)"><strong>@r.Describe()</strong></a>
+                                @if (r.Note is not null)
+                                {
+                                    <div class="sub">@r.Note</div>
+                                }
+                            </td>
+                            <td class="nowrap">@Format.Ago(r.RequestedAt, Now)<div class="sub">by @r.RequestedBy</div></td>
+                            <td>
+                                @if (r.RequiredApprovals == 0)
+                                {
+                                    <span class="muted">not needed</span>
+                                }
+                                else
+                                {
+                                    <span>@r.Decisions.Count(d => d.Approved) of @r.RequiredApprovals</span>
+                                    <div class="sub">@string.Join(", ", r.Decisions.Select(d => (d.Approved ? "✓ " : "✗ ") + d.By))</div>
+                                }
+                            </td>
+                            <td><span class="@Format.Badge(r.Status.ToString())">@Format.Words(r.Status.ToString())</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "app")]
+    public string? AppQuery { get; set; }
+}

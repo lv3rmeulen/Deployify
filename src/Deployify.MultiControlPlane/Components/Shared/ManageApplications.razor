@@ -1,0 +1,248 @@
+@* The dialog in which administrators add, change and remove applications. *@
+@inject ApplicationRegistry Registry
+@inject IOptions<MultiControlPlaneOptions> Options
+@inject IJSRuntime JS
+
+<dialog @ref="_dialog" class="manage" aria-labelledby="manage-title" @onclose="Closed">
+    @if (_form is not { } form)
+    {
+        <div class="card-head">
+            <h2 id="manage-title">Manage applications</h2>
+            <button type="button" class="btn small" @onclick="Closed">Close</button>
+        </div>
+        @if (_error is not null)
+        {
+            <div class="banner bad" role="alert">@_error</div>
+        }
+        <div class="manage-list">
+            @if (Registry.All.Count == 0)
+            {
+                <p class="empty">No applications yet.</p>
+            }
+            @foreach (var app in Registry.All)
+            {
+                <div class="row" @key="app.Id">
+                    <div class="manage-app">
+                        <strong>@app.Name</strong>
+                        <div class="tiny muted">@app.Settings.WorkingDirectory</div>
+                    </div>
+                    @if (!app.IsManaged)
+                    {
+                        <span class="small muted" title="Change or remove it under MultiControlPlane:Applications:@app.Id">In the app's settings</span>
+                    }
+                    else if (_removing == app.Id)
+                    {
+                        <div class="manage-confirm">
+                            <div class="small">Remove @app.Name from the control plane? What it deployed keeps running, and its state and history stay where they are.</div>
+                            <div class="actions">
+                                <button type="button" class="btn danger small" disabled="@_busy" @onclick="() => RemoveAsync(app.Id)">Remove</button>
+                                <button type="button" class="btn small" disabled="@_busy" @onclick="() => _removing = null">Keep it</button>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="actions">
+                            <button type="button" class="btn small" disabled="@_busy" aria-label="Edit @app.Name" @onclick="() => EditAsync(app)">Edit…</button>
+                            <button type="button" class="btn danger small" disabled="@_busy" aria-label="Remove @app.Name" @onclick="() => AskToRemove(app.Id)">Remove…</button>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+        <div class="manage-foot">
+            <button type="button" class="btn primary" @onclick="Add">Add application…</button>
+        </div>
+    }
+    else
+    {
+        <form @onsubmit="SaveAsync">
+            <div class="card-head"><h2 id="manage-title">@(form.IsNew ? "Add application" : $"Edit {form.Name}")</h2></div>
+            <div class="manage-body">
+                <div class="field">
+                    <label for="app-folder">AppHost folder</label>
+                    <div class="manage-folder">
+                        <input id="app-folder" class="mono" @bind="form.Directory" @bind:after="InspectAsync" required placeholder="C:\repos\Shop\src\Shop.AppHost" autocomplete="off" />
+                        <button type="button" class="btn" disabled="@_busy" @onclick="InspectAsync">Read folder</button>
+                    </div>
+                    <span class="hint">The folder with <span class="mono tiny">deployify-state.json</span>, on the computer this control plane runs on.</span>
+                </div>
+                @if (form.Environments.Count > 0)
+                {
+                    <div class="form">
+                        <div class="field">
+                            <label for="app-name">Name</label>
+                            <input id="app-name" @bind="form.Name" autocomplete="off" />
+                        </div>
+                        <div class="field">
+                            <label for="app-id">ID</label>
+                            <input id="app-id" class="mono" @bind="form.Id" required disabled="@(!form.IsNew)" autocomplete="off" />
+                            <span class="hint">Its address is /apps/@form.Id</span>
+                        </div>
+                        <div class="field">
+                            <label for="app-repository">Repository (optional)</label>
+                            <input id="app-repository" @bind="form.Repository" placeholder="acme/shop" autocomplete="off" />
+                        </div>
+                        <div class="field">
+                            <label for="app-viewers">Who may see it</label>
+                            <input id="app-viewers" @bind="form.Viewers" placeholder="@(Options.Value.Viewers.Count == 0 ? "everyone who can sign in" : string.Join(", ", Options.Value.Viewers))" autocomplete="off" />
+                        </div>
+                    </div>
+                    <h3>Environments</h3>
+                    <p class="small muted" style="margin: 0">
+                        Name people and groups as <span class="mono tiny">role:developers</span> or <span class="mono tiny">user:&lt;id&gt;</span>, with commas between them.
+                        An environment without any is view-only.
+                    </p>
+                    @foreach (var e in form.Environments)
+                    {
+                        var key = $"env-{e.Name}";
+                        <fieldset class="manage-env" @key="e.Name">
+                            <legend>@e.Name <span class="muted">@e.Target</span></legend>
+                            <div class="field">
+                                <label for="@($"{key}-from")">Promoted from</label>
+                                <select id="@($"{key}-from")" @bind="e.PromoteFrom">
+                                    <option value="">–</option>
+                                    @foreach (var other in form.Environments.Where(o => o != e))
+                                    {
+                                        <option value="@other.Name">@other.Name</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="field">
+                                <label for="@($"{key}-column")">Column</label>
+                                <select id="@($"{key}-column")" @bind="e.Column">
+                                    <option value="">None</option>
+                                    @foreach (var column in Options.Value.ColumnNames)
+                                    {
+                                        <option value="@column">@column</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="field wide">
+                                <label for="@($"{key}-deployers")">May request a deploy</label>
+                                <input id="@($"{key}-deployers")" @bind="e.Deployers" placeholder="only approvers" autocomplete="off" />
+                            </div>
+                            <div class="field wide">
+                                <label for="@($"{key}-approvers")">May approve</label>
+                                <input id="@($"{key}-approvers")" @bind="e.Approvers" placeholder="nobody" autocomplete="off" />
+                            </div>
+                            <div class="field">
+                                <label for="@($"{key}-approvals")">Approvals needed</label>
+                                <input id="@($"{key}-approvals")" type="number" min="0" max="10" @bind="e.RequiredApprovals" />
+                            </div>
+                            <label class="manage-check"><input type="checkbox" @bind="e.RequireSignature" /> Only signed images</label>
+                        </fieldset>
+                    }
+                }
+            </div>
+            <div class="manage-foot">
+                @if (_error is not null)
+                {
+                    <div class="banner bad" role="alert">@_error</div>
+                }
+                <button type="submit" class="btn primary" disabled="@(_busy || form.Environments.Count == 0)">@(form.IsNew ? "Add application" : "Save")</button>
+                <button type="button" class="btn" disabled="@_busy" @onclick="Back">Cancel</button>
+            </div>
+        </form>
+    }
+</dialog>
+
+@code {
+    [Parameter, EditorRequired] public Actor Actor { get; set; } = default!;
+
+    /// <summary>An application was added, changed or removed.</summary>
+    [Parameter] public EventCallback Changed { get; set; }
+
+    [Parameter] public EventCallback Closed { get; set; }
+
+    private ElementReference _dialog;
+    private ApplicationForm? _form;
+    private string? _removing;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await JS.InvokeVoidAsync("deployifyOpenDialog", _dialog);
+        }
+    }
+
+    private void Add()
+    {
+        _error = null;
+        _removing = null;
+        _form = new ApplicationForm(Options.Value.ColumnNames);
+    }
+
+    private async Task EditAsync(ApplicationRuntime app)
+    {
+        _error = null;
+        _removing = null;
+        _form = new ApplicationForm(Options.Value.ColumnNames, app.Id, app.Options);
+        await InspectAsync();
+    }
+
+    private void Back()
+    {
+        _error = null;
+        _form = null;
+    }
+
+    private void AskToRemove(string id)
+    {
+        _error = null;
+        _removing = id;
+    }
+
+    private async Task InspectAsync()
+    {
+        if (_form is not { } form || string.IsNullOrWhiteSpace(form.Directory))
+        {
+            return;
+        }
+
+        var (environments, error) = await Registry.InspectAsync(Actor, form.Directory);
+        _error = error;
+        if (error is null)
+        {
+            form.Found(environments);
+        }
+    }
+
+    private Task SaveAsync() => _form switch
+    {
+        null => Task.CompletedTask,
+        // Enter in the folder box: there is nothing to save yet.
+        { Environments.Count: 0 } => InspectAsync(),
+        { IsNew: true } form => ChangeAsync(() => Registry.AddAsync(Actor, form.Id.Trim(), form.Build())),
+        var form => ChangeAsync(() => Registry.UpdateAsync(Actor, form.Id, form.Build()))
+    };
+
+    private Task RemoveAsync(string id) => ChangeAsync(() => Registry.RemoveAsync(Actor, id));
+
+    private async Task ChangeAsync(Func<Task<string?>> change)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            _error = await change();
+            if (_error is null)
+            {
+                _form = null;
+                _removing = null;
+                await Changed.InvokeAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

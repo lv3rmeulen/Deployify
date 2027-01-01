@@ -1,0 +1,103 @@
+@inherits ApplicationsPage
+@inject NavigationManager Navigation
+@inject IOptions<MultiControlPlaneOptions> Options
+
+@{
+    var pending = Applications.Sum(a => a.Snapshot.PendingApprovals);
+}
+<nav class="side" aria-label="Main">
+    <div class="brand">Deployify <span>control plane</span></div>
+    <NavLink href="" Match="NavLinkMatch.All">Applications</NavLink>
+    <NavLink href="requests">
+        Requests
+        @if (pending > 0)
+        {
+            <span class="count">@pending</span>
+        }
+    </NavLink>
+    <NavLink href="history">History</NavLink>
+
+    <div class="side-apps">
+        @foreach (var app in Applications)
+        {
+            var items = Attention.For(app.Id, app.Name, app.Snapshot, Now).ToList();
+            var bad = items.Any(i => i.Kind is AttentionKind.Problem or AttentionKind.Failed);
+            var address = Links.Application(app.Id);
+            <NavLink @key="app.Id" href="@address">
+                <span class="side-name">@app.Name</span>
+                @if (items.Count > 0)
+                {
+                    <span class="side-open @(bad ? "bad" : "")" title="@Attention.Summary(items)">@items.Count open</span>
+                }
+            </NavLink>
+            @if (string.Equals(app.Id, Current, StringComparison.OrdinalIgnoreCase))
+            {
+                <div class="side-sections">
+                    <a href="@address#environments">Environments</a>
+                    <a href="@address#requests">Requests</a>
+                    <a href="@address#services">Services</a>
+                    <a href="@address#history">History</a>
+                    <a href="@address#access">Access and source</a>
+                </div>
+            }
+        }
+    </div>
+
+    <AuthorizeView>
+        <Authorized>
+            <div class="who">
+                @context.User.Identity?.Name<br />
+                <span>@Role</span>
+                @if (Options.Value.Auth.Mode == AuthMode.OpenIdConnect)
+                {
+                    <form method="post" action="signout" class="signout">
+                        <AntiforgeryToken />
+                        <button type="submit" class="tiny">Sign out</button>
+                    </form>
+                }
+            </div>
+        </Authorized>
+    </AuthorizeView>
+</nav>
+
+@code {
+    /// <summary>The application whose page is open.</summary>
+    private string? Current
+    {
+        get
+        {
+            var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/');
+            return path is ["apps", var id, ..] ? Uri.UnescapeDataString(id) : null;
+        }
+    }
+
+    private string Role
+    {
+        get
+        {
+            if (Actor is not { } actor)
+            {
+                return "";
+            }
+
+            var approves = Applications.Count(a => a.Settings.Environments.Values.Any(p => actor.Matches(p.Approvers)));
+            return approves > 0 ? $"Approver in {approves} application{(approves == 1 ? "" : "s")}"
+                : Applications.Any(a => a.Settings.Environments.Values.Any(p => AccessPolicy.CanRequest(actor, p))) ? "Deployer"
+                : "Viewer";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await base.OnInitializedAsync();
+        Navigation.LocationChanged += LocationChanged;
+    }
+
+    private void LocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(StateHasChanged);
+
+    public override ValueTask DisposeAsync()
+    {
+        Navigation.LocationChanged -= LocationChanged;
+        return base.DisposeAsync();
+    }
+}

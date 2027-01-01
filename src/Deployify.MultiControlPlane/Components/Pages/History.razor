@@ -1,0 +1,143 @@
+@page "/history"
+@inherits ApplicationsPage
+@inject IOptions<MultiControlPlaneOptions> Options
+
+<PageTitle>History · Deployify</PageTitle>
+
+<header class="page-head">
+    <div>
+        <h1>History</h1>
+        <p>Release records from every application's state, with the approvals behind each one. <LiveMark /></p>
+    </div>
+</header>
+
+<ApplicationPicker Applications="Applications" Selected="@AppQuery" Page="history" />
+
+@foreach (var problem in _problems)
+{
+    <div class="banner bad">@problem</div>
+}
+
+<section class="card" aria-label="Release history">
+    @if (_rows.Count == 0)
+    {
+        <p class="empty">@(_loaded ? "No releases recorded." : "Reading the history…")</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th scope="col">When</th><th scope="col">Application</th><th scope="col">Environment</th><th scope="col">Kind</th>
+                        <th scope="col">Version</th><th scope="col">Commit</th><th scope="col">By</th><th scope="col">Approved by</th><th scope="col">Outcome</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var (app, r) in _rows)
+                    {
+                        var request = app.Requests.FindByUrl(r.RunUrl);
+                        <tr>
+                            <td class="nowrap">@Format.When(r.At)</td>
+                            <td><a href="@Links.Application(app.Id)">@app.Name</a></td>
+                            <td>@r.Environment</td>
+                            <td>
+                                @Format.Words(r.Kind.ToString())
+                                @if (r.FromEnvironment is not null)
+                                {
+                                    <div class="sub">from @r.FromEnvironment</div>
+                                }
+                            </td>
+                            <td><strong>@(r.Version ?? "–")</strong></td>
+                            <td class="mono small">@Format.Short(r.Commit ?? r.Tag)</td>
+                            <td>
+                                @(r.Actor ?? "unknown")
+                                @if (request is not null)
+                                {
+                                    <div class="sub"><a href="@Links.Request(app.Id, request.Environment, request.Id)">request</a></div>
+                                }
+                                else if (Uri.TryCreate(r.RunUrl, UriKind.Absolute, out var run) && run.Scheme is "https" or "http")
+                                {
+                                    <div class="sub"><a href="@r.RunUrl" target="_blank" rel="noopener">CI run</a></div>
+                                }
+                            </td>
+                            <td class="muted">@ApprovedBy(request)</td>
+                            <td>
+                                <span class="@Format.Badge(r.Outcome.ToString())">@Format.Words(r.Outcome.ToString())</span>
+                                @if (r.Summary is not null)
+                                {
+                                    <div class="sub">@r.Summary</div>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+<p class="small muted">The newest @Options.Value.HistoryLimit of each environment, as <span class="mono">deployify history</span> lists them.</p>
+
+@code {
+    private List<(ApplicationRuntime App, Deployify.Core.Models.ReleaseRecord Release)> _rows = [];
+    private List<string> _problems = [];
+    private bool _loaded;
+    private string? _app;
+
+    [SupplyParameterFromQuery(Name = "app")]
+    public string? AppQuery { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!_loaded || _app != AppQuery)
+        {
+            _app = AppQuery;
+            await LoadAsync();
+        }
+    }
+
+    protected override Task OnSnapshotAsync(string application) => LoadAsync();
+
+    protected override Task OnApplicationsChangedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var problems = new List<string>();
+        var rows = await Task.WhenAll(Applications
+            .Where(a => string.IsNullOrEmpty(AppQuery) || string.Equals(a.Id, AppQuery, StringComparison.OrdinalIgnoreCase))
+            .Select(async app =>
+            {
+                var found = new List<(ApplicationRuntime, Deployify.Core.Models.ReleaseRecord)>();
+                try
+                {
+                    foreach (var environment in await app.Catalog.GetAsync())
+                    {
+                        found.AddRange((await app.Reader.ReleasesAsync(environment, Options.Value.HistoryLimit)).Select(r => (app, r)));
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    lock (problems)
+                    {
+                        problems.Add($"Could not read the history of {app.Name}: {ex.Message}");
+                    }
+                }
+
+                return found;
+            }));
+        _rows = [.. rows.SelectMany(r => r).OrderByDescending(r => r.Item2.At)];
+        _problems = problems;
+        _loaded = true;
+    }
+
+    private static string ApprovedBy(DeploymentRequest? request)
+    {
+        if (request is null)
+        {
+            return "none (outside the control plane)";
+        }
+
+        var approvers = request.Decisions.Where(d => d.Approved).Select(d => d.By).ToList();
+        return approvers.Count == 0 ? "not needed" : string.Join(", ", approvers);
+    }
+}

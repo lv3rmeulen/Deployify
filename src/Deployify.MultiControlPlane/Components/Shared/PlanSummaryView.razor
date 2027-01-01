@@ -1,0 +1,32 @@
+@* What a request would do with the environment's services, from its preview. *@
+@if (Request.Preview is { } preview)
+{
+    @if (Request.Kind == RequestKind.Rollback)
+    {
+        @foreach (var restore in preview.Restores)
+        {
+            <div class="plan-row"><span class="badge info">@(restore.Removes ? "Remove" : "Restore")</span><span>@restore.Service@(restore.Removes ? "" : $" to {restore.Revision}")</span></div>
+        }
+    }
+    else if (preview.Plan is { } plan)
+    {
+        @foreach (var (label, services, css) in Rows(plan))
+        {
+            <div class="plan-row"><span class="@css">@label</span><span>@string.Join(", ", services)</span></div>
+        }
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public DeploymentRequest Request { get; set; } = default!;
+
+    private static IEnumerable<(string Label, IReadOnlyList<string> Services, string Css)> Rows(PlanSummary plan)
+        => new (string Label, IReadOnlyList<string> Services, string Css)[]
+        {
+            ("Create", plan.Create, "badge ok"),
+            ("Update", plan.Update, "badge info"),
+            (plan.DeletesOnApply ? "Delete" : "Not in manifest", plan.Delete, plan.DeletesOnApply ? "badge bad" : "badge warn"),
+            ("Unknown", plan.Unknown, "badge warn"),
+            ("Same", plan.Unchanged, "badge")
+        }.Where(row => row.Services.Count > 0);
+}

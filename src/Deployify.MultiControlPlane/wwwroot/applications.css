@@ -1,0 +1,73 @@
+/* On top of the single-application control plane's app.css: what only the multi-application pages have. */
+:root { --side-width: 216px; }
+h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.main { max-width: 1440px; }
+section[id], div[id] { scroll-margin-top: 16px; }
+
+/* Menu */
+.side-apps { margin-top: 16px; display: flex; flex-direction: column; gap: 4px; }
+.side-apps::before { content: "Applications"; padding: 0 10px 2px; color: #9AA1AD; font-size: 12px; font-weight: 600; }
+.side-name { overflow: hidden; text-overflow: ellipsis; }
+.side-open { flex: none; font-size: 12px; font-weight: 400; color: #FFD27A; }
+.side-open.bad { color: #F2B8B5; }
+.side-sections { display: flex; flex-direction: column; }
+.side .side-sections a { padding: 6px 10px 6px 24px; font-size: 13px; }
+.side a:focus-visible, .btn:focus-visible, .main a:focus-visible { outline: 2px solid #8FB4FF; outline-offset: 1px; }
+
+/* Main screen */
+.btn.on { background: var(--side); border-color: var(--side); color: #fff; }
+.row.attention { justify-content: flex-start; padding-block: 12px; }
+.attention > .badge { flex: 0 0 76px; text-align: center; }
+.attention-app { flex: 0 0 150px; overflow-wrap: anywhere; }
+.attention-text { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+table.apps { min-width: 900px; }
+.app-name { font-size: 15px; font-weight: 600; }
+.env-col { padding-left: 6px; padding-right: 6px; }
+.env { display: flex; flex-direction: column; gap: 2px; min-width: 112px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--card); }
+.env span { font-size: 12px; color: var(--ink-2); }
+.env.none { border-color: transparent; background: none; color: var(--muted); }
+.env.none span { color: var(--muted); }
+.env.info { background: var(--accent-soft); border-color: #C4D2F3; }
+.env.warn { background: var(--warn-bg); border-color: var(--warn-line); }
+.env.bad { background: var(--bad-bg); border-color: var(--bad-line); }
+
+/* An application */
+.stages { display: flex; flex-wrap: wrap; }
+.stage { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px 20px 20px; overflow-wrap: anywhere; }
+.stage + .stage { border-left: 1px solid var(--line-soft); }
+.stage-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.stage-actions { margin-top: auto; }
+.version { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.request { display: flex; flex-wrap: wrap; gap: 20px 32px; padding: 20px; border-top: 1px solid var(--line-soft); }
+.card-head + .request { border-top: 0; }
+.request-main { flex: 1 1 300px; display: flex; flex-direction: column; gap: 8px; }
+.request-title { font-size: 18px; font-weight: 700; }
+.request-plan { flex: 1 1 360px; display: flex; flex-direction: column; gap: 10px; }
+.plan-row { display: flex; gap: 12px; align-items: baseline; }
+.plan-row .badge { flex: 0 0 auto; min-width: 72px; text-align: center; }
+.facts { margin: 0; padding: 16px 20px; display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px 16px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+th.env-name { text-transform: none; letter-spacing: 0; font-size: 13px; }
+.note .mono { overflow-wrap: anywhere; }
+
+/* The dialog to add, change and remove applications */
+dialog.manage { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--ink); box-shadow: 0 20px 60px rgb(20 23 28 / .25); }
+dialog.manage::backdrop { background: rgb(20 23 28 / .45); }
+.manage .card-head { position: sticky; top: 0; z-index: 1; background: var(--card); }
+.manage > .banner { margin: 16px 20px 0; }
+.manage-list .row:first-child { border-top: 0; }
+.manage-app { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.manage-confirm { flex: 1 1 260px; display: flex; flex-direction: column; gap: 8px; }
+.manage-body { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.manage-folder { display: flex; gap: 8px; }
+.manage-folder input { flex: 1 1 auto; }
+.manage-env { margin: 0; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
+.manage-env legend { padding: 0 6px; margin-left: -6px; font-weight: 600; }
+.manage-env legend .muted { font-weight: 400; font-size: 12px; }
+.manage-env .wide { grid-column: span 2; }
+.manage-env select, .manage-env input:not([type=checkbox]) { width: 100%; }
+.manage-check { display: flex; gap: 8px; align-items: center; min-height: 40px; }
+.manage-foot { position: sticky; bottom: 0; background: var(--card); border-top: 1px solid var(--line-soft); padding: 14px 20px; display: flex; flex-wrap: wrap; gap: 8px; }
+.manage-foot .banner { flex: 1 1 100%; }
+@media (max-width: 520px) { .manage-env { grid-template-columns: 1fr; } .manage-env .wide { grid-column: auto; } .manage-folder { flex-direction: column; } }

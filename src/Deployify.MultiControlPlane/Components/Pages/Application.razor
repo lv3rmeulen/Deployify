@@ -1,0 +1,413 @@
+@page "/apps/{AppId}"
+@inherits ApplicationPage
+@inject IOptions<MultiControlPlaneOptions> Options
+
+@if (App is not { } app)
+{
+    <ApplicationNotFound />
+    return;
+}
+
+@{
+    var snapshot = app.Snapshot;
+    // Those without a column on the main screen, such as PR environments, go last.
+    var others = EnvironmentCells.Row(snapshot, Options.Value.ColumnNames, app.Options.Columns).Others.Select(o => o.Environment).ToHashSet();
+    var environments = snapshot.Environments.OrderBy(e => others.Contains(e.Name) ? 1 : 0).ToList();
+    var deployed = environments.Where(e => e.Deployed is not null).ToList();
+    var open = app.Requests.List().Where(r => r.IsOpen).OrderBy(r => r.RequestedAt).ToList();
+}
+
+<PageTitle>@app.Name · Deployify</PageTitle>
+
+<header class="page-head">
+    <div>
+        <div class="small"><a href="">Applications</a> /</div>
+        <h1>@app.Name</h1>
+        <p>@(app.Options.Repository is { } repository ? $"{repository} on " : "")@string.Join(", ", snapshot.Environments.Select(e => e.Target).Distinct()). <LiveMark /></p>
+    </div>
+    @if (Actor is not null && app.Settings.Environments.Values.Any(p => AccessPolicy.CanRequest(Actor, p)))
+    {
+        <div class="actions">
+            <a class="btn primary" href="@Links.NewRequest(app.Id)">New request</a>
+        </div>
+    }
+</header>
+
+@if (snapshot.Error is { } error)
+{
+    <div class="banner bad">Could not read the environments: @error</div>
+}
+@if (_error is not null)
+{
+    <div class="banner bad">@_error</div>
+}
+
+<section id="environments" class="card" aria-label="Environments">
+    <div class="card-head"><h2>Environments</h2><span class="small muted">in promotion order</span></div>
+    @if (snapshot.Environments.Count == 0)
+    {
+        <p class="empty">@(snapshot.At == DateTimeOffset.MinValue ? "Reading deployment state…" : "deployify-state.json has no deployable environments.")</p>
+    }
+    <div class="stages">
+        @foreach (var e in environments)
+        {
+            var policy = app.Settings.Policy(e.Name);
+            var pending = open.FirstOrDefault(r => Same(r.Environment, e.Name));
+            <article @key="e.Name" class="stage">
+                <div class="stage-head">
+                    <h3>@e.Name</h3>
+                    @if (e.Drift is { } drift)
+                    {
+                        <span class="@Format.Badge(drift.Status)">@(drift.AlertCount > 0 ? Count(drift.AlertCount, "drift alert") : Format.Words(drift.Status))</span>
+                    }
+                    else if (e.Deployed is not null)
+                    {
+                        <span class="badge" title="No drift check has run for it">Not checked</span>
+                    }
+                </div>
+                @if (e.Error is not null)
+                {
+                    <div class="small error-text">Could not read its state: @e.Error</div>
+                }
+                else if (e.Deployed is { } d)
+                {
+                    <div>
+                        <div class="version">@d.Label</div>
+                        <div class="tiny muted"><span class="mono tiny">@Format.Short(d.Commit ?? d.Tag)</span> @Format.Ago(d.At, Now)@(d.Actor is null ? "" : $" by {d.Actor}")</div>
+                    </div>
+                }
+                else
+                {
+                    <div class="muted">Nothing deployed yet.</div>
+                }
+                @if (e.LastRelease is { } last && last.Outcome != "Succeeded")
+                {
+                    <div class="small error-text">@Format.Words(last.Kind)@(last.Version is null ? "" : $" of {last.Version}") @(last.Outcome == "RolledBack" ? "was rolled back" : "failed") @Format.Ago(last.At, Now).</div>
+                }
+                @foreach (var entry in e.Drift?.Status == "Drifted" ? e.Drift.Entries : [])
+                {
+                    <div class="small"><strong>@entry.Service</strong>: @Attention.Describe(entry)</div>
+                }
+                @if (Ahead(snapshot, e) is { } ahead)
+                {
+                    <div class="small muted">@ahead</div>
+                }
+                @if (e.Lock is { } held)
+                {
+                    <div class="small">
+                        <span class="badge warn">Locked</span> by @held.Who for <span class="mono">@held.Operation</span>, expires @Format.Until(held.ExpiresAt, Now)
+                        @if (Actor is not null && AccessPolicy.CanReleaseLock(Actor, policy))
+                        {
+                            @if (_confirmLock == held.Id)
+                            {
+                                <div class="error-text">Only release it if that run is gone. A run that is still going loses its lock and fails its next state write.</div>
+                                <div class="actions">
+                                    <button class="btn danger small" @onclick="() => ReleaseAsync(e.Name, held.Id)">Release the lock</button>
+                                    <button class="btn small" @onclick="() => _confirmLock = null">Keep it</button>
+                                </div>
+                            }
+                            else
+                            {
+                                <div><button class="btn danger small" @onclick="() => _confirmLock = held.Id">Release…</button></div>
+                            }
+                        }
+                    </div>
+                }
+                <div class="actions stage-actions">
+                    @if (pending is not null)
+                    {
+                        <a class="btn small" href="@Links.Request(app.Id, pending.Environment, pending.Id)">@Waiting(pending)</a>
+                    }
+                    else if (Actor is not null && AccessPolicy.CanRequest(Actor, policy))
+                    {
+                        @if (e.PromoteFrom is not null)
+                        {
+                            <a class="btn small" href="@Links.NewRequest(app.Id, "Promote", e.Name)">Promote from @e.PromoteFrom</a>
+                        }
+                        @if (e.Deployed is not null)
+                        {
+                            <a class="btn small" href="@Links.NewRequest(app.Id, "Rollback", e.Name)">Roll back…</a>
+                        }
+                    }
+                </div>
+            </article>
+        }
+    </div>
+</section>
+
+<section id="requests" class="card" aria-label="Open requests">
+    <div class="card-head"><h2>Open requests</h2><a class="small" href="requests?app=@Uri.EscapeDataString(app.Id)">All requests</a></div>
+    @if (open.Count == 0)
+    {
+        <p class="empty">No open requests.</p>
+    }
+    @foreach (var r in open)
+    {
+        var why = Actor is null ? "" : AccessPolicy.WhyNotDecide(Actor, r, app.Settings.Policy(r.Environment));
+        var warnings = r.Preview?.Messages.Count(m => m.Severity == "warning") ?? 0;
+        <div @key="r.Id" class="request">
+            <div class="request-main">
+                <a class="request-title" href="@Links.Request(app.Id, r.Environment, r.Id)">@r.Describe()</a>
+                <div class="muted small">Requested by @r.RequestedBy @Format.Ago(r.RequestedAt, Now)</div>
+                @if (r.Note is not null)
+                {
+                    <div style="white-space: pre-line">“@r.Note”</div>
+                }
+                @if (r.Status != RequestStatus.Pending)
+                {
+                    <div><span class="@Format.Badge(r.Status.ToString())">@Format.Words(r.Status.ToString())</span></div>
+                }
+                else if (why is null)
+                {
+                    <div class="actions">
+                        <button class="btn primary" disabled="@_busy" @onclick="() => DecideAsync(r, true)">@(r.Decisions.Count(d => d.Approved) + 1 >= r.RequiredApprovals ? "Approve and deploy" : "Approve")</button>
+                        <button class="btn danger" disabled="@_busy" @onclick="() => DecideAsync(r, false)">Reject</button>
+                    </div>
+                }
+                else
+                {
+                    <div class="small muted">@why</div>
+                }
+            </div>
+            <div class="request-plan">
+                <strong>What will change in @r.Environment</strong>
+                <PlanSummaryView Request="r" />
+                <div class="actions small muted" style="align-items: center">
+                    <span>@r.Decisions.Count(d => d.Approved) of @r.RequiredApprovals approvals</span>
+                    @if (warnings > 0)
+                    {
+                        <span class="badge warn">@Count(warnings, "warning")</span>
+                    }
+                    <a href="@Links.Request(app.Id, r.Environment, r.Id)">Images and checks</a>
+                </div>
+            </div>
+        </div>
+    }
+</section>
+
+<section id="services" class="card" aria-label="Services">
+    <div class="card-head"><h2>Services</h2><span class="small muted">the image each environment runs</span></div>
+    @if (deployed.Count == 0)
+    {
+        <p class="empty">Nothing deployed yet.</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th scope="col">Service</th>
+                        @foreach (var e in deployed)
+                        {
+                            <th scope="col" class="env-name">@e.Name</th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var service in deployed.SelectMany(e => e.Deployed!.Images).Select(i => i.Service).Distinct().Order())
+                    {
+                        <tr>
+                            <td><strong>@service</strong></td>
+                            @foreach (var e in deployed)
+                            {
+                                <td>
+                                    @if (Image(e, service) is { } image)
+                                    {
+                                        <span class="mono small" title="@image.Repository:@image.Tag @image.Digest">@(image.Digest is null ? Format.Short(image.Tag) : Format.Digest(image.Digest))</span>
+                                        @if (Compared(deployed, e, image) is { } compared)
+                                        {
+                                            <div class="sub">@compared</div>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">Not deployed</span>
+                                    }
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<section id="history" class="card" aria-label="Recent releases">
+    <div class="card-head"><h2>Recent releases</h2><a class="small" href="@Links.History(app.Id)">All history</a></div>
+    @if (_releases.Count == 0)
+    {
+        <p class="empty">No releases recorded.</p>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th scope="col">When</th><th scope="col">Environment</th><th scope="col">Release</th><th scope="col">By</th><th scope="col">Outcome</th></tr></thead>
+                <tbody>
+                    @foreach (var r in _releases)
+                    {
+                        <tr>
+                            <td class="nowrap">@Format.Ago(r.At, Now)</td>
+                            <td>@r.Environment</td>
+                            <td>@Format.Words(r.Kind.ToString()) <strong>@(r.Version ?? Format.Short(r.Tag))</strong></td>
+                            <td>@(r.Actor ?? "unknown")@Approvers(r.RunUrl)</td>
+                            <td><span class="@Format.Badge(r.Outcome.ToString())">@Format.Words(r.Outcome.ToString())</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<div id="access" class="split">
+    <section class="card wide" aria-label="Who can do what">
+        <div class="card-head"><h2>Who can do what</h2></div>
+        <dl class="facts">
+            <dt>View</dt>
+            <dd>@(app.Settings.Viewers.Count == 0 ? "Everyone who can sign in" : Who(app.Settings.Viewers) + ", and everyone below")</dd>
+            @foreach (var e in environments)
+            {
+                var p = app.Settings.Policy(e.Name);
+                <dt>@e.Name</dt>
+                <dd>
+                    @if (p.IsViewOnly)
+                    {
+                        <span class="muted">View-only: it has no rules in the settings.</span>
+                    }
+                    else
+                    {
+                        @($"{(p.Deployers.Count == 0 ? "Only approvers" : Who(p.Deployers))} may request. ")
+                        @(p.RequiredApprovals == 0 ? "Runs without approval." : $"Needs {Count(p.RequiredApprovals, "approval")} from {Who(p.Approvers)}.")
+                        @(p.RequireSignature ? " Images must be signed." : "")
+                    }
+                </dd>
+            }
+        </dl>
+    </section>
+    <section class="card narrow" aria-label="Source">
+        <div class="card-head"><h2>Source</h2></div>
+        <dl class="facts">
+            <dt>AppHost</dt>
+            <dd class="mono">@app.Settings.WorkingDirectory</dd>
+            <dt>Checkout</dt>
+            <dd class="mono">@(_checkout is null ? "not a git checkout" : $"{_checkout.Branch ?? "detached"} @ {Format.Short(_checkout.Commit)}")</dd>
+            <dt>State</dt>
+            <dd class="mono">@string.Join(", ", snapshot.Environments.Select(e => e.Backend).OfType<string>().Distinct())</dd>
+        </dl>
+    </section>
+</div>
+
+@code {
+    private const int ReleasesShown = 8;
+
+    private IReadOnlyList<Deployify.Core.Models.ReleaseRecord> _releases = [];
+    private GitCheckout? _checkout;
+    private string? _confirmLock;
+    private string? _error;
+    private string? _newest;
+    private bool _busy;
+
+    protected override async Task OnLoadAsync()
+    {
+        _error = null;
+        _confirmLock = null;
+        _releases = [];
+        _newest = null;
+        await LoadReleasesAsync();
+    }
+
+    protected override Task OnConnectedAsync() => LoadReleasesAsync();
+
+    protected override Task OnSnapshotAsync(string application) => IsThis(application) ? LoadReleasesAsync() : Task.CompletedTask;
+
+    /// <summary>Reads the releases again, if the snapshot says there is a newer one.</summary>
+    private async Task LoadReleasesAsync()
+    {
+        if (App is not { } app)
+        {
+            return;
+        }
+
+        _checkout = GitCheckout.Read(app.Settings.WorkingDirectory);
+        var newest = string.Join("|", app.Snapshot.Environments.Select(e => e.LastRelease?.Id));
+        if (newest == _newest)
+        {
+            return;
+        }
+
+        try
+        {
+            var all = await Task.WhenAll((await app.Catalog.GetAsync()).Select(e => app.Reader.ReleasesAsync(e, ReleasesShown)));
+            _releases = [.. all.SelectMany(r => r).OrderByDescending(r => r.At).Take(ReleasesShown)];
+            _newest = newest;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The environment that can't be read says so itself.
+        }
+    }
+
+    private async Task DecideAsync(DeploymentRequest request, bool approve)
+    {
+        if (Actor is null || App is null || _busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            _error = (await Registry.DecideAsync(Actor, App.Id, request.Environment, request.Id, approve, null)).Error;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ReleaseAsync(string environment, string lockId)
+    {
+        _confirmLock = null;
+        _error = Actor is null || App is null ? "Sign in first." : await Registry.ReleaseLockAsync(Actor, App.Id, environment, lockId);
+    }
+
+    private static string Waiting(DeploymentRequest r)
+        => (r.Kind == RequestKind.Promote ? "Promotion" : "Rollback") + r.Status switch
+        {
+            RequestStatus.Pending => " waits for approval",
+            RequestStatus.Running => " is running",
+            _ => " starts soon"
+        };
+
+    private string Approvers(string? runUrl)
+    {
+        var by = App?.Requests.FindByUrl(runUrl)?.Decisions.Where(d => d.Approved).Select(d => d.By).ToList();
+        return by is { Count: > 0 } ? $", approved by {string.Join(", ", by)}" : "";
+    }
+
+    /// <summary>"staging is ahead with 2.14.1", when the environment this one is promoted from runs something newer.</summary>
+    private static string? Ahead(ControlPlaneSnapshot snapshot, EnvironmentView e)
+        => e.Deployed is { } mine && Source(snapshot.Environments, e)?.Deployed is { } theirs && mine.Tag != theirs.Tag && theirs.At > mine.At
+            ? $"{e.PromoteFrom} is ahead with {theirs.Label}."
+            : null;
+
+    private static string? Compared(IReadOnlyList<EnvironmentView> environments, EnvironmentView e, ImageView image)
+        => Source(environments, e) is { } source && Image(source, image.Service) is { Digest: not null } theirs && image.Digest is not null
+            ? theirs.Digest == image.Digest ? $"same as {source.Name}" : $"differs from {source.Name}"
+            : null;
+
+    private static EnvironmentView? Source(IReadOnlyList<EnvironmentView> environments, EnvironmentView e)
+        => e.PromoteFrom is null ? null : environments.FirstOrDefault(s => Same(s.Name, e.PromoteFrom));
+
+    private static ImageView? Image(EnvironmentView e, string service) => e.Deployed?.Images.FirstOrDefault(i => i.Service == service);
+
+    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private static string Who(IEnumerable<string> entries)
+        => string.Join(", ", entries.Select(e => e == "*" ? "Everyone who can sign in" : e));
+
+    private static string Count(int n, string what) => $"{n} {what}{(n == 1 ? "" : "s")}";
+}

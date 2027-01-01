@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Deployify.MultiControlPlane</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <Description>A web control plane for several applications deployed with Deployify: what needs attention across all of them, and each one's environments, requests and release history.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+    <!-- Not used directly: pins a patched version of a transitive dependency (see Directory.Packages.props). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Deployify.Core\Deployify.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Each application runs on the single-application control plane's own services (requests, approvals,
+       state, drift, sign-in), so both follow the same rules. They are compiled in rather than referenced:
+       a web app that references another gets its appsettings.json and its web files too. The web files in
+       wwwroot are copies, since linked ones are only found once published. -->
+  <ItemGroup>
+    <Compile Include="..\Deployify.ControlPlane\Cli\**\*.cs" LinkBase="ControlPlane\Cli" />
+    <Compile Include="..\Deployify.ControlPlane\Hubs\**\*.cs" LinkBase="ControlPlane\Hubs" />
+    <Compile Include="..\Deployify.ControlPlane\Options\**\*.cs" LinkBase="ControlPlane\Options" />
+    <Compile Include="..\Deployify.ControlPlane\Requests\**\*.cs" LinkBase="ControlPlane\Requests" />
+    <Compile Include="..\Deployify.ControlPlane\Security\**\*.cs" LinkBase="ControlPlane\Security" />
+    <Compile Include="..\Deployify.ControlPlane\State\**\*.cs" LinkBase="ControlPlane\State" />
+    <Compile Include="..\Deployify.ControlPlane\Components\Shared\Format.cs" Link="ControlPlane\Components\Format.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The applications added on the pages while developing: not part of the app. -->
+    <Content Remove="applications.json" />
+    <None Remove="applications.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Deployify.MultiControlPlane.Tests" />
+  </ItemGroup>
+
+</Project>

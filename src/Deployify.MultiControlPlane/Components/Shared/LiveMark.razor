@@ -1,0 +1,13 @@
+@* Next to a page's title: whether the page updates itself. *@
+@implements IDisposable
+@inject LiveConnection Live
+<span class="live @(Live.IsLive ? "on" : "")">@(Live.IsLive ? "live" : "not live: connecting…")</span>
+
+@code {
+    // Listens itself: with no parameters, it isn't rendered again when its page is.
+    protected override void OnInitialized() => Live.LiveChanged += Changed;
+
+    private void Changed(bool live) => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Live.LiveChanged -= Changed;
+}

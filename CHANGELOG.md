@@ -13,6 +13,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- A control plane for several applications (`src/Deployify.MultiControlPlane`, Blazor with SignalR). Its main screen lists what
+  needs attention in any application and the version each one runs in every environment, and each application has a page with
+  its environments, requests, services and releases. Requests and approvals work as in the control plane. Viewers,
+  deployers and approvers are set per application, and so are the credentials its CLI runs get. Administrators can add, change
+  and remove applications in a dialog, without a restart. **It refuses to start when two
+  applications keep an environment's state in the same place**, which the default `State.Prefix` makes easy to do by accident. See
+  [control plane for several applications](https://lv3rmeulen.github.io/Deployify/guides/multi-control-plane/).
 - Virtual networks on Azure Container Apps. Apply creates the Container Apps environment in the subnet that the AppHost gives it
   (`WithDelegatedSubnet`), after the network and its private endpoints, or in an existing one (`aca.subnetId`). It can be
   internal, without a public address (`WithInternalLoadBalancer` or `aca.internalEnvironment`). **An environment that exists

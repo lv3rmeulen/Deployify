@@ -1,0 +1,18 @@
+@page "/error"
+@using System.Diagnostics
+@using Microsoft.AspNetCore.Http
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+
+<PageTitle>Error · Deployify</PageTitle>
+<h1 class="error-text">Something went wrong</h1>
+<p class="muted">The request failed. Request id: <span class="mono">@RequestId</span></p>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+
+    protected override void OnInitialized() => RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

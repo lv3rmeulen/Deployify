@@ -1,0 +1,25 @@
+@* Limits a page that covers every application to one, in its address. *@
+@inject NavigationManager Navigation
+
+<div class="field" style="max-width: 260px">
+    <label for="app">Application</label>
+    <select id="app" value="@(Selected ?? "")" @onchange="Change">
+        <option value="">All applications</option>
+        @foreach (var app in Applications)
+        {
+            <option value="@app.Id">@app.Name</option>
+        }
+    </select>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ApplicationRuntime> Applications { get; set; } = [];
+
+    [Parameter] public string? Selected { get; set; }
+
+    /// <summary>The page's address, without a query.</summary>
+    [Parameter, EditorRequired] public string Page { get; set; } = "";
+
+    private void Change(ChangeEventArgs e)
+        => Navigation.NavigateTo(Page + (e.Value?.ToString() is { Length: > 0 } id ? $"?app={Uri.EscapeDataString(id)}" : ""));
+}
