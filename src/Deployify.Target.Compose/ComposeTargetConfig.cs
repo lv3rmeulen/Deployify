@@ -43,6 +43,14 @@ public sealed class ComposeTargetConfig
     public int BasePort { get; set; } = 8080;
 
     /// <summary>
+    /// Also publish the endpoints the AppHost doesn't mark external (a database's, an internal API's),
+    /// on the host's loopback address (<c>127.0.0.1</c>) only, for tools on the Docker host. Off by
+    /// default: services reach each other over the project network without published ports, and
+    /// only external endpoints (<c>WithExternalHttpEndpoints</c>) are published, on every address.
+    /// </summary>
+    public bool PublishInternalPorts { get; set; } = false;
+
+    /// <summary>
     /// Generate an .env file alongside the compose files.
     /// </summary>
     public bool GenerateEnvFile { get; set; } = true;

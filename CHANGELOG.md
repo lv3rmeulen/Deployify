@@ -1447,6 +1447,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- Docker Compose publishes only the endpoints the AppHost marks external (`WithExternalHttpEndpoints()`, `isExternal: true`)
+  on the Docker host. Before, it published every endpoint on every address, a database's too, and Docker's own firewall
+  rules put them past a host firewall such as ufw. **The next apply takes the other ports off the host**: services still
+  reach them by name over the project network, but a tool on the host or another machine that connected to one can't.
+  To reach them from the host, set `compose.publishInternalPorts` to `true`: they are then published on `127.0.0.1`
+  only. `deployify explain` shows which ports are published. See [ports](https://lv3rmeulen.github.io/Deployify/targets/compose/#ports).
 - `deployify dashboard` only listens on the address and port it's given. Its resource server also read
   `Kestrel` endpoints from an `appsettings.json` in the current folder and from `Kestrel__*` environment
   variables, so it could listen on more (also where other machines can connect) without saying so. That went

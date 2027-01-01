@@ -176,14 +176,69 @@ public sealed class ComposeFileGeneratorTests
         (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldContain("reg.example.com/app/api");
     }
 
-    [Fact]
-    public async Task WriteServiceFile_ContainsPorts()
+    /// <summary>An api with an external HTTP endpoint on 8080 and a database on 5432 that isn't.</summary>
+    private static AspireManifest ApiAndDatabase() => new()
+    {
+        Resources = new System.Collections.Generic.Dictionary<string, AspireResource>
+        {
+            ["api"] = new()
+            {
+                Type = "project.v0", Path = "Api/Api.csproj",
+                Bindings = new() { ["http"] = new() { Scheme = "http", Protocol = "tcp", TargetPort = 8080, IsExternal = true } }
+            },
+            ["pg"] = new()
+            {
+                Type = "container.v0", Image = "docker.io/library/postgres:17",
+                Bindings = new() { ["tcp"] = new() { Scheme = "tcp", Protocol = "tcp", TargetPort = 5432 } }
+            }
+        }
+    };
+
+    private async Task<string> MergedFileAsync(ComposeTargetConfig cfg)
     {
         using var dir = new TempDir();
+        var svcs = await _sut.GenerateAsync(ApiAndDatabase(), Fixtures.ComposeConfig(), cfg, TestContext.Current.CancellationToken);
+        var path = await _sut.WriteMergedFileAsync(svcs, dir.Path, cfg, TestContext.Current.CancellationToken);
+        return await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task ExternalEndpoints_ArePublished_OnEveryAddress()
+        => (await MergedFileAsync(Cfg())).ShouldContain("\"8080:8080/tcp\"");
+
+    /// <summary>A database is reached over the project network; published, Docker would open it past the host's firewall.</summary>
+    [Fact]
+    public async Task InternalEndpoints_AreNotPublished()
+    {
+        var yaml = await MergedFileAsync(Cfg());
+
+        yaml.ShouldNotContain("5432:");
+        yaml.ShouldNotContain("127.0.0.1");
+    }
+
+    [Fact]
+    public async Task InternalEndpoints_ArePublishedOnLoopback_WhenAsked()
+    {
         var cfg = Cfg();
-        var svcs = await _sut.GenerateAsync(Fixtures.SingleService("api", "project.v0", 8080), Fixtures.ComposeConfig(), cfg, TestContext.Current.CancellationToken);
-        var path = await _sut.WriteServiceFileAsync(svcs[0], dir.Path, cfg, TestContext.Current.CancellationToken);
-        (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldContain("8080");
+        cfg.PublishInternalPorts = true;
+
+        var yaml = await MergedFileAsync(cfg);
+
+        yaml.ShouldContain("\"127.0.0.1:5432:5432/tcp\"");
+        yaml.ShouldContain("\"8080:8080/tcp\"");
+    }
+
+    [Fact]
+    public async Task Explain_SaysWhichPortsArePublished()
+    {
+        var target = new ComposeDeploymentTarget(
+            NSubstitute.Substitute.For<Deployify.Core.Interfaces.IPublisher>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ComposeDeploymentTarget>.Instance);
+
+        var explained = await target.ExplainAsync(ApiAndDatabase(), Fixtures.ComposeConfig(), TestContext.Current.CancellationToken);
+
+        explained.Single(e => e.Name == "api").Ports.ShouldBe(["8080→8080/tcp"]);
+        explained.Single(e => e.Name == "pg").Ports.ShouldBe(["5432/tcp (internal, not published)"]);
     }
 
     [Fact]

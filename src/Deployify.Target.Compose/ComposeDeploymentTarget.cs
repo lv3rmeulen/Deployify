@@ -640,7 +640,9 @@ public sealed partial class ComposeDeploymentTarget(
                 ImageTag = svc.ImageTag,
                 Count = svc.Replicas,
                 Env = ResolvedEnvironment.ForDisplay(svc.Env, svc.SecretEnv),
-                Ports = [.. svc.Ports.Select(p => $"{p.HostPort}→{p.ContainerPort}/{p.Protocol}")],
+                Ports = [.. svc.Ports.Select(p => ComposeFileGenerator.PortMapping(p, cfg) is { } published
+                    ? published.Replace($":{p.ContainerPort}/", $"→{p.ContainerPort}/", StringComparison.Ordinal)
+                    : $"{p.ContainerPort}/{p.Protocol} (internal, not published)")],
                 Dependencies = svc.DependsOn,
                 AdditionalInfo = new Dictionary<string, string>
                 {

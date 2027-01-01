@@ -8,8 +8,6 @@ services:
     profiles:
       - dev
       - prod
-    ports:
-      - "5432:5432/tcp"
     environment:
       POSTGRES_PASSWORD: "${Parameters__pg_password}"
     volumes:

@@ -66,7 +66,8 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
             svc.Env = env.Plain;
             svc.SecretEnv = env.Secrets;
 
-            // Ports — each binding has a unique port, published on the same host port.
+            // Ports — each binding has a unique port. Only external ones are published on the host
+            // (see PortMapping); the others are reached over the project network.
             if (resource.Bindings is not null)
             {
                 foreach (var (label, binding) in resource.Bindings)
@@ -77,7 +78,8 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
                         HostPort = port,
                         ContainerPort = port,
                         Protocol = binding.Protocol?.ToLowerInvariant() == "udp" ? "udp" : "tcp",
-                        IsHttp = binding.IsHttp
+                        IsHttp = binding.IsHttp,
+                        IsExternal = binding.IsExternal
                     });
                 }
             }
@@ -296,7 +298,9 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
             Image = ImageReference.Format(svc.Image!, svc.ImageTag),
             Restart = svc.RestartPolicy,
             Profiles = svc.Profiles.Count > 0 ? [.. svc.Profiles] : null,
-            Ports = svc.Ports.Count > 0 ? [.. svc.Ports.Select(p => new Quoted($"{p.HostPort}:{p.ContainerPort}/{p.Protocol}"))] : null,
+            Ports = svc.Ports.Select(p => PortMapping(p, cfg)).OfType<string>().Select(m => new Quoted(m)).ToList() is { Count: > 0 } published
+                ? published
+                : null,
             // Env: the .env file when one is generated, otherwise inline.
             EnvFile = HasEnv(svc) && cfg.GenerateEnvFile ? [envFileRef] : null,
             Environment = environment,
@@ -397,6 +401,17 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
     private static bool HasEnv(ComposeService svc) => svc.Env.Count > 0 || svc.SecretEnv.Count > 0;
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The Compose <c>ports</c> entry for a port, or null when it isn't published. An external endpoint
+    /// is published on every address; an internal one only with
+    /// <see cref="ComposeTargetConfig.PublishInternalPorts"/>, and then on the loopback address. Docker
+    /// writes its own firewall rules for published ports, so a host firewall such as ufw doesn't block them.
+    /// </summary>
+    internal static string? PortMapping(ComposePort port, ComposeTargetConfig cfg)
+        => port.IsExternal ? $"{port.HostPort}:{port.ContainerPort}/{port.Protocol}"
+            : cfg.PublishInternalPorts ? $"127.0.0.1:{port.HostPort}:{port.ContainerPort}/{port.Protocol}"
+            : null;
 
     /// <summary>Compose interpolates <c>$</c> in YAML values; <c>$$</c> is a literal dollar.</summary>
     private static string EscapeInterpolation(string value) => value.Replace("$", "$$");

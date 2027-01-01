@@ -71,6 +71,12 @@ public sealed class ComposePort
     public string Protocol { get; set; } = "tcp";
 
     /// <summary>
+    /// True when the Aspire endpoint is external (<c>WithExternalHttpEndpoints</c>, or <c>external</c>
+    /// in the manifest): only those are published on the host, see <see cref="ComposeFileGenerator.PortMapping"/>.
+    /// </summary>
+    public bool IsExternal { get; set; }
+
+    /// <summary>
     /// True when the port serves HTTP. Set from the Aspire binding's scheme; when not set
     /// explicitly, falls back to guessing from the port number.
     /// </summary>

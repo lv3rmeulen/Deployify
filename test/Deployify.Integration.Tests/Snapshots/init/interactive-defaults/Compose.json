@@ -51,6 +51,7 @@
           "RestartPolicy": "unless-stopped",
           "GenerateHealthChecks": false,
           "BasePort": 8080,
+          "PublishInternalPorts": false,
           "GenerateEnvFile": true,
           "GenerateProfiles": true,
           "Volumes": {},

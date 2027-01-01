@@ -43,7 +43,7 @@ public sealed class ComposeFileSnapshotTests
                 "PRICE": "$5 and 'quotes' \"too\""
               },
               "bindings": {
-                "http": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 8080 },
+                "http": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 8080, "external": true },
                 "metrics": { "scheme": "udp", "protocol": "udp", "transport": "udp", "targetPort": 9125 }
               },
               "references": [ { "name": "pg" } ],
@@ -73,6 +73,7 @@ public sealed class ComposeFileSnapshotTests
             GenerateEnvFile = scenario == "env-files",
             GenerateProfiles = scenario != "no-profiles-restart-no",
             RestartPolicy = scenario == "no-profiles-restart-no" ? "no" : "unless-stopped",
+            PublishInternalPorts = scenario == "no-profiles-restart-no",
             Volumes = new() { ["data"] = null, ["cache"] = "local" },
             BindMounts = new() { ["api"] = ["./config:/app/config:ro"] }
         };
