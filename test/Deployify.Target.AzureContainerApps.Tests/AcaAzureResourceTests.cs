@@ -18,7 +18,7 @@ using Xunit;
 namespace Deployify.Target.AzureContainerApps.Tests;
 
 /// <summary>The Azure resources of an AppHost: their Bicep modules are deployed first, and the apps get what those give back.</summary>
-public sealed class AcaAzureResourceTests : IDisposable
+public sealed partial class AcaAzureResourceTests : IDisposable
 {
     private readonly AcaFixtures.TempDir _dir = new();
 
@@ -86,6 +86,12 @@ public sealed class AcaAzureResourceTests : IDisposable
 
         public bool Identity { get; set; }
 
+        /// <summary>The Container Apps environment, as Azure shows it; null until it is created.</summary>
+        public JsonObject? Environment { get; set; }
+
+        /// <summary>What was done in order: modules, and the environment as "env".</summary>
+        public List<string> Steps { get; } = [];
+
         public List<string> Logged { get; } = [];
 
         private readonly Lock _lock = new();
@@ -93,6 +99,15 @@ public sealed class AcaAzureResourceTests : IDisposable
         public Azure()
         {
             Runner = new FakeProcessRunner()
+                .When(s => s.Args is ["containerapp", "env", "show", ..], _ => Environment is null
+                    ? new ProcessResult(3, "", "(ResourceNotFound) The environment was not found.") : new ProcessResult(0, Environment.ToJsonString(), ""))
+                .When(s => s.Args is ["containerapp", "env", "create", ..], s =>
+                {
+                    Steps.Add("env");
+                    Environment = Env(s.Args.Contains("--infrastructure-subnet-resource-id") ? After(s, "--infrastructure-subnet-resource-id") : null,
+                        s.Args.Contains("--internal-only") && After(s, "--internal-only") == "true");
+                    return new ProcessResult(0, "", "");
+                })
                 .When(["containerapp", "list"], new ProcessResult(0, "[]", ""))
                 .When(s => s.Args is ["group", "exists", ..], s => new ProcessResult(0, Groups.ContainsKey(After(s, "--name")) ? "true" : "false", ""))
                 .When(s => s.Args is ["group", "create", ..], s =>
@@ -117,6 +132,16 @@ public sealed class AcaAzureResourceTests : IDisposable
                     Listed(Groups[After(s, "--resource-group")].Single(d => d["name"]!.ToString() == After(s, "--name")), outputs: true).ToJsonString(), ""))
                 .When(s => s.Args is ["deployment", "group", "create", ..], Deploy);
         }
+
+        public static JsonObject Env(string? subnet, bool isInternal = false, bool managed = true) => new()
+        {
+            ["id"] = "/ids/test-env", ["location"] = "West Europe", ["tags"] = managed ? new JsonObject { ["deployify-managed-by"] = "deployify" } : null,
+            ["properties"] = new JsonObject
+            {
+                ["defaultDomain"] = "calm-sea.westeurope.azurecontainerapps.io", ["staticIp"] = "10.0.0.9",
+                ["vnetConfiguration"] = subnet is null ? null : new JsonObject { ["infrastructureSubnetId"] = subnet, ["internal"] = isInternal }
+            }
+        };
 
         private static JsonObject Listed(JsonObject deployment, bool outputs)
         {
@@ -144,12 +169,13 @@ public sealed class AcaAzureResourceTests : IDisposable
 
                 var file = JsonNode.Parse(File.ReadAllText(After(s, "--parameters")[1..]))!["parameters"]!.AsObject();
                 var parameters = new JsonObject(file.Select(p => KeyValuePair.Create(p.Key, p.Value!["value"]?.DeepClone())));
+                Steps.Add(module);
                 Deployed.Add((module, After(s, "--resource-group"), parameters));
                 var outputs = new JsonObject
                 {
                     ["name"] = Value($"{module}-x1"), ["blobEndpoint"] = Value($"https://{module}-x1.blob.core.windows.net/"),
                     ["vaultUri"] = Value($"https://{module}-x1.vault.azure.net/"), ["hostName"] = Value($"{module}-x1.postgres.database.azure.com"),
-                    ["id"] = Value($"/ids/{module}"), ["clientId"] = Value($"client-{module}"), ["principalId"] = Value($"principal-{module}")
+                    ["apps_Id"] = Value(Subnet(After(s, "--resource-group"))), ["id"] = Value($"/ids/{module}"), ["clientId"] = Value($"client-{module}"), ["principalId"] = Value($"principal-{module}")
                 };
                 var group = Groups[After(s, "--resource-group")];
                 group.RemoveAll(d => d["name"]!.ToString() == After(s, "--name"));
@@ -162,6 +188,8 @@ public sealed class AcaAzureResourceTests : IDisposable
                     ["properties"] = new JsonObject { ["provisioningState"] = "Succeeded", ["outputs"] = outputs.DeepClone() }
                 }.ToJsonString(), "");
             }
+
+            static string Subnet(string group) => $"/subscriptions/sub/resourceGroups/{group}/providers/Microsoft.Network/virtualNetworks/vnet-x1/subnets/apps";
 
             static JsonNode Value(string text) => new JsonObject { ["type"] = "String", ["value"] = text };
         }

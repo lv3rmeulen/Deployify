@@ -47,7 +47,7 @@ public sealed class AcaCustomDomainTests : IDisposable
                 .When(["containerapp", "list"], new ProcessResult(0, "[]", ""))
                 .When(s => s.Args is ["containerapp", "show", ..], _ => new ProcessResult(0, App().ToJsonString(), ""))
                 .When(s => s.Args.Contains("--yaml"), _ => new ProcessResult(0, App().ToJsonString(), ""))
-                .When(["containerapp", "env", "show"], new ProcessResult(0, "20.1.2.3\n", ""))
+                .When(s => s.Args is ["containerapp", "env", "show", ..] && s.Args.Contains("--query"), _ => new ProcessResult(0, "20.1.2.3\n", ""))
                 .When(s => s.Args[0] == "rest", _ => new ProcessResult(0, Dns.ToJsonString(), ""));
         }
 

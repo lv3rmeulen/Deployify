@@ -96,6 +96,19 @@ public sealed class AspireResource
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ModuleHash { get; set; }
 
+    /// <summary>
+    /// For the Bicep module of a Container Apps environment in a virtual network: the parameter that holds the ID of its
+    /// subnet. Filled in with <see cref="ModuleHash"/>, as the manifest itself doesn't say it.
+    /// </summary>
+    [JsonPropertyName("containerAppsSubnet")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ContainerAppsSubnet { get; set; }
+
+    /// <summary>With <see cref="ContainerAppsSubnet"/>: the environment can only be reached from its network.</summary>
+    [JsonPropertyName("containerAppsInternal")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ContainerAppsInternal { get; set; }
+
     /// <summary>For azure.bicep resources: the Bicep file on this machine; null when it isn't there.</summary>
     [JsonIgnore]
     public string? ModuleFile { get; set; }
@@ -203,6 +216,8 @@ public sealed class AspireResource
         References = References,
         ModuleHash = ModuleHash,
         ModuleFile = ModuleFile,
+        ContainerAppsSubnet = ContainerAppsSubnet,
+        ContainerAppsInternal = ContainerAppsInternal,
         Parent = Parent,
         Annotations = Annotations is null ? null : new Dictionary<string, string>(Annotations),
         Dapr = Dapr,
@@ -641,6 +656,13 @@ public static class AspireManifestExtensions
             resource.ModuleFile = file;
             resource.ModuleHash = Convert.ToHexStringLower(
                 System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString())));
+
+            var source = text.ToString();
+            if (source.Contains("'Microsoft.App/managedEnvironments@", StringComparison.Ordinal) && s_containerAppsSubnet.Match(source) is { Success: true } subnet)
+            {
+                resource.ContainerAppsSubnet = subnet.Groups["parameter"].Value;
+                resource.ContainerAppsInternal = s_internalEnvironment.IsMatch(source);
+            }
         }
 
         return manifest;
@@ -660,6 +682,10 @@ public static class AspireManifestExtensions
             }
         }
     }
+
+    private static readonly Regex s_containerAppsSubnet = new(@"^\s*infrastructureSubnetId:\s*(?<parameter>\w+)\s*$", RegexOptions.Compiled | RegexOptions.Multiline);
+
+    private static readonly Regex s_internalEnvironment = new(@"^\s*internal:\s*true\s*$", RegexOptions.Compiled | RegexOptions.Multiline);
 
     /// <summary>A Bicep file that another one uses, by its path: <c>module x './x.bicep' = {</c>.</summary>
     private static readonly Regex s_localModule = new(@"'(?<path>[^'\n:]+\.bicep)'", RegexOptions.Compiled);

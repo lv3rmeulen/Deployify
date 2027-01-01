@@ -34,6 +34,9 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
         public ConcurrentDictionary<string, IReadOnlyList<AcaModuleDeployment>> Deployments { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public AcaManagedIdentity? SharedIdentity { get; set; }
+
+        /// <summary>The Container Apps environment; only read when the AppHost has a network for it.</summary>
+        public AcaEnvironment? Environment { get; set; }
     }
 
     private readonly ConcurrentDictionary<string, AzureFacts> _azure = new(StringComparer.OrdinalIgnoreCase);
@@ -66,7 +69,7 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
             {
                 facts = string.IsNullOrWhiteSpace(cfg.SubscriptionId)
                     ? new AzureFacts { Unknown = "no Azure subscription is set or signed in to" }
-                    : await ReadFactsAsync(modules, manifest, cfg, ct);
+                    : await ReadFactsAsync(modules, manifest, config.IgnoreResources, cfg, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -85,7 +88,8 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
 
     private static string FactsKey(AcaTargetConfig cfg) => $"{cfg.SubscriptionId}/{cfg.AzureGroup}/{cfg.DeployifyEnvironment}";
 
-    private async Task<AzureFacts> ReadFactsAsync(IReadOnlyList<AcaAzureModule> modules, AspireManifest manifest, AcaTargetConfig cfg, CancellationToken ct)
+    private async Task<AzureFacts> ReadFactsAsync(
+        IReadOnlyList<AcaAzureModule> modules, AspireManifest manifest, IReadOnlyCollection<string> ignore, AcaTargetConfig cfg, CancellationToken ct)
     {
         var client = Client(cfg);
         var facts = new AzureFacts();
@@ -114,6 +118,11 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
             facts.SharedIdentity = await client.GetIdentityAsync(SharedIdentityName(cfg), cfg.AzureGroup, ct);
         }
 
+        if (AcaAzureModules.Network(manifest, ignore) is not null)
+        {
+            facts.Environment = await client.GetEnvironmentAsync(ct);
+        }
+
         return facts;
     }
 
@@ -127,7 +136,13 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
     private async Task<AcaAzureState> EvaluateAsync(
         IReadOnlyList<AcaAzureModule> modules, AzureFacts facts, AspireManifest manifest, EnvironmentConfig config, AcaTargetConfig cfg, CancellationToken ct)
     {
-        var state = new AcaAzureState { SharesIdentity = modules.Any(m => m.WantsIdentity), SharedIdentity = facts.SharedIdentity };
+        var network = AcaAzureModules.Network(manifest, config.IgnoreResources);
+        var state = new AcaAzureState { SharesIdentity = modules.Any(m => m.WantsIdentity), SharedIdentity = facts.SharedIdentity, Environment = network?.Environment };
+        if (network is not null && facts.Environment is not null)
+        {
+            state.Outputs[network.Environment] = facts.Environment.Outputs;
+        }
+
         foreach (var module in modules)
         {
             var (group, name, _, pending) = await PrepareAsync(module, modules, state, manifest, config, cfg, ct);
@@ -152,6 +167,13 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
                     : deployed.Count > 0 && !deployed.Any(d => d.Succeeded) ? "its last deployment failed"
                     : pending is not null && deployed.Count > 0 ? $"{pending} changes first" : null)
             });
+        }
+
+        if (network is not null)
+        {
+            var subnet = await AcaManifestGenerator.Resolver(manifest, config, cfg, state).Expressions.ResolveAsync(network.Subnet, ct);
+            var group = modules.FirstOrDefault(m => m.Name == network.Module)?.ResourceGroup is null ? cfg.AzureGroup : null;
+            cfg.AppHostNetwork = new AcaWantedNetwork(subnet.UnresolvedPlaceholders.Any() ? null : subnet.ToString(), group, network.Internal, network.Environment);
         }
 
         return state;
@@ -215,6 +237,12 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
 
             foreach (var open in value.UnresolvedPlaceholders)
             {
+                if (state.Environment is { } environment && !state.Outputs.ContainsKey(environment) && open.StartsWith($"{{{environment}.outputs.", StringComparison.Ordinal))
+                {
+                    pending ??= "the Container Apps environment";
+                    continue;
+                }
+
                 var source = modules.FirstOrDefault(m => open.StartsWith($"{{{m.Name}.outputs.", StringComparison.Ordinal))?.Name;
                 if (source is null || state.Outputs.ContainsKey(source))
                 {
@@ -302,7 +330,7 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
         }
 
         var client = Client(cfg);
-        var facts = await ReadFactsAsync(modules, manifest, cfg, ct);
+        var facts = await ReadFactsAsync(modules, manifest, config.IgnoreResources, cfg, ct);
         _azure[FactsKey(cfg)] = facts;
         var reporting = new Lock();
         void Report(string resource, string message)
@@ -314,6 +342,11 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
         }
 
         var changes = (await EvaluateAsync(modules, facts, manifest, config, cfg, ct)).Changes;
+        if ((AcaNetwork.SettingsProblem(cfg) ?? (facts.Environment is null ? null : AcaNetwork.Mismatch(cfg, facts.Environment))) is { } problem)
+        {
+            throw new InvalidOperationException(problem);
+        }
+
         if (changes.Any(c => c.Kind != DiffKind.Unchanged))
         {
             if (modules.Any(m => m.ResourceGroup is null || m.WantsIdentity))
@@ -346,7 +379,18 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
 
             if (wave.Count == 0)
             {
-                break;
+                if (state.Environment is null || facts.Environment is not null)
+                {
+                    break;
+                }
+
+                // The network is there now. What needs the environment itself, such as its DNS zone, comes after it.
+                Report(cfg.EnvironmentName, "creating the Container Apps environment in its virtual network; this takes a few minutes");
+                await EnsureEnvironmentAsync(cfg, client, ct);
+                facts.Environment = await client.GetEnvironmentAsync(ct)
+                                    ?? throw new InvalidOperationException($"Azure doesn't show the Container Apps environment '{cfg.EnvironmentName}' that was just created. Run apply again.");
+                Report(cfg.EnvironmentName, "Container Apps environment ready");
+                continue;
             }
 
             var failures = (await Task.WhenAll(wave.Select(async m =>
@@ -418,8 +462,24 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
             return [];
         }
 
+        // An environment in the group's network would keep Azure from deleting that.
+        var removed = new List<string>();
+        if (await client.GetEnvironmentAsync(ct) is { SubnetId: { } subnet } own && AcaNetwork.IsInGroup(subnet, cfg.AzureGroup))
+        {
+            var inUse = await client.ListInEnvironmentAsync(own, ct);
+            if (!own.Managed || inUse.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"The Container Apps environment '{own.Name}' is in a virtual network of resource group '{cfg.AzureGroup}', so the group can't be deleted before it, and " +
+                    (inUse.Count > 0 ? $"it still runs {string.Join(", ", inUse)}." : "Deployify didn't create it.") + " Delete it yourself, then destroy again.");
+            }
+
+            await client.DeleteEnvironmentAsync(ct);
+            removed.Add($"Container Apps environment '{own.Name}', which was in the AppHost's virtual network");
+        }
+
         await client.DeleteGroupAsync(cfg.AzureGroup, ct);
-        return [$"resource group '{cfg.AzureGroup}', with the AppHost's Azure resources and their data (Azure finishes this in the background)"];
+        return [.. removed, $"resource group '{cfg.AzureGroup}', with the AppHost's Azure resources and their data (Azure finishes this in the background)"];
     }
 
     private static bool IsAppsGroup(AcaTargetConfig cfg) => string.Equals(cfg.AzureGroup, cfg.ResourceGroup, StringComparison.OrdinalIgnoreCase);

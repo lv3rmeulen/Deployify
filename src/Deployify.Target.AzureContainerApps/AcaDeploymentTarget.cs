@@ -120,6 +120,7 @@ public sealed partial class AcaDeploymentTarget(
         CheckVolumes(apps, cfg);
         CheckDapr(apps);
         CheckSettings(apps, manifest, cfg);
+        CheckNetwork(cfg);
         CheckAzureModules(AcaAzureModules.Read(manifest, config.IgnoreResources));
         var components = LoadDaprComponents(apps, config, cfg);
         var paths = new List<string>();
@@ -170,6 +171,11 @@ public sealed partial class AcaDeploymentTarget(
             results.Add(new ValidationResult { ArtifactName = path, Errors = errors });
         }
 
+        if (AcaNetwork.SettingsProblem(cfg) is { } networkProblem)
+        {
+            results.Add(new ValidationResult { ArtifactName = "aca", Errors = [networkProblem] });
+        }
+
         try
         {
             LoadDaprComponents(apps, config, cfg);
@@ -195,6 +201,7 @@ public sealed partial class AcaDeploymentTarget(
         CheckVolumes(apps, cfg);
         CheckDapr(apps);
         CheckSettings(apps, manifest, cfg);
+        CheckNetwork(cfg);
         CheckAzureModules(AcaAzureModules.Read(manifest, config.IgnoreResources));
         LoadDaprComponents(apps, config, cfg);
 
@@ -205,9 +212,12 @@ public sealed partial class AcaDeploymentTarget(
         }
 
         var client = Client(cfg);
+        string? mismatch = null;
         try
         {
-            if (!await client.EnvironmentExistsAsync(ct))
+            var environment = await client.GetEnvironmentAsync(ct);
+            mismatch = environment is null ? null : AcaNetwork.Mismatch(cfg, environment);
+            if (environment is null)
             {
                 logger.LogInformation(
                     "Container Apps environment {Environment} doesn't exist yet; apply creates it in {Location}, with resource group {Group} " +
@@ -219,6 +229,11 @@ public sealed partial class AcaDeploymentTarget(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogDebug("Could not look up the Container Apps environment: {Message}", ex.Message);
+        }
+
+        if (mismatch is not null)
+        {
+            throw new InvalidOperationException(mismatch);
         }
 
         // From the diff, so plan and diff can't disagree.
@@ -363,6 +378,15 @@ public sealed partial class AcaDeploymentTarget(
         if (apps.FirstOrDefault(a => a.SettingsProblem is not null) is { } app)
         {
             throw new InvalidOperationException(app.SettingsProblem);
+        }
+    }
+
+    /// <summary>Stops plan and generate when the network settings of the Container Apps environment can't work.</summary>
+    private static void CheckNetwork(AcaTargetConfig cfg)
+    {
+        if (AcaNetwork.SettingsProblem(cfg) is { } problem)
+        {
+            throw new InvalidOperationException(problem);
         }
     }
 
@@ -1351,7 +1375,8 @@ public sealed partial class AcaDeploymentTarget(
         var cfg = GetConfig(config);
         return Task.FromResult<IReadOnlyList<string>>(
         [
-            $"the resource group '{cfg.ResourceGroup}', the Container Apps environment '{cfg.EnvironmentName}' and its Log Analytics workspace",
+            $"the resource group '{cfg.ResourceGroup}', the Container Apps environment '{cfg.EnvironmentName}' and its Log Analytics workspace" +
+            (options.RemoveVolumes && !IsAppsGroup(cfg) ? ", unless the environment is in a network of the AppHost's" : ""),
             "Key Vault secrets (Deployify only references them)",
             "Azure Files shares of volumes, with their data and their storage account",
             AzureKept(cfg, options),

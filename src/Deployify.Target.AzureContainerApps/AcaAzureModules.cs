@@ -48,6 +48,13 @@ internal static partial class AcaAzureModules
     /// what only that uses, since the apps run in <c>aca.environmentName</c>.
     /// </summary>
     public static IReadOnlyList<AcaAzureModule> Read(AspireManifest manifest, IReadOnlyCollection<string> ignore)
+        => ReadAll(manifest, ignore).Modules;
+
+    /// <summary>The network that the AppHost gives its Container Apps environment, or null.</summary>
+    public static AcaAppHostNetwork? Network(AspireManifest manifest, IReadOnlyCollection<string> ignore)
+        => ReadAll(manifest, ignore).Network;
+
+    private static (IReadOnlyList<AcaAzureModule> Modules, AcaAppHostNetwork? Network) ReadAll(AspireManifest manifest, IReadOnlyCollection<string> ignore)
     {
         var modules = new Dictionary<string, AcaAzureModule>(StringComparer.Ordinal);
         foreach (var (name, resource) in manifest.Resources.Where(r => ResourceTypes.IsAzureModule(r.Value.Type)))
@@ -62,12 +69,22 @@ internal static partial class AcaAzureModules
 
         Drop(modules, ignore.Where(modules.ContainsKey), dependents: true);
 
+        var network = NetworkOf(modules);
+
         // The AppHost's own compute environment: the apps' generated deployments name it by these outputs.
         var deployments = manifest.Resources.Values.Select(Deployment).Where(d => d.Length > 0).ToList();
         var compute = deployments.SelectMany(d => ComputeOutput().Matches(d).Select(m => m.Groups["res"].Value)).Where(modules.ContainsKey).ToHashSet(StringComparer.Ordinal);
         var used = manifest.Resources.Values.Where(r => ResourceTypes.IsRunnable(r)).SelectMany(r => References(manifest, Texts(r)))
             .Concat(modules.Values.Where(m => !compute.Contains(m.Name)).SelectMany(m => m.Needs)).ToHashSet(StringComparer.Ordinal);
-        Drop(modules, [.. compute.Concat(compute.SelectMany(c => modules[c].Needs)).Distinct().Where(m => !used.Contains(m))], dependents: false);
+
+        // Its network is the one the apps' environment is created in, and that environment takes its place for the others.
+        bool Goes(string module) => module == network?.Environment || (module != network?.Module && !used.Contains(module));
+        if (network is not null)
+        {
+            compute.Add(network.Environment);
+        }
+
+        Drop(modules, [.. compute.Concat(compute.SelectMany(c => modules[c].Needs)).Distinct().Where(Goes)], dependents: false);
 
         var ordered = new List<AcaAzureModule>();
         var done = new HashSet<string>(StringComparer.Ordinal);
@@ -85,7 +102,24 @@ internal static partial class AcaAzureModules
             done.UnionWith(ready.Select(m => m.Name));
         }
 
-        return ordered;
+        return (ordered, network);
+    }
+
+    private static AcaAppHostNetwork? NetworkOf(Dictionary<string, AcaAzureModule> modules)
+    {
+        var networks = new List<AcaAppHostNetwork>();
+        foreach (var module in modules.Values.OrderBy(m => m.Name, StringComparer.Ordinal))
+        {
+            if (module.Resource.ContainerAppsSubnet is { } parameter && module.Parameters[parameter]?.ToString() is { } subnet &&
+                Reference().Match(subnet) is { Success: true } match && modules.ContainsKey(match.Groups["res"].Value))
+            {
+                networks.Add(new AcaAppHostNetwork(module.Name, subnet, match.Groups["res"].Value, module.Resource.ContainerAppsInternal));
+            }
+        }
+
+        return networks.Count <= 1 ? networks.FirstOrDefault()
+            : throw new InvalidOperationException($"The AppHost has more than one Container Apps environment in a virtual network ({string.Join(", ", networks.Select(n => n.Environment))}), " +
+                                                  "and all apps run in one. List the others in ignoreResources.");
     }
 
     private static void Drop(Dictionary<string, AcaAzureModule> modules, IEnumerable<string> names, bool dependents)
@@ -236,6 +270,9 @@ internal sealed class AcaAzureState
     public Dictionary<string, IReadOnlyDictionary<string, string>> Outputs { get; } = new(StringComparer.Ordinal);
 
     public AcaManagedIdentity? SharedIdentity { get; init; }
+
+    /// <summary>The AppHost's Container Apps environment that <c>aca.environmentName</c> stands in for (see <see cref="AcaAppHostNetwork"/>).</summary>
+    public string? Environment { get; init; }
 
     /// <summary>The modules give roles to an identity the apps share (see <see cref="AcaAzureModule.WantsIdentity"/>).</summary>
     public bool SharesIdentity { get; init; }

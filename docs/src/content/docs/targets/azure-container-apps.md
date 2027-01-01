@@ -39,8 +39,8 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   an admin user. It signs Docker or Podman in to it each time. Names are shared by all of Azure, so choose one nobody has;
   `deployify init` suggests one. A registry Deployify didn't create is used as it is, also when the signed-in account may
   push to it but not look at it, and you sign in to it yourself (`az acr login`).
-- An environment Deployify creates is a Consumption environment without a custom virtual network. For a
-  virtual network, workload profiles or logs sent elsewhere, create the environment yourself; Deployify
+- An environment Deployify creates only has the Consumption workload profile. It is in a virtual network when you give it
+  one (see [virtual networks](#virtual-networks)). For dedicated workload profiles or logs sent elsewhere, create the environment yourself; Deployify
   then uses it as it is and doesn't need `logAnalyticsWorkspaceName`.
 - `tenantId` isn't used: the tenant comes from `az login`.
 - `appPrefix` puts a prefix before the Container App names: with `"appPrefix": "pr-42"`, the service `api`
@@ -92,8 +92,7 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
 - A service with no HTTP endpoint but a TCP one, such as Redis or Postgres, gets internal TCP ingress
   on the port it listens on, so other apps reach it at `<app>:<port>` (`redis:6379`), as their
   connection strings say. TCP endpoints next to an HTTP one become additional TCP ports of the same
-  app. TCP ingress is always internal: external TCP ingress needs a Container Apps environment with its
-  own virtual network, which you create yourself. UDP endpoints aren't exposed; Container Apps carries
+  app. TCP ingress is always internal. UDP endpoints aren't exposed; Container Apps carries
   only TCP.
 - Only HTTP requests wake an app that has scaled to zero, so an app without HTTP ingress (a worker,
   a TCP service, or any app with `ingressType` `None`) keeps at least one replica even when
@@ -207,10 +206,47 @@ addresses into the apps.
 - To leave a resource out, list it in `ignoreResources`. Its role assignments are left out with it.
 - **Rights.** Whoever runs `apply` needs to create the resources and assign roles: Owner, or Contributor with User Access
   Administrator. The Azure CLI installs Bicep by itself the first time.
-- **Virtual networks.** An environment that Deployify creates isn't in one, so apps can't reach resources that only have a
-  private endpoint. Create the Container Apps environment yourself for that.
+- **Virtual networks and private endpoints** in the AppHost are resources like the others. See [virtual networks](#virtual-networks)
+  for how the apps get into one.
 - **With `aspire deploy`** and [`AddDeployify()`](/Deployify/guides/aspire-deploy/), Aspire's own steps for these resources
   don't run on this target, so that nothing is created twice.
+
+## Virtual networks
+
+Apps reach a resource that only has a private endpoint when their Container Apps environment is in the same virtual
+network. Give the environment a subnet in the AppHost (package `Aspire.Hosting.Azure.Network`):
+
+```csharp
+var vnet = builder.AddAzureVirtualNetwork("vnet");
+builder.AddAzureContainerAppEnvironment("aca")
+    .WithDelegatedSubnet(vnet.AddSubnet("apps", "10.0.0.0/23"));
+
+var blobs = builder.AddAzureStorage("storage").AddBlobs("blobs");
+vnet.AddSubnet("private-endpoints", "10.0.2.0/27").AddPrivateEndpoint(blobs);
+```
+
+`apply` creates the network and the private endpoints, then the environment `environmentName` in that subnet, and then
+the apps. Only the subnet and `WithInternalLoadBalancer` are taken from `aca` in the AppHost; the name, the logs and the rest
+come from the environment's config.
+
+For a network that exists already, name its subnet instead. It must be delegated to `Microsoft.App/environments`, and be
+in the same region. This wins over the AppHost's:
+
+```json
+"aca": { "subnetId": "/subscriptions/.../resourceGroups/net/providers/Microsoft.Network/virtualNetworks/main/subnets/apps" }
+```
+
+- **An existing environment can't be moved into a network.** `plan` and `apply` stop when `environmentName` exists and
+  isn't in the subnet, before anything changes. To move, `destroy` the apps, set a new `environmentName` and apply again; the
+  apps get new addresses. To stay in the environment you have, list the AppHost's (`aca`) in `ignoreResources`.
+- **Without public access**: `WithInternalLoadBalancer(vnet)` in the AppHost, or `"internalEnvironment": true`. Then only the
+  network reaches the apps, external ones too. The AppHost's version also creates the private DNS zone that makes
+  their addresses work in the network; with `subnetId` you create that zone yourself. Azure's free certificates for
+  custom domains need a public address, so use your own certificate.
+- **PR environments** get a network of their own along with their other Azure resources, so they need an `environmentName`
+  of their own too. `destroy --volumes` removes both, when Deployify created that environment and nothing else runs in it.
+- **The region**: Aspire puts the network in the region of its resource group, which has to be `location`.
+- **Publishing** to a registry, and the storage account for volumes, still go over the public network.
 
 ## Settings per service
 

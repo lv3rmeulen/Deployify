@@ -18,10 +18,29 @@ public sealed class AcaTargetConfig
     /// <summary>
     /// Container Apps Environment name.
     /// All apps in this deployment share one environment (and therefore one VNet injection).
-    /// Apply creates it if it does not exist: Consumption only, no custom VNet. For a VNet or
-    /// workload profiles, create the environment yourself and Deployify uses it as it is.
+    /// Apply creates it if it does not exist, in <see cref="SubnetId"/> or the AppHost's network when there is one. For
+    /// dedicated workload profiles, create the environment yourself and Deployify uses it as it is.
     /// </summary>
     public string EnvironmentName { get; set; } = "deployify-env";
+
+    /// <summary>
+    /// Resource ID of an existing subnet, delegated to <c>Microsoft.App/environments</c>, in which apply creates the
+    /// Container Apps environment. Null: the subnet the AppHost gives its environment (<c>WithDelegatedSubnet</c>), or else
+    /// no virtual network.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SubnetId { get; set; }
+
+    /// <summary>
+    /// The environment gets no public address: only its virtual network reaches the apps, external ones too. The AppHost
+    /// says the same with <c>WithInternalLoadBalancer</c>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool InternalEnvironment { get; set; }
+
+    /// <summary>The network from the AppHost; filled in with what is known of its Azure resources.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal AcaWantedNetwork? AppHostNetwork { get; set; }
 
     /// <summary>
     /// Log Analytics workspace (in <see cref="ResourceGroup"/>) that a Container Apps environment

@@ -57,37 +57,94 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
 
     // ── Environment ───────────────────────────────────────────────────────────
 
+    /// <summary>Whether the Container Apps environment exists (see <see cref="GetEnvironmentAsync"/>).</summary>
+    public async Task<bool> EnvironmentExistsAsync(CancellationToken ct = default) => await GetEnvironmentAsync(ct) is not null;
+
     /// <summary>
-    /// Whether the Container Apps environment exists (false also when its resource group doesn't).
+    /// The Container Apps environment, or null when it (or its resource group) doesn't exist.
     /// Throws when Azure can't be asked, so an outage is never taken for "missing".
     /// </summary>
-    public async Task<bool> EnvironmentExistsAsync(CancellationToken ct = default)
+    internal async Task<AcaEnvironment?> GetEnvironmentAsync(CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
             "containerapp", "env", "show", "--name", config.EnvironmentName,
-            "--resource-group", config.ResourceGroup, "--output", "none"), ct);
-        if (exit == 0)
+            "--resource-group", config.ResourceGroup, "--output", "json"), ct);
+        if (exit != 0)
         {
-            return true;
+            return IsNotFound(output)
+                ? null
+                : throw new InvalidOperationException(
+                    $"Failed to read Container Apps environment '{config.EnvironmentName}': {output.Trim()}");
         }
 
-        return IsNotFound(output)
-            ? false
-            : throw new InvalidOperationException(
-                $"Failed to read Container Apps environment '{config.EnvironmentName}': {output.Trim()}");
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(output) ? "{}" : output);
+        var root = doc.RootElement;
+        var properties = Child(root, "properties");
+        var network = Child(properties, "vnetConfiguration");
+        return new AcaEnvironment(
+            config.EnvironmentName, AcaJson.Str(root, "id") ?? "", AcaJson.Str(root, "location") ?? "",
+            AcaJson.Str(properties, "defaultDomain") ?? "", AcaJson.Str(properties, "staticIp") ?? "",
+            AcaJson.Str(network, "infrastructureSubnetId") is { Length: > 0 } subnet ? subnet : null,
+            Child(network, "internal").ValueKind == JsonValueKind.True,
+            AcaJson.Str(Child(root, "tags"), AcaOwnership.ManagedByTag) == AcaOwnership.ManagedByValue);
+
+        static JsonElement Child(JsonElement e, string name)
+            => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var child) ? child : default;
     }
+
+    /// <summary>The apps and jobs of the resource group that run in the environment, whoever they belong to.</summary>
+    internal async Task<IReadOnlyList<string>> ListInEnvironmentAsync(AcaEnvironment environment, CancellationToken ct = default)
+    {
+        var names = new List<string>();
+        foreach (string[] kind in new string[][] { ["containerapp"], ["containerapp", "job"] })
+        {
+            var output = await RunOrThrowAsync($"list what runs in Container Apps environment '{environment.Name}'", ct,
+                [.. kind, "list", "--resource-group", config.ResourceGroup, "--output", "json"]);
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(output) ? "[]" : output);
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (item.TryGetProperty("properties", out var properties) &&
+                    (AcaJson.Str(properties, "environmentId") ?? AcaJson.Str(properties, "managedEnvironmentId")) is { } id &&
+                    id.EndsWith($"/managedEnvironments/{environment.Name}", StringComparison.OrdinalIgnoreCase))
+                {
+                    names.Add(AcaJson.Str(item, "name") ?? "?");
+                }
+            }
+        }
+
+        return names;
+    }
+
+    /// <summary>Deletes the Container Apps environment, and waits until Azure is done.</summary>
+    internal Task DeleteEnvironmentAsync(CancellationToken ct = default)
+        => RunOrThrowAsync($"delete Container Apps environment '{config.EnvironmentName}'", ct,
+            ["containerapp", "env", "delete", "--name", config.EnvironmentName, "--resource-group", config.ResourceGroup, "--yes"]);
 
     /// <summary>
     /// Creates what the apps need and is missing: the resource group, the Log Analytics workspace
     /// and the Container Apps environment, all in <see cref="AcaTargetConfig.Location"/> and tagged
-    /// as Deployify's. Does nothing when the environment exists. Returns true when it created it.
+    /// as Deployify's, the environment in its virtual network when it should be in one. Does nothing when the environment
+    /// exists, and throws when that one isn't in the network. Returns true when it created it.
     /// </summary>
     public async Task<bool> EnsureEnvironmentAsync(CancellationToken ct = default)
     {
-        if (await EnvironmentExistsAsync(ct))
+        if (AcaNetwork.SettingsProblem(config) is { } problem)
         {
-            return false;
+            throw new InvalidOperationException(problem);
         }
+
+        if (await GetEnvironmentAsync(ct) is { } existing)
+        {
+            return AcaNetwork.Mismatch(config, existing) is { } mismatch ? throw new InvalidOperationException(mismatch) : false;
+        }
+
+        var network = AcaNetwork.Wanted(config);
+        if (network is { SubnetId: null })
+        {
+            // Never without it: an environment can't be moved into a network later.
+            throw new InvalidOperationException($"The virtual network for Container Apps environment '{config.EnvironmentName}' isn't created yet; 'deployify apply' creates it.");
+        }
+
 
         var tags = new[] { "--tags", $"{AcaOwnership.ManagedByTag}={AcaOwnership.ManagedByValue}" };
 
@@ -132,7 +189,9 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         [
             "containerapp", "env", "create", "--name", config.EnvironmentName, "--resource-group", config.ResourceGroup,
             "--location", config.Location, "--logs-destination", "log-analytics",
-            "--logs-workspace-id", workspaceId, "--logs-workspace-key", key, .. tags, "--output", "none"
+            "--logs-workspace-id", workspaceId, "--logs-workspace-key", key,
+            .. network is null ? Array.Empty<string>() : ["--infrastructure-subnet-resource-id", network.SubnetId!, "--internal-only", network.Internal ? "true" : "false"],
+            .. tags, "--output", "none"
         ], sensitive: true);
         return true;
     }

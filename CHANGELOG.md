@@ -13,6 +13,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Virtual networks on Azure Container Apps. Apply creates the Container Apps environment in the subnet that the AppHost gives it
+  (`WithDelegatedSubnet`), after the network and its private endpoints, or in an existing one (`aca.subnetId`). It can be
+  internal, without a public address (`WithInternalLoadBalancer` or `aca.internalEnvironment`). **An environment that exists
+  outside that network stops plan and apply**, since Azure can't move one. See
+  [virtual networks](https://lv3rmeulen.github.io/Deployify/targets/azure-container-apps/#virtual-networks).
 - Azure Container Apps: a first deploy no longer needs a registry or storage account made by hand. Publish creates the
   registry in `aca.acrLoginServer` when it doesn't exist and signs Docker in to it, and apply creates the storage account
   for volumes on Azure Files. `aca.storageAccount` is optional now. `deployify init` offers to set up a registry, and uses
