@@ -307,6 +307,7 @@ public sealed partial class ComposeDeploymentTarget(
         }
 
         logger.LogInformation("docker compose up succeeded:\n{Output}", output);
+        await RemoveLegacyNetworkAsync(runner, ct);
 
         HashSet<string> nowRunning;
         try
@@ -529,11 +530,35 @@ public sealed partial class ComposeDeploymentTarget(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        var (ok, output) = await Runner(cfg).UpAsync(
+        var runner = Runner(cfg);
+        var (ok, output) = await runner.UpAsync(
             Path.Combine(outputDirectory, "compose.yml"), Profiles(cfg), forceRecreate: false, ct: ct);
         if (!ok)
         {
             throw new InvalidOperationException(output.Trim());
+        }
+
+        await RemoveLegacyNetworkAsync(runner, ct);
+    }
+
+    /// <summary>
+    /// After a whole-project up, removes the <c>{project}_{project}</c> network earlier versions ran the
+    /// services on; every container is on the project network by then. A deploy that worked doesn't fail
+    /// over it: the network is left with a warning, and destroy removes it.
+    /// </summary>
+    private async Task RemoveLegacyNetworkAsync(ComposeRunner runner, CancellationToken ct)
+    {
+        try
+        {
+            if (await runner.RemoveLegacyNetworkAsync(ct))
+            {
+                logger.LogInformation("Removed network {Network}, which earlier Deployify versions used.", runner.LegacyNetwork);
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            logger.LogWarning("Could not remove the old network {Network} ({Message}); 'deployify destroy' removes it.",
+                runner.LegacyNetwork, ex.Message);
         }
     }
 

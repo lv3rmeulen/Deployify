@@ -147,16 +147,122 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         return null;
     }
 
-    /// <summary>Creates the shared project network if it doesn't exist.</summary>
+    /// <summary>
+    /// Creates the shared project network if it doesn't exist. Every compose file Deployify writes
+    /// declares it <c>external</c>, so Compose fails without it: a network that can't be created
+    /// throws here, with Docker's reason. Containers still on the network earlier versions used are
+    /// connected to it as well (<see cref="MigrateLegacyNetworkAsync"/>).
+    /// </summary>
     public async Task EnsureNetworkAsync(CancellationToken ct = default)
     {
-        var check = await RunDockerAsync(["network", "inspect", config.ProjectName], ct);
-        if (check.Ok)
+        if (!(await RunDockerAsync(["network", "inspect", config.ProjectName], ct)).Ok)
+        {
+            var create = await RunDockerAsync(["network", "create", config.ProjectName], ct);
+            // Another run may have created it in the meantime.
+            if (!create.Ok && !(await RunDockerAsync(["network", "inspect", config.ProjectName], ct)).Ok)
+            {
+                throw new InvalidOperationException(
+                    $"docker could not create network {config.ProjectName}: {create.Stderr.Trim()}");
+            }
+        }
+
+        await MigrateLegacyNetworkAsync(ct);
+    }
+
+    /// <summary>
+    /// The network earlier Deployify versions ran the services on: the merged compose file let Compose
+    /// create it, as <c>{project}_{project}</c>, while jobs ran on <c>{project}</c>.
+    /// </summary>
+    internal string LegacyNetwork => $"{config.ProjectName}_{config.ProjectName}";
+
+    /// <summary>
+    /// True when <see cref="LegacyNetwork"/> exists and Compose made it for this project. An unrelated
+    /// network with the same name is never taken for it.
+    /// </summary>
+    public async Task<bool> HasLegacyNetworkAsync(CancellationToken ct = default)
+    {
+        var inspect = await RunDockerAsync(
+            ["network", "inspect", "--format", "{{index .Labels \"com.docker.compose.project\"}}", LegacyNetwork], ct);
+        return inspect.Ok && inspect.Stdout.Trim() == config.ProjectName;
+    }
+
+    /// <summary>
+    /// Connects every container still on <see cref="LegacyNetwork"/> to the project network too, under
+    /// its service name, so containers created on the project network reach the ones not recreated
+    /// yet, as in a rollout that brings services up one at a time. Does nothing without a legacy network.
+    /// </summary>
+    public async Task MigrateLegacyNetworkAsync(CancellationToken ct = default)
+    {
+        if (!await HasLegacyNetworkAsync(ct))
         {
             return;
         }
 
-        await RunDockerAsync(["network", "create", config.ProjectName], ct);
+        foreach (var (id, service) in await LegacyNetworkContainersAsync(ct))
+        {
+            string[] args = service.Length > 0
+                ? ["network", "connect", "--alias", service, config.ProjectName, id]
+                : ["network", "connect", config.ProjectName, id];
+            var connect = await RunDockerAsync(args, ct);
+            if (!connect.Ok && !connect.Stderr.Contains("already exists", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"docker could not connect container {id} to network {config.ProjectName}: {connect.Stderr.Trim()}");
+            }
+        }
+    }
+
+    /// <summary>The containers attached to <see cref="LegacyNetwork"/>, with their Compose service names.</summary>
+    private async Task<List<(string Id, string Service)>> LegacyNetworkContainersAsync(CancellationToken ct)
+    {
+        var list = await RunDockerAsync(
+            ["network", "inspect", "--format", "{{range $id, $c := .Containers}}{{$id}}\n{{end}}", LegacyNetwork], ct);
+        if (!list.Ok)
+        {
+            throw new InvalidOperationException($"docker could not inspect network {LegacyNetwork}: {list.Stderr.Trim()}");
+        }
+
+        var result = new List<(string, string)>();
+        foreach (var id in list.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var label = await RunDockerAsync(
+                ["inspect", "--format", "{{index .Config.Labels \"com.docker.compose.service\"}}", id], ct);
+            result.Add((id, label.Ok ? label.Stdout.Trim() : ""));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Removes <see cref="LegacyNetwork"/> when Compose made it for this project, disconnecting the
+    /// containers still attached to it first (they are on the project network too, see
+    /// <see cref="MigrateLegacyNetworkAsync"/>). Returns whether it was there to remove; throws when
+    /// Docker won't remove it.
+    /// </summary>
+    public async Task<bool> RemoveLegacyNetworkAsync(CancellationToken ct = default)
+    {
+        if (!await HasLegacyNetworkAsync(ct))
+        {
+            return false;
+        }
+
+        foreach (var (id, _) in await LegacyNetworkContainersAsync(ct))
+        {
+            var disconnect = await RunDockerAsync(["network", "disconnect", LegacyNetwork, id], ct);
+            if (!disconnect.Ok)
+            {
+                throw new InvalidOperationException(
+                    $"docker could not disconnect container {id} from network {LegacyNetwork}: {disconnect.Stderr.Trim()}");
+            }
+        }
+
+        var rm = await RunDockerAsync(["network", "rm", LegacyNetwork], ct);
+        if (!rm.Ok)
+        {
+            throw new InvalidOperationException($"docker could not remove network {LegacyNetwork}: {rm.Stderr.Trim()}");
+        }
+
+        return true;
     }
 
     /// <summary>Creates any declared named volumes if they don't exist.</summary>
@@ -359,6 +465,11 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             }
 
             removed.Add($"network {config.ProjectName}");
+        }
+
+        if (await RemoveLegacyNetworkAsync(ct))
+        {
+            removed.Add($"network {LegacyNetwork}");
         }
 
         if (!removeVolumes)

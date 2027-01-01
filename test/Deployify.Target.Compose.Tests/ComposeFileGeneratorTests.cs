@@ -277,6 +277,27 @@ public sealed class ComposeFileGeneratorTests
         (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldContain("mynet:");
     }
 
+    /// <summary>
+    /// Jobs run from their own file: it must name the very network the services are on. Compose
+    /// would call a network it created itself "{project}_{network}", so both declare it external.
+    /// </summary>
+    [Fact]
+    public async Task MergedFile_AndServiceFiles_JoinTheSameExternalNetwork()
+    {
+        using var dir = new TempDir();
+        var cfg = Cfg("myproj");
+        var svcs = await _sut.GenerateAsync(Fixtures.SimpleManifest(), Fixtures.ComposeConfig("myproj"), cfg, TestContext.Current.CancellationToken);
+        var merged = await File.ReadAllTextAsync(
+            await _sut.WriteMergedFileAsync(svcs, dir.Path, cfg, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+        var single = await File.ReadAllTextAsync(
+            await _sut.WriteServiceFileAsync(svcs[0], dir.Path, cfg, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+
+        const string network = "networks:\n  myproj:\n    external: true\n";
+        merged.ShouldEndWith(network);
+        single.ShouldEndWith(network);
+        merged.ShouldNotContain("driver: bridge");
+    }
+
     [Fact]
     public async Task WriteAllServiceFiles_CreatesSubdirPerService()
     {

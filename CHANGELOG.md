@@ -577,6 +577,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: run-once jobs (database migrations) run on the same network as the services, so they reach them by name.
+  Before, the merged `compose.yml` let Compose create its own network, `{project}_{project}`, while jobs ran on the
+  `{project}` network Deployify created, where no service was. Every compose file now declares `{project}` as an external
+  network. **The first apply after upgrading moves running containers to it**: they are connected to `{project}` under
+  their service names, and after `docker compose up` the old network is removed. A container Compose doesn't recreate
+  loses its connections on the old network then, and opens new ones. `deployify destroy` removes the old network too, and
+  a network Deployify can't create stops the run instead of failing later in Compose.
 - `deployify publish` shows what is wrong in one line, such as Docker not running, instead of a stack trace.
 - A user name or password in a connection URI is percent-encoded, as Aspire asks for (`annotated.string` with the filter
   `uri`), on every target. Before, a password with a character such as `@`, `/` or `+` broke variables like `DB_URI`;
