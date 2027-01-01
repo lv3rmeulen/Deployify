@@ -31,33 +31,15 @@ public sealed class AcaManifestGenerator
         AspireManifest manifest,
         EnvironmentConfig config,
         AcaTargetConfig acaConfig, CancellationToken ct = default)
+        => await GenerateAsync(manifest, config, acaConfig, ct, AcaAzureState.None);
+
+    internal async Task<IReadOnlyList<AcaApp>> GenerateAsync(
+        AspireManifest manifest, EnvironmentConfig config, AcaTargetConfig acaConfig, CancellationToken ct, AcaAzureState azure)
     {
         var apps = new List<AcaApp>();
         var ports = ServicePorts.Assign(manifest, acaConfig.BasePort);
+        var resolver = Resolver(manifest, config, acaConfig, azure);
 
-        // Apps in one environment reach each other's HTTP ingress at http://<app-name>;
-        // the ingress listens on 80 and forwards to the target port. With an appPrefix the app
-        // name isn't the service's, so references follow it to this environment's own app.
-        // The binding the ingress serves is reached on port 80; another HTTP binding (a management or
-        // metrics endpoint) is an additional port, reached on its own port.
-        bool ViaIngress(string res, string binding)
-        {
-            var b = manifest.Resources[res].Bindings![binding];
-            return b.IsHttp && (IngressBinding(manifest.Resources[res], acaConfig.IngressType) is not { } ingress ||
-                                ingress == binding || ServedByIngress(b, manifest.Resources[res].Bindings![ingress],
-                                    ports[(res, binding)], ports[(res, ingress)]));
-        }
-
-        var resolver = new PlaceholderResolver(manifest, ports, new EndpointStrategy
-        {
-            Host = res => AcaNames.App(acaConfig.AppPrefix, res),
-            Port = (res, binding, containerPort) => ViaIngress(res, binding) ? 80 : containerPort,
-            Url = (res, binding, scheme, containerPort) => scheme is "http" or "https"
-                ? ViaIngress(res, binding)
-                    ? $"http://{AcaNames.App(acaConfig.AppPrefix, res)}"
-                    : $"http://{AcaNames.App(acaConfig.AppPrefix, res)}:{containerPort}"
-                : null
-        }, ParameterResolution.For(config));
 
         foreach (var (name, resource) in manifest.Resources)
         {
@@ -117,6 +99,7 @@ public sealed class AcaManifestGenerator
 
             (app.Probes, var probeProblem) = AcaProbes.For(name, resource, acaConfig, label => ports[(name, label)]);
             app.SettingsProblem ??= probeProblem;
+            ApplyAzure(app, resource, manifest, azure);
 
             // Only HTTP traffic wakes a Container App that has scaled to zero. An app without HTTP
             // ingress (a worker, or a database behind TCP ingress) would scale to zero and never start
@@ -158,6 +141,36 @@ public sealed class AcaManifestGenerator
 
         Unresolved = [.. resolver.Unresolved];
         return apps;
+    }
+
+    /// <summary>Resolves the manifest's placeholders as the apps see each other and the AppHost's Azure resources.</summary>
+    internal static PlaceholderResolver Resolver(AspireManifest manifest, EnvironmentConfig config, AcaTargetConfig acaConfig, AcaAzureState azure)
+    {
+        var ports = ServicePorts.Assign(manifest, acaConfig.BasePort);
+
+        // Apps in one environment reach each other's HTTP ingress at http://<app-name>;
+        // the ingress listens on 80 and forwards to the target port. With an appPrefix the app
+        // name isn't the service's, so references follow it to this environment's own app.
+        // The binding the ingress serves is reached on port 80; another HTTP binding (a management or
+        // metrics endpoint) is an additional port, reached on its own port.
+        bool ViaIngress(string res, string binding)
+        {
+            var b = manifest.Resources[res].Bindings![binding];
+            return b.IsHttp && (IngressBinding(manifest.Resources[res], acaConfig.IngressType) is not { } ingress ||
+                                ingress == binding || ServedByIngress(b, manifest.Resources[res].Bindings![ingress],
+                                    ports[(res, binding)], ports[(res, ingress)]));
+        }
+
+        return new PlaceholderResolver(manifest, ports, new EndpointStrategy
+        {
+            Host = res => AcaNames.App(acaConfig.AppPrefix, res),
+            Port = (res, binding, containerPort) => ViaIngress(res, binding) ? 80 : containerPort,
+            Url = (res, binding, scheme, containerPort) => scheme is "http" or "https"
+                ? ViaIngress(res, binding)
+                    ? $"http://{AcaNames.App(acaConfig.AppPrefix, res)}"
+                    : $"http://{AcaNames.App(acaConfig.AppPrefix, res)}:{containerPort}"
+                : null
+        }, ParameterResolution.For(config), azure.Handlers);
     }
 
     /// <summary>
@@ -206,6 +219,39 @@ public sealed class AcaManifestGenerator
             }
 
             app.MinReplicas = app.MaxReplicas;
+        }
+    }
+
+    /// <summary>
+    /// For an app that uses Azure resources of the AppHost: the identity that has access to them, which Azure's client
+    /// libraries find by these env vars, and its Key Vault secrets, which Container Apps reads itself.
+    /// </summary>
+    private static void ApplyAzure(AcaApp app, AspireResource resource, AspireManifest manifest, AcaAzureState azure)
+    {
+        if (azure.IdentityFor(resource, manifest) is { } identity)
+        {
+            app.AzureIdentityId = identity.Id;
+            foreach (var (name, value) in new[] { ("AZURE_CLIENT_ID", identity.ClientId), ("AZURE_TOKEN_CREDENTIALS", "ManagedIdentityCredential") })
+            {
+                if (!app.SecretEnv.ContainsKey(name))
+                {
+                    app.Env.TryAdd(name, value);
+                }
+            }
+        }
+
+        foreach (var (name, value) in app.SecretEnv.Where(e => e.Value.Parts.Any(p => p is KeyVaultSecretPart)).ToList())
+        {
+            app.SecretEnv.Remove(name);
+            if (value.Parts is [KeyVaultSecretPart secret])
+            {
+                app.KeyVaultEnv[name] = secret.Url;
+            }
+            else
+            {
+                app.SettingsProblem ??= $"'{app.Name}' puts a Key Vault secret inside a longer text in {name}, and Container Apps can only hand over " +
+                                        "the secret itself. Give it to the service as an environment variable of its own.";
+            }
         }
     }
 
@@ -495,7 +541,7 @@ public sealed class AcaManifestGenerator
         }
 
         var secretNames = SecretNames(app);
-        if (app.Env.Count > 0 || app.SecretEnv.Count > 0)
+        if (app.Env.Count > 0 || app.SecretEnv.Count > 0 || app.KeyVaultEnv.Count > 0)
         {
             // Plain values are escaped; a secret's value isn't, since Container Apps doesn't expand what a secretRef holds.
             container["env"] = app.Env
@@ -504,7 +550,7 @@ public sealed class AcaManifestGenerator
                     ["name"] = kvp.Key,
                     ["value"] = EscapeReferences(kvp.Value)
                 })
-                .Concat(app.SecretEnv.Keys.Select(key => new Dictionary<string, string>
+                .Concat(app.SecretEnv.Keys.Concat(app.KeyVaultEnv.Keys).Select(key => new Dictionary<string, string>
                 {
                     ["name"] = key,
                     ["secretRef"] = secretNames[key]
@@ -601,6 +647,11 @@ public sealed class AcaManifestGenerator
             Use(keyVault.IdentityResourceId);
         }
 
+        if (app.AzureIdentityId is not null)
+        {
+            Use(app.AzureIdentityId);
+        }
+
         if (!system && userAssigned.Count == 0)
         {
             return null;
@@ -632,7 +683,7 @@ public sealed class AcaManifestGenerator
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         var used = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var key in app.SecretEnv.Keys.Order(StringComparer.Ordinal))
+        foreach (var key in app.SecretEnv.Keys.Concat(app.KeyVaultEnv.Keys).Order(StringComparer.Ordinal))
         {
             var name = new string([.. key.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' ? c : '-')])
                 .Trim('-', '.');
@@ -731,6 +782,16 @@ public sealed class AcaManifestGenerator
                         ["identity"] = keyVault.IdentityResourceId ?? "system"
                     })
                 .ToList();
+        }
+
+        if (app.KeyVaultEnv.Count > 0)
+        {
+            var names = SecretNames(app);
+            var references = app.KeyVaultEnv.OrderBy(kvp => kvp.Key, StringComparer.Ordinal).Select(kvp => new Dictionary<string, string>
+            {
+                ["name"] = names[kvp.Key], ["keyVaultUrl"] = kvp.Value, ["identity"] = app.AzureIdentityId ?? "system"
+            });
+            config["secrets"] = config.TryGetValue("secrets", out var own) ? [.. (IEnumerable<Dictionary<string, string>>)own!, .. references] : references.ToList();
         }
 
         // Ingress: public only when Aspire marked the binding external; other HTTP services

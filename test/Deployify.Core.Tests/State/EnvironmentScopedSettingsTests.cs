@@ -129,6 +129,7 @@ public sealed class EnvironmentScopedSettingsTests : IDisposable
     [Theory]
     [InlineData("""{"TargetConfig":{"aca":{"resourceGroup":"shop-rg"}}}""", """{"TargetConfig":{"aca":{"resourceGroup":"shop-rg","appPrefix":"pr-42"}}}""")]
     [InlineData("""{"TargetConfig":{"aca":{"ResourceGroup":"shop-rg"}}}""", """{"TargetConfig":{"aca":{"ResourceGroup":"shop-rg","AppPrefix":"pr-42"}}}""")]
+    [InlineData("""{"TargetConfig":{"aca":{"azureResourceGroup":"shop-data"}}}""", """{"TargetConfig":{"aca":{"azureResourceGroup":"shop-data-pr-42","appPrefix":"pr-42"}}}""")]
     [InlineData("""{"TargetConfig":{"aca":{"appPrefix":"shop"}}}""", """{"TargetConfig":{"aca":{"appPrefix":"pr-42-shop"}}}""")]
     [InlineData("""{"Target":"AzureContainerApps"}""", """{"Target":"AzureContainerApps","TargetConfig":{"aca":{"AppPrefix":"pr-42"}}}""")]
     public void Scope_GivesContainerApps_APrefixOfTheirOwn(string inherited, string expected)

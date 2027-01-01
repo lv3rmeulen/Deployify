@@ -106,6 +106,15 @@ public sealed class RolloutEngine
 
         try
         {
+            if (target.GetCapability<IInfrastructureTarget>() is { } infrastructure)
+            {
+                await infrastructure.ProvisionAsync(new InfrastructureRequest
+                {
+                    Manifest = manifest, Config = config, OutputDirectory = request.OutputDirectory,
+                    OnProgress = (resource, message) => Report(RolloutProgressKind.Info, resource, message)
+                }, ct);
+            }
+
             for (var i = 0; i <= waves.Count && failure is null; i++)
             {
                 if (i == jobsAt)

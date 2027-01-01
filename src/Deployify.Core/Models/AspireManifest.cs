@@ -87,6 +87,19 @@ public sealed class AspireResource
     [JsonPropertyName("daprComponent")]
     public AspireDaprComponentConfig? DaprComponent { get; set; }
 
+    /// <summary>
+    /// For azure.bicep resources: a hash of the Bicep module and the modules next to it that it uses, so that what
+    /// approves or compares a manifest also covers the modules' content. Filled in by
+    /// <see cref="AspireManifestExtensions.WithAzureModules"/>; Aspire does not emit it.
+    /// </summary>
+    [JsonPropertyName("moduleHash")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModuleHash { get; set; }
+
+    /// <summary>For azure.bicep resources: the Bicep file on this machine; null when it isn't there.</summary>
+    [JsonIgnore]
+    public string? ModuleFile { get; set; }
+
     /// <summary>Absorbs unknown resource properties (inputs, connections, etc.) without throwing.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
@@ -188,6 +201,8 @@ public sealed class AspireResource
         Bindings = Bindings,
         ConnectionString = ConnectionString,
         References = References,
+        ModuleHash = ModuleHash,
+        ModuleFile = ModuleFile,
         Parent = Parent,
         Annotations = Annotations is null ? null : new Dictionary<string, string>(Annotations),
         Dapr = Dapr,
@@ -605,6 +620,49 @@ public static class AspireManifestExtensions
 
         return manifest;
     }
+
+    /// <summary>
+    /// Finds the Bicep module of every azure.bicep resource, whose <c>path</c> is relative to the manifest file, and
+    /// hashes it. The path itself stays as it is, so the manifest is the same on every machine.
+    /// </summary>
+    public static AspireManifest WithAzureModules(this AspireManifest manifest, string manifestDirectory)
+    {
+        foreach (var resource in manifest.Resources.Values.Where(r => ResourceTypes.IsAzureModule(r.Type) && !string.IsNullOrEmpty(r.Path)))
+        {
+            var file = System.IO.Path.GetFullPath(System.IO.Path.Combine(manifestDirectory,
+                resource.Path!.Replace('\\', System.IO.Path.DirectorySeparatorChar).Replace('/', System.IO.Path.DirectorySeparatorChar)));
+            if (!System.IO.File.Exists(file))
+            {
+                continue;
+            }
+
+            var text = new System.Text.StringBuilder();
+            Read(file, [], text);
+            resource.ModuleFile = file;
+            resource.ModuleHash = Convert.ToHexStringLower(
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString())));
+        }
+
+        return manifest;
+
+        static void Read(string file, HashSet<string> seen, System.Text.StringBuilder text)
+        {
+            if (!seen.Add(file) || !System.IO.File.Exists(file))
+            {
+                return;
+            }
+
+            var source = System.IO.File.ReadAllText(file).ReplaceLineEndings("\n");
+            text.Append(source).Append('\0');
+            foreach (Match used in s_localModule.Matches(source))
+            {
+                Read(System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(file)!, used.Groups["path"].Value)), seen, text);
+            }
+        }
+    }
+
+    /// <summary>A Bicep file that another one uses, by its path: <c>module x './x.bicep' = {</c>.</summary>
+    private static readonly Regex s_localModule = new(@"'(?<path>[^'\n:]+\.bicep)'", RegexOptions.Compiled);
 
     /// <summary>
     /// Makes the Dockerfile and build context of every Dockerfile build absolute. Aspire writes

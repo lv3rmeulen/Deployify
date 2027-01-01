@@ -35,6 +35,7 @@ public static class EnvironmentScopedSettings
     {
         ScopeSecretPrefixes(inherited, NamespaceLabel(environment));
         ScopeGitOpsPath(inherited, NamespaceLabel(environment));
+        ScopeAzureResourceGroup(inherited, NamespaceLabel(environment));
         ScopeNamePrefix(inherited, "nomad", DeploymentTargetType.Names.Nomad, "jobPrefix", NamespaceLabel(environment));
         ScopeNamePrefix(inherited, "nomadconsul", DeploymentTargetType.Names.NomadConsul, "jobPrefix", NamespaceLabel(environment));
         ScopeNamePrefix(inherited, "aca", DeploymentTargetType.Names.AzureContainerApps, "appPrefix", NamespaceLabel(environment));
@@ -79,6 +80,23 @@ public static class EnvironmentScopedSettings
             gitops[pathKey] is JsonValue value && value.TryGetValue<string>(out var path) && !string.IsNullOrWhiteSpace(path))
         {
             gitops[pathKey] = $"{path.Trim().Replace('\\', '/').TrimEnd('/')}-{label}";
+        }
+    }
+
+    /// <summary>
+    /// An explicit <c>aca.azureResourceGroup</c> becomes <c>{group}-{label}</c>. The names of the Azure resources an
+    /// AppHost describes follow from their resource group, so in the base's a PR environment would get the base's
+    /// database. Without an explicit one, the group follows the <c>appPrefix</c>, which is scoped too.
+    /// </summary>
+    private static void ScopeAzureResourceGroup(JsonObject inherited, string label)
+    {
+        if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig)) is { } targetKey &&
+            inherited[targetKey] is JsonObject targetConfig &&
+            EnvironmentInheritance.FindKey(targetConfig, "aca") is { } acaKey && targetConfig[acaKey] is JsonObject aca &&
+            EnvironmentInheritance.FindKey(aca, "azureResourceGroup") is { } groupKey &&
+            aca[groupKey] is JsonValue value && value.TryGetValue<string>(out var group) && !string.IsNullOrWhiteSpace(group))
+        {
+            aca[groupKey] = $"{group.Trim()}-{label}";
         }
     }
 

@@ -372,7 +372,8 @@ public sealed record DeploymentSession(
                 var directory = Path.GetDirectoryName(Path.GetFullPath(ManifestPath))!;
                 manifest = (await reader.ReadAsync(ManifestPath, ct))
                     .WithProjectPathsRelativeTo(directory)
-                    .WithBuildPathsRelativeTo(directory);
+                    .WithBuildPathsRelativeTo(directory)
+                    .WithAzureModules(directory);
             }
             else
             {
@@ -383,7 +384,8 @@ public sealed record DeploymentSession(
                 }
 
                 manifest = (await reader.ReadAsync(path, ct))
-                    .WithBuildPathsRelativeTo(Path.GetDirectoryName(Path.GetFullPath(path))!);
+                    .WithBuildPathsRelativeTo(Path.GetDirectoryName(Path.GetFullPath(path))!)
+                    .WithAzureModules(Path.GetDirectoryName(Path.GetFullPath(path))!);
             }
 
             manifest = manifest

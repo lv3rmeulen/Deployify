@@ -78,30 +78,59 @@ public sealed class ConnectionStringHandler : IReferenceHandler
     }
 }
 
-/// <summary><c>{name.value}</c> on <c>value.v0</c> and <c>parameter.v0</c> resources.</summary>
+/// <summary>
+/// <c>{name.value}</c> on <c>value.v0</c>, <c>parameter.v0</c> and <c>annotated.string</c> resources. The last is another
+/// value written a certain way: Aspire has the user name and password in a connection URI percent-encoded with
+/// <c>"filter": "uri"</c>, since a character such as <c>@</c> or <c>/</c> would end them too early.
+/// </summary>
 public sealed class ValueHandler : IReferenceHandler
 {
     public string Property => "value";
 
-    public ValueTask<ResolvedValue> ResolveAsync(ReferenceContext context)
+    public async ValueTask<ResolvedValue> ResolveAsync(ReferenceContext context)
     {
         context.RequireArguments(0, Property);
         if (context.Resource.ExtensionData is not null &&
             context.Resource.ExtensionData.TryGetValue("value", out var v) &&
             v.ValueKind == JsonValueKind.String)
         {
-            return context.ResolveAsync(v.GetString()!);
+            var value = await context.ResolveAsync(v.GetString()!);
+            return context.Resource.ExtensionData.TryGetValue("filter", out var filter) && filter.ValueKind == JsonValueKind.String
+                ? Filtered(value, filter.GetString()!, context.ResourceName)
+                : value;
         }
 
         // A parameter without an explicit value expression still has a "value" input.
         if (ParameterInput.ReadAll(context.Resource).ContainsKey("value"))
         {
-            return context.Resolver.ResolveReferenceAsync(
+            return await context.Resolver.ResolveReferenceAsync(
                 new ReferenceSegment(context.ResourceName, ["inputs", "value"]), context.CancellationToken);
         }
 
         throw new ExpressionException(ExpressionDiagnosticKind.MissingValue,
             $"'{context.ResourceName}' has no value.");
+    }
+
+    private static ResolvedValue Filtered(ResolvedValue value, string filter, string resource)
+    {
+        if (filter != "uri")
+        {
+            throw new ExpressionException(ExpressionDiagnosticKind.UnsupportedProperty,
+                $"'{resource}' uses the filter '{filter}', which this version of Deployify doesn't know.");
+        }
+
+        // An encoded parameter is a value of its own, by the name of this resource: targets keep secrets by their
+        // parameter's name, and the same parameter is often used as it is next to this.
+        var single = value.Parts.Count == 1;
+        return ResolvedValue.Concat(value.Parts.Select(part => part switch
+        {
+            TextPart t => ResolvedValue.Text(Uri.EscapeDataString(t.Text)),
+            ParameterPart p => ResolvedValue.Of(new ParameterPart(
+                single ? resource : $"{resource}-{p.Parameter}", single ? "value" : p.Input, Uri.EscapeDataString(p.Value), p.IsSecret)),
+            KeyVaultSecretPart k => throw new ExpressionException(ExpressionDiagnosticKind.UnsupportedProperty,
+                $"'{resource}' encodes the Key Vault secret {k.Placeholder}, whose value Deployify never has."),
+            _ => ResolvedValue.Of(part) // what the platform fills in, or nothing could
+        }));
     }
 }
 

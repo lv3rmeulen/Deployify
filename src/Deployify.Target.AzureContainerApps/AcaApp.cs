@@ -52,6 +52,15 @@ public sealed class AcaApp
     /// <summary>The service's own settings, which are laid over its generated spec; null without any.</summary>
     public AcaServiceSettings? Settings { get; set; }
 
+    /// <summary>
+    /// Env vars whose value is a secret in a Key Vault of the AppHost's, by its URL. Container Apps reads it with
+    /// <see cref="AzureIdentityId"/>; Deployify never has the value.
+    /// </summary>
+    public Dictionary<string, string> KeyVaultEnv { get; set; } = [];
+
+    /// <summary>Resource ID of the identity that has access to the AppHost's Azure resources; null when the app uses none.</summary>
+    public string? AzureIdentityId { get; set; }
+
     /// <summary>The app's own domains, from its <see cref="Settings"/>.</summary>
     public IReadOnlyList<AcaCustomDomain> CustomDomains { get; set; } = [];
 

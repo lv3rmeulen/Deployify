@@ -316,6 +316,39 @@ public sealed class AspireDeployPipelineTests : IDisposable
         (await Should.ThrowAsync<Exception>(() => RunAsync(builder, TestContext.Current.CancellationToken))).Message.ShouldContain("AddDeployify");
     }
 
+    /// <summary>Otherwise Aspire and Deployify would each create the storage account.</summary>
+    [Theory]
+    [InlineData("AzureContainerApps", false)]
+    [InlineData("Compose", true)]
+    public async Task AzureResources_AreLeftToDeployify_OnlyWhereItCreatesThem(string environmentTarget, bool aspireCreatesThem)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await new StateManager(new SecretRegistry()).SaveFileAsync(new DeployifyStateFile
+        {
+            ActiveEnvironment = "staging",
+            Environments = new Dictionary<string, EnvironmentConfig> { ["staging"] = new() { Target = DeploymentTargetType.TryParse(environmentTarget, out var target) ? target : throw new ArgumentException(environmentTarget) } }
+        }, _appHost, ct);
+        var output = Path.Combine(_appHost, "out");
+        var builder = CreateBuilder(["--operation", "publish", "--step", "publish-manifest", "--output-path", output]);
+        builder.AddDotnetProject("api", WriteProject("Api")).WithReference(builder.AddAzureStorage("storage").AddBlobs("blobs"));
+        builder.AddDeployify();
+        List<PipelineStep> steps = [];
+        builder.Pipeline.AddPipelineConfiguration(context =>
+        {
+            steps = [.. context.Steps];
+            return Task.CompletedTask;
+        });
+
+        await RunAsync(builder, ct);
+
+        string[] required = [.. steps.Where(s => s.RequiredBySteps.Contains("deploy")).Select(s => s.Name).Distinct()];
+        required.ShouldContain("deployify-deploy");
+        required.Contains("provision-azure-bicep-resources").ShouldBe(aspireCreatesThem);
+        required.Contains("create-provisioning-context").ShouldBe(aspireCreatesThem);
+        steps.ShouldContain(s => s.Name == "provision-storage", "asking for it by name still works");
+        File.Exists(Path.Combine(output, "storage.module.bicep")).ShouldBeTrue();
+    }
+
     private IDistributedApplicationBuilder CreateBuilder(string[] args)
         => DistributedApplication.CreateBuilder(new DistributedApplicationOptions
         {

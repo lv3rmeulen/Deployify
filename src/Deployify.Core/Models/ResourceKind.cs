@@ -57,9 +57,14 @@ public static partial class ResourceTypes
     public const string AnnotatedString = "annotated.string";
     public const string Dapr = "dapr.v0";
     public const string DaprComponent = "dapr.component.v0";
+    public const string AzureBicepV0 = "azure.bicep.v0";
+    public const string AzureBicepV1 = "azure.bicep.v1";
 
     /// <summary>True for <c>project.v0</c> and <c>project.v1</c>.</summary>
     public static bool IsProject(string type) => type is ProjectV0 or ProjectV1;
+
+    /// <summary>True for an Azure resource: a Bicep module, in its own resource group with <c>azure.bicep.v1</c>.</summary>
+    public static bool IsAzureModule(string type) => type is AzureBicepV0 or AzureBicepV1;
 
     /// <summary>True for <c>container.v0</c> and <c>container.v1</c>, with or without an image.</summary>
     public static bool IsContainer(string type) => type is ContainerV0 or ContainerV1;
@@ -126,8 +131,8 @@ public static partial class ResourceTypes
         if (type.StartsWith("azure.", StringComparison.Ordinal))
         {
             return new(ResourceKind.Unsupported,
-                "is Azure infrastructure, which Deployify doesn't provision. Create it yourself and pass " +
-                "its connection details in as parameters");
+                "is Azure infrastructure, which Deployify only creates on the Azure Container Apps target. Create it yourself " +
+                "and pass its connection details in as parameters");
         }
 
         if (type.StartsWith("aws.", StringComparison.Ordinal))

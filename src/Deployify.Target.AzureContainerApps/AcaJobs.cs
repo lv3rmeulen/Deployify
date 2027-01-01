@@ -109,7 +109,7 @@ public sealed partial class AcaDeploymentTarget : IJobTarget, IScheduledJobTarge
             cfg.SubscriptionId = await Client(cfg).GetCurrentSubscriptionAsync(ct) ?? string.Empty;
         }
 
-        var app = (await _generator.GenerateAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == name);
+        var app = (await AppsAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == name);
         if (app is null)
         {
             return (null, null, JobRunResult.Failed("not a Container App in this manifest"));

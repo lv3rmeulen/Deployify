@@ -163,7 +163,8 @@ public sealed class PlaceholderResolver(
     AspireManifest manifest,
     IReadOnlyDictionary<(string Resource, string Binding), int> ports,
     EndpointStrategy strategy,
-    IParameterSource? parameters = null)
+    IParameterSource? parameters = null,
+    IEnumerable<IReferenceHandler>? additionalHandlers = null)
 {
     private ExpressionResolver? _expressions;
 
@@ -172,7 +173,7 @@ public sealed class PlaceholderResolver(
 
     /// <summary>The underlying resolver. Created on first use so init-only options apply to it.</summary>
     public ExpressionResolver Expressions
-        => _expressions ??= new ExpressionResolver(manifest, ports, strategy, parameters)
+        => _expressions ??= new ExpressionResolver(manifest, ports, strategy, parameters, additionalHandlers)
         {
             ProjectHttpsAsHttp = ProjectHttpsAsHttp
         };

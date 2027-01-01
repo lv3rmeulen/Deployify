@@ -116,10 +116,11 @@ public sealed partial class AcaDeploymentTarget(
     {
         var cfg = await ConfigWithSubscriptionAsync(config, ct);
         WarnWithoutSubscription(cfg, "The generated specs have no properties.environmentId");
-        var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
+        var apps = await AppsAsync(manifest, config, cfg, ct);
         CheckVolumes(apps, cfg);
         CheckDapr(apps);
         CheckSettings(apps, manifest, cfg);
+        CheckAzureModules(AcaAzureModules.Read(manifest, config.IgnoreResources));
         var components = LoadDaprComponents(apps, config, cfg);
         var paths = new List<string>();
         foreach (var app in apps)
@@ -143,7 +144,7 @@ public sealed partial class AcaDeploymentTarget(
         var cfg = await ConfigWithSubscriptionAsync(config, ct);
         var withoutSubscription = string.IsNullOrWhiteSpace(cfg.SubscriptionId);
         WarnWithoutSubscription(cfg, "The specs have no properties.environmentId, so it isn't checked");
-        var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
+        var apps = await AppsAsync(manifest, config, cfg, ct);
         var results = new List<ValidationResult>();
         var client = Client(cfg);
 
@@ -190,10 +191,11 @@ public sealed partial class AcaDeploymentTarget(
         CancellationToken ct = default)
     {
         var cfg = await ConfigWithSubscriptionAsync(config, ct);
-        var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
+        var apps = await AppsAsync(manifest, config, cfg, ct);
         CheckVolumes(apps, cfg);
         CheckDapr(apps);
         CheckSettings(apps, manifest, cfg);
+        CheckAzureModules(AcaAzureModules.Read(manifest, config.IgnoreResources));
         LoadDaprComponents(apps, config, cfg);
 
         // Write specs to disk — apply reads these
@@ -219,7 +221,7 @@ public sealed partial class AcaDeploymentTarget(
         }
 
         // From the diff, so plan and diff can't disagree.
-        return PlanResult.FromDiff(await DiffAsync(apps, config, cfg, client, ct));
+        return PlanResult.FromDiff([.. await AzureDiffAsync(manifest, config, cfg, ct), .. await DiffAsync(apps, config, cfg, client, ct)]);
     }
 
     /// <summary>
@@ -260,7 +262,7 @@ public sealed partial class AcaDeploymentTarget(
         CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
+        var apps = await AppsAsync(manifest, config, cfg, ct);
         var client = Client(cfg);
         var results = new List<DeploymentResult>();
 
@@ -570,7 +572,7 @@ public sealed partial class AcaDeploymentTarget(
             return null;
         }
 
-        var app = (await _generator.GenerateAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == service);
+        var app = (await AppsAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == service);
         if (app is null || app.SecretEnv.Count == 0)
         {
             return null;
@@ -658,7 +660,7 @@ public sealed partial class AcaDeploymentTarget(
         CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        var app = (await _generator.GenerateAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == service);
+        var app = (await AppsAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == service);
         if (app is null)
         {
             return new AppliedRevision { ServiceName = service, Success = false, Error = "not a Container App in this manifest" };
@@ -772,7 +774,7 @@ public sealed partial class AcaDeploymentTarget(
             }
         }
 
-        await BindCustomDomainsAsync(await _generator.GenerateAsync(manifest, config, cfg, ct), cfg, client, ct);
+        await BindCustomDomainsAsync(await AppsAsync(manifest, config, cfg, ct), cfg, client, ct);
 
         if (failures.Count > 0)
         {
@@ -893,7 +895,7 @@ public sealed partial class AcaDeploymentTarget(
     public async Task<string?> GetStrategyUnsupportedReasonAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, RolloutStrategy strategy, CancellationToken ct = default)
     {
-        var app = (await _generator.GenerateAsync(manifest, config, GetConfig(config), ct)).FirstOrDefault(a => a.Name == service);
+        var app = (await AppsAsync(manifest, config, GetConfig(config), ct)).FirstOrDefault(a => a.Name == service);
         return app is not null && (app.IngressType == AcaIngressType.None || !app.Ports.Any(p => p.IsHttp))
             ? "Container Apps splits traffic at the app's HTTP ingress, and this app has none (no HTTP binding, or ingressType is None)."
             : null;
@@ -909,7 +911,7 @@ public sealed partial class AcaDeploymentTarget(
         ServiceSnapshot before, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        var app = (await _generator.GenerateAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == service);
+        var app = (await AppsAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == service);
         var specPath = Path.Combine(outputDirectory, $"{service}.containerapp.json");
         if (app is null || before.Revision is not { } stable || !File.Exists(specPath))
         {
@@ -1030,7 +1032,7 @@ public sealed partial class AcaDeploymentTarget(
         CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        var app = (await _generator.GenerateAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == service)
+        var app = (await AppsAsync(manifest, config, cfg, ct)).FirstOrDefault(a => a.Name == service)
                   ?? throw new InvalidOperationException($"'{service}' is not a Container App in this manifest.");
         var client = Client(cfg);
         var specPath = Path.Combine(outputDirectory, $"{service}.containerapp.json");
@@ -1127,7 +1129,7 @@ public sealed partial class AcaDeploymentTarget(
         AspireManifest manifest, EnvironmentConfig config, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
+        var apps = await AppsAsync(manifest, config, cfg, ct);
 
         return [
             .. apps.Select(app => new ServiceExplanation
@@ -1136,7 +1138,7 @@ public sealed partial class AcaDeploymentTarget(
                 Image = app.Image,
                 ImageTag = app.ImageTag,
                 Count = app.MaxReplicas,
-                Env = ResolvedEnvironment.ForDisplay(app.Env, app.SecretEnv),
+                Env = ResolvedEnvironment.ForDisplay(app.Env.Concat(app.KeyVaultEnv.Select(k => KeyValuePair.Create(k.Key, $"(Key Vault) {k.Value}"))).ToDictionary(), app.SecretEnv),
                 Ports = [.. app.Ports.Select(p => $"{p.ContainerPort}/{p.Protocol}")],
                 Dependencies = app.Dependencies,
                 AdditionalInfo = new Dictionary<string, string>
@@ -1160,6 +1162,7 @@ public sealed partial class AcaDeploymentTarget(
                             _ => "refused (set aca.volumes)"
                         },
                     ["ingress"] = app.IngressType.ToString().ToLowerInvariant(),
+                    ["identity"] = app.AzureIdentityId is { } id ? id[(id.LastIndexOf('/') + 1)..] : "none for the AppHost's Azure resources",
                     ["customDomains"] = app.CustomDomains.Count == 0 ? "no" : string.Join(", ", app.CustomDomains.Select(d => d.Name)),
                     ["minReplicas"] = app.MinReplicas.ToString(),
                     ["maxReplicas"] = app.MaxReplicas.ToString(),
@@ -1179,7 +1182,7 @@ public sealed partial class AcaDeploymentTarget(
         var cfg = GetConfig(config);
         return 
         [
-            .. (await _generator.GenerateAsync(manifest, config, cfg, ct))
+            .. (await AppsAsync(manifest, config, cfg, ct))
                 .SelectMany(app => app.Dependencies.Select(dep =>
                     new ServiceDependency { From = dep, To = app.Name }))
         ];
@@ -1194,7 +1197,7 @@ public sealed partial class AcaDeploymentTarget(
         CancellationToken ct = default)
     {
         var cfg = await ConfigWithSubscriptionAsync(config, ct);
-        return await DiffAsync(await _generator.GenerateAsync(manifest, config, cfg, ct), config, cfg, Client(cfg), ct);
+        return [.. await AzureDiffAsync(manifest, config, cfg, ct), .. await DiffAsync(await AppsAsync(manifest, config, cfg, ct), config, cfg, Client(cfg), ct)];
     }
 
     /// <summary>
@@ -1347,6 +1350,7 @@ public sealed partial class AcaDeploymentTarget(
             $"the resource group '{cfg.ResourceGroup}', the Container Apps environment '{cfg.EnvironmentName}' and its Log Analytics workspace",
             "Key Vault secrets (Deployify only references them)",
             "Azure Files shares of volumes, with their data",
+            AzureKept(cfg, options),
             "Dapr components of the Container Apps environment",
             "images in the registry"
         ]);

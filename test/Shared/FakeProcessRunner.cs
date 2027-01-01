@@ -36,7 +36,11 @@ internal sealed class FakeProcessRunner : IProcessRunner
     public Task<ProcessResult> RunAsync(ProcessSpec spec, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        Calls.Add(spec);
+        lock (Calls) // some targets run several at once
+        {
+            Calls.Add(spec);
+        }
+
         if (Missing.Contains(spec.FileName))
         {
             throw new ToolNotFoundException(spec.FileName);

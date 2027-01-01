@@ -44,6 +44,8 @@ public static class DeployifyBuilderExtensions
             builder.Configuration["Pipeline:OutputPath"] = DeployifyDeployStep.DefaultOutputPath(builder.AppHostDirectory);
         }
 
+        builder.Pipeline.AddPipelineConfiguration(context => DeployifyAzureSteps.DetachAsync(context, resource));
+
         // The resource's manifest entry carries the AppHost's waits, which Aspire's manifest leaves
         // out: Deployify reads them to run WaitForCompletion targets as run-once jobs. And it carries the settings
         // resources have for a target.

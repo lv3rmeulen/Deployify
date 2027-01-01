@@ -152,6 +152,15 @@ public static class JobRunner
         IDeploymentTarget target, AspireManifest manifest, EnvironmentConfig config, string outputDirectory,
         JobPlan? plan, Action<RolloutProgress>? report = null, RolloutOptions? options = null, CancellationToken ct = default)
     {
+        if (target.GetCapability<IInfrastructureTarget>() is { } infrastructure)
+        {
+            await infrastructure.ProvisionAsync(new InfrastructureRequest
+            {
+                Manifest = manifest, Config = config, OutputDirectory = outputDirectory,
+                OnProgress = (resource, message) => report?.Invoke(new RolloutProgress(RolloutProgressKind.Info, resource, message))
+            }, ct);
+        }
+
         if (plan is not { HasJobs: true })
         {
             return await WithScheduledAsync(await target.ApplyAsync(manifest, config, outputDirectory, ct));

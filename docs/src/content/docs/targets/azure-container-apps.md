@@ -161,6 +161,52 @@ endpoint, except gRPC ones (transport `http2`), and only for the types of probe 
 - Aspire turns down two probes with the same path on one service.
 - Jobs get no probes. `deployify explain` shows each service's.
 
+## Azure resources from the AppHost
+
+Azure resources in the AppHost are created by `apply`, before the jobs and services that use them: a storage account,
+a database, a Service Bus, a Key Vault, or a Bicep template of your own (`AddBicepTemplate`).
+
+```csharp
+var blobs = builder.AddAzureStorage("storage").AddBlobs("blobs");
+var orders = builder.AddAzurePostgresFlexibleServer("pg").AddDatabase("orders");
+
+builder.AddDotnetProject("api", "../Api/Api.csproj")
+    .WithReference(blobs)
+    .WithReference(orders);
+```
+
+Aspire writes each one as a Bicep module next to the manifest, with a module for its role assignments. Deployify
+deploys those as they are, so a resource gets the settings that Aspire and your code give it, and then puts their
+addresses into the apps.
+
+- **`plan` and `diff`** list each module (`storage`, `storage-roles`) as created, changed or unchanged. `apply` only
+  deploys the ones whose module or parameters changed since their last deployment. A change made in the portal doesn't
+  show, and stays until the module changes.
+- **When one fails**, `apply` stops before it deploys a service. The next `apply` goes on from there. A rollback of the
+  services doesn't undo a change to a resource.
+- **Access without passwords.** The apps that use these resources share one managed identity, `deployify-{environment}-apps`,
+  that has the roles Aspire gives them. For an identity per app with only the roles that app needs, add
+  `builder.AddAzureContainerAppEnvironment("aca")` to the AppHost. Deployify uses the identities Aspire then makes, but
+  doesn't create that environment, its registry or anything else only it uses: the apps still run in `environmentName`.
+  Each app finds its identity by `AZURE_CLIENT_ID`, which Azure's client libraries read.
+- **Secrets that a module puts in a Key Vault**, such as the connection string of a database `WithPasswordAuthentication()`,
+  stay there. Container Apps reads them with the app's identity.
+- **The resource group** is `azureResourceGroup`, by default `resourceGroup`, created when it's missing. The names of the
+  resources follow from it, so environments that share the group share the resources. With an `appPrefix` the default is
+  `{resourceGroup}-{appPrefix}`, so a PR environment gets a database of its own and never its base's. That also means each
+  one costs money until it is destroyed.
+- **Destroying.** Deployify never deletes these resources because they left the AppHost; delete them yourself. `destroy`
+  keeps them too. With `--volumes` it deletes the resource group **with everything in it**, when Deployify created that
+  group for this environment and it isn't the one the apps are in.
+- **Existing resources** (`PublishAsExisting`) are looked up, and get the role assignments.
+- To leave a resource out, list it in `ignoreResources`. Its role assignments are left out with it.
+- **Rights.** Whoever runs `apply` needs to create the resources and assign roles: Owner, or Contributor with User Access
+  Administrator. The Azure CLI installs Bicep by itself the first time.
+- **Virtual networks.** An environment that Deployify creates isn't in one, so apps can't reach resources that only have a
+  private endpoint. Create the Container Apps environment yourself for that.
+- **With `aspire deploy`** and [`AddDeployify()`](/Deployify/guides/aspire-deploy/), Aspire's own steps for these resources
+  don't run on this target, so that nothing is created twice.
+
 ## Settings per service
 
 `defaultCpu`, `defaultMemory`, `minReplicas` and `maxReplicas` apply to every service. A service gets its own

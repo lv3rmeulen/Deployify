@@ -294,8 +294,8 @@ public static partial class ManagedDatabases
                 byResource.TryGetValue(ctx.ResourceName, out var db) ? db.ConnectionString : children.GetValueOrDefault(ctx.ResourceName)),
             new Override(new BindingsHandler(), ctx =>
                 byResource.TryGetValue(ctx.ResourceName, out var db) ? BindingProperty(db, ctx) : null),
-            new Override(new ValueHandler(), ctx => credentials.GetValueOrDefault(ctx.ResourceName)),
-            new Override(new InputsHandler(), ctx => credentials.GetValueOrDefault(ctx.ResourceName))
+            new Override(new ValueHandler(), ctx => credentials.GetValueOrDefault(ctx.ResourceName), isReference: true),
+            new Override(new InputsHandler(), ctx => credentials.GetValueOrDefault(ctx.ResourceName), isReference: true)
         ];
     }
 
@@ -357,13 +357,18 @@ public static partial class ManagedDatabases
     private static string EnvPrefix(string resource)
         => new([.. resource.ToUpperInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_')]);
 
-    /// <summary>Answers a reference itself when <c>replacement</c> returns text; otherwise asks <c>inner</c>.</summary>
-    private sealed class Override(IReferenceHandler inner, Func<ReferenceContext, string?> replacement) : IReferenceHandler
+    /// <summary>
+    /// Answers a reference itself when <c>replacement</c> returns text; otherwise asks <c>inner</c>. With
+    /// <c>isReference</c>, that text is one variable that the platform fills in.
+    /// </summary>
+    private sealed class Override(IReferenceHandler inner, Func<ReferenceContext, string?> replacement, bool isReference = false) : IReferenceHandler
     {
         public string Property => inner.Property;
 
         public ValueTask<ResolvedValue> ResolveAsync(ReferenceContext context)
-            => replacement(context) is { } text ? ValueTask.FromResult(ResolvedValue.Text(text)) : inner.ResolveAsync(context);
+            => replacement(context) is { } text
+                ? ValueTask.FromResult(isReference ? ResolvedValue.Of(new PlatformReferencePart(text)) : ResolvedValue.Text(text))
+                : inner.ResolveAsync(context);
     }
 
     [GeneratedRegex(@"\{(?<p>[A-Za-z0-9_-]+)\.(value|inputs\.value)\}")]

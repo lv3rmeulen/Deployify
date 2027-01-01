@@ -37,7 +37,14 @@ public sealed class RecordingParameterSource(IParameterSource inner, SecretRegis
         var value = await inner.GetValueAsync(parameter, input, ct);
         if (value is not null && input.Secret)
         {
-            registry.Record(input.Name == "value" ? parameter : $"{parameter}.{input.Name}", value);
+            var id = input.Name == "value" ? parameter : $"{parameter}.{input.Name}";
+            registry.Record(id, value);
+
+            // As it is in a connection URI, which would otherwise show it in a diff.
+            if (Uri.EscapeDataString(value) is var encoded && encoded != value)
+            {
+                registry.Record(id + " (uri)", encoded);
+            }
         }
 
         return value;

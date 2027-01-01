@@ -13,6 +13,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Azure resources from the AppHost on Azure Container Apps: `AddAzureStorage`, `AddAzurePostgresFlexibleServer`, `AddBicepTemplate`
+  and the others. Apply deploys the Bicep modules that Aspire writes for them, in the order they need each other and only
+  the changed ones, and gives the apps their addresses and a managed identity with access. Plan and diff show them. **An
+  AppHost that already has Azure resources gets them on the next apply**, where they stopped the deploy or were skipped
+  with a warning before; list a resource in `ignoreResources` to leave it out. A PR environment gets its own, in a
+  resource group of its own. With `aspire deploy`, Aspire no longer creates them too on this target. See
+  [Azure resources](https://lv3rmeulen.github.io/Deployify/targets/azure-container-apps/#azure-resources-from-the-apphost).
 - Custom domains on Azure Container Apps, with Azure's free certificate or one of your own. `app.AddCustomDomain("www.example.com")`
   in `WithDeployifyContainerApp`, or `customDomains` in `aca.services`. Once the app is healthy, apply checks the domain's
   DNS records: it says which to create when they aren't there, and otherwise asks Azure for the certificate and binds
@@ -552,6 +559,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- A user name or password in a connection URI is percent-encoded, as Aspire asks for (`annotated.string` with the filter
+  `uri`), on every target. Before, a password with a character such as `@`, `/` or `+` broke variables like `DB_URI`;
+  the passwords Aspire generates can have them. Connection strings without a URI weren't affected. The next apply
+  corrects such a variable. On DigitalOcean and Railway, a password the platform fills in itself isn't encoded.
 - Railway: a `HealthCheckPath` now reaches the app. Railway sends the check to the port in `PORT`, which nothing set, so
   an app that listened on another port never passed it. Deployify sets `PORT` to the service's HTTP port when it has a
   health check, unless the AppHost already sets it.

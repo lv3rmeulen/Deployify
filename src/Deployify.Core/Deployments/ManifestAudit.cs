@@ -110,7 +110,7 @@ public static class ManifestAudit
                 continue;
             }
 
-            if (!classification.IsGap || handled.Contains(resource.Type))
+            if (!classification.IsGap || (handled.Contains(resource.Type) && !ignored.Contains(name)))
             {
                 continue;
             }
@@ -308,6 +308,12 @@ public static class ManifestAudit
                     v.ValueKind == System.Text.Json.JsonValueKind.String)
                 {
                     pending.Push(v.GetString()!);
+                }
+
+                // An Azure module's parameters hold placeholders, as single values or in lists.
+                if (ResourceTypes.IsAzureModule(target.Type) && target.ExtensionData?.TryGetValue("params", out var parameters) == true)
+                {
+                    pending.Push(parameters.GetRawText());
                 }
             }
         }

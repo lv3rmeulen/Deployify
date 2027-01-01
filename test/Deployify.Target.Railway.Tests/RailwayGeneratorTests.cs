@@ -55,6 +55,18 @@ public sealed class RailwayGeneratorTests
         Variable(app, "api", "API_KEY").ShouldBe(RailwayFixtures.ApiKey);
     }
 
+    /// <summary>Aspire asks for the password in a URI to be encoded, but this is Railway's to fill in.</summary>
+    [Fact]
+    public async Task AnEncodedPassword_StaysAReferenceThatRailwayKnows()
+    {
+        var manifest = RailwayFixtures.ShopManifest();
+        manifest.Resources["pg-password-uri-encoded"] = System.Text.Json.JsonSerializer.Deserialize<AspireResource>(
+            """{ "type": "annotated.string", "value": "{pg-password.value}", "filter": "uri" }""")!;
+        manifest.Resources["api"].Env!["APPDB_URI"] = "postgresql://app:{pg-password-uri-encoded.value}@{pg.bindings.tcp.host}/appdb";
+
+        Variable(await Generate(manifest), "api", "APPDB_URI").ShouldBe("postgresql://app:${{pg.PGPASSWORD}}@${{pg.PGHOST}}/appdb");
+    }
+
     [Fact]
     public async Task DatabaseReferences_BecomeRailwayReferenceVariables()
     {

@@ -786,6 +786,184 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         }
     }
 
+    // ── The AppHost's Azure resources ───────────────────────────────────────────
+
+    /// <summary>
+    /// Deployify's deployments in a resource group's history, with what they gave back; none when the group doesn't
+    /// exist. Throws when Azure can't be asked.
+    /// </summary>
+    internal async Task<IReadOnlyList<AcaModuleDeployment>> ListModuleDeploymentsAsync(string group, string? subscription, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunSensitiveAsync(
+        [
+            "deployment", "group", "list", "--resource-group", group, "--query",
+            "[?starts_with(name, 'deployify-')].{name:name, state:properties.provisioningState, time:properties.timestamp, outputs:properties.outputs}",
+            "--output", "json"
+        ], subscription, ct);
+        if (exit != 0)
+        {
+            return output.Contains("ResourceGroupNotFound", StringComparison.OrdinalIgnoreCase)
+                ? []
+                : throw new InvalidOperationException($"Failed to list the deployments in {group}: {output.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(output) ? "[]" : output);
+        return [.. doc.RootElement.EnumerateArray().Select(d => new AcaModuleDeployment(
+            AcaJson.Str(d, "name") ?? "", AcaJson.Str(d, "state") ?? "", AcaJson.Str(d, "time") ?? "", Outputs(d)))];
+    }
+
+    /// <summary>What one deployment gave back; empty for nothing.</summary>
+    internal async Task<IReadOnlyDictionary<string, string>> GetDeploymentOutputsAsync(string name, string group, string? subscription, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunSensitiveAsync(
+            ["deployment", "group", "show", "--name", name, "--resource-group", group, "--query", "{outputs:properties.outputs}", "--output", "json"], subscription, ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to read deployment {name} in {group}: {output.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        return Outputs(doc.RootElement) ?? [];
+    }
+
+    /// <summary>Deploys a Bicep module, which creates and updates what is in it and waits until that is done.</summary>
+    internal async Task<AcaModuleDeployment> DeployModuleAsync(
+        string file, string name, string group, string? subscription, System.Text.Json.Nodes.JsonObject parameters, CancellationToken ct = default)
+    {
+        var values = new System.Text.Json.Nodes.JsonObject();
+        foreach (var (key, value) in parameters)
+        {
+            values[key] = new System.Text.Json.Nodes.JsonObject { ["value"] = value?.DeepClone() };
+        }
+
+        var path = Path.Combine(Path.GetTempPath(), $"deployify-{Guid.NewGuid():N}.parameters.json");
+        try
+        {
+            await File.WriteAllTextAsync(path, "", ct);
+            if (!OperatingSystem.IsWindows())
+            {
+                // Before the content: the values can be passwords.
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            await File.WriteAllTextAsync(path, new System.Text.Json.Nodes.JsonObject
+            {
+                ["$schema"] = "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+                ["contentVersion"] = "1.0.0.0",
+                ["parameters"] = values
+            }.ToJsonString(), new System.Text.UTF8Encoding(false), ct);
+            var (exit, output) = await RunSensitiveAsync(
+            [
+                "deployment", "group", "create", "--name", name, "--resource-group", group, "--template-file", file,
+                "--parameters", "@" + path, "--no-prompt", "true", "--output", "json"
+            ], subscription, ct);
+            if (exit != 0)
+            {
+                throw new InvalidOperationException(output.Trim());
+            }
+
+            using var doc = JsonDocument.Parse(output);
+            var properties = doc.RootElement.GetProperty("properties");
+            return new AcaModuleDeployment(name, AcaJson.Str(properties, "provisioningState") ?? "Succeeded", AcaJson.Str(properties, "timestamp") ?? "", Outputs(properties));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>A deployment's <c>outputs</c>, by name in any case; text as it is, anything else as JSON.</summary>
+    private static Dictionary<string, string>? Outputs(JsonElement e)
+        => e.TryGetProperty("outputs", out var outputs) && outputs.ValueKind == JsonValueKind.Object
+            ? outputs.EnumerateObject().Where(o => o.Value.TryGetProperty("value", out _)).ToDictionary(o => o.Name, o =>
+            {
+                var value = o.Value.GetProperty("value");
+                return value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
+            }, StringComparer.OrdinalIgnoreCase)
+            : null;
+
+    /// <summary>The Azure CLI fetches Bicep by itself, but not for several deployments at once.</summary>
+    public async Task EnsureBicepAsync(CancellationToken ct = default)
+    {
+        var (exit, _) = await RunAsync(["bicep", "version"], ct);
+        if (exit == 0)
+        {
+            return;
+        }
+
+        var (installed, output) = await RunAsync(["bicep", "install"], ct);
+        if (installed != 0)
+        {
+            throw new InvalidOperationException($"The AppHost's Azure resources need Bicep, which 'az bicep install' could not install: {output.Trim()}");
+        }
+    }
+
+    /// <summary>Creates the resource group when it's missing, tagged as this Deployify environment's.</summary>
+    public async Task EnsureGroupAsync(string group, CancellationToken ct = default)
+    {
+        var exists = await RunOrThrowAsync($"look up resource group '{group}'", ct, ["group", "exists", "--name", group, "--output", "tsv"]);
+        if (string.Equals(exists.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        logger.LogInformation("Creating resource group {Group} in {Location}.", group, config.Location);
+        List<string> tags = [$"{AcaOwnership.ManagedByTag}={AcaOwnership.ManagedByValue}"];
+        if (config.DeployifyEnvironment is { Length: > 0 } env)
+        {
+            tags.Add($"{AcaOwnership.EnvironmentTag}={env}");
+        }
+
+        await RunOrThrowAsync($"create resource group '{group}'", ct,
+            ["group", "create", "--name", group, "--location", config.Location, "--tags", .. tags, "--output", "none"]);
+    }
+
+    /// <summary>Whether the resource group exists, and its ownership tags. Throws when Azure can't be asked.</summary>
+    public async Task<(bool Exists, bool Managed, string? Environment)> GetGroupOwnershipAsync(string group, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs("group", "show", "--name", group, "--query", "tags", "--output", "json"), ct);
+        if (exit != 0)
+        {
+            return IsNotFound(output) || output.Contains("ResourceGroupNotFound", StringComparison.OrdinalIgnoreCase)
+                ? (false, false, null)
+                : throw new InvalidOperationException($"Failed to read resource group '{group}': {output.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(output) ? "null" : output);
+        return (true, AcaJson.Str(doc.RootElement, AcaOwnership.ManagedByTag) == AcaOwnership.ManagedByValue, AcaJson.Str(doc.RootElement, AcaOwnership.EnvironmentTag));
+    }
+
+    /// <summary>Deletes a resource group and everything in it, without waiting until Azure is done.</summary>
+    public Task DeleteGroupAsync(string group, CancellationToken ct = default)
+        => RunOrThrowAsync($"delete resource group '{group}'", ct, ["group", "delete", "--name", group, "--yes", "--no-wait"]);
+
+    /// <summary>A user-assigned managed identity, or null when it (or its resource group) doesn't exist.</summary>
+    internal async Task<AcaManagedIdentity?> GetIdentityAsync(string name, string group, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs("identity", "show", "--name", name, "--resource-group", group, "--output", "json"), ct);
+        return exit == 0 ? ParseIdentity(output)
+            : IsNotFound(output) || output.Contains("ResourceGroupNotFound", StringComparison.OrdinalIgnoreCase) ? null
+            : throw new InvalidOperationException($"Failed to read the identity '{name}': {output.Trim()}");
+    }
+
+    internal async Task<AcaManagedIdentity> CreateIdentityAsync(string name, string group, CancellationToken ct = default)
+        => ParseIdentity(await RunOrThrowAsync($"create the identity '{name}'", ct,
+            ["identity", "create", "--name", name, "--resource-group", group, "--output", "json"]));
+
+    private static AcaManagedIdentity ParseIdentity(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        string Text(string name) => doc.RootElement.GetProperty(name).GetString()!;
+        return new AcaManagedIdentity(Text("id"), Text("clientId"), Text("principalId"), Text("name"));
+    }
+
+    /// <summary>What a deployment prints can hold connection strings, so it isn't logged.</summary>
+    private async Task<(int ExitCode, string Output)> RunSensitiveAsync(string[] command, string? subscription, CancellationToken ct)
+    {
+        var result = await _runner.RunAsync(new ProcessSpec("az", AzureCliArgs.WithSubscription(command, subscription ?? config.SubscriptionId)) { Sensitive = true }, ct);
+        return (result.ExitCode, result.ExitCode == 0 ? result.Output : result.ErrorOrOutput);
+    }
+
     // ── Custom domains ────────────────────────────────────────────────────────
 
     /// <summary>What an app's custom domains need to know of it, or null when it doesn't exist. Throws when Azure can't be asked.</summary>

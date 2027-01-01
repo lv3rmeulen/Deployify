@@ -87,6 +87,32 @@ public sealed class AcaTargetConfig
     /// <summary>The storage account's resource group; null: <see cref="ResourceGroup"/>.</summary>
     public string? StorageAccountResourceGroup { get; set; }
 
+    /// <summary>
+    /// Resource group of the Azure resources the AppHost describes (a storage account, a database); apply creates it
+    /// when it's missing. Their names follow from it, so environments that share one share the resources. Null:
+    /// <see cref="ResourceGroup"/>, or <c>{resourceGroup}-{appPrefix}</c> with an <see cref="AppPrefix"/>, so that a PR
+    /// environment gets its own and not its base's database.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AzureResourceGroup { get; set; }
+
+    /// <summary>The resource group that <see cref="AzureResourceGroup"/> comes down to.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string AzureGroup
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(AzureResourceGroup))
+            {
+                return AzureResourceGroup.Trim();
+            }
+
+            // At most 90 characters, and no '.' at the end.
+            var group = string.IsNullOrWhiteSpace(AppPrefix) ? ResourceGroup : $"{ResourceGroup}-{AppPrefix.Trim().TrimEnd('-')}";
+            return group.Length <= 90 ? group : group[..90].TrimEnd('.', '-');
+        }
+    }
+
     /// <summary>Base port for services whose Aspire bindings carry no port.</summary>
     public int BasePort { get; set; } = 8080;
 

@@ -23,6 +23,18 @@ public sealed record ParameterPart(string Parameter, string Input, string Value,
         => $"ParameterPart {{ Parameter = {Parameter}, Input = {Input}, IsSecret = {IsSecret} }}";
 }
 
+/// <summary>
+/// A reference the platform fills in when the service starts, such as <c>${pg.PASSWORD}</c>. Written out as it is:
+/// encoding it would leave the platform nothing to recognize.
+/// </summary>
+public sealed record PlatformReferencePart(string Reference) : ValuePart;
+
+/// <summary>
+/// A secret that is in an Azure Key Vault and stays there: a target refers to it by <paramref name="Url"/>, and never
+/// has its value. Rendered as the original placeholder.
+/// </summary>
+public sealed record KeyVaultSecretPart(string Placeholder, string Url) : ValuePart;
+
 /// <summary>A reference that could not be resolved. Rendered as the original placeholder.</summary>
 public sealed record UnresolvedPart(string Placeholder) : ValuePart;
 
@@ -39,8 +51,8 @@ public sealed class ResolvedValue
 
     public IReadOnlyList<ValuePart> Parts { get; }
 
-    /// <summary>True when any part of the value came from a secret parameter.</summary>
-    public bool IsSecret => Parts.Any(p => p is ParameterPart { IsSecret: true });
+    /// <summary>True when any part of the value came from a secret parameter or a Key Vault.</summary>
+    public bool IsSecret => Parts.Any(p => p is ParameterPart { IsSecret: true } or KeyVaultSecretPart);
 
     /// <summary>True when every reference in the value was resolved.</summary>
     public bool IsFullyResolved => !Parts.Any(p => p is UnresolvedPart);
@@ -93,6 +105,8 @@ public sealed class ResolvedValue
             {
                 TextPart t => text is null ? t.Text : text(t.Text),
                 ParameterPart p => parameter is null ? p.Value : parameter(p),
+                PlatformReferencePart r => r.Reference,
+                KeyVaultSecretPart k => k.Placeholder,
                 UnresolvedPart u => unresolved is null ? u.Placeholder : unresolved(u),
                 _ => throw new InvalidOperationException($"Unknown value part {part.GetType().Name}.")
             });

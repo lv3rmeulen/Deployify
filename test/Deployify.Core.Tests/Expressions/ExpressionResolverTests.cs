@@ -10,6 +10,52 @@ namespace Deployify.Core.Tests.Expressions;
 
 public sealed class ExpressionResolverTests
 {
+    // ── Filters ───────────────────────────────────────────────────────────────
+
+    private static AspireManifest UriManifest(string value = "{pg-password.value}", string filter = "uri") => ExpressionFixtures.Parse($$"""
+        { "resources": {
+            "pg-user": { "type": "parameter.v0", "value": "{pg-user.inputs.value}", "inputs": { "value": { "type": "string" } } },
+            "pg-password": { "type": "parameter.v0", "value": "{pg-password.inputs.value}", "inputs": { "value": { "type": "string", "secret": true } } },
+            "pg-password-uri-encoded": { "type": "annotated.string", "value": "{{value}}", "filter": "{{filter}}" } } }
+        """);
+
+    private static readonly IParameterSource s_credentials = ExpressionFixtures.FixedParameters(("pg-user", "me@home"), ("pg-password", "p@ss/w{r}d+1"));
+
+    [Fact]
+    public async Task AUriFilter_EncodesTheValue_AndKeepsItApartFromThePlainOne()
+    {
+        var resolver = ExpressionFixtures.Resolver(UriManifest(), parameters: s_credentials);
+
+        var value = await resolver.ResolveAsync("postgresql://app:{pg-password-uri-encoded.value}@pg/db?raw={pg-password.value}", TestContext.Current.CancellationToken);
+
+        value.ToString().ShouldBe("postgresql://app:p%40ss%2Fw%7Br%7Dd%2B1@pg/db?raw=p@ss/w{r}d+1");
+        value.IsSecret.ShouldBeTrue();
+        value.Parameters.Select(Core.SecretBackends.SecretKeys.Id).ShouldBe(["pg-password-uri-encoded", "pg-password"]);
+        value.Parameters.Select(ResolvedEnvironment.VariableName).Distinct().Count().ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task AUriFilter_OverSeveralValues_EncodesEach()
+    {
+        var resolver = ExpressionFixtures.Resolver(UriManifest("{pg-user.value}:{pg-password.value}"), parameters: s_credentials);
+
+        var value = await resolver.ResolveAsync("{pg-password-uri-encoded.value}", TestContext.Current.CancellationToken);
+
+        value.ToString().ShouldBe("me%40home%3Ap%40ss%2Fw%7Br%7Dd%2B1");
+        value.Parameters.Select(p => p.IsSecret).ShouldBe([false, true]);
+        value.Parameters.Select(p => p.Parameter).Distinct().Count().ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task AnUnknownFilter_IsReported_InsteadOfIgnored()
+    {
+        var resolver = ExpressionFixtures.Resolver(UriManifest(filter: "base64"), parameters: s_credentials);
+
+        (await resolver.ResolveAsync("{pg-password-uri-encoded.value}", TestContext.Current.CancellationToken)).ToString().ShouldBe("{pg-password-uri-encoded.value}");
+
+        resolver.Diagnostics.ShouldHaveSingleItem().Message.ShouldContain("base64");
+    }
+
     // ── Bindings ──────────────────────────────────────────────────────────────
 
     [Theory]

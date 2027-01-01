@@ -185,6 +185,17 @@ public sealed class SecretRegistryTests
     }
 
     [Fact]
+    public async Task RecordingSource_AlsoKnowsASecretAsItIsInAUri()
+    {
+        var registry = new SecretRegistry();
+        var source = new RecordingParameterSource(new DictionaryParameterSource(new Dictionary<string, string> { ["pw"] = "p@ss/w0rd" }), registry);
+
+        await source.GetValueAsync("pw", SecretInput, TestContext.Current.CancellationToken);
+
+        SecretLeakScanner.Redact("postgresql://app:p%40ss%2Fw0rd@pg/db", registry.Snapshot())!.ShouldNotContain("p%40ss");
+    }
+
+    [Fact]
     public async Task RecordingSource_NamesNonDefaultInputs()
     {
         var registry = new SecretRegistry();
