@@ -1,7 +1,9 @@
 using System;
+using System.Linq;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Pipelines;
 using Deployify.Hosting;
+using Deployify.Target.AzureContainerApps;
 
 namespace Aspire.Hosting;
 
@@ -42,9 +44,14 @@ public static class DeployifyBuilderExtensions
         }
 
         // The resource's manifest entry carries the AppHost's waits, which Aspire's manifest leaves
-        // out: Deployify reads them to run WaitForCompletion targets as run-once jobs.
+        // out: Deployify reads them to run WaitForCompletion targets as run-once jobs. And it carries the settings
+        // resources have for a target.
         return builder.AddResource(resource)
-            .WithManifestPublishingCallback(context => DeployifyWaits.Write(context, builder.Resources))
+            .WithManifestPublishingCallback(context =>
+            {
+                DeployifyWaits.Write(context, builder.Resources);
+                DeployifyTargetSettings.Write(context, builder.Resources);
+            })
             .WithPipelineStepFactory(_ => new PipelineStep
             {
                 Name = resource.StepName,
@@ -54,5 +61,43 @@ public static class DeployifyBuilderExtensions
                 RequiredBySteps = [WellKnownPipelineSteps.Deploy],
                 Resource = resource
             });
+    }
+
+    /// <summary>
+    /// Settings for this service's Azure Container App when Deployify deploys it to Container Apps, from
+    /// <c>aspire deploy</c> or its own CLI: CPU, memory, replicas, and any other property of the Container App, laid
+    /// over what Deployify generates. Other targets ignore them. An environment can change them under
+    /// <c>aca.services</c> in deployify-state.json. Needs <see cref="AddDeployify"/>, which writes them into the manifest.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// builder.AddDotnetProject("api", "../Api/Api.csproj")
+    ///     .WithDeployifyContainerApp(app =>
+    ///     {
+    ///         app.Cpu = 1;          // and 2Gi of memory
+    ///         app.MaxReplicas = 10;
+    ///         app.Ingress["stickySessions"] = new JsonObject { ["affinity"] = "sticky" };
+    ///     });
+    /// </code>
+    /// </example>
+    /// <param name="builder">A project, container or executable.</param>
+    /// <param name="configure">Runs when the manifest is written. Several calls add up, in order.</param>
+    public static IResourceBuilder<T> WithDeployifyContainerApp<T>(this IResourceBuilder<T> builder, Action<AcaServiceSettings> configure)
+        where T : IResource
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        // Without AddDeployify nothing would write the settings into the manifest, and they'd be ignored without a word.
+        if (builder.ApplicationBuilder.ExecutionContext.IsPublishMode)
+        {
+            builder.ApplicationBuilder.Eventing.Subscribe<BeforeStartEvent>((e, _) =>
+                e.Model.Resources.OfType<DeployifyEnvironmentResource>().Any()
+                    ? System.Threading.Tasks.Task.CompletedTask
+                    : throw new DistributedApplicationException(
+                        $"'{builder.Resource.Name}' uses WithDeployifyContainerApp, which needs builder.AddDeployify() in the AppHost."));
+        }
+
+        return builder.WithAnnotation(new DeployifyContainerAppAnnotation(configure), ResourceAnnotationMutationBehavior.Append);
     }
 }

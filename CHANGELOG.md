@@ -13,6 +13,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- CPU, memory, replicas and any other property of a single Azure Container App. In the AppHost,
+  `WithDeployifyContainerApp(app => { app.Cpu = 1; app.Ingress["stickySessions"] = …; })` (Deployify.Hosting)
+  lays settings over the generated app: health probes, custom domains, scale rules, sidecars, workload
+  profiles. They travel in the manifest, so Deployify's own CLI applies them as well as `aspire deploy`.
+  `aca.services.{service}` in deployify-state.json sets the same per environment and wins. Until now all apps
+  had one size.
 - `routes.canaryWeights` (OpenShift, off by default) gives a canary exactly each step's weight of the
   traffic through the service's Route, rather than a share that follows its number of pods (one canary
   pod next to four got 20% for a 10% step). The canary gets a `<service>-canary` Service, and the

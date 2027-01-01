@@ -721,6 +721,11 @@ public static class AspireManifestExtensions
                 }
             }
         }
+
+        foreach (var settings in TargetSettings.All(resource))
+        {
+            yield return settings;
+        }
     }
 
     private static void CollectWorkloads(

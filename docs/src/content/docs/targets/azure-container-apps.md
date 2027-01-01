@@ -117,6 +117,80 @@ Requires the [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/) on `PATH`
 
 Canary and blue-green run the app in multiple-revision mode and split traffic between revisions by exact percentages; the candidate is reachable at its `candidate` label. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
 
+## Settings per service
+
+`defaultCpu`, `defaultMemory`, `minReplicas` and `maxReplicas` apply to every service. A service gets its own
+in the AppHost, with the [Deployify.Hosting](/Deployify/guides/aspire-deploy/) package:
+
+```csharp
+using System.Text.Json.Nodes;
+
+builder.AddDotnetProject("api", "../Api/Api.csproj")
+    .WithExternalHttpEndpoints()
+    .WithDeployifyContainerApp(app =>
+    {
+        app.Cpu = 1;            // and 2Gi of memory
+        app.MaxReplicas = 10;
+
+        // Any other property, by its name in Azure's template reference.
+        app.Ingress["stickySessions"] = new JsonObject { ["affinity"] = "sticky" };
+        app.Container["probes"] = new JsonArray(new JsonObject
+        {
+            ["type"] = "Readiness",
+            ["httpGet"] = new JsonObject { ["path"] = "/health", ["port"] = 8080 }
+        });
+    });
+
+builder.AddDeployify();
+```
+
+`AddDeployify()` writes the settings into the manifest, so they apply to `aspire deploy` and to Deployify's own
+CLI. Other targets ignore them.
+
+An environment changes them, or sets them without an AppHost callback, in `services`. It wins over the AppHost,
+so production can be larger than staging:
+
+```json
+"aca": {
+  "services": {
+    "api": {
+      "cpu": 2,
+      "minReplicas": 2,
+      "container": { "env": [ { "name": "MODE", "value": "prod" } ] },
+      "resource": { "properties": { "workloadProfileName": "D4" } }
+    }
+  }
+}
+```
+
+| In the AppHost | In `services` | |
+|---|---|---|
+| `Cpu`, `Memory` | `cpu`, `memory` | With only one of them set, the other follows at 2Gi per core, which Consumption apps need |
+| `MinReplicas`, `MaxReplicas` | `minReplicas`, `maxReplicas` | A service override's `count` wins over the AppHost's maximum |
+| `Container` | `container` | The service's own container: `probes`, `volumeMounts`, … |
+| `Resource` | `resource` | The whole Container App: `identity`, `tags`, `properties` |
+| `Properties`, `Configuration`, `Ingress`, `Template`, `Scale` | | Places in `Resource`: `Scale` is `properties.template.scale` |
+
+- The names and shapes are those of the
+  [Container Apps template](https://learn.microsoft.com/en-us/azure/templates/microsoft.app/containerapps), in the
+  version the Azure CLI's `--yaml` option knows. Neither Deployify nor the Azure CLI complains about every
+  misspelled property, so look at what `deployify generate` writes, and at the app after its first deploy.
+- The settings are laid over the spec that Deployify generates. Objects merge, and lists whose items have a name
+  (env vars, secrets, containers, volumes) merge by it, so a container added to `Template["containers"]` is a
+  sidecar. Other lists are replaced, and `null` removes a property.
+- A string can hold a parameter: `domain.Resource.ValueExpression` for `var domain = builder.AddParameter("domain")`.
+  A secret parameter is refused, since the settings can be read by anyone who can read the app. Give it to the
+  service as an environment variable.
+- Deployify keeps control of the app's name, location and environment, the container's image, the revision mode,
+  the revision suffix and the traffic split. Setting one of those stops `plan` and `generate`, and so does ingress
+  for a service without an endpoint.
+- With a scale rule of its own, a service without HTTP ingress may scale to zero.
+- **Taking a setting away** later doesn't always undo it: an update keeps what the spec leaves out, except in the
+  container. To undo a setting in `Configuration`, `Scale` or another place, set it to what you want, such as an
+  empty list of `rules`.
+- A [run-once job](/Deployify/guides/jobs/) gets the settings a job can have: its container, CPU and memory, other
+  containers, volumes, secrets, registries, identity, tags and workload profile.
+
 ## Entrypoint and args
 
 A resource's entrypoint and args from the AppHost (`WithEntrypoint`, `WithArgs`) become the container's

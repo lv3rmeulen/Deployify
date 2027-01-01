@@ -119,6 +119,7 @@ public sealed partial class AcaDeploymentTarget(
         var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
         CheckVolumes(apps, cfg);
         CheckDapr(apps);
+        CheckSettings(apps, manifest, cfg);
         var components = LoadDaprComponents(apps, config, cfg);
         var paths = new List<string>();
         foreach (var app in apps)
@@ -155,6 +156,11 @@ public sealed partial class AcaDeploymentTarget(
                 errors.Add(problem);
             }
 
+            if (app.SettingsProblem is not null)
+            {
+                errors.Add(app.SettingsProblem);
+            }
+
             if (app.DaprProblem is not null)
             {
                 errors.Add(app.DaprProblem);
@@ -187,6 +193,7 @@ public sealed partial class AcaDeploymentTarget(
         var apps = await _generator.GenerateAsync(manifest, config, cfg, ct);
         CheckVolumes(apps, cfg);
         CheckDapr(apps);
+        CheckSettings(apps, manifest, cfg);
         LoadDaprComponents(apps, config, cfg);
 
         // Write specs to disk — apply reads these
@@ -334,6 +341,23 @@ public sealed partial class AcaDeploymentTarget(
                 Success = false,
                 Error = ex.Message
             };
+        }
+    }
+
+    /// <summary>
+    /// Stops plan and generate when a service's settings can't be deployed, and warns about settings for a service
+    /// that isn't in the manifest, most likely a typo.
+    /// </summary>
+    private void CheckSettings(IReadOnlyList<AcaApp> apps, AspireManifest manifest, AcaTargetConfig cfg)
+    {
+        foreach (var name in (cfg.Services?.Keys ?? Enumerable.Empty<string>()).Where(n => !manifest.Resources.ContainsKey(n)).Order(StringComparer.Ordinal))
+        {
+            logger.LogWarning("aca.services.{Service} is ignored: there is no resource named {Service} in the AppHost.", name, name);
+        }
+
+        if (apps.FirstOrDefault(a => a.SettingsProblem is not null) is { } app)
+        {
+            throw new InvalidOperationException(app.SettingsProblem);
         }
     }
 

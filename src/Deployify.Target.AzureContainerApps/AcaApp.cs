@@ -49,6 +49,12 @@ public sealed class AcaApp
     /// <summary>Path of the generated bicep/json app spec file.</summary>
     public string? SpecFilePath { get; set; }
 
+    /// <summary>The service's own settings, which are laid over its generated spec; null without any.</summary>
+    public AcaServiceSettings? Settings { get; set; }
+
+    /// <summary>Why the app can't be deployed with its <see cref="Settings"/>, or null.</summary>
+    public string? SettingsProblem { get; set; }
+
     /// <summary>
     /// The AppHost's entrypoint, which replaces the image's <c>ENTRYPOINT</c>; null keeps the image's.
     /// Escaped for Container Apps, like <see cref="Args"/>.

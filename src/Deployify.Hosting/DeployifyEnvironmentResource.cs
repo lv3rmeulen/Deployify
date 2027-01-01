@@ -4,7 +4,7 @@ namespace Deployify.Hosting;
 
 /// <summary>
 /// A Deployify deployment in the app model. It only takes part in <c>aspire deploy</c>, where it
-/// adds one pipeline step; it never runs. Its manifest entry (<c>deployify.v0</c>) only lists the AppHost's waits.
+/// adds one pipeline step; it never runs. Its manifest entry (<c>deployify.v0</c>) lists the AppHost's waits and target settings.
 /// </summary>
 public sealed class DeployifyEnvironmentResource : Resource
 {

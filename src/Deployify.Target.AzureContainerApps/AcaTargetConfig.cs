@@ -91,6 +91,13 @@ public sealed class AcaTargetConfig
     public int BasePort { get; set; } = 8080;
 
     /// <summary>
+    /// Settings of single services, keyed by their Aspire resource name, over the defaults above and over what the
+    /// AppHost sets with <c>WithDeployifyContainerApp</c>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public System.Collections.Generic.Dictionary<string, AcaServiceSettings>? Services { get; set; }
+
+    /// <summary>
     /// The Deployify environment this config belongs to. Not part of the config file: filled in
     /// from the environment's name, and written to every app as the deployify-env tag.
     /// </summary>

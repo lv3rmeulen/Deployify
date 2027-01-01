@@ -123,5 +123,8 @@ it off for one run on an environment that prunes.
   another one waits for with `WaitForCompletion` as a [run-once job](/Deployify/guides/jobs/), from
   `aspire deploy` and from its own CLI alike. Tools other than Deployify that read the manifest
   see an extra resource of a type they don't know.
+- `WithDeployifyContainerApp()` gives a resource its own [settings on Azure Container
+  Apps](/Deployify/targets/azure-container-apps/#settings-per-service). `AddDeployify()` writes them into the same
+  manifest entry; without it, publishing stops with an error.
 - Built on Aspire's experimental pipeline APIs (`ASPIREPIPELINES001`); pinned to Aspire.Hosting 17.0.2. Use
   the same Aspire version in your AppHost (`Aspire.Hosting.AppHost`).

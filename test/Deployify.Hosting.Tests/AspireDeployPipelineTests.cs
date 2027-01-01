@@ -239,6 +239,47 @@ public sealed class AspireDeployPipelineTests : IDisposable
             Arg.Any<EnvironmentConfig>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task ContainerAppSettings_ReachTheTarget_ThroughTheManifest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // A parameter only these settings use needs a value like any other.
+        await WriteStateAsync(ct, new() { ["domain"] = "shop.example.com" });
+        var target = FakeTarget();
+        var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
+        var domain = builder.AddParameter("domain", "shop.example.com");
+        builder.AddDotnetProject("api", WriteProject("Api"))
+            .WithDeployifyContainerApp(app =>
+            {
+                app.Cpu = 1;
+                app.Ingress["customDomains"] = new System.Text.Json.Nodes.JsonArray(
+                    new System.Text.Json.Nodes.JsonObject { ["name"] = domain.Resource.ValueExpression });
+            })
+            .WithDeployifyContainerApp(app => app.MaxReplicas = 10);
+        builder.AddDeployify(configure: o =>
+        {
+            o.AutoApprove = true;
+            o.ImageTag = "build-42";
+        }).Resource.ConfigureServices = s => s.AddSingleton<IDeploymentTargetFactory>(new DeploymentTargetFactory([target]));
+
+        await RunAsync(builder, ct);
+
+        var manifest = (AspireManifest)target.ReceivedCalls().Single(c => c.GetMethodInfo().Name == "ApplyAsync").GetArguments()[0]!;
+        var settings = Deployify.Target.AzureContainerApps.AcaServiceSettings.FromManifest(manifest.Resources["api"])!;
+        settings.Cpu.ShouldBe(1);
+        settings.MaxReplicas.ShouldBe(10);
+        settings.Ingress["customDomains"]![0]!["name"]!.ToString().ShouldBe("{domain.value}");
+    }
+
+    [Fact]
+    public async Task ContainerAppSettings_WithoutAddDeployify_AreAnError()
+    {
+        var builder = CreateBuilder(["--operation", "publish", "--step", "publish-manifest", "--output-path", Path.Combine(_appHost, "out")]);
+        builder.AddDotnetProject("api", WriteProject("Api")).WithDeployifyContainerApp(app => app.Cpu = 1);
+
+        (await Should.ThrowAsync<Exception>(() => RunAsync(builder, TestContext.Current.CancellationToken))).Message.ShouldContain("AddDeployify");
+    }
+
     private IDistributedApplicationBuilder CreateBuilder(string[] args)
         => DistributedApplication.CreateBuilder(new DistributedApplicationOptions
         {
@@ -263,13 +304,13 @@ public sealed class AspireDeployPipelineTests : IDisposable
         return path;
     }
 
-    private Task WriteStateAsync(CancellationToken ct)
+    private Task WriteStateAsync(CancellationToken ct, Dictionary<string, string>? parameters = null)
         => new StateManager(new SecretRegistry()).SaveFileAsync(new DeployifyStateFile
         {
             ActiveEnvironment = "staging",
             Environments = new Dictionary<string, EnvironmentConfig>
             {
-                ["staging"] = new() { Target = DeploymentTargetType.Compose }
+                ["staging"] = new() { Target = DeploymentTargetType.Compose, Parameters = parameters ?? [] }
             }
         }, _appHost, ct);
 

@@ -388,6 +388,7 @@ public sealed record DeploymentSession(
             manifest = manifest
                 .WithDashboardIfEnabled(Config)
                 .WithDaprIfEnabled(Config)
+                .WithTargetSettings()
                 .WithInferredReferences()
                 .WithJobs(Config);
             Jobs = JobPlan.Build(manifest, Config);

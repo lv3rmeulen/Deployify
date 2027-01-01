@@ -113,10 +113,12 @@ public sealed class AcaManifestGenerator
             app.Volumes = [.. AcaVolumes.Read(name, resource)];
             app.HasBindMounts = AcaVolumes.HasBindMounts(resource);
 
+            await ApplySettingsAsync(app, resource, overrides, acaConfig, resolver, ct);
+
             // Only HTTP traffic wakes a Container App that has scaled to zero. An app without HTTP
             // ingress (a worker, or a database behind TCP ingress) would scale to zero and never start
-            // again, so it keeps a replica running.
-            if (app.MinReplicas < 1 && app.MaxReplicas > 0 && !HasHttpIngress(app))
+            // again, so it keeps a replica running, unless a scale rule of its own (a queue) can wake it.
+            if (app.MinReplicas < 1 && app.MaxReplicas > 0 && !HasHttpIngress(app) && app.Settings?.HasScaleRules != true)
             {
                 app.MinReplicas = 1;
             }
@@ -147,6 +149,49 @@ public sealed class AcaManifestGenerator
 
         Unresolved = [.. resolver.Unresolved];
         return apps;
+    }
+
+    /// <summary>
+    /// The service's own settings: the AppHost's (<c>WithDeployifyContainerApp</c>), with the environment's
+    /// (<c>aca.services</c>) over them. The replica override (<c>count</c>) belongs to the environment too, so it
+    /// wins over the AppHost's maximum.
+    /// </summary>
+    private static async Task ApplySettingsAsync(
+        AcaApp app, AspireResource resource, ServiceOverride? overrides, AcaTargetConfig acaConfig, PlaceholderResolver resolver, CancellationToken ct)
+    {
+        var environment = acaConfig.Services?.GetValueOrDefault(app.Name);
+        if (AcaServiceSettings.Combine(AcaServiceSettings.FromManifest(resource), environment) is not { } settings)
+        {
+            return;
+        }
+
+        app.Settings = settings;
+        app.SettingsProblem = settings.Problem(app);
+        await settings.ResolveAsync(async text =>
+        {
+            var value = await resolver.Expressions.ResolveAsync(text, ct);
+            if (value.IsSecret)
+            {
+                app.SettingsProblem ??= $"The Container App settings of '{app.Name}' hold the secret {text}, which anyone who can read the app " +
+                                        "could read. Give it to the service as an environment variable, which is kept as a secret.";
+            }
+
+            return value.ToString();
+        });
+
+        app.Cpu = settings.Cpu ?? app.Cpu;
+        app.Memory = settings.Memory ?? app.Memory;
+        app.MinReplicas = settings.MinReplicas ?? app.MinReplicas;
+        app.MaxReplicas = overrides?.Count is null || environment?.MaxReplicas is not null ? settings.MaxReplicas ?? app.MaxReplicas : app.MaxReplicas;
+        if (app.MinReplicas > app.MaxReplicas)
+        {
+            if (environment?.MinReplicas is not null)
+            {
+                app.SettingsProblem ??= $"aca.services.{app.Name} asks for at least {app.MinReplicas} replicas, but at most {app.MaxReplicas}.";
+            }
+
+            app.MinReplicas = app.MaxReplicas;
+        }
     }
 
     /// <summary>Env var that holds argument <paramref name="index"/> of an app's args when it holds a secret.</summary>
@@ -307,11 +352,7 @@ public sealed class AcaManifestGenerator
     public string SpecJson(AcaApp app, EnvironmentConfig config, AcaTargetConfig acaConfig)
     {
         var keyVault = config.Secrets.Backend == SecretBackendType.KeyVault ? config.Secrets.KeyVault : null;
-        return JsonSerializer.Serialize(BuildAppSpec(app, acaConfig, keyVault), new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-        });
+        return ToJson(BuildAppSpec(app, acaConfig, keyVault), spec => app.Settings?.ApplyTo(spec, app));
     }
 
     /// <summary>
@@ -370,11 +411,7 @@ public sealed class AcaManifestGenerator
             spec["identity"] = identity;
         }
 
-        var json = JsonSerializer.Serialize(spec, new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-        });
+        var json = ToJson(spec, job => app.Settings?.ApplyToJob(job));
         var path = Path.Combine(outputDirectory, $"{app.Name}.containerappjob.json");
         await File.WriteAllTextAsync(path, json, new UTF8Encoding(false), ct);
         if (app.SecretEnv.Count > 0 && keyVault is null && !OperatingSystem.IsWindows())
@@ -391,6 +428,20 @@ public sealed class AcaManifestGenerator
     }
 
     // ── Spec builder ──────────────────────────────────────────────────────────
+
+    private static readonly JsonSerializerOptions s_spec = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    /// <summary>A generated spec as JSON text, with the service's own settings laid over it.</summary>
+    private static string ToJson(object spec, Action<System.Text.Json.Nodes.JsonObject> settings)
+    {
+        var node = JsonSerializer.SerializeToNode(spec, s_spec)!.AsObject();
+        settings(node);
+        return node.ToJsonString(s_spec);
+    }
 
     private static object BuildAppSpec(AcaApp app, AcaTargetConfig acaConfig, KeyVaultConfig? keyVault)
     {
