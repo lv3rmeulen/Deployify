@@ -76,6 +76,9 @@ The application or service account needs these rights:
 - `POST /cloud/project/{serviceName}/kube/{kubeId}/kubeconfig`
 
 `generate`, `explain` and `graph` don't call the API, so they work without credentials.
+`validate` fails when the settings can never work (no credentials, no `projectId` and `clusterId`
+without a `kubeConfigPath`, an unknown `endpoint`, or credentials the API refuses), and only warns
+when the cluster can't be reached or isn't ready.
 
 **Without API access**, leave out `projectId` and `clusterId` and set
 `kubernetes.kubeConfigPath` to a kubeconfig downloaded from the Control Panel. The target then

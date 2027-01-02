@@ -978,6 +978,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `NET_BIND_SERVICE` capability doesn't help under `restricted-v2`. Its pod now gets the
   `net.ipv4.ip_unprivileged_port_start` sysctl, set to its lowest port, which is a safe sysctl on
   Kubernetes and OpenShift. `explain` shows it under *pod security*.
+- OVHcloud: `deployify validate` (and the validate step of `deployify ci`) fails when the OVHcloud settings can never work
+  ([#85](https://github.com/lv3rmeulen/Deployify/issues/85)): no credentials, no `projectId` and `clusterId` without a
+  `kubeConfigPath`, an unknown `endpoint`, or credentials the API refuses (401, 403). Before, it skipped the server-side check
+  with a warning and passed. **A pipeline that runs `validate` without OVHcloud credentials now fails there**; a cluster that
+  can't be reached or isn't ready is still only a warning.
 - On OpenShift, pods with the Vault agent (the `Vault` secret backend) never started under the
   default `restricted-v2` SCC: the agent injector asks for UID 100 unless told otherwise, outside the
   project's UID range. With `restrictedPodSecurity` on, Deployify now sets
