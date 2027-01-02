@@ -142,6 +142,20 @@ public sealed class EnvironmentScopedSettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData("""{"TargetConfig":{"cloudrun":{"projectId":"shop"}}}""", """{"TargetConfig":{"cloudrun":{"projectId":"shop","servicePrefix":"pr-42"}}}""")]
+    [InlineData("""{"TargetConfig":{"cloudrun":{"ProjectId":"shop"}}}""", """{"TargetConfig":{"cloudrun":{"ProjectId":"shop","ServicePrefix":"pr-42"}}}""")]
+    [InlineData("""{"TargetConfig":{"cloudrun":{"servicePrefix":"shop"}}}""", """{"TargetConfig":{"cloudrun":{"servicePrefix":"pr-42-shop"}}}""")]
+    [InlineData("""{"Target":"CloudRun"}""", """{"Target":"CloudRun","TargetConfig":{"cloudrun":{"ServicePrefix":"pr-42"}}}""")]
+    public void Scope_GivesCloudRun_APrefixOfItsOwn(string inherited, string expected)
+    {
+        // Services are named after their Aspire service in the base's project and region: without a prefix, a PR
+        // environment replaces the base's services, and destroying it deletes them.
+        var env = JsonNode.Parse(inherited)!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "PR_42");
+        env.ToJsonString().ShouldBe(expected);
+    }
+
+    [Theory]
     [InlineData("""{"TargetConfig":{"nomad":{"namespace":"apps"}}}""", """{"TargetConfig":{"nomad":{"namespace":"apps","jobPrefix":"pr-42"}}}""")]
     [InlineData("""{"TargetConfig":{"nomad":{"Namespace":"apps"}}}""", """{"TargetConfig":{"nomad":{"Namespace":"apps","JobPrefix":"pr-42"}}}""")]
     [InlineData("""{"TargetConfig":{"nomad":{"jobPrefix":"shop"}}}""", """{"TargetConfig":{"nomad":{"jobPrefix":"pr-42-shop"}}}""")]

@@ -99,6 +99,9 @@ How the layers combine:
 - **Container Apps of its own:** on Azure Container Apps, it gets an
   [`appPrefix`](/Deployify/targets/azure-container-apps/) set the same way, so its apps are named
   `{prefix}-{service}`. Change it with `env set <name> --aca-app-prefix`.
+- **Cloud Run services of its own:** on Google Cloud Run, it gets a
+  [`servicePrefix`](/Deployify/targets/cloud-run/#sharing-a-project) set the same way, so its services and jobs
+  are named `{prefix}-{service}`. Change it with `env set <name> --cloudrun-service-prefix`.
 
 An `abstract` environment only holds settings to extend. Commands refuse to deploy it,
 `env use` refuses to switch to it, and `env list` marks it.

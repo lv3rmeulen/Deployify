@@ -58,7 +58,7 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
         }
 
         // gcloud prints the service with --format json; with --async it may print less, so read it back then.
-        return (TryParse(result.Stdout) is { Generation: > 0 } replaced ? replaced : null)
+        return (TryParse(result.Stdout) is { Generation: > 0 } replaced ? replaced with { Name = service } : null)
                ?? await DescribeAsync(service, ct)
             ?? throw new InvalidOperationException("Cloud Run reported no service after the replace.");
     }
@@ -66,7 +66,7 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
     /// <summary>The service, or null when it doesn't exist. Throws when Cloud Run can't be asked.</summary>
     public async Task<CloudRunServiceStatus?> DescribeAsync(string service, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, ["run", "services", "describe", service, .. Scope(), "--format", "json"]);
+        var result = await RunAsync(ct, ["run", "services", "describe", Name(service), .. Scope(), "--format", "json"]);
         if (!result.Ok)
         {
             return IsNotFound(result.Stderr)
@@ -74,7 +74,7 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
                 : throw new InvalidOperationException($"gcloud could not read Cloud Run service {service}: {result.Stderr.Trim()}");
         }
 
-        return CloudRunServiceStatus.Parse(result.Stdout);
+        return string.IsNullOrWhiteSpace(result.Stdout) ? null : CloudRunServiceStatus.Parse(result.Stdout) with { Name = service };
     }
 
     /// <summary>One revision, or null when it doesn't exist (yet).</summary>
@@ -95,7 +95,7 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
     public async Task SetTrafficAsync(string service, IReadOnlyDictionary<string, int> percents, CancellationToken ct = default)
     {
         var split = string.Join(',', percents.Select(p => $"{p.Key}={p.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}"));
-        var result = await RunAsync(ct, ["run", "services", "update-traffic", service, .. Scope(), "--to-revisions", split]);
+        var result = await RunAsync(ct, ["run", "services", "update-traffic", Name(service), .. Scope(), "--to-revisions", split]);
         if (!result.Ok)
         {
             throw new InvalidOperationException($"gcloud could not set the traffic of {service}: {result.Stderr.Trim()}");
@@ -105,7 +105,7 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
     /// <summary>Removes a traffic tag; a tag that isn't there is not an error.</summary>
     public async Task RemoveTagAsync(string service, string tag, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, ["run", "services", "update-traffic", service, .. Scope(), "--remove-tags", tag]);
+        var result = await RunAsync(ct, ["run", "services", "update-traffic", Name(service), .. Scope(), "--remove-tags", tag]);
         if (!result.Ok && !result.Stderr.Contains("not found", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException($"gcloud could not remove tag {tag} of {service}: {result.Stderr.Trim()}");
@@ -115,7 +115,7 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
     /// <summary>Lets anyone who can reach the service call it (<c>allUsers</c> as Cloud Run Invoker).</summary>
     public async Task<bool> AllowUnauthenticatedAsync(string service, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, ["run", "services", "add-iam-policy-binding", service, .. Scope(),
+        var result = await RunAsync(ct, ["run", "services", "add-iam-policy-binding", Name(service), .. Scope(),
             "--member", "allUsers", "--role", "roles/run.invoker", "--format", "none"]);
         if (!result.Ok)
         {
@@ -139,12 +139,12 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
         }
 
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(result.Stdout) ? "[]" : result.Stdout);
-        return [.. doc.RootElement.EnumerateArray().Select(e => CloudRunServiceStatus.Parse(e.GetRawText()))];
+        return Ours(doc.RootElement.EnumerateArray().Select(e => CloudRunServiceStatus.Parse(e.GetRawText())));
     }
 
     public async Task DeleteServiceAsync(string service, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, ["run", "services", "delete", service, .. Scope()]);
+        var result = await RunAsync(ct, ["run", "services", "delete", Name(service), .. Scope()]);
         if (!result.Ok && !IsNotFound(result.Stderr))
         {
             throw new InvalidOperationException($"gcloud could not delete Cloud Run service {service}: {result.Stderr.Trim()}");
@@ -178,13 +178,13 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
         }
 
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(result.Stdout) ? "[]" : result.Stdout);
-        return [.. doc.RootElement.EnumerateArray().Select(e => CloudRunServiceStatus.Parse(e.GetRawText()))];
+        return Ours(doc.RootElement.EnumerateArray().Select(e => CloudRunServiceStatus.Parse(e.GetRawText())));
     }
 
     /// <summary>The job's name and labels, or null when there is no such job. Throws when Cloud Run can't be asked.</summary>
     public async Task<CloudRunServiceStatus?> DescribeJobAsync(string job, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, ["run", "jobs", "describe", job, .. Scope(), "--format", "json"]);
+        var result = await RunAsync(ct, ["run", "jobs", "describe", Name(job), .. Scope(), "--format", "json"]);
         if (!result.Ok)
         {
             return IsNotFound(result.Stderr)
@@ -192,13 +192,13 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
                 : throw new InvalidOperationException($"gcloud could not describe Cloud Run job {job}: {result.Stderr.Trim()}");
         }
 
-        return TryParse(result.Stdout);
+        return TryParse(result.Stdout) is { } found ? found with { Name = job } : null;
     }
 
     /// <summary>Deletes the job, with its executions. A job that is already gone is fine.</summary>
     public async Task DeleteJobAsync(string job, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, ["run", "jobs", "delete", job, .. Scope()]);
+        var result = await RunAsync(ct, ["run", "jobs", "delete", Name(job), .. Scope()]);
         if (!result.Ok && !IsNotFound(result.Stderr))
         {
             throw new InvalidOperationException($"gcloud could not delete Cloud Run job {job}: {result.Stderr.Trim()}");
@@ -208,7 +208,7 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
     /// <summary>Starts one execution of a job without waiting (<c>run jobs execute --async</c>) and returns its name.</summary>
     public async Task<string> ExecuteJobAsync(string job, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, ["run", "jobs", "execute", job, .. Scope(), "--async", "--format", "json"]);
+        var result = await RunAsync(ct, ["run", "jobs", "execute", Name(job), .. Scope(), "--async", "--format", "json"]);
         if (!result.Ok)
         {
             throw new InvalidOperationException($"gcloud run jobs execute failed: {result.Stderr.Trim()}");
@@ -361,6 +361,18 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>The Cloud Run name of <paramref name="service"/>: see <see cref="CloudRunNames"/>.</summary>
+    public string Name(string service) => CloudRunNames.Resource(config.ServicePrefix, service);
+
+    /// <summary>
+    /// The listed services or jobs that are this prefix's, each named after the Aspire service it runs; the others
+    /// (another environment's, with another prefix) are left out.
+    /// </summary>
+    private IReadOnlyList<CloudRunServiceStatus> Ours(IEnumerable<CloudRunServiceStatus> listed)
+        => [.. listed.Select(s => CloudRunNames.Service(config.ServicePrefix, s.Name,
+                s.Labels.GetValueOrDefault(CloudRunManifestGenerator.ServiceLabel)) is { } service ? s with { Name = service } : null)
+            .OfType<CloudRunServiceStatus>()];
 
     private string[] Scope() => ["--project", config.ProjectId, "--region", config.Region];
 
