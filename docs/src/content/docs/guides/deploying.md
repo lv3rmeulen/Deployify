@@ -5,6 +5,18 @@ description: "The everyday loop: write artifacts, preview the change, deploy."
 
 See [Health-gated rollouts](/Deployify/guides/rollouts/) for what `apply` does while it deploys, and the [CLI reference](/Deployify/reference/cli/) for every option.
 
+## `ping`
+
+```bash
+deployify ping
+deployify ping --env prod
+```
+
+Checks that the environment's target can be reached with its settings and credentials: the cluster or API answers, and the command-line
+tools the target needs are there. Some targets check more, such as an upload's folder on [Host](/Deployify/targets/host/) and
+[IIS](/Deployify/targets/iis/). It doesn't read the AppHost or change anything, so you can run it before there is something to deploy. It
+exits with `1` and the reason when the target can't be reached.
+
 ## `generate`
 
 Writes artifacts (Nomad job files, Kubernetes YAML, Helm charts, `docker-compose.yml`, ECS task definitions, ACA specs) to `deployify-output/` without contacting the cluster. Use this as a standalone step in CI or to inspect outputs before planning.

@@ -34,6 +34,7 @@ internal static class CommandRunner
         PlanCommand.Build(),
         ApplyCommand.Build(),
         ValidateCommand.Build(),
+        PingCommand.Build(),
         DiffCommand.Build(),
         ExplainCommand.Build(),
         GraphCommand.Build(),

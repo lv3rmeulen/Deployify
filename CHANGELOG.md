@@ -13,6 +13,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- `deployify ping` checks that an environment's target can be reached with its settings and credentials, and says why when it can't
+  ([#78](https://github.com/lv3rmeulen/Deployify/issues/78)). The docs already mentioned it, but the command didn't exist. See
+  [ping](https://lv3rmeulen.github.io/Deployify/guides/deploying/#ping).
 - Docker Compose: a service gets labels, CPU and memory limits, a user, a pull policy, and any other Compose field Deployify doesn't manage
   itself ([#54](https://github.com/lv3rmeulen/Deployify/issues/54)), with `WithDeployifyCompose` in the AppHost or `compose.services` in an
   environment. It can join the network of a reverse proxy such as Traefik. A service with Aspire's own

@@ -34,6 +34,7 @@ public static class DeployifyCli
             DestroyCommand.Build(),
             StateCommand.Build(),
             PluginCommand.Build(),
+            PingCommand.Build(),
             UpdateCommand.Build(),
         };
 }
