@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -78,7 +76,9 @@ internal sealed class IisRemote(IisTargetConfig iis, ILogger logger, IProcessRun
         };
         request["sitesRoot"] = iis.SitesRoot;
 
-        var result = await processes.RunAsync(new ProcessSpec(shell, ShellArgs(ScriptPath(), action))
+        // A fresh private copy for every run: a shared file could have been put there by someone else.
+        using var script = PrivateScript.Write(ScriptFileName, Script);
+        var result = await processes.RunAsync(new ProcessSpec(shell, ShellArgs(script.Path, action))
         {
             Stdin = request.ToJsonString(),
             Log = logger,
@@ -129,26 +129,6 @@ internal sealed class IisRemote(IisTargetConfig iis, ILogger logger, IProcessRun
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// The embedded script, written once per version to the temp folder, so every command runs
-    /// the script this build of Deployify ships, whatever is in the output folder.
-    /// </summary>
-    private static string ScriptPath()
-    {
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Script)))[..12];
-        var dir = Path.Combine(Path.GetTempPath(), "deployify");
-        var path = Path.Combine(dir, $"deployify-iis-{hash}.ps1");
-        if (!File.Exists(path))
-        {
-            Directory.CreateDirectory(dir);
-            var temp = path + "." + Guid.NewGuid().ToString("N");
-            File.WriteAllText(temp, Script, new UTF8Encoding(false));
-            FileReplace.Replace(temp, path);
-        }
-
-        return path;
     }
 
     private static string LoadScript()
