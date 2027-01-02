@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- The app the IIS script tests deploy. Not part of Deployify.slnx: only the IIS workflow
+       publishes it, for win-x64. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <MinVerSkip>true</MinVerSkip>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>

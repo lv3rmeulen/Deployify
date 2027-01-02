@@ -50,6 +50,22 @@ public sealed class IisDeploymentTargetTests
     }
 
     [Fact]
+    public async Task Plan_UpdatesASite_WhoseFirstStartFailed()
+    {
+        // The server marks a new site as Deployify's before creating it; one that never started has no release.
+        var config = Fixtures.Config();
+        var output = Fixtures.TempDir();
+        Fixtures.FakePackage(output, "api");
+        var fake = Fixtures.Server(new { service = "api", environment = "prod", siteName = "prod-api", fingerprint = (string?)null, release = (string?)null, siteExists = true });
+
+        var diff = await Fixtures.Target(fake).DiffAsync(Fixtures.Manifest(), config, output, Ct);
+
+        var api = diff.Single(d => d.ServiceName == "api");
+        api.Kind.ShouldBe(DiffKind.Changed);
+        api.OldValue.ShouldBe("never started");
+    }
+
+    [Fact]
     public async Task Plan_IsUnknown_ForADeployedServiceThatWasNotPublishedHere()
     {
         var fake = Fixtures.Server(Live("api", "f"));

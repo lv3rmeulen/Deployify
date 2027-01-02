@@ -630,86 +630,65 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
-<<<<<<< HEAD
+- IIS: `apply` and rollback stop before changing anything when another site on the server has one of a site's bindings
+  ([#92](https://github.com/lv3rmeulen/Deployify/issues/92)). Every environment takes ports from `basePort` 8080, so two environments
+  on one server got the same bindings; IIS saved them and then couldn't start the second site. Environments that share a server
+  each need their own `basePort`.
+- IIS: a new site that fails to start (its port in use, for example) can be deployed again, destroyed and rolled back
+  ([#90](https://github.com/lv3rmeulen/Deployify/issues/90)). Its `deployify.json` marker was only written after a successful start,
+  so every later `apply`, `destroy` and rollback refused the site as not deployed by Deployify.
+- Google Cloud Run: two env vars that would share a Secret Manager secret stop `plan`, and `validate` reports them
+  ([#147](https://github.com/lv3rmeulen/Deployify/issues/147)). Secret names turn characters they can't hold into `-`, so service
+  `a-b`'s `C` and service `a`'s `b-C` were both `{prefix}-a-b-C`, and each deploy overwrote the other's value.
 - Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
   ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret
   parameter stopped `plan`. An environment that `env add --extends` switches to Cloud Run gets it too, unless it has another backend.
-=======
 - Google Cloud Run: a project number that couldn't be looked up is tried again next time
   ([#143](https://github.com/lv3rmeulen/Deployify/issues/143)). Before, a long-running process such as the control plane kept the
   failure, and every later plan or apply in that project stopped until it restarted.
->>>>>>> origin/main
-<<<<<<< HEAD
 - Google Cloud Run: a run-once job canceled with Ctrl+C, a canceled CI job or a lost state lock cancels its execution
   ([#138](https://github.com/lv3rmeulen/Deployify/issues/138)). Before, the migration went on running with nobody watching it.
-=======
-<<<<<<< HEAD
 - Google Cloud Run: `deployify logs --follow` no longer drops lines that Cloud Logging takes in late, or that share a time with the
   last line shown ([#140](https://github.com/lv3rmeulen/Deployify/issues/140)). Each look now starts a little before the newest line
   shown, and lines already shown are left out by their `insertId`.
-=======
-<<<<<<< HEAD
 - Google Cloud Run: `validate` and `ci` catch settings Cloud Run turns down, which failed only at apply
   ([#142](https://github.com/lv3rmeulen/Deployify/issues/142)): a service name that doesn't start with a letter or ends with `-`, a CPU
   limit under one CPU without `concurrency: 1`, an unknown `internalIngress` or `vpcEgress`, and a minimum number of instances above
   the maximum, or a maximum of 0.
-=======
-<<<<<<< HEAD
-<<<<<<< HEAD
 - Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed
   ([#136](https://github.com/lv3rmeulen/Deployify/issues/136)). A rollback only moves the traffic, so the spec label still matched,
   and the environment looked up to date while it ran the old revision. Settings changed in the console or with `gcloud` now show
   up too, as drift.
-=======
 - Google Cloud Run: a canary or blue-green rollout resumed by another process (the control plane after a restart, for example)
   moves the traffic at each step ([#135](https://github.com/lv3rmeulen/Deployify/issues/135)). The revision the candidate shares
   the traffic with was only kept in memory, so each step reported its share without changing the split, and the candidate went
   from 0% to 100% at the promotion. It now comes from the live split when it isn't known, and a step that can't tell fails.
->>>>>>> origin/main
-=======
->>>>>>> origin/main
 - Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
   `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
   compared with `Production`, so every service looked like another environment's and nothing was deleted.
->>>>>>> origin/main
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
 - Google Cloud Run: secrets kept in another project (`secrets.gcpSecretManager.projectId`) work
   ([#131](https://github.com/lv3rmeulen/Deployify/issues/131)). The spec named them by their bare name, which Cloud Run looks up in the
   service's own project, so the deploy failed. A revision now reads them through an alias that its `run.googleapis.com/secrets`
   annotation maps to the secret's full name, with the project's number looked up or taken from the new
   `secrets.gcpSecretManager.projectNumber`. Run-once jobs do the same. See
   [secrets](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/#secrets).
-=======
 - Google Cloud Run: `allowUnauthenticated: false` takes the Cloud Run Invoker role from `allUsers` again, so services that were open
   close ([#130](https://github.com/lv3rmeulen/Deployify/issues/130)). Before, the role was only ever granted. A grant or removal
   that fails now fails the service's deploy instead of logging a warning, since the service would turn every call away, or stay open.
->>>>>>> origin/main
-=======
-<<<<<<< HEAD
-=======
-<<<<<<< HEAD
 - Google Cloud Run: `validate` and `ci` stop when a service calls one with internal ingress and has no way to reach it, and `plan` and
   `generate` warn ([#128](https://github.com/lv3rmeulen/Deployify/issues/128)). With the default settings (`internalIngress: internal`
   and no VPC egress), the usual front end calling an API was deployed, and every call was turned away. See
   [Google Cloud Run](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/).
-=======
->>>>>>> origin/main
 - Google Cloud Run: `apply` no longer writes a new version of every secret, and so a new revision of every service, each time it
   runs ([#126](https://github.com/lv3rmeulen/Deployify/issues/126)). The value read back for the comparison had a line break added,
   so it never matched. Values are now read exactly as stored, line breaks included, and the version comes with the value, which
   saves a call per secret.
->>>>>>> origin/main
-=======
->>>>>>> origin/main
 - Google Cloud Run: a PR environment no longer deploys over its base, and destroying it no longer deletes the base's services
   ([#125](https://github.com/lv3rmeulen/Deployify/issues/125)). Services and jobs are named `{servicePrefix}-{service}` with the new
   `cloudrun.servicePrefix`, which an environment added with `env add --extends` gets for itself, and `env set --cloudrun-service-prefix`
   changes. `apply` stops before changing anything when a service of the same name belongs to another environment or isn't
   Deployify's. Services get a `deployify-service` label, so the first `plan` with this version shows each one as changed. See
   [sharing a project](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/#sharing-a-project).
->>>>>>> origin/main
 - Docker Compose: a rollback restores a service's arguments, mounts, ports, files, health check and labels too
   ([#77](https://github.com/lv3rmeulen/Deployify/issues/77)). Before, only its image and environment came back, and the rest came from
   the new version, so a rollback failed when that was what broke the service. Each deploy now saves the service for this, so it works
@@ -1798,6 +1777,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   afterward ([#95](https://github.com/lv3rmeulen/Deployify/issues/95)). It used to go to a shared `deployify` folder in the temp folder
   under a name that was the same for everyone, and a file already there was run as is. On a shared Linux machine, another user could
   put their own script there, and it got the WinRM password and every secret. A second user on the same machine also couldn't deploy.
+- Host: on Linux, units set `NoNewPrivileges=yes`, so code running in a service can no longer use the deploy user's `sudo` rights
+  to start a unit as root ([#152](https://github.com/lv3rmeulen/Deployify/issues/152)). They also set `ProtectSystem=full` and
+  `PrivateTmp=yes`. **An app that writes to `/usr`, `/boot` or `/etc`, or shares files with other programs through `/tmp`, stops
+  working.** Every service restarts once at its next deploy, because its unit changes.
+- Host: on Windows, the releases folder of each service is closed to everyone but Administrators and SYSTEM, and the service's account
+  can only read and run it ([#151](https://github.com/lv3rmeulen/Deployify/issues/151)). It used to inherit the root's permissions, and
+  `C:\` lets every signed-in user modify what is created below it, so anyone who could sign in could replace the executable a
+  service runs. Services deployed before are fixed at their next deploy.
 - Aspire Dashboard: the port that takes telemetry is no longer an external endpoint
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). It has no authentication, and Docker Compose published it on every
   address of the Docker host. **Anything outside the deployment that sends telemetry to it stops working**; on Compose,
