@@ -143,7 +143,7 @@ public sealed partial class CloudRunDeploymentTarget : IJobTarget
     {
         try
         {
-            var filter = $"resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"{job}\" AND " +
+            var filter = $"resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"{client.Name(job)}\" AND " +
                          $"resource.labels.location=\"{cfg.Region}\" AND labels.\"run.googleapis.com/execution_name\"=\"{execution}\"";
             var lines = CloudRunLogs.Parse(await client.ReadLogsAsync(filter, 50, longAgo: false, CancellationToken.None))
                 .Select(l => l.Text).Reverse().ToList();

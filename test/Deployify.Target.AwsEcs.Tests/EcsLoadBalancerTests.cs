@@ -111,6 +111,7 @@ public sealed class EcsLoadBalancerTests
         config.TargetConfig["ecs"] = JsonSerializer.SerializeToElement(ecs);
         using var dir = new EcsFixtures.TempDir();
         var fake = new FakeProcessRunner()
+            .When(["describe-clusters"], new ProcessResult(0, """{"clusters":[{"status":"ACTIVE"}]}""", ""))
             .When(["register-task-definition"], new ProcessResult(0, """{"taskDefinition":{"taskDefinitionArn":"arn:td/web:1"}}""", ""))
             .When(["list-services"], new ProcessResult(0, """{"serviceArns":[]}""", ""))
             .When(["create-service"], new ProcessResult(0, """{"service":{"serviceArn":"arn:svc/web"}}""", ""));
