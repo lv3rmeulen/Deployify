@@ -226,6 +226,19 @@ public sealed class LinuxScriptTests : IDisposable
     }
 
     [Fact]
+    public async Task ARunOnceJobsLog_IsOwnerOnlyWhileItRuns()
+    {
+        RequireLinux();
+        var release = Release("aaaa");
+        // The job looks at its own log while it runs.
+        File.WriteAllText(Path.Combine(release.PackageDirectory, "Api"), "#!/bin/sh\nstat -c %a ../run-*.log\n");
+
+        var run = await Host().RunOnceAsync(release, TimeSpan.FromMinutes(1), Ct);
+
+        run.Output.ShouldBe("600");
+    }
+
+    [Fact]
     public async Task Prepare_RefusesAFolderDeployifyDidntCreate()
     {
         RequireLinux();
