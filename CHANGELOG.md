@@ -630,6 +630,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- IIS: `apply` and rollback stop before changing anything when another site on the server has one of a site's bindings
+  ([#92](https://github.com/lv3rmeulen/Deployify/issues/92)). Every environment takes ports from `basePort` 8080, so two environments
+  on one server got the same bindings; IIS saved them and then couldn't start the second site. Environments that share a server
+  each need their own `basePort`.
 - IIS: a new site that fails to start (its port in use, for example) can be deployed again, destroyed and rolled back
   ([#90](https://github.com/lv3rmeulen/Deployify/issues/90)). Its `deployify.json` marker was only written after a successful start,
   so every later `apply`, `destroy` and rollback refused the site as not deployed by Deployify.

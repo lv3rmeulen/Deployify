@@ -160,6 +160,30 @@ Describe 'A new site that fails to start' {
     }
 }
 
+Describe 'Binding clashes' {
+    It 'refuses a port another site has, before changing anything' {
+        New-ManualSite 'manual-clash' 18107
+        { Publish-TestSite (New-TestSite 'clash' 18107) } | Should -Throw "*taken by site 'manual-clash'*"
+        Test-IisSite 'test-clash' | Should -BeFalse
+        @((Invoke-Iis 'List').services) | Where-Object { $_.siteName -eq 'test-clash' } | Should -BeNullOrEmpty
+    }
+
+    It 'refuses a second environment on the same ports' {
+        Publish-TestSite (New-TestSite 'shared' 18108) | Out-Null
+        { Publish-TestSite (New-TestSite 'shared' 18108 -Environment 'other') } | Should -Throw '*iis.basePort*'
+        Test-IisSite 'other-shared' | Should -BeFalse
+    }
+
+    It 'lets another site have the same port for another host name' {
+        $site = New-TestSite 'named' 18109
+        $site.bindings = @(@{ protocol = 'http'; port = 18109; hostName = 'named.example.test' })
+        Publish-TestSite $site | Out-Null
+        $other = New-TestSite 'named' 18109 -Environment 'other'
+        $other.bindings = @(@{ protocol = 'http'; port = 18109; hostName = 'other.example.test' })
+        (Publish-TestSite $other).changed | Should -BeTrue
+    }
+}
+
 Describe 'Delete' {
     It 'removes the site, its application pool and its folder' {
         $site = New-TestSite 'gone' 18104
