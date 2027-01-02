@@ -967,6 +967,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   after their secrets changed or were restored gives kubectl's reason.
 - On Azure Container Apps, the warning that a revision could not be restarted after its secrets changed or were
   restored gives the Azure CLI's reason.
+- AWS ECS: canceling a run (Ctrl+C, a canceled CI job) stops the run-once job's task
+  ([#148](https://github.com/lv3rmeulen/Deployify/issues/148)). It went on in the cluster with nobody watching it, and the next
+  `apply` could start a second one next to it.
 - The resource server always gives the Aspire dashboard a creation time. A resource without one made the
   dashboard stop showing resources. The built-in targets always have one; a source that doesn't know it can now
   leave it out.
