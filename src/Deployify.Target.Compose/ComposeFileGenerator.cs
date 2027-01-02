@@ -185,13 +185,58 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
                 svc.Profiles = resource.IsBuiltImage ? ["prod"] : ["dev", "prod"];
             }
 
+            await ApplySettingsAsync(svc, resource, composeConfig, resolver, ct);
             services.Add(svc);
+        }
+
+        foreach (var listed in (composeConfig.Services?.Keys ?? Enumerable.Empty<string>()).Where(s =>
+                     !manifest.Resources.Any(r => string.Equals(r.Key, s, StringComparison.OrdinalIgnoreCase))))
+        {
+            if (_warned.Add($"services:{listed}"))
+            {
+                logger?.LogWarning("compose.services has settings for '{Service}', but the AppHost has no such resource.", listed);
+            }
         }
 
         CheckReplicas(services, composeConfig);
         AssignHostPorts(services, composeConfig);
         Unresolved = [.. resolver.Unresolved];
         return services;
+    }
+
+    /// <summary>
+    /// The service's own settings: the AppHost's (<c>WithDeployifyCompose</c>), then the environment's
+    /// (<c>compose.services</c>), each over what is there already.
+    /// </summary>
+    private async Task ApplySettingsAsync(
+        ComposeService svc, AspireResource resource, ComposeTargetConfig composeConfig, PlaceholderResolver resolver, CancellationToken ct)
+    {
+        if (AspireCustomizations.Has(resource, AspireCustomizations.Compose) && _warned.Add($"customized:{svc.Name}"))
+        {
+            logger?.LogWarning(
+                "{Service} is customized with {Method} in the AppHost, which only Aspire's own Docker Compose deployment applies. Deployify leaves " +
+                "it out; use WithDeployifyCompose in the AppHost or compose.services instead.", svc.Name, AspireCustomizations.Compose);
+        }
+
+        var environment = composeConfig.Services?.FirstOrDefault(s => string.Equals(s.Key, svc.Name, StringComparison.OrdinalIgnoreCase)).Value;
+        foreach (var settings in new[] { ComposeServiceSettings.FromManifest(resource), environment }.OfType<ComposeServiceSettings>())
+        {
+            var fields = settings.ToFields(svc.Name);
+            await ComposeServiceSettings.ResolveAsync(fields, async text =>
+            {
+                var value = await resolver.Expressions.ResolveAsync(text, ct);
+                if (value.IsSecret)
+                {
+                    svc.SecretSettings.Add(value);
+                }
+
+                return value;
+            }, Argument);
+            if (fields.Count > 0)
+            {
+                svc.Settings.Add(fields);
+            }
+        }
     }
 
     /// <summary>Placeholders from the last <see cref="Generate"/> call that could not be resolved.</summary>
@@ -344,7 +389,10 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         }
 
         // A blank line between services, as people write Compose files by hand.
-        var servicesYaml = YamlWriter.SnakeCase.Serialize(new ComposeFileServices { Services = services });
+        var model = new ComposeFileServices { Services = services };
+        var servicesYaml = services.Values.Any(s => s.Settings.Count > 0)
+            ? YamlWriter.SnakeCase.Serialize(model, root => ComposeSettingsOverlay.Apply(root, services))
+            : YamlWriter.SnakeCase.Serialize(model);
         sb.Append('\n').Append(ServiceStart().Replace(servicesYaml, "\n$0").Replace("services:\n\n", "services:\n"));
         if (volumes.Count > 0)
         {
@@ -358,7 +406,8 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
 
         sb.Append('\n').Append(YamlWriter.SnakeCase.Serialize(new ComposeFileNetworks
         {
-            Networks = new Dictionary<string, ComposeNetworkDefinition>(StringComparer.Ordinal) { [cfg.ProjectName] = new ComposeNetworkDefinition { External = true } }
+            Networks = ComposeSettingsOverlay.ExtraNetworks(services.Values).Prepend(cfg.ProjectName).Distinct(StringComparer.Ordinal)
+                .ToDictionary(n => n, _ => new ComposeNetworkDefinition { External = true }, StringComparer.Ordinal)
         }));
         return sb.ToString();
     }
@@ -390,6 +439,8 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
 
         services[svc.Name] = new ComposeServiceDefinition
         {
+            Settings = svc.Settings,
+            IsJob = svc.IsJob,
             Image = ImageReference.Format(svc.Image!, svc.ImageTag),
             Entrypoint = svc.Entrypoint is { } entrypoint ? [Argument(entrypoint)] : null,
             Command = svc.Args.Count > 0 ? [.. svc.Args.Select(Argument)] : null,
@@ -466,6 +517,12 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
                      .SelectMany(s => s.Args.Append(s.Entrypoint).OfType<ResolvedValue>().Concat(s.Files.Select(f => f.Content)))
                      .Where(v => v.IsSecret)
                      .SelectMany(v => v.Parameters))
+        {
+            result[ResolvedEnvironment.VariableName(part)] = part.Value;
+        }
+
+        // And those in the services' own settings.
+        foreach (var part in services.SelectMany(s => s.SecretSettings).SelectMany(v => v.Parameters))
         {
             result[ResolvedEnvironment.VariableName(part)] = part.Value;
         }

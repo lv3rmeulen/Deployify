@@ -9,6 +9,7 @@ using Aspire.Hosting.Publishing;
 using Deployify.Core.Jobs;
 using Deployify.Core.Models;
 using Deployify.Target.AzureContainerApps;
+using Deployify.Target.Compose;
 using Deployify.Target.Kubernetes;
 
 namespace Deployify.Hosting;
@@ -18,6 +19,9 @@ internal sealed record DeployifyContainerAppAnnotation(Action<AcaServiceSettings
 
 /// <summary>A callback from <c>WithDeployifyKubernetes</c>.</summary>
 internal sealed record DeployifyKubernetesAnnotation(Action<KubernetesServiceSettings> Configure) : IResourceAnnotation;
+
+/// <summary>A callback from <c>WithDeployifyCompose</c>.</summary>
+internal sealed record DeployifyComposeAnnotation(Action<ComposeServiceSettings> Configure) : IResourceAnnotation;
 
 /// <summary>The cron expression of <c>WithDeployifySchedule</c>.</summary>
 internal sealed record DeployifyScheduleAnnotation(string Cron) : IResourceAnnotation;
@@ -29,6 +33,9 @@ internal sealed record DeployifyScheduleAnnotation(string Cron) : IResourceAnnot
 /// </summary>
 internal static class DeployifyTargetSettings
 {
+    /// <summary>What <c>PublishAsDockerComposeService</c>, of <c>Aspire.Hosting.Docker</c>, puts on a resource. Handled as the one below.</summary>
+    private const string ComposeCustomization = "Aspire.Hosting.Docker.DockerComposeServiceCustomizationAnnotation";
+
     /// <summary>
     /// What Aspire's <c>PublishAsKubernetesService</c> puts on a resource: a callback Deployify can't apply, but warns
     /// about. By name, so an AppHost without <c>Aspire.Hosting.Kubernetes</c> doesn't get that package from Deployify.
@@ -42,6 +49,7 @@ internal static class DeployifyTargetSettings
         var otlp = new JsonObject();
         var containerApps = new JsonObject();
         var kubernetes = new JsonObject();
+        var compose = new JsonObject();
         var schedules = new JsonObject();
         var customizations = new JsonObject();
         foreach (var resource in resources.OrderBy(r => r.Name, StringComparer.Ordinal))
@@ -93,9 +101,33 @@ internal static class DeployifyTargetSettings
                 kubernetes[resource.Name] = settings.ToManifest();
             }
 
-            if (resource.Annotations.Any(a => a.GetType().FullName == KubernetesCustomization))
+            var composeCallbacks = resource.Annotations.OfType<DeployifyComposeAnnotation>().ToList();
+            if (composeCallbacks.Count > 0)
             {
-                customizations[resource.Name] = new JsonArray(AspireCustomizations.Kubernetes);
+                var settings = new ComposeServiceSettings();
+                foreach (var callback in composeCallbacks)
+                {
+                    callback.Configure(settings);
+                }
+
+                compose[resource.Name] = settings.ToManifest();
+            }
+
+            var customized = new JsonArray();
+            foreach (var (annotation, method) in new[]
+                     {
+                         (KubernetesCustomization, AspireCustomizations.Kubernetes), (ComposeCustomization, AspireCustomizations.Compose)
+                     })
+            {
+                if (resource.Annotations.Any(a => a.GetType().FullName == annotation))
+                {
+                    customized.Add(method);
+                }
+            }
+
+            if (customized.Count > 0)
+            {
+                customizations[resource.Name] = customized;
             }
         }
 
@@ -128,6 +160,11 @@ internal static class DeployifyTargetSettings
         if (kubernetes.Count > 0)
         {
             all[KubernetesServiceSettings.ManifestKey] = kubernetes;
+        }
+
+        if (compose.Count > 0)
+        {
+            all[ComposeServiceSettings.ManifestKey] = compose;
         }
 
         if (customizations.Count > 0)

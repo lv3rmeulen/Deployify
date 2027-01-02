@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Text.Json.Nodes;
 using Deployify.Yaml;
+using YamlDotNet.Serialization;
 
 namespace Deployify.Target.Compose;
 
@@ -30,6 +32,14 @@ internal sealed class ComposeFileNetworks
 
 internal sealed class ComposeServiceDefinition
 {
+    /// <summary>The service's own settings, which <see cref="ComposeSettingsOverlay"/> lays over the fields below.</summary>
+    [YamlIgnore]
+    public IReadOnlyList<JsonObject> Settings { get; init; } = [];
+
+    /// <summary>True for a run-once job's own compose file.</summary>
+    [YamlIgnore]
+    public bool IsJob { get; init; }
+
     public required Quoted Image { get; init; }
     public List<string>? Entrypoint { get; init; }
     public List<string>? Command { get; init; }

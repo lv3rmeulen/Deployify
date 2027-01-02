@@ -36,6 +36,7 @@ public sealed partial class ComposeDeploymentTarget : IJobTarget
         }
 
         // Started by Deployify after what it needs is up; it must not come back on its own.
+        svc.IsJob = true;
         svc.RestartPolicy = "no";
         svc.DependsOn = [];
         svc.Ports = [];

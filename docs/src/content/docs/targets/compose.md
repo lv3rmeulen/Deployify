@@ -54,6 +54,7 @@ Files of a service that's no longer in the AppHost are deleted. Don't commit any
 | `basePort` | `8080` | The first port given to an endpoint that has none in the AppHost. |
 | `volumes` | none | More named volumes, with their driver; see [Volumes](#volumes). |
 | `bindMounts` | none | More mounts per service, in Compose's short syntax; see [Volumes](#volumes). |
+| `services` | none | Settings for single services; see [Settings per service](#settings-per-service). |
 | `generateMergedFile` | `true` | Deprecated and ignored: `compose.yml` is always written. |
 | `outputPath` | | Deprecated and not used: files go to the environment's `outputPath`. |
 
@@ -72,6 +73,69 @@ AppHost. It is off by default: Compose runs the check inside the container, so t
 default images have one, chiseled images don't, and a container without one would always be unhealthy.
 
 Only the `Rolling` strategy is available: there's no traffic splitting on one host. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).
+
+## Settings per service
+
+A service gets Compose fields of its own in the AppHost, with the [Deployify.Hosting](/Deployify/guides/aspire-deploy/) package:
+
+```csharp
+using System.Text.Json.Nodes;
+
+builder.AddDotnetProject("web", "../Web/Web.csproj")
+    .WithDeployifyCompose(compose =>
+    {
+        compose.Memory = "512m";
+        compose.Labels["traefik.enable"] = "true";
+        compose.Labels["traefik.http.routers.web.rule"] = "Host(`shop.example.com`)";
+
+        // Any other field, by its name in the Compose file format.
+        compose.Service["networks"] = new JsonArray("traefik");
+        compose.Service["cap_drop"] = new JsonArray("ALL");
+    });
+
+builder.AddDeployify();
+```
+
+`AddDeployify()` writes the settings into the manifest, so they apply to `aspire deploy` and to Deployify's own CLI. Other
+targets ignore them.
+
+An environment changes them, or sets them without an AppHost callback, in `services`. It wins over the AppHost:
+
+```json
+"compose": {
+  "services": {
+    "web": {
+      "memory": "2g",
+      "service": { "logging": { "driver": "json-file", "options": { "max-size": "10m" } } }
+    }
+  }
+}
+```
+
+| In the AppHost | In `services` | Compose field |
+|---|---|---|
+| `Cpus`, `Memory` | `cpus`, `memory` | `cpus`, `mem_limit`: the most a container gets, as text (`"0.5"`, `"512m"`) |
+| `User` | `user` | `user` |
+| `PullPolicy` | `pullPolicy` | `pull_policy` |
+| `Labels` | `labels` | `labels` |
+| `Service` | `service` | Anything else: `cap_add`, `logging`, `extra_hosts`, `healthcheck`, `networks`, … |
+
+- The names and shapes are those of the [Compose file format](https://docs.docker.com/reference/compose-file/services/).
+  Deployify doesn't know them all, so run `deployify validate` to have Compose check what you set.
+- Objects merge with what Deployify generates, other values and lists replace it, and `null` removes a field.
+- `networks` is added to the project's network, which the service needs to reach the others. Such a network must exist already, as the one
+  of a reverse proxy in another Compose project does. For Traefik, also set its `traefik.docker.network` label, since
+  the service is on two networks.
+- A string can hold a parameter: `token.Resource.ValueExpression` for `var token = builder.AddParameter("token", secret: true)`.
+  A secret one is a `${...}` reference in `compose.yml`, but anyone who can use Docker on the host can read a container's
+  labels. A `$` is a plain dollar, not a Compose variable.
+- Fields Deployify manages itself stop the run, with what to use instead: `image`, `build`, `container_name`, `environment`, `env_file`, `ports`,
+  `volumes`, `configs`, `secrets`, `depends_on`, `network_mode`, `profiles`, `scale`, `deploy.replicas` and `extends`.
+- A run-once job takes them too, except `restart`, `healthcheck` and `deploy`. A Dapr sidecar doesn't.
+
+`PublishAsDockerComposeService` in the AppHost (from `Aspire.Hosting.Docker`) changes the compose file that Aspire's own
+deployment generates. Deployify generates its own, so it leaves those changes out and, with `AddDeployify()`, warns
+for each service that has them.
 
 ## Network
 
