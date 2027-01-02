@@ -447,14 +447,8 @@ public sealed partial class ComposeDeploymentTarget(
         }
     }
 
-    private static async Task WriteOwnerOnlyAsync(string path, string content, CancellationToken ct)
-    {
-        await File.WriteAllTextAsync(path, content, ct);
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
-    }
+    private static Task WriteOwnerOnlyAsync(string path, string content, CancellationToken ct)
+        => ComposeFileGenerator.WriteSecretFileAsync(path, content, ct);
 
     public async Task<AppliedRevision> ApplyServiceAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, string service,

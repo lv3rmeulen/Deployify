@@ -1488,6 +1488,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- Docker Compose: the `.env` files that hold secrets are owner-only from the moment they exist
+  ([#19](https://github.com/lv3rmeulen/Deployify/issues/19)); before, a file was written first and restricted afterward,
+  so others could read it in between. The files of a service no longer in the AppHost, with its secrets, are now
+  deleted, and so is an `.env` file nothing uses any more (after switching `generateEnvFile`, say). The same goes for
+  the rollback files that hold a service's environment.
 - Docker Compose publishes only the endpoints the AppHost marks external (`WithExternalHttpEndpoints()`, `isExternal: true`)
   on the Docker host. Before, it published every endpoint on every address, a database's too, and Docker's own firewall
   rules put them past a host firewall such as ufw. **The next apply takes the other ports off the host**: services still
