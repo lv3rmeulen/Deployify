@@ -643,6 +643,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   shown, and lines already shown are left out by their `insertId`.
 =======
 <<<<<<< HEAD
+- Google Cloud Run: `validate` and `ci` catch settings Cloud Run turns down, which failed only at apply
+  ([#142](https://github.com/lv3rmeulen/Deployify/issues/142)): a service name that doesn't start with a letter or ends with `-`, a CPU
+  limit under one CPU without `concurrency: 1`, an unknown `internalIngress` or `vpcEgress`, and a minimum number of instances above
+  the maximum, or a maximum of 0.
+=======
+<<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed
   ([#136](https://github.com/lv3rmeulen/Deployify/issues/136)). A rollback only moves the traffic, so the spec label still matched,
