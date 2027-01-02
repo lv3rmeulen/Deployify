@@ -577,6 +577,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: a service's `count` runs that many containers (`deploy.replicas`)
+  ([#14](https://github.com/lv3rmeulen/Deployify/issues/14)). Before, Compose always ran one, while `explain` showed the
+  count. A count above 1 stops plan for a service that publishes a port on the Docker host, or has a Dapr sidecar: only one
+  container can have a host port, and a sidecar shares one container's network. A count of 0 stops the service.
 - Docker Compose: a Dapr sidecar is recreated with its app during a health-gated rollout and its rollback
   ([#13](https://github.com/lv3rmeulen/Deployify/issues/13)). The sidecar shares the network of the container it started
   with, so once the app was replaced on its own, the sidecar and the app couldn't reach each other. A sidecar is now also

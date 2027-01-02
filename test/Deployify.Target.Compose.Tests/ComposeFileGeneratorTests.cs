@@ -303,6 +303,47 @@ public sealed class ComposeFileGeneratorTests
         published["pg-public"].ShouldBe("5432:5432/tcp");
     }
 
+    private async Task<string> MergedWithCountAsync(AspireManifest manifest, string service, int count, ComposeTargetConfig cfg)
+    {
+        var config = Fixtures.ComposeConfig();
+        config.ServiceOverrides[service] = new ServiceOverride { Count = count };
+        using var dir = new TempDir();
+        var svcs = await _sut.GenerateAsync(manifest, config, cfg, TestContext.Current.CancellationToken);
+        return await File.ReadAllTextAsync(await _sut.WriteMergedFileAsync(svcs, dir.Path, cfg, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>Before, the count was read and shown by explain, but Compose always ran one container (#14).</summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(0)]
+    public async Task TheCount_IsWrittenAsReplicas(int count)
+        => (await MergedWithCountAsync(Containers(("worker", Tcp(9000))), "worker", count, Cfg()))
+            .ShouldContain($"deploy:\n      replicas: {count}");
+
+    [Fact]
+    public async Task ACountOfOne_WritesNoDeploySection()
+        => (await MergedWithCountAsync(Containers(("worker", Tcp(9000))), "worker", 1, Cfg())).ShouldNotContain("deploy:");
+
+    [Fact]
+    public async Task ACountAboveOne_WithAPublishedPort_IsRefused()
+    {
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
+            MergedWithCountAsync(Containers(("web", Tcp(8080, external: true))), "web", 2, Cfg()));
+
+        ex.Message.ShouldContain("web has a count of 2, but publishes 8080/tcp on the Docker host");
+    }
+
+    [Fact]
+    public async Task ACountAboveOne_WithADaprSidecar_IsRefused()
+    {
+        var manifest = Containers(("worker", Tcp(9000)));
+        manifest.Resources["worker"].Annotations = new() { ["dapr/enabled"] = "true" };
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => MergedWithCountAsync(manifest, "worker", 2, Cfg()));
+
+        ex.Message.ShouldContain("Dapr sidecar");
+    }
+
     /// <summary>With the dev profile, a container with a Dapr sidecar started without it (#13).</summary>
     [Fact]
     public async Task ADaprSidecar_IsInItsAppsProfiles()

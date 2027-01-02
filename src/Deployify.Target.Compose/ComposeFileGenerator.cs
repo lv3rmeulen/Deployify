@@ -141,6 +141,7 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
             services.Add(svc);
         }
 
+        CheckReplicas(services, composeConfig);
         AssignHostPorts(services, composeConfig);
         Unresolved = [.. resolver.Unresolved];
         return services;
@@ -324,6 +325,7 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
                     .. svc.BindMounts
                 ]
                 : null,
+            Deploy = svc.Replicas == 1 ? null : new ComposeDeploy { Replicas = svc.Replicas },
             Healthcheck = Healthcheck(svc),
             Networks = [cfg.ProjectName],
             // Wait for the container to start. (A service_healthy condition would need an
@@ -420,6 +422,29 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
     private static bool HasEnv(ComposeService svc) => svc.Env.Count > 0 || svc.SecretEnv.Count > 0;
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Refuses a <c>count</c> Compose can't run: every container of a service would publish the same host
+    /// port, and a Dapr sidecar shares the network of one container only. A count of 0 stops the service.
+    /// </summary>
+    internal static void CheckReplicas(IReadOnlyList<ComposeService> services, ComposeTargetConfig cfg)
+    {
+        foreach (var svc in services.Where(s => s.Replicas > 1))
+        {
+            if (svc.Ports.FirstOrDefault(p => PortMapping(p, cfg) is not null) is { } port)
+            {
+                throw new InvalidOperationException(
+                    $"{svc.Name} has a count of {svc.Replicas}, but publishes {port.ContainerPort}/{port.Protocol} on the Docker host, " +
+                    "where only one container can have a port. Use a count of 1, or publish no port (services reach it by name).");
+            }
+
+            if (svc.DaprEnabled)
+            {
+                throw new InvalidOperationException(
+                    $"{svc.Name} has a count of {svc.Replicas} and a Dapr sidecar, which shares the network of one container only. Use a count of 1.");
+            }
+        }
+    }
 
     /// <summary>
     /// Gives every published port a host port of its own. Containers listen on their own ports, so two
