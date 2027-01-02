@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -226,6 +228,79 @@ public sealed class ComposeFileGeneratorTests
 
         yaml.ShouldContain("\"127.0.0.1:5432:5432/tcp\"");
         yaml.ShouldContain("\"8080:8080/tcp\"");
+    }
+
+    /// <summary>Resources named by the key, each with one binding.</summary>
+    private static AspireManifest Containers(params (string Name, AspireBinding Binding)[] resources) => new()
+    {
+        Resources = resources.ToDictionary(
+            r => r.Name,
+            r => new AspireResource
+            {
+                Type = "container.v0", Image = "docker.io/library/postgres:17",
+                Bindings = new() { ["tcp"] = r.Binding }
+            })
+    };
+
+    private static AspireBinding Tcp(int targetPort, int? port = null, bool external = false, string protocol = "tcp")
+        => new() { Scheme = "tcp", Protocol = protocol, TargetPort = targetPort, Port = port, IsExternal = external };
+
+    private async Task<Dictionary<string, string>> PublishedAsync(AspireManifest manifest, ComposeTargetConfig cfg)
+    {
+        var svcs = await _sut.GenerateAsync(manifest, Fixtures.ComposeConfig(), cfg, TestContext.Current.CancellationToken);
+        return svcs.ToDictionary(s => s.Name, s => string.Join(",", s.Ports.Select(p => ComposeFileGenerator.PortMapping(p, cfg) ?? "-")));
+    }
+
+    /// <summary>Two databases on 5432 inside their containers can't both have the host's 5432.</summary>
+    [Fact]
+    public async Task TwoPublishedPorts_OnTheSameContainerPort_GetDifferentHostPorts()
+    {
+        var cfg = Cfg();
+        cfg.PublishInternalPorts = true;
+
+        var published = await PublishedAsync(Containers(("pg", Tcp(5432)), ("pg2", Tcp(5432))), cfg);
+
+        published["pg"].ShouldBe("127.0.0.1:5432:5432/tcp");
+        published["pg2"].ShouldBe("127.0.0.1:5433:5432/tcp");
+    }
+
+    [Fact]
+    public async Task AHostPortFromTheAppHost_IsKept_AndOthersMoveAroundIt()
+    {
+        var published = await PublishedAsync(
+            Containers(("web", Tcp(8080, external: true)), ("api", Tcp(5000, port: 8080, external: true))), Cfg());
+
+        published["api"].ShouldBe("8080:5000/tcp");
+        published["web"].ShouldBe("8081:8080/tcp");
+    }
+
+    [Fact]
+    public async Task TwoResources_AskingForTheSameHostPort_StopTheRun()
+    {
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => PublishedAsync(
+            Containers(("a", Tcp(80, port: 8080, external: true)), ("b", Tcp(81, port: 8080, external: true))), Cfg()));
+
+        ex.Message.ShouldContain("a and b both publish host port 8080/tcp");
+    }
+
+    [Fact]
+    public async Task TcpAndUdp_OnOneNumber_DontCollide()
+    {
+        var published = await PublishedAsync(
+            Containers(("dns", Tcp(53, external: true)), ("dns-udp", Tcp(53, external: true, protocol: "udp"))), Cfg());
+
+        published["dns"].ShouldBe("53:53/tcp");
+        published["dns-udp"].ShouldBe("53:53/udp");
+    }
+
+    /// <summary>An internal port that isn't published takes no host port away from a published one.</summary>
+    [Fact]
+    public async Task UnpublishedPorts_DontTakeHostPorts()
+    {
+        var published = await PublishedAsync(Containers(("pg", Tcp(5432)), ("pg-public", Tcp(5432, external: true))), Cfg());
+
+        published["pg"].ShouldBe("-");
+        published["pg-public"].ShouldBe("5432:5432/tcp");
     }
 
     [Fact]

@@ -78,6 +78,7 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
                         HostPort = port,
                         ContainerPort = port,
                         Protocol = binding.Protocol?.ToLowerInvariant() == "udp" ? "udp" : "tcp",
+                        RequestedHostPort = binding.Port,
                         IsHttp = binding.IsHttp,
                         IsExternal = binding.IsExternal
                     });
@@ -141,6 +142,7 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
             services.Add(svc);
         }
 
+        AssignHostPorts(services, composeConfig);
         Unresolved = [.. resolver.Unresolved];
         return services;
     }
@@ -401,6 +403,64 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
     private static bool HasEnv(ComposeService svc) => svc.Env.Count > 0 || svc.SecretEnv.Count > 0;
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Gives every published port a host port of its own. Containers listen on their own ports, so two
+    /// databases can both use 5432 inside, but the Docker host has one 5432 (per protocol; loopback and
+    /// every-address publishing share it). A host port the AppHost asks for (<c>port</c>) is kept, and
+    /// two that ask for the same one stop the run. Any other port keeps its container port on the host
+    /// when that's free, and otherwise takes the next free one above it, with a warning. Ports are
+    /// handed out in manifest order, so the same manifest always gets the same host ports. Services
+    /// reach each other over the project network on container ports, so this changes nothing for them.
+    /// </summary>
+    internal void AssignHostPorts(IReadOnlyList<ComposeService> services, ComposeTargetConfig cfg)
+    {
+        var published = services
+            .SelectMany(s => s.Ports.Select(p => (Service: s.Name, Port: p)))
+            .Where(x => PortMapping(x.Port, cfg) is not null)
+            .ToList();
+        var owners = new Dictionary<(int Port, string Protocol), string>();
+
+        foreach (var (service, port) in published.Where(x => x.Port.RequestedHostPort is not null))
+        {
+            var key = (port.RequestedHostPort!.Value, port.Protocol);
+            if (owners.TryGetValue(key, out var owner))
+            {
+                throw new InvalidOperationException(
+                    $"{owner} and {service} both publish host port {key.Item1}/{key.Protocol} (the port of an endpoint in the AppHost), " +
+                    "and the Docker host has only one. Give one of them another port.");
+            }
+
+            owners[key] = service;
+            port.HostPort = key.Item1;
+        }
+
+        foreach (var (service, port) in published.Where(x => x.Port.RequestedHostPort is null))
+        {
+            var hostPort = port.ContainerPort;
+            while (owners.ContainsKey((hostPort, port.Protocol)))
+            {
+                hostPort++;
+            }
+
+            if (hostPort > 65535)
+            {
+                throw new InvalidOperationException(
+                    $"No free host port above {port.ContainerPort}/{port.Protocol} is left for {service}.");
+            }
+
+            if (hostPort != port.ContainerPort && _warned.Add($"port:{service}:{port.ContainerPort}/{port.Protocol}"))
+            {
+                logger?.LogWarning(
+                    "{Service} publishes {ContainerPort}/{Protocol} on host port {HostPort}: {Owner} already publishes that port. " +
+                    "Set the endpoint's port in the AppHost to choose the host port.",
+                    service, port.ContainerPort, port.Protocol, hostPort, owners[(port.ContainerPort, port.Protocol)]);
+            }
+
+            owners[(hostPort, port.Protocol)] = service;
+            port.HostPort = hostPort;
+        }
+    }
 
     /// <summary>
     /// The Compose <c>ports</c> entry for a port, or null when it isn't published. An external endpoint

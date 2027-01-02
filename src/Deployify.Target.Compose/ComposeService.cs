@@ -66,7 +66,15 @@ public sealed class ComposeService
 
 public sealed class ComposePort
 {
+    /// <summary>
+    /// The port on the Docker host, when the port is published: see
+    /// <see cref="ComposeFileGenerator.AssignHostPorts"/>.
+    /// </summary>
     public int HostPort { get; set; }
+
+    /// <summary>The host port the AppHost asks for (<c>port</c> in the manifest), if any.</summary>
+    public int? RequestedHostPort { get; set; }
+
     public int ContainerPort { get; set; }
     public string Protocol { get; set; } = "tcp";
 

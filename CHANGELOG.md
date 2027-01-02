@@ -577,6 +577,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: two published endpoints on the same container port, such as two databases on 5432, no longer both
+  claim that port on the Docker host, which made `docker compose up` fail. The second one takes the next free host port,
+  with a warning, and `deployify explain` shows it. A host port set in the AppHost (`port` on the endpoint) is now the one
+  published; before, the container port was. Two endpoints that ask for the same host port stop plan and apply.
 - Docker Compose: run-once jobs (database migrations) run on the same network as the services, so they reach them by name.
   Before, the merged `compose.yml` let Compose create its own network, `{project}_{project}`, while jobs ran on the
   `{project}` network Deployify created, where no service was. Every compose file now declares `{project}` as an external

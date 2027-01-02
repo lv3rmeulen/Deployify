@@ -55,3 +55,8 @@ builder.AddProject<Projects.Web>("web")
     .WithExternalHttpEndpoints(); // published on the host
 builder.AddPostgres("pg");        // reached over the project network only
 ```
+
+A published endpoint gets the host port set in the AppHost (`port`), and otherwise its container port. When another
+endpoint already has that host port (two databases on 5432, say), it takes the next free one, with a warning; set `port`
+to choose it. Two endpoints that set the same `port` stop plan and apply. Services reach each other on container ports,
+so the host port never changes what they connect to.
