@@ -630,18 +630,44 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+<<<<<<< HEAD
 - Google Cloud Run: `validate` and `ci` catch settings Cloud Run turns down, which failed only at apply
   ([#142](https://github.com/lv3rmeulen/Deployify/issues/142)): a service name that doesn't start with a letter or ends with `-`, a CPU
   limit under one CPU without `concurrency: 1`, an unknown `internalIngress` or `vpcEgress`, and a minimum number of instances above
   the maximum, or a maximum of 0.
+=======
+<<<<<<< HEAD
+<<<<<<< HEAD
+- Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed
+  ([#136](https://github.com/lv3rmeulen/Deployify/issues/136)). A rollback only moves the traffic, so the spec label still matched,
+  and the environment looked up to date while it ran the old revision. Settings changed in the console or with `gcloud` now show
+  up too, as drift.
+=======
+- Google Cloud Run: a canary or blue-green rollout resumed by another process (the control plane after a restart, for example)
+  moves the traffic at each step ([#135](https://github.com/lv3rmeulen/Deployify/issues/135)). The revision the candidate shares
+  the traffic with was only kept in memory, so each step reported its share without changing the split, and the candidate went
+  from 0% to 100% at the promotion. It now comes from the live split when it isn't known, and a step that can't tell fails.
+>>>>>>> origin/main
+=======
+>>>>>>> origin/main
 - Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
   `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
   compared with `Production`, so every service looked like another environment's and nothing was deleted.
+>>>>>>> origin/main
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
+- Google Cloud Run: secrets kept in another project (`secrets.gcpSecretManager.projectId`) work
+  ([#131](https://github.com/lv3rmeulen/Deployify/issues/131)). The spec named them by their bare name, which Cloud Run looks up in the
+  service's own project, so the deploy failed. A revision now reads them through an alias that its `run.googleapis.com/secrets`
+  annotation maps to the secret's full name, with the project's number looked up or taken from the new
+  `secrets.gcpSecretManager.projectNumber`. Run-once jobs do the same. See
+  [secrets](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/#secrets).
+=======
 - Google Cloud Run: `allowUnauthenticated: false` takes the Cloud Run Invoker role from `allUsers` again, so services that were open
   close ([#130](https://github.com/lv3rmeulen/Deployify/issues/130)). Before, the role was only ever granted. A grant or removal
   that fails now fails the service's deploy instead of logging a warning, since the service would turn every call away, or stay open.
+>>>>>>> origin/main
 =======
 <<<<<<< HEAD
 =======

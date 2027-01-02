@@ -88,7 +88,11 @@ own secret, `<prefix>-<service>-<VAR>` (the prefix defaults to `deployify-<envir
 `secrets.gcpSecretManager.secretPrefix` and `projectId` to change it or the project). An
 environment added with `env add --extends` turns an explicit prefix into `{environment}-{prefix}`. A new
 version is only added when the value changed. The spec in the output folder references
-`latest`, and the deployed revision is pinned to the version just written. So each revision keeps
+`latest`, and the deployed revision is pinned to the version just written. Secrets in another project are
+read through an alias that the revision's `run.googleapis.com/secrets` annotation maps to
+`projects/<number>/secrets/<name>`: Deployify looks the number up with `gcloud projects describe`, or takes
+it from `secrets.gcpSecretManager.projectNumber`. The services' service account needs the Secret Accessor
+role in that project. So each revision keeps
 the secrets it was deployed with, and a rollback to an older revision brings back the older
 values too. Generated values (`default.generate`) live in one secret,
 `<prefix>-generated`. The services' service account needs the Secret Manager Secret Accessor
@@ -112,7 +116,10 @@ revisions. The candidate is tagged `candidate`, which makes it reachable at
 ## Plan, diff and logs
 
 `plan` and `diff` compare a hash of each generated spec with the `deployify-spec` label on the
-live service. Only services carrying Deployify's labels for the environment are listed for
+live service. When the label matches, a service still shows as changed when its traffic is pinned to
+a revision by name (after a rollback, or during a canary), or when a setting Deployify sets (image,
+env vars, CPU, memory, scaling, ingress, service account, concurrency or VPC egress) was changed in the
+console or with `gcloud`. `deployify drift` reports both. Only services carrying Deployify's labels for the environment are listed for
 removal. `deployify logs <service>` reads the services' stdout and stderr from Cloud Logging, and
 `--follow` asks for new lines every five seconds. The tail is the service's most recent lines as a
 whole, not per instance. Cloud Logging looks back one day unless `--since` is given.
