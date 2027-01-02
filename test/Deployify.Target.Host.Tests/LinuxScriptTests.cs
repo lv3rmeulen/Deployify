@@ -226,6 +226,28 @@ public sealed class LinuxScriptTests : IDisposable
     }
 
     [Fact]
+    public async Task Apply_RefusesAnArchiveThatIsNotTheOneDeployifyMade()
+    {
+        RequireLinux();
+        var release = Release("aaaa");
+        var archive = await PackageArchive.EnsureAsync(release, Ct);
+        var args = new Dictionary<string, string>
+        {
+            ["name"] = "prod-api", ["unit"] = "deployify-prod-api", ["release"] = release.Release, ["archive"] = archive,
+            ["archivehash"] = new string('0', 64), ["service"] = "api", ["environment"] = "prod", ["fingerprint"] = release.Fingerprint,
+            ["entry"] = "Api", ["runtime"] = "linux-x64", ["keep"] = "2", ["unitfile"] = SystemdUnit.Render(Api, Root), ["env"] = ""
+        };
+
+        await _runner.RunAsync(new ProcessSpec("bash", ["-s"]) { Stdin = LinuxHost.Program("prepare", args, Root) }, Ct);
+        var result = await _runner.RunAsync(new ProcessSpec("bash", ["-s"]) { Stdin = LinuxHost.Program("apply", args, Root) }, Ct);
+
+        result.Ok.ShouldBeFalse();
+        result.ErrorOrOutput.ShouldContain("is not the one Deployify uploaded");
+        File.Exists(Path.Combine(ServiceDir, "releases", release.Release, ".complete")).ShouldBeFalse();
+        File.Exists(Path.Combine(UnitDir, "deployify-prod-api.service")).ShouldBeFalse(); // nothing was installed
+    }
+
+    [Fact]
     public async Task Prepare_RefusesAFolderDeployifyDidntCreate()
     {
         RequireLinux();

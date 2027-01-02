@@ -1794,6 +1794,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- Host: an uploaded package is only unpacked when its SHA-256 matches the archive Deployify made
+  ([#94](https://github.com/lv3rmeulen/Deployify/issues/94)). With `host.files` set to `Ftp` or a `Share`, an archive changed on the
+  way or while it waited in `incoming` used to be unpacked and run as the service. Linux hosts now need `sha256sum` (part of
+  coreutils), which `ping` checks.
 - Aspire Dashboard: the port that takes telemetry is no longer an external endpoint
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). It has no authentication, and Docker Compose published it on every
   address of the Docker host. **Anything outside the deployment that sends telemetry to it stops working**; on Compose,

@@ -64,9 +64,18 @@ $server = {
     }
 
     # Unpacks an uploaded package into an empty folder, then removes it.
-    function Expand-Package([string]$archive, [string]$destination) {
+    # Checks the archive against the SHA-256 Deployify computed first, so an upload changed on the way
+    # (plain FTP) or while it waited in incoming is never unpacked.
+    function Expand-Package([string]$archive, [string]$destination, [string]$hash) {
         if (-not (Test-Path -LiteralPath $archive)) {
             throw "The package is not on $env:COMPUTERNAME ($archive); the upload failed."
+        }
+        if ($hash) {
+            $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $hash) {
+                Remove-Item -LiteralPath $archive -Force
+                throw "The package on $env:COMPUTERNAME is not the one Deployify uploaded (SHA-256 $actual, expected $hash); it was changed on the way or on the host."
+            }
         }
         if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $destination | Out-Null
@@ -325,7 +334,7 @@ $server = {
             $serviceDir = Join-Path $root $svc.name
             $release = Get-ReleasePath $serviceDir $svc.release
             if ($request.externalCopy -and $request.uploaded) {
-                Expand-Package (Get-IncomingPath $serviceDir $svc.release) (Join-Path $release 'app')
+                Expand-Package (Get-IncomingPath $serviceDir $svc.release) (Join-Path $release 'app') $request.archiveHash
             }
             if (-not (Test-Path (Join-Path $release 'app\*'))) { throw "Release folder $release is empty; the package was not copied." }
             Set-Content -Path (Join-Path $release '.complete') -Value $svc.fingerprint
@@ -353,7 +362,7 @@ $server = {
             $serviceDir = Join-Path $root $svc.name
             $release = Get-ReleasePath $serviceDir $svc.release
             if ($request.externalCopy -and $request.uploaded) {
-                Expand-Package (Get-IncomingPath $serviceDir $svc.release) (Join-Path $release 'app')
+                Expand-Package (Get-IncomingPath $serviceDir $svc.release) (Join-Path $release 'app') $request.archiveHash
             }
             if (-not (Test-Path (Join-Path $release 'app\*'))) { throw "Release folder $release is empty; the package was not copied." }
             Set-Content -Path (Join-Path $release '.complete') -Value $svc.fingerprint

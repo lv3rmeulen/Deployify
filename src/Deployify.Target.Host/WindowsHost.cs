@@ -143,6 +143,7 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
                 archive = Str(prepared, "incoming") ?? throw new InvalidOperationException($"{Where} gave no upload path.");
                 var local = await PackageArchives.EnsureAsync(release.PackageDirectory, release.ZipPath, ct);
                 await Transfer.UploadAsync(local, archive, ct);
+                request["archiveHash"] = await PackageArchives.HashAsync(local, ct); // checked before unpacking
             }
 
             // The script unpacks the upload from where Prepare said, never from a path in the request.
@@ -186,6 +187,7 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
                 archive = Str(prepared, "incoming") ?? throw new InvalidOperationException($"{Where} gave no upload path.");
                 var local = await PackageArchives.EnsureAsync(release.PackageDirectory, release.ZipPath, ct);
                 await Transfer.UploadAsync(local, archive, ct);
+                request["archiveHash"] = await PackageArchives.HashAsync(local, ct); // checked before unpacking
             }
 
             request["externalCopy"] = true;

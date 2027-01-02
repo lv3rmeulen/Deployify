@@ -88,6 +88,11 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
             problems.Add("tar was not found");
         }
 
+        if (One(info, "sha256sum") != "yes")
+        {
+            problems.Add("sha256sum was not found (it checks uploaded packages)");
+        }
+
         if (!config.SelfContained && One(info, "dotnet") != "yes")
         {
             problems.Add("no .NET runtime was found, which framework-dependent apps need (install one, set host.dotnetRoot, or set host.selfContained to true)");
@@ -138,22 +143,9 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         };
 
         var prepared = await RunAsync("prepare", args, sensitive: false, ct);
-        string archive;
-        if (One(prepared, "upload") == "yes")
-        {
-            var local = await PackageArchive.EnsureAsync(release, ct);
-            archive = host is null ? local : One(prepared, "incoming") ?? throw new InvalidOperationException($"{Where} gave no upload path.");
-            if (host is not null)
-            {
-                await UploadAsync(local, archive, ct);
-            }
-        }
-        else
-        {
-            archive = "";
-        }
-
+        var (archive, archiveHash) = await UploadIfNeededAsync(release, prepared, ct);
         args["archive"] = archive;
+        args["archivehash"] = archiveHash;
         args["service"] = service.Service;
         args["environment"] = service.Environment ?? "";
         args["fingerprint"] = release.Fingerprint;
@@ -178,19 +170,11 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         };
 
         var prepared = await RunAsync("prepare", args, sensitive: false, ct);
-        var archive = "";
-        if (One(prepared, "upload") == "yes")
-        {
-            var local = await PackageArchive.EnsureAsync(release, ct);
-            archive = host is null ? local : One(prepared, "incoming") ?? throw new InvalidOperationException($"{Where} gave no upload path.");
-            if (host is not null)
-            {
-                await UploadAsync(local, archive, ct);
-            }
-        }
+        var (archive, archiveHash) = await UploadIfNeededAsync(release, prepared, ct);
 
         var seconds = (long)Math.Ceiling(timeout.TotalSeconds);
         args["archive"] = archive;
+        args["archivehash"] = archiveHash;
         args["service"] = service.Service;
         args["fingerprint"] = release.Fingerprint;
         args["entry"] = release.EntryPoint;
@@ -206,6 +190,31 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         var result = await RunAsync("run", args, sensitive: true, ct, timeout + TimeSpan.FromMinutes(1));
         var code = int.TryParse(One(result, "exit"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var c) ? c : (int?)null;
         return new HostRunResult(code is 124 or 137 ? null : code, code is 124 or 137, One(result, "output"));
+    }
+
+    /// <summary>
+    /// When prepare asked for the package: the archive, uploaded unless the host is this machine,
+    /// and its SHA-256, which the script checks before unpacking. Empty strings when the host
+    /// has the release already.
+    /// </summary>
+    private async Task<(string Archive, string Hash)> UploadIfNeededAsync(
+        HostRelease release, Dictionary<string, List<string>> prepared, CancellationToken ct)
+    {
+        if (One(prepared, "upload") != "yes")
+        {
+            return ("", "");
+        }
+
+        var local = await PackageArchive.EnsureAsync(release, ct);
+        var hash = await PackageArchives.HashAsync(local, ct);
+        if (host is null)
+        {
+            return (local, hash);
+        }
+
+        var archive = One(prepared, "incoming") ?? throw new InvalidOperationException($"{Where} gave no upload path.");
+        await UploadAsync(local, archive, ct);
+        return (archive, hash);
     }
 
     public async Task<bool> ActivateAsync(ServiceRef service, string release, CancellationToken ct)
