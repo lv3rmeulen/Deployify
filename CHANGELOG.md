@@ -961,6 +961,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - The Aspire dashboard recognizes the timestamps in a Deployment's logs from `deployify dashboard`, so it can
   hide them and shows the lines of several pods in order. They came after the pod's name, where it takes them
   for text.
+- AWS ECS: the temporary files that pass a secret value to the AWS CLI are created readable by their owner only
+  ([#141](https://github.com/lv3rmeulen/Deployify/issues/141)). They were created with the default mode and restricted afterwards, so
+  other users on the machine could read them in between.
 - When **Restart** on a Deployment in `deployify dashboard` fails, the message gives kubectl's reason, such as
   missing rights, as **Start** and **Stop** already did.
 - On the Kubernetes, OpenShift, Helm, Argo CD and Flux targets, the warning that pods could not be restarted
