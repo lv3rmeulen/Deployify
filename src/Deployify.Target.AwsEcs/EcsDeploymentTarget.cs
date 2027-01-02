@@ -650,16 +650,8 @@ public sealed partial class EcsDeploymentTarget(
         IReadOnlyList<EcsService> services, EnvironmentConfig config, EcsTargetConfig cfg, CancellationToken ct)
     {
         var client = ClientFor(cfg);
-        IReadOnlyDictionary<string, EcsDescribedService> running;
-        try
-        {
-            running = await client.DescribeServicesAsync(services.Select(s => s.Name), ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning("Could not describe the ECS services ({Message}); every service is shown as new.", ex.Message);
-            return [.. services.Select(s => new DiffEntry { ServiceName = s.Name, Kind = DiffKind.Added })];
-        }
+        // An error stops the diff (and the plan built from it): taking it for an empty cluster would show every service as new.
+        var running = await client.DescribeServicesAsync(services.Select(s => s.Name), ct);
 
         var entries = new List<DiffEntry>();
         foreach (var svc in services)

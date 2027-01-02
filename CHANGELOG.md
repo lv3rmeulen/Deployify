@@ -1039,6 +1039,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - An Aspire dashboard you run yourself recovers when `deployify dashboard` is restarted. When the resource
   server was away for more than a moment, the dashboard could stay on a loading spinner until it was
   restarted too: it waits for a message on its interactions call, which now gets one.
+- AWS ECS: `plan` and `diff` fail with the AWS CLI's error when it can't list the cluster's services
+  ([#139](https://github.com/lv3rmeulen/Deployify/issues/139)). Expired credentials, a missing permission or a wrong region were taken
+  for an empty cluster, so `plan` listed every service as new, and `apply` tried to create services that existed and failed with an
+  error about that instead of the real one. Ctrl+C is no longer swallowed there either.
 - The Aspire dashboard recognizes the timestamps in a Deployment's logs from `deployify dashboard`, so it can
   hide them and shows the lines of several pods in order. They came after the pod's name, where it takes them
   for text.

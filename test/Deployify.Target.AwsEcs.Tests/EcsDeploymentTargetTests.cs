@@ -131,6 +131,7 @@ public sealed class EcsDeploymentTargetTests
     {
         using var dir = new EcsFixtures.TempDir();
         var fake = new FakeProcessRunner()
+            .When(["describe-services"], new ProcessResult(0, """{"services":[],"failures":[]}""", ""))
             .When(["describe-clusters"], new ProcessResult(0, """{"clusters":[{"status":"ACTIVE"}]}""", ""))
             .When(spec => spec.Args.Contains("register-task-definition"), spec =>
             {
