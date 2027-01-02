@@ -67,6 +67,13 @@ public sealed class AcaManifestGenerator
                 Rollout = RolloutStrategies.For(config, name)
             };
 
+            // The dashboard keeps telemetry in memory: with no replica, or two, part of it is lost. And telemetry doesn't
+            // wake it. aca.services and the count override still go before this.
+            if (config.DeployDashboard && name == AspireDashboard.ResourceName && overrides?.Count is null)
+            {
+                app.MinReplicas = app.MaxReplicas = 1;
+            }
+
             app.Image = ServiceImage.For(name, resource, config);
 
             // Values that contain a secret parameter are kept apart and stored the target's own way.

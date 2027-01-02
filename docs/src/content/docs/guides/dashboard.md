@@ -48,9 +48,9 @@ A service that has `OTEL_EXPORTER_OTLP_ENDPOINT` already, from the AppHost or fr
 does one that must export over HTTP (`WithOtlpExporter(OtlpProtocol.HttpProtobuf)`): Deployify sets up the dashboard's gRPC
 endpoint only.
 
-On Azure Container Apps, telemetry doesn't wake a dashboard that has scaled to zero, and it is lost meanwhile. Set
-`minReplicas` to `1` for `aspire-dashboard` under `aca.services`; see
-[settings per service](/Deployify/targets/azure-container-apps/#settings-per-service).
+On Azure Container Apps, the dashboard always runs one replica, whatever `minReplicas` and `maxReplicas` say for your services: it
+keeps telemetry in memory, and telemetry doesn't wake an app that has scaled to zero. To let it scale to zero anyway, set its own
+`minReplicas` to `0` under `aca.services`; see [settings per service](/Deployify/targets/azure-container-apps/#settings-per-service).
 
 On other targets, set the variables yourself:
 
