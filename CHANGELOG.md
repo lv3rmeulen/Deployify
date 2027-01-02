@@ -630,6 +630,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: `validate` and `ci` catch settings Cloud Run turns down, which failed only at apply
+  ([#142](https://github.com/lv3rmeulen/Deployify/issues/142)): a service name that doesn't start with a letter or ends with `-`, a CPU
+  limit under one CPU without `concurrency: 1`, an unknown `internalIngress` or `vpcEgress`, and a minimum number of instances above
+  the maximum, or a maximum of 0.
 - Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
   `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
   compared with `Production`, so every service looked like another environment's and nothing was deleted.

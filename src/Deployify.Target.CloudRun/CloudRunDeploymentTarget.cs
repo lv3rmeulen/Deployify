@@ -206,11 +206,7 @@ public sealed partial class CloudRunDeploymentTarget(
                 errors.Add("cloudrun.projectId is not set");
             }
 
-            var name = CloudRunNames.Resource(cfg.ServicePrefix, svc.Name);
-            if (name.Length > 49 || !name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'))
-            {
-                errors.Add("Cloud Run service names are lowercase letters, digits and '-', at most 49 characters");
-            }
+            errors.AddRange(Problems(svc, cfg));
 
             var path = await _generator.WriteSpecAsync(svc, config, cfg, SecretPrefix(config), outputDirectory, ct);
             results.Add(new ValidationResult { ArtifactName = path, Errors = errors });
@@ -218,6 +214,55 @@ public sealed partial class CloudRunDeploymentTarget(
 
         return results;
     }
+
+    private static readonly string[] s_ingress = ["internal", "internal-and-cloud-load-balancing", "all"];
+    private static readonly string[] s_egress = ["private-ranges-only", "all-traffic"];
+
+    /// <summary>Settings of <paramref name="svc"/> that Cloud Run turns down, each with the setting to change.</summary>
+    internal static IEnumerable<string> Problems(CloudRunService svc, CloudRunTargetConfig cfg)
+    {
+        var name = CloudRunNames.Resource(cfg.ServicePrefix, svc.Name);
+        if (name.Length > CloudRunNames.MaxLength || name.Length == 0 || !char.IsAsciiLetterLower(name[0]) || name[^1] == '-' ||
+            !name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'))
+        {
+            yield return $"the Cloud Run name {name} isn't one Cloud Run takes: lowercase letters, digits and '-', starting with a letter, " +
+                         $"not ending with '-', at most {CloudRunNames.MaxLength} characters. Rename the resource in the AppHost, or set " +
+                         "cloudrun.servicePrefix, which makes a valid name.";
+        }
+
+        if (!s_ingress.Contains(cfg.InternalIngress, StringComparer.Ordinal))
+        {
+            yield return $"cloudrun.internalIngress is '{cfg.InternalIngress}': use {string.Join(", ", s_ingress)}.";
+        }
+
+        if ((!string.IsNullOrWhiteSpace(cfg.VpcConnector) || !string.IsNullOrWhiteSpace(cfg.Network)) &&
+            !s_egress.Contains(cfg.VpcEgress, StringComparer.Ordinal))
+        {
+            yield return $"cloudrun.vpcEgress is '{cfg.VpcEgress}': use {string.Join(" or ", s_egress)}.";
+        }
+
+        if (svc.MaxInstances < 1)
+        {
+            yield return $"at most {svc.MaxInstances} instances: cloudrun.maxInstances, or the service's count override, must be 1 or more.";
+        }
+        else if (svc.MinInstances > svc.MaxInstances)
+        {
+            yield return $"at least {svc.MinInstances} instances but at most {svc.MaxInstances}: lower cloudrun.minInstances, or raise " +
+                         "cloudrun.maxInstances or the service's count override.";
+        }
+
+        if (Cores(svc.Cpu) is { } cores && cores < 1 && cfg.Concurrency != 1)
+        {
+            yield return $"a CPU limit of {svc.Cpu} is less than one CPU, which Cloud Run only allows with one request at a time: set " +
+                         "cloudrun.concurrency to 1, or cloudrun.cpu to 1 or more.";
+        }
+    }
+
+    /// <summary><c>500m</c> → 0.5, <c>2</c> → 2; null when it isn't a CPU amount.</summary>
+    private static decimal? Cores(string cpu)
+        => cpu.EndsWith('m') && decimal.TryParse(cpu[..^1], NumberStyles.Number, CultureInfo.InvariantCulture, out var milli) ? milli / 1000m
+            : decimal.TryParse(cpu, NumberStyles.Number, CultureInfo.InvariantCulture, out var cores) ? cores
+            : null;
 
     // ── Plan / diff ───────────────────────────────────────────────────────────
 
