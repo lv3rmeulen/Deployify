@@ -105,7 +105,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             {
                 Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
                     "{Service} is customized with {Method} in the AppHost, which only Aspire's own Kubernetes deployment applies. Deployify leaves " +
-                    "it out; use the settings in targetConfig.kubernetes and serviceOverrides instead.", name, AspireCustomizations.Kubernetes);
+                    "it out; use WithDeployifyKubernetes in the AppHost or kubernetes.services instead.", name, AspireCustomizations.Kubernetes);
             }
 
             // Values that contain a secret parameter are kept apart and stored the target's own way.
@@ -207,7 +207,15 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                 }
             }
 
+            await ApplySettingsAsync(svc, resource, kubernetesConfig, resolver, ct);
             results.Add(svc);
+        }
+
+        foreach (var listed in (kubernetesConfig.Services?.Keys ?? Enumerable.Empty<string>()).Where(s =>
+                     !manifest.Resources.Keys.Contains(s, StringComparer.OrdinalIgnoreCase) && _warned.Add($"services:{s}")))
+        {
+            Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                "kubernetes.services lists '{Service}', which isn't in the AppHost. Its settings are not used.", listed);
         }
 
         if (kubernetesConfig.Routes is { Enabled: true } routeConfig)
@@ -223,6 +231,32 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
 
         Unresolved = [.. resolver.Unresolved];
         return results;
+    }
+
+    /// <summary>
+    /// The service's own settings: the AppHost's (<c>WithDeployifyKubernetes</c>), then the environment's
+    /// (<c>kubernetes.services</c>), each over what is there already.
+    /// </summary>
+    private static async Task ApplySettingsAsync(
+        KubernetesServiceManifest svc, AspireResource resource, KubernetesTargetConfig config, PlaceholderResolver resolver,
+        CancellationToken ct)
+    {
+        var environment = config.Services?.FirstOrDefault(s => string.Equals(s.Key, svc.ServiceName, StringComparison.OrdinalIgnoreCase)).Value;
+        foreach (var given in new[] { KubernetesServiceSettings.FromManifest(resource), environment }.OfType<KubernetesServiceSettings>())
+        {
+            var settings = given.Normalized();
+            settings.Check(svc);
+            await settings.ResolveAsync(async text =>
+            {
+                var value = await resolver.Expressions.ResolveAsync(text, ct);
+                return value.IsSecret
+                    ? throw KubernetesServiceSettings.Invalid(svc.ServiceName, $"hold the secret {text}, which anyone who can read the Deployment could " +
+                        "read. Give it to the service as an environment variable, which is kept as a secret.")
+                    : value.ToString();
+            });
+            settings.ApplyResources(svc);
+            svc.Settings.Add(settings);
+        }
     }
 
     /// <summary>

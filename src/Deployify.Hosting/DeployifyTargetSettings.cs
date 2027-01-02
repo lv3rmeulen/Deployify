@@ -8,11 +8,15 @@ using Aspire.Hosting.Publishing;
 using Deployify.Core.Jobs;
 using Deployify.Core.Models;
 using Deployify.Target.AzureContainerApps;
+using Deployify.Target.Kubernetes;
 
 namespace Deployify.Hosting;
 
 /// <summary>A callback from <c>WithDeployifyContainerApp</c>.</summary>
 internal sealed record DeployifyContainerAppAnnotation(Action<AcaServiceSettings> Configure) : IResourceAnnotation;
+
+/// <summary>A callback from <c>WithDeployifyKubernetes</c>.</summary>
+internal sealed record DeployifyKubernetesAnnotation(Action<KubernetesServiceSettings> Configure) : IResourceAnnotation;
 
 /// <summary>The cron expression of <c>WithDeployifySchedule</c>.</summary>
 internal sealed record DeployifyScheduleAnnotation(string Cron) : IResourceAnnotation;
@@ -35,6 +39,7 @@ internal static class DeployifyTargetSettings
         var probes = new JsonObject();
         var replicas = new JsonObject();
         var containerApps = new JsonObject();
+        var kubernetes = new JsonObject();
         var schedules = new JsonObject();
         var customizations = new JsonObject();
         foreach (var resource in resources.OrderBy(r => r.Name, StringComparer.Ordinal))
@@ -67,6 +72,18 @@ internal static class DeployifyTargetSettings
                 containerApps[resource.Name] = settings.ToManifest();
             }
 
+            var kubernetesCallbacks = resource.Annotations.OfType<DeployifyKubernetesAnnotation>().ToList();
+            if (kubernetesCallbacks.Count > 0)
+            {
+                var settings = new KubernetesServiceSettings();
+                foreach (var callback in kubernetesCallbacks)
+                {
+                    callback.Configure(settings);
+                }
+
+                kubernetes[resource.Name] = settings.ToManifest();
+            }
+
             if (resource.Annotations.Any(a => a.GetType().FullName == KubernetesCustomization))
             {
                 customizations[resource.Name] = new JsonArray(AspireCustomizations.Kubernetes);
@@ -92,6 +109,11 @@ internal static class DeployifyTargetSettings
         if (containerApps.Count > 0)
         {
             all[AcaServiceSettings.ManifestKey] = containerApps;
+        }
+
+        if (kubernetes.Count > 0)
+        {
+            all[KubernetesServiceSettings.ManifestKey] = kubernetes;
         }
 
         if (customizations.Count > 0)

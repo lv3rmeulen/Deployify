@@ -109,7 +109,8 @@ internal static class KubernetesManifestBuilder
                 ActiveDeadlineSeconds = (long)Math.Ceiling(timeout.TotalSeconds),
                 TtlSecondsAfterFinished = 86400,
                 Template = PodTemplate(svc, labels, restartPolicy: "Never", job: true)
-            }
+            },
+            Settings = svc.Settings
         }));
         return files;
     }
@@ -135,7 +136,16 @@ internal static class KubernetesManifestBuilder
     private static List<T>? NullIfEmpty<T>(List<T> items) => items.Count > 0 ? items : null;
 
     /// <summary>The text of a file from <see cref="Build"/>.</summary>
-    public static string ToText(object model) => model as string ?? YamlWriter.CamelCase.Serialize(model);
+    public static string ToText(object model) => model as string
+        ?? (Overlay(model) is { } overlay ? YamlWriter.CamelCase.Serialize(model, overlay) : YamlWriter.CamelCase.Serialize(model));
+
+    /// <summary>What lays the service's own settings over the object, or null when there is nothing to lay over it.</summary>
+    internal static Action<YamlDotNet.RepresentationModel.YamlMappingNode>? Overlay(object model) => model switch
+    {
+        DeploymentManifest { Settings: { Count: > 0 } settings } => root => SettingsOverlay.Deployment(root, settings),
+        JobManifest { Settings: { Count: > 0 } settings } => root => SettingsOverlay.Job(root, settings),
+        _ => null
+    };
 
     // ── Objects ───────────────────────────────────────────────────────────────
 
@@ -373,7 +383,8 @@ internal static class KubernetesManifestBuilder
                 MatchLabels = new Dictionary<string, string>(StringComparer.Ordinal) { ["app"] = svc.ServiceName }
             },
             Template = PodTemplate(svc, new Dictionary<string, string>(StringComparer.Ordinal) { ["app"] = svc.ServiceName })
-        }
+        },
+        Settings = svc.Settings
     };
 
     /// <summary>The pod of a service's Deployment, or of a job run (with <paramref name="restartPolicy"/> Never).</summary>
@@ -553,11 +564,7 @@ internal static class KubernetesManifestBuilder
                     }
                     : new EnvVar { Name = e.Name, Value = e.Value ?? "" })
             ]),
-            Resources = new ResourceRequirements
-            {
-                Requests = new ResourceList { Cpu = svc.CpuRequest, Memory = svc.MemoryRequest },
-                Limits = new ResourceList { Cpu = svc.CpuLimit, Memory = svc.MemoryLimit }
-            },
+            Resources = Resources(svc),
             StartupProbe = AppHostProbe(svc, ResourceProbe.Startup),
             LivenessProbe = Probe(ResourceProbe.Liveness, 15, 20, svc.HealthCheckLivenessPath),
             ReadinessProbe = Probe(ResourceProbe.Readiness, 5, 10, svc.HealthCheckPath),
@@ -567,6 +574,16 @@ internal static class KubernetesManifestBuilder
                 ? new ContainerSecurityContext { AllowPrivilegeEscalation = false, Capabilities = new Capabilities { Drop = ["ALL"] } }
                 : null
         };
+    }
+
+    /// <summary>The container's CPU and memory; what is empty is left out.</summary>
+    internal static ResourceRequirements Resources(KubernetesServiceManifest svc)
+    {
+        static ResourceList? List(string cpu, string memory)
+            => cpu.Length == 0 && memory.Length == 0 ? null : new ResourceList { Cpu = OrNull(cpu), Memory = OrNull(memory) };
+        static string? OrNull(string text) => text.Length == 0 ? null : text;
+
+        return new ResourceRequirements { Requests = List(svc.CpuRequest, svc.MemoryRequest), Limits = List(svc.CpuLimit, svc.MemoryLimit) };
     }
 
     /// <summary>The probe the AppHost gives the service (<c>WithHttpProbe</c>), or null: it has none, or probes are off.</summary>
