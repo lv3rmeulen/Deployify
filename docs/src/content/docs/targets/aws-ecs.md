@@ -37,7 +37,8 @@ Generates ECS task definition JSON files and registers/updates services via the 
   family's revisions are left alone. Task definitions carry the same `deployify-managed-by` and `deployify-env`
   tags as their service.
 - `waitForStable` (default `true`) makes `apply` wait until each service reaches a steady
-  state, so a task that crash-loops is reported as a failure instead of a success.
+  state, so a task that crash-loops is reported as a failure instead of a success. It also fails when the service
+  settled on another revision than the new one, as it does when the circuit breaker rolled the deploy back.
 - `generateHealthChecks` (default `false`) writes a container health check for each service with a
   [health probe](/Deployify/guides/health-probes/) in the AppHost. ECS runs it inside the container, so the image needs a
   shell, and replaces a task whose check fails.
