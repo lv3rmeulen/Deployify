@@ -71,9 +71,22 @@ internal static partial class SystemdUnit
         return sb.ToString();
     }
 
-    /// <summary>True for a variable name systemd and Windows both accept.</summary>
-    public static bool IsValidVariableName(string name) => VariableName().IsMatch(name);
+    /// <summary>
+    /// True for a variable name the hosts' service manager accepts. systemd only takes letters,
+    /// digits and <c>_</c>, not starting with a digit, and leaves any other line of an
+    /// EnvironmentFile out ("Ignoring invalid environment assignment"), so the service would start
+    /// without it. Windows also takes <c>.</c>, <c>:</c> and <c>-</c>.
+    /// </summary>
+    public static bool IsValidVariableName(string name, HostOs os)
+        => os == HostOs.Linux ? SystemdVariableName().IsMatch(name) : WindowsVariableName().IsMatch(name);
+
+    /// <summary>The names among <paramref name="names"/> the service manager of <paramref name="os"/> doesn't accept.</summary>
+    public static IReadOnlyList<string> InvalidVariableNames(IEnumerable<string> names, HostOs os)
+        => [.. names.Where(n => !IsValidVariableName(n, os)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+
+    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
+    private static partial Regex SystemdVariableName();
 
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_.:-]*$")]
-    private static partial Regex VariableName();
+    private static partial Regex WindowsVariableName();
 }

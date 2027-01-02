@@ -193,9 +193,9 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
                 errors.Add($"project file not found: {service.ProjectPath}");
             }
 
-            foreach (var key in service.Env.Keys.Concat(service.SecretEnv.Keys).Where(k => !SystemdUnit.IsValidVariableName(k)).Distinct())
+            foreach (var key in SystemdUnit.InvalidVariableNames(service.Env.Keys.Concat(service.SecretEnv.Keys), host.EffectiveOs))
             {
-                errors.Add($"environment variable '{key}' has a name the service manager doesn't accept");
+                errors.Add(InvalidNameMessage(key, host.EffectiveOs));
             }
 
             results.Add(new ValidationResult { ArtifactName = Path.Combine(outputDirectory, service.Service, "service.json"), Errors = errors });
@@ -436,11 +436,22 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
 
         var entry = FolderPackage.EntryPoint(packageDir)
                     ?? throw new InvalidOperationException($"{packageDir} holds no app (no *.runtimeconfig.json). Run 'deployify publish' again.");
+        // systemd would leave these out of the EnvironmentFile and start the service without them.
+        if (SystemdUnit.InvalidVariableNames(service.Env.Keys.Concat(service.SecretEnv.Keys), host.EffectiveOs) is { Count: > 0 } invalid)
+        {
+            throw new InvalidOperationException(string.Join("; ", invalid.Select(k => InvalidNameMessage(k, host.EffectiveOs))));
+        }
+
         var fingerprint = Fingerprint(service, host, packageHash, entry);
         return new HostRelease(
             service, fingerprint, FolderPackage.ReleaseName(service.ImageTag, fingerprint), entry, packageDir, packageHash,
             service.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.Ordinal));
     }
+
+    private static string InvalidNameMessage(string key, HostOs os)
+        => os == HostOs.Linux
+            ? $"environment variable '{key}' has a name systemd ignores: use letters, digits and _ only ('__' for ':' in .NET settings)"
+            : $"environment variable '{key}' has a name the service manager doesn't accept";
 
     /// <summary>
     /// SHA-256 of everything that ends up on the hosts: settings, secret values, the package and

@@ -335,6 +335,30 @@ public sealed class HostDeploymentTargetTests
         results.SelectMany(r => r.Errors).ShouldNotContain(e => e.Contains("environment variable", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(HostOs.Linux, true)] // systemd would leave them out of the EnvironmentFile
+    [InlineData(HostOs.Windows, false)]
+    public async Task Validate_And_Apply_RefuseNamesTheServiceManagerIgnores(HostOs os, bool refused)
+    {
+        var config = Fixtures.Config(h => h.Os = os);
+        config.ServiceOverrides["worker"] = new ServiceOverride
+        {
+            Env = { ["Logging:LogLevel:Default"] = "Debug", ["PAYMENT-API"] = "x", ["GOOD_NAME"] = "y" }
+        };
+        var output = Fixtures.TempDir();
+        PublishAll(output);
+        var hosts = new Dictionary<string, FakeHost>();
+
+        var errors = (await Fixtures.Target(hosts).ValidateAsync(Fixtures.Manifest(), config, output, Ct)).SelectMany(r => r.Errors).ToList();
+        var applied = await Fixtures.Target(hosts).ApplyAsync(Fixtures.Manifest(), config, output, Ct);
+
+        errors.Any(e => e.Contains("'Logging:LogLevel:Default' has a name systemd ignores", StringComparison.Ordinal)).ShouldBe(refused);
+        errors.Any(e => e.Contains("'PAYMENT-API'", StringComparison.Ordinal)).ShouldBe(refused);
+        errors.ShouldNotContain(e => e.Contains("GOOD_NAME", StringComparison.Ordinal));
+        applied.Single(r => r.ServiceName == "worker").Success.ShouldBe(!refused);
+        applied.Single(r => r.ServiceName == "api").Success.ShouldBeTrue();
+    }
+
     [Fact]
     public async Task Validate_FlagsRepeatedHosts()
     {
