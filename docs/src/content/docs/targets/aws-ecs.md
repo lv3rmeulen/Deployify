@@ -38,6 +38,11 @@ Generates ECS task definition JSON files and registers/updates services via the 
   `"secrets": { "backend": "SecretsManager" }` they go to one Secrets Manager secret per service
   instead; `secretsKmsKeyId` picks the KMS key. See
   [secret backends](/Deployify/guides/parameters-and-secrets/#secret-backends-keeping-values-out-of-output-and-state).
+- A service with a Dapr sidecar runs `daprio/daprd:{dapr.daprVersion}` in its task; pin the version, since `latest`
+  lets tasks started at different times run different versions (it gets a warning). The `.yaml` files in
+  `dapr.componentsPath`, a folder next to deployify-state.json, go into the task definition: a small BusyBox
+  container writes them to a task volume at `/dapr-components`, and the sidecar starts once it has. They end up in
+  the task definition as they are, so keep secrets out of them and use `secretKeyRef` instead.
 - In CI, leave `awsProfile` empty and sign in with OIDC. See [signing in from CI](/Deployify/guides/ci-cloud-sign-in/).
 - The CloudWatch log group is created automatically (`awslogs-create-group`); the execution
   role needs `logs:CreateLogGroup`.

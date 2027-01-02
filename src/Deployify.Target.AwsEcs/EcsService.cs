@@ -57,6 +57,9 @@ public sealed class EcsService
     public int DaprHttpPort { get; set; } = 3500;
     public int DaprGrpcPort { get; set; } = 50001;
     public string DaprVersion { get; set; } = "latest";
+
+    /// <summary>The Dapr component files that go into the task (see <see cref="EcsDaprComponents"/>).</summary>
+    public IReadOnlyList<(string Name, string Content)> DaprComponents { get; set; } = [];
 }
 
 public sealed class EcsPortMapping

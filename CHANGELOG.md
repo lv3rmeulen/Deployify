@@ -965,6 +965,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   missing rights, as **Start** and **Stop** already did.
 - On the Kubernetes, OpenShift, Helm, Argo CD and Flux targets, the warning that pods could not be restarted
   after their secrets changed or were restored gives kubectl's reason.
+- AWS ECS: Dapr component files reach the sidecar ([#146](https://github.com/lv3rmeulen/Deployify/issues/146)). `--resources-path`
+  pointed at `dapr.componentsPath`, a folder on the machine running Deployify that the task can't see, so the sidecar started
+  without its components. The folder's `.yaml` files now go into the task definition: a small container writes them to a task volume
+  the sidecar reads them from. Keep secrets out of them (use `secretKeyRef`). A sidecar on the `latest` Dapr image gets a warning to
+  pin `dapr.daprVersion`.
 - On Azure Container Apps, the warning that a revision could not be restarted after its secrets changed or were
   restored gives the Azure CLI's reason.
 - The resource server always gives the Aspire dashboard a creation time. A resource without one made the
