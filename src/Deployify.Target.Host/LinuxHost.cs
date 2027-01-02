@@ -123,7 +123,8 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         string? Get(string key) => fields.TryGetValue(key, out var v) && v.Length > 0 ? v : null;
 
         return Get("service") is { } service && Get("name") is { } name && Get("unit") is { } unit
-            ? new LiveService(service, name, unit, Get("environment"), Get("fingerprint"), Get("release"), Get("installed") == "yes")
+            ? new LiveService(service, name, unit, Get("environment"), Get("fingerprint"), Get("release"), Get("installed") == "yes",
+                Get("kind") == "job")
             : null;
     }
 
@@ -192,6 +193,7 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         var seconds = (long)Math.Ceiling(timeout.TotalSeconds);
         args["archive"] = archive;
         args["service"] = service.Service;
+        args["environment"] = service.Environment ?? "";
         args["fingerprint"] = release.Fingerprint;
         args["entry"] = release.EntryPoint;
         args["runtime"] = config.EffectiveRuntime;

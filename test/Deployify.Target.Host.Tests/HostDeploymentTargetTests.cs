@@ -198,6 +198,22 @@ public sealed class HostDeploymentTargetTests
         results.ShouldAllBe(r => !r.Success && r.Error == "ssh was not found");
     }
 
+    [Fact]
+    public async Task AJobsFolder_IsListedForDestroy_ButIsNoServiceInDiff()
+    {
+        var web01 = new FakeHost("web01");
+        web01.Services["prod-migrate"] = new LiveService("migrate", "prod-migrate", "deployify-prod-migrate", "prod", "fp", "r1", false, IsJob: true);
+        var target = Fixtures.Target(new() { ["web01"] = web01 });
+        var output = Fixtures.TempDir();
+        PublishAll(output);
+
+        var diff = await target.DiffAsync(Fixtures.Manifest(), Fixtures.Config(), output, Ct);
+        var managed = await target.ListManagedAsync(Fixtures.Config(), Ct);
+
+        diff.ShouldNotContain(d => d.ServiceName == "migrate");
+        managed.ShouldContain(new ManagedService("migrate", "deployify-prod-migrate", "prod"));
+    }
+
     // ── Rollouts ─────────────────────────────────────────────────────────────
 
     [Fact]

@@ -46,7 +46,7 @@ public sealed partial class HostDeploymentTarget : IJobTarget
             // A service of this name (from when the job ran as one) would keep running it.
             foreach (var d in drivers)
             {
-                if ((await d.ListAsync(ct)).Any(l => l.Name == service.Name && l.Environment == service.Environment))
+                if ((await d.ListAsync(ct)).Any(l => !l.IsJob && l.Name == service.Name && l.Environment == service.Environment))
                 {
                     foreach (var line in await d.DeleteAsync(ServiceRef.Of(service), ct))
                     {

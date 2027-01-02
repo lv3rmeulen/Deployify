@@ -106,7 +106,7 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
                 .Where(i => Str(i, "service") is not null && Str(i, "name") is not null && Str(i, "unitName") is not null)
                 .Select(i => new LiveService(
                     Str(i, "service")!, Str(i, "name")!, Str(i, "unitName")!, Str(i, "environment"), Str(i, "fingerprint"),
-                    Str(i, "release"), Flag(i, "installed")))
+                    Str(i, "release"), Flag(i, "installed"), Str(i, "kind") == "job"))
         ];
     }
 

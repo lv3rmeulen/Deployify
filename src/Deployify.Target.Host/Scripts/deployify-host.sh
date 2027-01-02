@@ -256,6 +256,19 @@ run)
     d="$(service_dir)"
     r="$d/releases/$arg_release"
     unpack "$d" "$r"
+    # A marker of its own (kind=job), so destroy and prune find the job's folder, but nothing
+    # takes it for a service.
+    {
+        printf 'managedBy=deployify\nkind=job\n'
+        printf 'service=%s\n' "$arg_service"
+        printf 'environment=%s\n' "$arg_environment"
+        printf 'name=%s\n' "$arg_name"
+        printf 'unit=%s\n' "$arg_unit"
+        printf 'fingerprint=%s\n' "$arg_fingerprint"
+        printf 'release=%s\n' "$arg_release"
+        printf 'deployedAt=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    } > "$d/deployify.marker.tmp"
+    mv -f "$d/deployify.marker.tmp" "$d/deployify.marker"
     vars=()
     while IFS= read -r line; do
         [ -n "$line" ] || continue
@@ -290,10 +303,12 @@ delete)
     d="$(service_dir)"
     if [ ! -d "$d" ]; then exit 0; fi
     require_owned
-    as_root systemctl disable --now "$arg_unit.service" >/dev/null 2>&1 || true
-    out removed "systemd unit $arg_unit.service"
-    as_root systemctl daemon-reload || true
-    as_root systemctl reset-failed "$arg_unit.service" >/dev/null 2>&1 || true
+    if [ "$(marker_field "$d/deployify.marker" kind)" != job ]; then # a run-once job has no unit
+        as_root systemctl disable --now "$arg_unit.service" >/dev/null 2>&1 || true
+        out removed "systemd unit $arg_unit.service"
+        as_root systemctl daemon-reload || true
+        as_root systemctl reset-failed "$arg_unit.service" >/dev/null 2>&1 || true
+    fi
     rm -rf -- "${d:?}"
     out removed "folder $d"
     ;;

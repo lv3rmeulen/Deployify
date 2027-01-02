@@ -226,6 +226,28 @@ public sealed class LinuxScriptTests : IDisposable
     }
 
     [Fact]
+    public async Task ARunOnceJob_LeavesAJobMarker_SoDestroyFindsItsFolder()
+    {
+        RequireLinux();
+        var release = Release("aaaa");
+
+        var run = await Host().RunOnceAsync(release, TimeSpan.FromMinutes(1), Ct);
+
+        run.ExitCode.ShouldBe(0);
+        run.Output.ShouldBe("hello");
+        var live = (await Host().ListAsync(Ct)).Single();
+        live.IsJob.ShouldBeTrue();
+        live.Installed.ShouldBeFalse();
+        live.Environment.ShouldBe("prod");
+
+        var removed = await Host().DeleteAsync(ServiceRef.Of(Api), Ct);
+
+        removed.ShouldBe([$"folder {ServiceDir}"]); // no unit to remove
+        Directory.Exists(ServiceDir).ShouldBeFalse();
+        File.ReadAllText(Path.Combine(State, "calls")).ShouldNotContain("disable");
+    }
+
+    [Fact]
     public async Task Prepare_RefusesAFolderDeployifyDidntCreate()
     {
         RequireLinux();

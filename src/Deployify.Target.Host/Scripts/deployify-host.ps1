@@ -290,6 +290,7 @@ $server = {
                         fingerprint = $marker.fingerprint
                         release     = $marker.release
                         installed   = ($null -ne (Get-Service -Name $marker.unitName -ErrorAction SilentlyContinue))
+                        kind        = $marker.kind
                     }
                 }
             }
@@ -357,6 +358,20 @@ $server = {
             }
             if (-not (Test-Path (Join-Path $release 'app\*'))) { throw "Release folder $release is empty; the package was not copied." }
             Set-Content -Path (Join-Path $release '.complete') -Value $svc.fingerprint
+            # A marker of its own (kind job), so destroy and prune find the job's folder, but nothing
+            # takes it for a service.
+            [pscustomobject]@{
+                managedBy   = 'deployify'
+                kind        = 'job'
+                service     = $svc.service
+                environment = $svc.environment
+                name        = $svc.name
+                unitName    = $svc.unitName
+                fingerprint = $svc.fingerprint
+                release     = $svc.release
+                entryPoint  = $svc.entryPoint
+                deployedAt  = (Get-Date).ToUniversalTime().ToString('o')
+            } | ConvertTo-Json | Set-Content -Path (Join-Path $serviceDir $markerName) -Encoding UTF8
             $exe = Join-Path (Join-Path $release 'app') "$($svc.entryPoint).exe"
             if (-not (Test-Path $exe)) { throw "$($svc.entryPoint).exe is not in the package for $($svc.service); publish for a Windows runtime (win-x64)." }
 

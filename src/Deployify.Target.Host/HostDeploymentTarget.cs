@@ -268,7 +268,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
         {
             var onHosts = live.ToDictionary(
                 kv => kv.Key,
-                kv => kv.Value.FirstOrDefault(l => l.Name.Equals(service.Name, StringComparison.OrdinalIgnoreCase)));
+                kv => kv.Value.FirstOrDefault(l => !l.IsJob && l.Name.Equals(service.Name, StringComparison.OrdinalIgnoreCase)));
             var packageHash = FolderPackage.ReadPackageHash(outputDirectory, service.Service);
             if (onHosts.Values.All(l => l is null))
             {
@@ -316,7 +316,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
 
         var desired = services.Select(s => s.Service).ToHashSet(StringComparer.Ordinal);
         foreach (var gone in live.Values.SelectMany(l => l)
-                     .Where(l => l.Environment == config.Name && !desired.Contains(l.Service))
+                     .Where(l => !l.IsJob && l.Environment == config.Name && !desired.Contains(l.Service)) // a job's folder is prune's business
                      .Select(l => l.Service).Distinct(StringComparer.Ordinal))
         {
             entries.Add(new DiffEntry { ServiceName = gone, Kind = DiffKind.Removed });
@@ -483,7 +483,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
         string? revision = null;
         foreach (var (where, services) in await ListAllAsync(host, ct))
         {
-            if (services.FirstOrDefault(l => l.Service == service && l.Environment == config.Name) is { Installed: true, Release: { } release })
+            if (services.FirstOrDefault(l => !l.IsJob && l.Service == service && l.Environment == config.Name) is { Installed: true, Release: { } release })
             {
                 data[ReleaseKeyPrefix + where] = release;
                 revision ??= release;
@@ -553,7 +553,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
         foreach (var driver in Drivers(host))
         {
             var mine = live.TryGetValue(driver.Where, out var services)
-                ? services.FirstOrDefault(l => l.Service == snapshot.ServiceName && l.Environment == config.Name)
+                ? services.FirstOrDefault(l => !l.IsJob && l.Service == snapshot.ServiceName && l.Environment == config.Name)
                 : null;
             var reference = mine?.Ref ?? Ref(config, host, snapshot.ServiceName);
             if (snapshot.Data.TryGetValue(ReleaseKeyPrefix + driver.Where, out var previous))
@@ -605,7 +605,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
         var streams = new List<IAsyncEnumerable<ServiceLogLine>>();
         foreach (var driver in drivers)
         {
-            if (live[driver.Where].FirstOrDefault(l => l.Service == query.Service && l.Environment == config.Name) is { } mine)
+            if (live[driver.Where].FirstOrDefault(l => !l.IsJob && l.Service == query.Service && l.Environment == config.Name) is { } mine)
             {
                 streams.Add(driver.LogsAsync(mine.Ref, query, ct));
             }

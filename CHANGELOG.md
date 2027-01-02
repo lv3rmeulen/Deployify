@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: a run-once job's folder on the host gets a marker of its own, so `destroy` removes it, and `apply --prune` removes it once
+  the job is gone from the AppHost ([#103](https://github.com/lv3rmeulen/Deployify/issues/103)). Job folders, with their releases and
+  run logs, used to stay on the host for good.
 <<<<<<< HEAD
 - Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
   ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret

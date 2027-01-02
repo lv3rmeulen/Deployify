@@ -56,9 +56,10 @@ internal sealed record ServiceRef(string Service, string Name, string UnitName, 
     public static ServiceRef Of(HostService s) => new(s.Service, s.Name, s.UnitName, s.Environment);
 }
 
-/// <summary>What a host's marker says about one service.</summary>
+/// <summary>What a host's marker says about one service, or about a run-once job's folder (<paramref name="IsJob"/>).</summary>
 internal sealed record LiveService(
-    string Service, string Name, string UnitName, string? Environment, string? Fingerprint, string? Release, bool Installed)
+    string Service, string Name, string UnitName, string? Environment, string? Fingerprint, string? Release, bool Installed,
+    bool IsJob = false)
 {
     public ServiceRef Ref => new(Service, Name, UnitName, Environment);
 }
