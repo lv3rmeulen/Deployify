@@ -46,8 +46,9 @@ public sealed class CloudRunService
 /// <summary>
 /// Generates a Cloud Run service spec (Knative <c>serving.knative.dev/v1</c> Service, as JSON)
 /// per HTTP service: <c>{service}.service.json</c>, applied with <c>gcloud run services replace</c>.
-/// Services reach each other at their <c>https://{service}-{projectNumber}.{region}.run.app</c>
-/// address. Secret env vars are Secret Manager references, never values.
+/// Services reach each other at their <c>https://{name}-{projectNumber}.{region}.run.app</c>
+/// address, where the name is the service's Cloud Run name (see <see cref="CloudRunNames"/>). Secret env
+/// vars are Secret Manager references, never values.
 /// </summary>
 public sealed class CloudRunManifestGenerator(ILogger? logger = null)
 {
@@ -80,10 +81,10 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
         var ports = ServicePorts.Assign(manifest, cfg.BasePort);
         var resolver = new PlaceholderResolver(manifest, ports, new EndpointStrategy
         {
-            Host = name => Host(name, projectNumber ?? throw MissingProjectNumber(name), cfg.Region),
+            Host = name => Host(CloudRunNames.Resource(cfg.ServicePrefix, name), projectNumber ?? throw MissingProjectNumber(name), cfg.Region),
             Port = (_, _, _) => 443,
             Url = (res, _, scheme, _) => scheme is "http" or "https"
-                ? $"https://{Host(res, projectNumber ?? throw MissingProjectNumber(res), cfg.Region)}"
+                ? $"https://{Host(CloudRunNames.Resource(cfg.ServicePrefix, res), projectNumber ?? throw MissingProjectNumber(res), cfg.Region)}"
                 : null
         }, ParameterResolution.For(config));
 
@@ -299,7 +300,7 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
             ["kind"] = "Service",
             ["metadata"] = new JsonObject
             {
-                ["name"] = svc.Name,
+                ["name"] = CloudRunNames.Resource(cfg.ServicePrefix, svc.Name),
                 ["labels"] = labels,
                 ["annotations"] = new JsonObject { ["run.googleapis.com/ingress"] = svc.External ? "all" : cfg.InternalIngress }
             },
@@ -314,6 +315,8 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
             }
         };
 
+        // Only on the service, so the revision template (and the revisions it makes) doesn't change with it.
+        spec["metadata"]!["labels"]![ServiceLabel] = LabelValue(svc.Name);
         spec["metadata"]!["labels"]![SpecLabel] = Hash(spec);
         return spec;
     }
@@ -359,7 +362,7 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
         {
             ["apiVersion"] = "run.googleapis.com/v1",
             ["kind"] = "Job",
-            ["metadata"] = new JsonObject { ["name"] = svc.Name, ["labels"] = labels },
+            ["metadata"] = new JsonObject { ["name"] = CloudRunNames.Resource(cfg.ServicePrefix, svc.Name), ["labels"] = labels },
             ["spec"] = new JsonObject
             {
                 ["template"] = new JsonObject
