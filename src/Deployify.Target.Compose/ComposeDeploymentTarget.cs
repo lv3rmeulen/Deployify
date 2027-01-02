@@ -192,9 +192,13 @@ public sealed partial class ComposeDeploymentTarget(
         }
 
         var runner = Runner(cfg);
+        // Every service with a container in the project, running or not (by Compose's labels, so
+        // services no longer in the file are seen too), and the ones that run.
+        IReadOnlyList<string> existing;
         IReadOnlyList<string> running;
         try
         {
+            existing = await runner.GetProjectServicesAsync(ct, servicesOnly: true);
             running = await runner.GetRunningServicesAsync(mergedPath, ct);
         }
         catch (InvalidOperationException ex)
@@ -208,28 +212,29 @@ public sealed partial class ComposeDeploymentTarget(
         var dryRun = await runner.DryRunUpAsync(mergedPath, cfg.GenerateProfiles ? ["prod"] : null, ct);
 
         // Dapr sidecars run as "<service>-dapr"; they belong to their service.
-        var runningSet = running
-            .Where(r => !(r.EndsWith("-dapr", StringComparison.Ordinal) && desired.Contains(r[..^5])))
-            .ToHashSet();
+        bool IsSidecar(string s) => s.EndsWith("-dapr", StringComparison.Ordinal) && desired.Contains(s[..^5]);
+        var existingSet = existing.Where(s => !IsSidecar(s)).ToHashSet();
+        var runningSet = running.ToHashSet();
 
         var entries = new List<DiffEntry>();
         foreach (var name in desired)
         {
-            if (!runningSet.Contains(name))
+            if (!existingSet.Contains(name))
             {
                 entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Added });
             }
-            else if (dryRun is null)
+            else if (dryRun.Output is null)
             {
-                entries.Add(new DiffEntry
-                {
-                    ServiceName = name, Kind = DiffKind.Unknown,
-                    Reason = "this docker compose has no 'up --dry-run' (needs Compose 2.18+)"
-                });
+                entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Unknown, Reason = dryRun.Problem });
             }
-            else if (WouldRecreate(dryRun, cfg.ProjectName, name))
+            else if (WouldRecreate(dryRun.Output, cfg.ProjectName, name))
             {
                 entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Changed, Field = "config" });
+            }
+            else if (!runningSet.Contains(name))
+            {
+                // Stopped or crashed: apply starts it again.
+                entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Changed, Field = "state", Reason = "not running" });
             }
             else
             {
@@ -237,7 +242,7 @@ public sealed partial class ComposeDeploymentTarget(
             }
         }
 
-        foreach (var name in runningSet.Except(desired))
+        foreach (var name in existingSet.Except(desired).Order(StringComparer.Ordinal))
         {
             entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Removed });
         }

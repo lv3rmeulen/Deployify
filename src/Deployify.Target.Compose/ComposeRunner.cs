@@ -12,6 +12,9 @@ namespace Deployify.Target.Compose;
 /// Wraps the Docker Compose CLI.
 /// Tries "docker compose" (plugin) first, falls back to "docker-compose" (standalone).
 /// </summary>
+/// <summary>What <c>docker compose up --dry-run</c> said (<paramref name="Output"/>), or why it said nothing (<paramref name="Problem"/>).</summary>
+public sealed record ComposeDryRun(string? Output, string? Problem);
+
 public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IProcessRunner? runner = null)
 {
     private readonly IProcessRunner _runner = runner ?? ProcessRunner.Default;
@@ -128,23 +131,25 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     }
 
     /// <summary>
-    /// Returns a human-readable list of what "up" would change.
-    /// Uses "docker compose up --dry-run" (available in Compose v2.18+).
-    /// Returns null when dry-run is not supported.
+    /// What "up" would change, from "docker compose up --dry-run" (Compose 2.18 or later): its output,
+    /// or, when it gives none, why: no dry-run in this Compose, or the error the dry run stopped with.
     /// </summary>
-    public async Task<string?> DryRunUpAsync(
+    public async Task<ComposeDryRun> DryRunUpAsync(
         string composeFilePath, IEnumerable<string>? profiles = null, CancellationToken ct = default)
     {
         var args = new List<string> { "-p", config.ProjectName };
         args.AddRange(ProfileArgs(profiles));
         args.AddRange(["-f", composeFilePath, "up", "-d", "--dry-run"]);
         var result = await RunAsync(args, ct);
-        if (result.ExitCode == 0 || result.Stdout.Contains("DRY-RUN", StringComparison.OrdinalIgnoreCase))
+        var output = (result.Stdout.Trim() + "\n" + result.Stderr.Trim()).Trim();
+        if (result.ExitCode == 0 || result.Stdout.Contains("DRY-RUN", StringComparison.Ordinal))
         {
-            return result.Stdout.Trim() + result.Stderr.Trim();
+            return new ComposeDryRun(output, null);
         }
 
-        return null;
+        return new ComposeDryRun(null, result.Stderr.Contains("unknown flag", StringComparison.OrdinalIgnoreCase)
+            ? "this docker compose has no 'up --dry-run' (needs Compose 2.18+)"
+            : $"docker compose up --dry-run failed: {result.ErrorOrOutput.Trim()}");
     }
 
     /// <summary>
@@ -436,11 +441,13 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     /// Names of the services that have containers in this project, running or not. Throws when
     /// the Docker daemon can't be asked.
     /// </summary>
-    public async Task<IReadOnlyList<string>> GetProjectServicesAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> GetProjectServicesAsync(CancellationToken ct = default, bool servicesOnly = false)
     {
+        // With servicesOnly, the containers of "docker compose run" (run-once jobs) are left out.
+        string[] oneOff = servicesOnly ? ["--filter", "label=com.docker.compose.oneoff=False"] : [];
         var ps = await RunDockerAsync(
         [
-            "ps", "-a", "--filter", $"label=com.docker.compose.project={config.ProjectName}",
+            "ps", "-a", "--filter", $"label=com.docker.compose.project={config.ProjectName}", .. oneOff,
             "--format", "{{.Label \"com.docker.compose.service\"}}"
         ], ct);
         if (!ps.Ok)

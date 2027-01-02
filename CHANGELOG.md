@@ -582,6 +582,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: plan and diff see every container of the project, not only running ones
+  ([#17](https://github.com/lv3rmeulen/Deployify/issues/17)). A stopped or crashed service showed as new; it now shows as
+  changed ("not running"), since apply starts it. A stopped service no longer in the AppHost now shows as removed. When
+  `docker compose up --dry-run` fails, plan shows Compose's error; before, any failure read "needs Compose 2.18+".
 - Docker Compose: `generateMergedFile: false` no longer makes apply fail with "compose.yml not found"
   ([#16](https://github.com/lv3rmeulen/Deployify/issues/16)). The merged file is always written; see **Deprecated**.
 - Docker Compose: `deployify validate` no longer fails for every service that has a dependency

@@ -28,6 +28,7 @@ public sealed class ComposePlanTests : IDisposable
     /// <summary>docker compose with "api" running and the given dry-run answer.</summary>
     private static FakeProcessRunner Docker(ProcessResult dryRun)
         => new FakeProcessRunner()
+            .When(["ps", "-a", "--filter"], new ProcessResult(0, "api\n", ""))
             .When(["ps", "--services"], new ProcessResult(0, "api\n", ""))
             .When(["--dry-run"], dryRun);
 
@@ -55,6 +56,51 @@ public sealed class ComposePlanTests : IDisposable
 
         diff.ShouldHaveSingleItem().Kind.ShouldBe(expected);
         (expected == DiffKind.Changed ? plan.ToUpdate : plan.Unchanged).ShouldBe(["api"]);
+    }
+
+    /// <summary>A stopped or crashed service was reported as new (#17): it exists, and apply starts it.</summary>
+    [Fact]
+    public async Task AStoppedService_IsChanged_NotAdded()
+    {
+        var fake = Docker(new ProcessResult(0, "DRY-RUN MODE -  Container testproject-api-1  Starting", ""))
+            .When(["ps", "--services"], new ProcessResult(0, "", ""));
+
+        var diff = await Target(fake).DiffAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(), _dir.Path, Ct);
+
+        diff.ShouldHaveSingleItem().Kind.ShouldBe(DiffKind.Changed);
+        diff[0].Reason.ShouldBe("not running");
+    }
+
+    /// <summary>Only running orphans were reported before (#17).</summary>
+    [Fact]
+    public async Task AStoppedServiceNoLongerInTheAppHost_IsRemoved()
+    {
+        var fake = Docker(new ProcessResult(0, "", "")).When(["ps", "-a", "--filter"], new ProcessResult(0, "api\nold\n", ""));
+
+        var diff = await Target(fake).DiffAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(), _dir.Path, Ct);
+
+        diff.Single(d => d.ServiceName == "old").Kind.ShouldBe(DiffKind.Removed);
+    }
+
+    [Fact]
+    public async Task RunOnceJobContainers_AreNotServices()
+    {
+        var fake = Docker(new ProcessResult(0, "", ""));
+
+        await Target(fake).DiffAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(), _dir.Path, Ct);
+
+        fake.Single("ps", "-a", "--filter").Args.ShouldContain("label=com.docker.compose.oneoff=False");
+    }
+
+    /// <summary>Any failed dry run was reported as "needs Compose 2.18+" (#17).</summary>
+    [Fact]
+    public async Task AFailedDryRun_ShowsComposesOwnError()
+    {
+        var fake = Docker(new ProcessResult(1, "", "pull access denied for registry.example.com/api"));
+
+        var diff = await Target(fake).DiffAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(), _dir.Path, Ct);
+
+        diff.ShouldHaveSingleItem().Reason.ShouldBe("docker compose up --dry-run failed: pull access denied for registry.example.com/api");
     }
 
     [Fact]
