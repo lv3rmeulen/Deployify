@@ -240,6 +240,29 @@ public sealed class AspireDeployPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task PublishAsKubernetesService_ReachesTheTarget_ThroughTheManifest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await WriteStateAsync(ct);
+        var target = FakeTarget();
+        var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
+        builder.AddKubernetesEnvironment("k8s"); // Aspire refuses PublishAsKubernetesService without one
+        builder.AddDotnetProject("api", WriteProject("Api")).PublishAsKubernetesService(_ => { });
+        builder.AddDotnetProject("worker", WriteProject("Worker"));
+        builder.AddDeployify(configure: o =>
+        {
+            o.AutoApprove = true;
+            o.ImageTag = "build-42";
+        }).Resource.ConfigureServices = s => s.AddSingleton<IDeploymentTargetFactory>(new DeploymentTargetFactory([target]));
+
+        await RunAsync(builder, ct);
+
+        var manifest = (AspireManifest)target.ReceivedCalls().Single(c => c.GetMethodInfo().Name == "ApplyAsync").GetArguments()[0]!;
+        AspireCustomizations.Has(manifest.Resources["api"], AspireCustomizations.Kubernetes).ShouldBeTrue();
+        AspireCustomizations.Has(manifest.Resources["worker"], AspireCustomizations.Kubernetes).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task ContainerAppSettingsAndProbes_ReachTheTarget_ThroughTheManifest()
     {
         var ct = TestContext.Current.CancellationToken;

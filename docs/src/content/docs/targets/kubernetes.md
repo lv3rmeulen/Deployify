@@ -250,6 +250,15 @@ and `destroy --volumes` deletes the claims and the namespace, including those le
 prunes. This holds for the Kubernetes, Helm, OpenShift and OVHcloud targets; on Argo CD and Flux
 the controller's own pruning decides what happens to a claim.
 
+## Customizations for Aspire's own publisher
+
+`PublishAsKubernetesService` in the AppHost (from `Aspire.Hosting.Kubernetes`) changes the objects that Aspire's own
+Kubernetes deployment generates. Deployify generates its own, so it can't apply those changes: it leaves them out and
+warns for each service that has them. Set what you need in `targetConfig.kubernetes` or
+[`serviceOverrides`](/Deployify/reference/state-file/#service-overrides) instead. The warning needs `AddDeployify()` in the
+AppHost, since Aspire's manifest doesn't mention these customizations. Helm, OpenShift, OVHcloud, Argo CD and Flux
+deployments give it too.
+
 ## Private registries
 
 To pull images from a private registry, either list pull Secrets you manage yourself, or give

@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\src\Deployify.Target.Kubernetes\Deployify.Target.Kubernetes.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\WarningLoggers.cs" Link="Shared\WarningLoggers.cs" />
     <Compile Include="..\Shared\FakeProcessRunner.cs" Link="Shared\FakeProcessRunner.cs" />
     <Compile Include="..\Shared\KubernetesNamespaceList.cs" Link="Shared\KubernetesNamespaceList.cs" />
     <Compile Include="..\Shared\SecretYaml.cs" Link="Shared\SecretYaml.cs" />

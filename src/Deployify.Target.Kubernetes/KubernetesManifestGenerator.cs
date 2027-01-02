@@ -26,6 +26,9 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     /// <summary>Env var pointing at the file the Vault agent renders.</summary>
     public const string SecretsFileVariable = "DEPLOYIFY_SECRETS_FILE";
 
+    /// <summary>The warnings already given, since a run generates more than once.</summary>
+    private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
+
     public async Task<IReadOnlyList<KubernetesServiceManifest>> GenerateAsync(
         AspireManifest manifest,
         EnvironmentConfig config,
@@ -97,6 +100,13 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             };
 
             ApplyImagePullSecrets(svc, config, kubernetesConfig);
+
+            if (AspireCustomizations.Has(resource, AspireCustomizations.Kubernetes) && _warned.Add($"customized:{name}"))
+            {
+                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                    "{Service} is customized with {Method} in the AppHost, which only Aspire's own Kubernetes deployment applies. Deployify leaves " +
+                    "it out; use the settings in targetConfig.kubernetes and serviceOverrides instead.", name, AspireCustomizations.Kubernetes);
+            }
 
             // Values that contain a secret parameter are kept apart and stored the target's own way.
             var env = await resolver.ResolveEnvironmentAsync(resource.Env, overrides?.Env, ct);
