@@ -219,7 +219,7 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
 
     public async Task<HealthObservation> HealthAsync(HostService service, string release, CancellationToken ct)
     {
-        var path = service.HealthPath ?? (string.IsNullOrWhiteSpace(config.HealthPath) ? "/" : config.HealthPath.Trim());
+        var (path, strict) = HealthPath(service.HealthPath ?? config.HealthPath);
         var result = await RunAsync("health", new Dictionary<string, string>
         {
             ["name"] = service.Name,
@@ -228,7 +228,8 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
             ["release"] = release,
             ["port"] = service.Ports.Count > 0 ? (service.HealthPort ?? service.Ports[0]).ToString(CultureInfo.InvariantCulture) : "",
             ["healthhost"] = HealthHost(config.ListenAddress),
-            ["path"] = path.StartsWith('/') ? path : "/" + path,
+            ["path"] = path,
+            ["strict"] = strict ? "yes" : "no",
             ["startup"] = Math.Max(0, config.StartupSeconds).ToString(CultureInfo.InvariantCulture)
         }, sensitive: false, ct);
 
@@ -239,6 +240,18 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
             "failed" => HealthObservation.Failed(detail ?? "unhealthy"),
             _ => HealthObservation.Progressing(detail)
         };
+    }
+
+    /// <summary>
+    /// The path the health gate requests, and whether it is strict: any answer below 500 from the
+    /// default path "/" counts (a 404 only means the app has no root page), but a path set in
+    /// host.healthPath must answer below 400, or a missing endpoint would always pass.
+    /// </summary>
+    internal static (string Path, bool Strict) HealthPath(string? healthPath)
+    {
+        var path = string.IsNullOrWhiteSpace(healthPath) ? "/" : healthPath.Trim();
+        path = path.StartsWith('/') ? path : "/" + path;
+        return (path, path != "/");
     }
 
     /// <summary>Where the health gate sends its request: the listen address, or loopback when it listens everywhere.</summary>

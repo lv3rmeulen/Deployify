@@ -428,7 +428,11 @@ $server = {
                 $url = "http://$($request.healthHost):$($request.port)$path"
                 $response = Get-HttpStatus $url
                 if ($null -eq $response.code) { return Out-Health 'progressing' "no response from $url on $env:COMPUTERNAME yet ($($response.error))" }
-                if ($response.code -lt 500) { return Out-Health 'healthy' "HTTP $($response.code) from $url on $env:COMPUTERNAME" }
+                # Any answer below 500 from the default path "/" (a 404 only means there is no root page);
+                # an explicit healthPath must answer below 400, or a missing endpoint would always pass.
+                $limit = 500
+                if ($request.strict) { $limit = 400 }
+                if ($response.code -lt $limit) { return Out-Health 'healthy' "HTTP $($response.code) from $url on $env:COMPUTERNAME" }
                 return Out-Health 'progressing' "HTTP $($response.code) from $url on $env:COMPUTERNAME"
             }
 

@@ -194,13 +194,15 @@ when the plan should show code changes.
 - runs the new release, and its unit or Windows service is running;
 - hasn't been restarted since the deploy, which would mean it crashed (both systemd and the Windows
   service manager restart a crashed service after 5 seconds);
-- answers a request from the host to `healthPath` on its first http port with a status below 500,
-  for a service with an http endpoint. A worker without one is healthy once it has kept running
+- answers a request from the host to `healthPath` on its first http port, for a service with an
+  http endpoint: with a status below 400, or below 500 for the default path `/`, where a 404 only
+  means the app has no root page. A worker without one is healthy once it has kept running
   for `startupSeconds` (default 10).
 
 A service with a [health probe](/Deployify/guides/health-probes/) in the AppHost is asked for that path instead of `healthPath`.
 Set `healthPath` to an endpoint that checks your dependencies, such as `/health`. Note that Aspire's
-service defaults only map `/health` in Development unless you change that.
+service defaults only map `/health` in Development unless you change that. A path that
+answers 404 never becomes healthy, so a missing endpoint stops the deploy instead of passing.
 `hostHealthTimeoutSeconds` (default 120) is how long `apply` waits on one host before giving up on
 the next ones.
 
