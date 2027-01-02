@@ -261,24 +261,13 @@ public sealed partial class EcsDeploymentTarget(
             await _generator.WriteTaskDefinitionAsync(svc, config, cfg, outputDirectory, ct);
         }
 
-        var desired = services.Select(s => s.Name).ToHashSet();
-        var client = ClientFor(cfg);
-        HashSet<string> running;
-        try
-        {
-            running = [.. await client.GetRunningServiceNamesAsync(ct)];
-        }
-        catch
-        {
-            running = [];
-        }
-
+        var diff = await DiffServicesAsync(services, config, cfg, ct);
         return new PlanResult
         {
-            ToCreate = [.. desired.Except(running)],
-            ToUpdate = [.. desired.Intersect(running)],
-            ToDelete = [.. (await RemovableAsync(client, cfg, ct)).Except(desired)],
-            Unchanged = []
+            ToCreate = [.. diff.Where(d => d.Kind == DiffKind.Added).Select(d => d.ServiceName)],
+            ToUpdate = [.. diff.Where(d => d.Kind == DiffKind.Changed).Select(d => d.ServiceName)],
+            ToDelete = [.. diff.Where(d => d.Kind == DiffKind.Removed).Select(d => d.ServiceName)],
+            Unchanged = [.. diff.Where(d => d.Kind == DiffKind.Unchanged).Select(d => d.ServiceName)]
         };
     }
 
@@ -334,6 +323,9 @@ public sealed partial class EcsDeploymentTarget(
                 await client.WaitForStableAsync(svc.Name, ct);
                 await EnsureRunsRevisionAsync(client, svc.Name, taskDefArn, ct);
             }
+
+            // What diff compares with. A rollout that fails removes it again (see RestoreAsync).
+            await client.TagSpecAsync(svc.Name, serviceArn, EcsTaskDefinitionGenerator.SpecHash(await File.ReadAllTextAsync(taskDefPath, ct)), ct);
 
             return (new DeploymentResult
             {
@@ -506,6 +498,8 @@ public sealed partial class EcsDeploymentTarget(
                 ? n
                 : cfg.DefaultDesiredCount;
             await client.RestoreServiceAsync(snapshot.ServiceName, previous, count, ct);
+            // The service no longer runs what its deployify-spec tag says: diff shows it as changed until the next deploy.
+            await client.UntagSpecAsync(snapshot.ServiceName, ct);
             logger.LogInformation("Rolled {Name} back to {Arn}.", snapshot.ServiceName, previous);
             return previous; // task definitions are immutable: wait for this very one
         }
@@ -631,48 +625,55 @@ public sealed partial class EcsDeploymentTarget(
         CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        var services = await _generator.GenerateAsync(manifest, config, cfg, ct);
-        var client = ClientFor(cfg);
-        var entries = new List<DiffEntry>();
+        return await DiffServicesAsync(await _generator.GenerateAsync(manifest, config, cfg, ct), config, cfg, ct);
+    }
 
-        HashSet<string> running;
+    /// <summary>
+    /// Each service against what runs: added when ECS has no such service, changed when it runs another task
+    /// definition family or was deployed from another task definition file (its <c>deployify-spec</c> tag), and removed
+    /// for Deployify's services of this environment the app no longer has.
+    /// </summary>
+    private async Task<IReadOnlyList<DiffEntry>> DiffServicesAsync(
+        IReadOnlyList<EcsService> services, EnvironmentConfig config, EcsTargetConfig cfg, CancellationToken ct)
+    {
+        var client = ClientFor(cfg);
+        IReadOnlyDictionary<string, EcsDescribedService> running;
         try
         {
-            running = [.. await client.GetRunningServiceNamesAsync(ct)];
+            running = await client.DescribeServicesAsync(services.Select(s => s.Name), ct);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return
-            [
-                .. services
-                    .Select(s => new DiffEntry { ServiceName = s.Name, Kind = DiffKind.Added })
-            ];
+            logger.LogWarning("Could not describe the ECS services ({Message}); every service is shown as new.", ex.Message);
+            return [.. services.Select(s => new DiffEntry { ServiceName = s.Name, Kind = DiffKind.Added })];
         }
 
-        var desired = services.Select(s => s.Name).ToHashSet();
-
+        var entries = new List<DiffEntry>();
         foreach (var svc in services)
         {
-            if (!running.Contains(svc.Name))
+            if (!running.TryGetValue(svc.Name, out var live))
             {
                 entries.Add(new DiffEntry { ServiceName = svc.Name, Kind = DiffKind.Added });
                 continue;
             }
 
-            // Compare running task definition ARN family revision against desired
-            var runningArn = await client.GetRunningTaskDefinitionArnAsync(svc.Name, ct);
-            var runningFamily = runningArn?.Split('/').LastOrDefault()?.Split(':').FirstOrDefault();
-
-            var kind = runningFamily != EcsTaskDefinitionGenerator.Family(cfg, svc.Name) ? DiffKind.Changed : DiffKind.Unchanged;
-            entries.Add(new DiffEntry
-            {
-                ServiceName = svc.Name,
-                Kind = kind,
-                Field = kind == DiffKind.Changed ? "taskDefinition" : null
-            });
+            // The hash covers the whole file: image, environment, secret names, ports, CPU, memory, roles and family.
+            var spec = EcsTaskDefinitionGenerator.SpecHash(EcsTaskDefinitionGenerator.SerializeTaskDefinition(svc, config, cfg));
+            var liveSpec = live.Tags.GetValueOrDefault(EcsOwnership.SpecTag);
+            entries.Add(liveSpec == spec
+                ? new DiffEntry { ServiceName = svc.Name, Kind = DiffKind.Unchanged }
+                : new DiffEntry
+                {
+                    ServiceName = svc.Name,
+                    Kind = DiffKind.Changed,
+                    Field = "taskDefinition",
+                    OldValue = liveSpec ?? "(not deployed from this version's task definition file)",
+                    NewValue = spec
+                });
         }
 
         // Only services Deployify tagged (for this environment) are candidates for deletion.
+        var desired = services.Select(s => s.Name).ToHashSet();
         foreach (var name in (await RemovableAsync(client, cfg, ct)).Except(desired))
         {
             entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Removed });

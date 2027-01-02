@@ -57,6 +57,11 @@ Generates ECS task definition JSON files and registers/updates services via the 
   `"secrets": { "backend": "SecretsManager" }` they go to one Secrets Manager secret per service
   instead; `secretsKmsKeyId` picks the KMS key. See
   [secret backends](/Deployify/guides/parameters-and-secrets/#secret-backends-keeping-values-out-of-output-and-state).
+- `diff`, `plan` and drift checks compare the task definition file Deployify would deploy now with the one each service
+  was deployed from, whose hash apply puts on the service as its `deployify-spec` tag (this needs `ecs:TagResource`, and
+  `ecs:UntagResource` for rollbacks, which take it off). The file holds the image, environment variables, the names of
+  secrets, ports, CPU, memory and roles; a secret whose value alone changed doesn't show. A service deployed by an
+  earlier version shows as changed until its next deploy.
 - Each task definition revision reads the secrets it was registered with, also when ECS starts its tasks later (the
   circuit breaker going back to it, a task replaced after a host failure). ECS can't pin an SSM parameter to a version,
   so each new set of values gets a path of its own, `{secretsPrefix}/{service}/r{n}/{VAR}`, and is never overwritten;
