@@ -43,7 +43,7 @@ only has to send the traffic back to the revision that ran before.
 | `cpu`, `memory` | `1`, `512Mi` | Limits per instance |
 | `concurrency` | Cloud Run's (80) | Requests per instance |
 | `internalIngress` | `internal` | Ingress of services whose endpoint isn't external: `internal`, `internal-and-cloud-load-balancing` or `all` |
-| `allowUnauthenticated` | `true` | Grant `allUsers` the Cloud Run Invoker role |
+| `allowUnauthenticated` | `true` | Grant `allUsers` the Cloud Run Invoker role, or take it away again with `false` |
 | `vpcConnector`, or `network` and `subnet` | | VPC egress: a Serverless VPC Access connector, or Direct VPC egress |
 | `vpcEgress` | `private-ranges-only` | `all-traffic` sends everything through the VPC |
 
@@ -54,8 +54,9 @@ only has to send the traffic back to the revision that ran before.
   service that calls an internal one needs VPC egress with `vpcEgress: all-traffic`.
 - **Authentication.** Aspire apps call each other with plain HTTP requests, without Google identity
   tokens, so `allowUnauthenticated` is on by default, and ingress decides who can reach a service.
-  An organization policy that forbids `allUsers` makes the grant fail with a warning; then set
-  `allowUnauthenticated: false` and have callers send identity tokens.
+  An organization policy that forbids `allUsers` makes the grant, and so the deploy, fail; then set
+  `allowUnauthenticated: false` and have callers send identity tokens. With `allowUnauthenticated: false`
+  each deploy takes the role from `allUsers` again, so turning it off closes services that were open.
 - **Only HTTP services.** Cloud Run runs HTTP services. A container such as Redis or Postgres stops
   `plan` with an error: run it as a managed service (Memorystore, Cloud SQL), pass its address in
   as a parameter, and list it in `ignoreResources`.

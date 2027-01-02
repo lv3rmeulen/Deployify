@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: `allowUnauthenticated: false` takes the Cloud Run Invoker role from `allUsers` again, so services that were open
+  close ([#130](https://github.com/lv3rmeulen/Deployify/issues/130)). Before, the role was only ever granted. A grant or removal
+  that fails now fails the service's deploy instead of logging a warning, since the service would turn every call away, or stay open.
 - Google Cloud Run: a PR environment no longer deploys over its base, and destroying it no longer deletes the base's services
   ([#125](https://github.com/lv3rmeulen/Deployify/issues/125)). Services and jobs are named `{servicePrefix}-{service}` with the new
   `cloudrun.servicePrefix`, which an environment added with `env add --extends` gets for itself, and `env set --cloudrun-service-prefix`
