@@ -482,7 +482,7 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
         foreach (var key in new[]
                  {
                      "autoscaling.knative.dev/minScale", "autoscaling.knative.dev/maxScale", "run.googleapis.com/vpc-access-connector",
-                     "run.googleapis.com/vpc-access-egress", "run.googleapis.com/network-interfaces"
+                     "run.googleapis.com/vpc-access-egress", "run.googleapis.com/network-interfaces", SecretsAnnotation
                  })
         {
             Add(key[(key.IndexOf('/') + 1)..], template?["metadata"]?["annotations"]?[key]);
