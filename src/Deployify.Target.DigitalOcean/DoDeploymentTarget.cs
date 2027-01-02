@@ -324,11 +324,20 @@ public sealed partial class DoDeploymentTarget(IPublisher publisher, ILogger<DoD
         return cluster;
     }
 
+    /// <summary>
+    /// Makes the app a trusted source of its clusters. Only one Deployify created is closed for everything else: on
+    /// another one without trusted sources, that would cut off whatever uses it now.
+    /// </summary>
     private async Task AllowAppAsync(IDigitalOceanApi api, List<DoCluster> clusters, string appId, CancellationToken ct)
     {
         foreach (var cluster in clusters)
         {
-            await api.AllowAppAsync(cluster.Id, appId, ct);
+            if (!await api.AllowAppAsync(cluster.Id, appId, restrictOpen: cluster.Tags.Contains(OwnerTag), ct))
+            {
+                logger.LogWarning(
+                    "Cluster '{Cluster}' has no trusted sources, so it accepts connections from anywhere. Deployify didn't create it and " +
+                    "leaves it that way: add the sources it needs, this app included, in the DigitalOcean control panel.", cluster.Name);
+            }
         }
     }
 

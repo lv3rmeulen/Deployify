@@ -83,8 +83,12 @@ public interface IDigitalOceanApi
 
     Task CreateClusterDatabaseAsync(string clusterId, string name, CancellationToken ct);
 
-    /// <summary>Adds the app to the cluster's trusted sources, keeping the rules already there.</summary>
-    Task AllowAppAsync(string clusterId, string appId, CancellationToken ct);
+    /// <summary>
+    /// Adds the app to the cluster's trusted sources, keeping the rules already there. A cluster without rules accepts
+    /// every connection, and the first rule blocks all others: unless <paramref name="restrictOpen"/>, such a
+    /// cluster is left open. Returns false when it was.
+    /// </summary>
+    Task<bool> AllowAppAsync(string clusterId, string appId, bool restrictOpen, CancellationToken ct);
 
     /// <summary>
     /// Where a component's run logs can be read (GET /v2/apps/{id}/components/{name}/logs?type=RUN):
@@ -306,24 +310,33 @@ public sealed class DigitalOceanApi : IDigitalOceanApi, IDisposable
     public Task CreateClusterDatabaseAsync(string clusterId, string name, CancellationToken ct)
         => SendAsync(HttpMethod.Post, $"v2/databases/{clusterId}/dbs", new JsonObject { ["name"] = name }, ct);
 
-    public async Task AllowAppAsync(string clusterId, string appId, CancellationToken ct)
+    /// <summary>What a rule can hold when it is sent; the API adds the rest itself.</summary>
+    private static readonly string[] s_ruleFields = ["uuid", "type", "value", "description"];
+
+    public async Task<bool> AllowAppAsync(string clusterId, string appId, bool restrictOpen, CancellationToken ct)
     {
         var current = await SendAsync(HttpMethod.Get, $"v2/databases/{clusterId}/firewall", null, ct);
-        var rules = (current?["rules"]?.AsArray() ?? [])
-            .Select(r => (Type: r?["type"]?.GetValue<string>(), Value: r?["value"]?.GetValue<string>()))
-            .Where(r => r.Type is not null && r.Value is not null)
-            .ToList();
-        if (rules.Any(r => r.Type == "app" && r.Value == appId))
+        var rules = (current?["rules"]?.AsArray() ?? []).OfType<JsonObject>().ToList();
+        if (rules.Any(r => r["type"]?.GetValue<string>() == "app" && r["value"]?.GetValue<string>() == appId))
         {
-            return;
+            return true;
         }
 
-        rules.Add(("app", appId));
+        if (rules.Count == 0 && !restrictOpen)
+        {
+            return false;
+        }
+
+        // The PUT replaces every rule, so the ones already there go along as they are.
+        var kept = rules.Select(r => (JsonNode)new JsonObject(s_ruleFields
+            .Where(f => r[f] is not null)
+            .Select(f => KeyValuePair.Create(f, r[f]?.DeepClone()))));
         var body = new JsonObject
         {
-            ["rules"] = new JsonArray([.. rules.Select(r => (JsonNode)new JsonObject { ["type"] = r.Type, ["value"] = r.Value })])
+            ["rules"] = new JsonArray([.. kept, new JsonObject { ["type"] = "app", ["value"] = appId }])
         };
         await SendAsync(HttpMethod.Put, $"v2/databases/{clusterId}/firewall", body, ct);
+        return true;
     }
 
     // ── Logs ─────────────────────────────────────────────────────────────────

@@ -190,6 +190,21 @@ public sealed class DoDeploymentTargetTests : IDisposable
     }
 
     [Fact]
+    public async Task Apply_LeavesAnAttachedClusterThatIsOpen_Open()
+    {
+        _api.AddCluster("shared-pg", "pg");
+        _api.OpenClusters.Add("shared-pg");
+        var config = DoFixtures.Config(c => c.Databases["pg"] = new DoDatabaseConfig { Mode = DoDatabaseMode.Cluster, ClusterName = "shared-pg" });
+
+        var results = await Target().ApplyAsync(DoFixtures.ShopManifest(), config, _dir.Path, Ct);
+
+        results.ShouldAllBe(r => r.Success);
+        _api.Calls.ShouldNotContain(c => c.StartsWith("trust", StringComparison.Ordinal) && c.EndsWith("shared-pg", StringComparison.Ordinal));
+        _api.Calls.ShouldContain(c => c.StartsWith("trust", StringComparison.Ordinal) && c.EndsWith("deployify-prod-cache", StringComparison.Ordinal));
+        _log.Lines.ShouldContain(l => l.Contains("Cluster 'shared-pg' has no trusted sources"));
+    }
+
+    [Fact]
     public async Task Apply_RefusesAClusterOfAnotherEngine()
     {
         _api.AddCluster("deployify-prod-cache", "pg");

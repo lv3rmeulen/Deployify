@@ -137,7 +137,9 @@ In `Cluster` mode:
   (default `db-s-1vcpu-1gb`), `Nodes` (default 1) and `Version`. Set `"Create": false` to have
   `plan` and `apply` stop instead.
 - `apply` creates the databases the AppHost names with `AddDatabase` when they're missing,
-  and adds the app to the cluster's trusted sources.
+  and adds the app to the cluster's trusted sources. A cluster without trusted sources accepts
+  connections from anywhere, and the first one blocks all others. Deployify closes only the
+  clusters it created; another one that is open stays open, with a warning.
 - Redis maps to the `VALKEY` engine, DigitalOcean's Redis-compatible engine. Set `Engine` to
   `REDIS` to attach an older Redis cluster.
 

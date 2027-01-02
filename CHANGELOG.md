@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- DigitalOcean: attaching a database cluster without trusted sources no longer locks out everything else that uses it
+  ([#240](https://github.com/lv3rmeulen/Deployify/issues/240)). The app became its first trusted source, which blocks all other
+  connections. A cluster Deployify didn't create now stays open, with a warning. Descriptions of existing trusted sources are kept too.
 - IIS: a new site that fails to start (its port in use, for example) can be deployed again, destroyed and rolled back
   ([#90](https://github.com/lv3rmeulen/Deployify/issues/90)). Its `deployify.json` marker was only written after a successful start,
   so every later `apply`, `destroy` and rollback refused the site as not deployed by Deployify.

@@ -187,12 +187,20 @@ internal sealed class FakeDigitalOceanApi : IDigitalOceanApi
         return Task.CompletedTask;
     }
 
-    public Task AllowAppAsync(string clusterId, string appId, CancellationToken ct)
+    /// <summary>The names of clusters without trusted sources.</summary>
+    public HashSet<string> OpenClusters { get; } = [];
+
+    public Task<bool> AllowAppAsync(string clusterId, string appId, bool restrictOpen, CancellationToken ct)
     {
+        if (!restrictOpen && OpenClusters.Contains(Clusters[clusterId].Name))
+        {
+            return Task.FromResult(false);
+        }
+
         Calls.Add($"trust {appId} on {Clusters[clusterId].Name}");
         TrustedApps.TryAdd(clusterId, []);
         TrustedApps[clusterId].Add(appId);
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
     public static DoApiException Rejection(string message)
