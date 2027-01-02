@@ -575,8 +575,8 @@ public sealed partial class CloudRunDeploymentTarget(
     {
         var client = Client(GetConfig(config));
         var status = await client.DescribeAsync(service, ct);
-        _stableRevision.TryGetValue(service, out var stable);
         var generation = long.Parse(candidate, CultureInfo.InvariantCulture);
+        var stable = Stable(service, status);
         var revision = status is { LatestCreatedRevision: { } name } && status.ObservedGeneration >= generation && name != stable
             ? await client.DescribeRevisionAsync(name, ct)
             : null;
@@ -594,9 +594,19 @@ public sealed partial class CloudRunDeploymentTarget(
             throw new InvalidOperationException("Cloud Run hasn't created the candidate revision yet.");
         }
 
-        if (!_stableRevision.TryGetValue(service, out var stable) || stable == name)
+        if (status.Serving == name && (!_stableRevision.TryGetValue(service, out var known) || known == name))
         {
-            return percent; // no new revision: nothing to split
+            return percent; // no new revision: the one revision already has all the traffic
+        }
+
+        // Known from the candidate's start, or, in a process that didn't start it, from the live split.
+        var stable = Stable(service, status)
+                     ?? throw new InvalidOperationException(
+                         $"Can't tell which revision of {service} the candidate {name} shares the traffic with: no other revision has traffic " +
+                         "without the candidate tag. Set the traffic yourself, or roll back.");
+        if (stable == name)
+        {
+            return percent;
         }
 
         var split = percent >= 100
@@ -605,6 +615,15 @@ public sealed partial class CloudRunDeploymentTarget(
         await client.SetTrafficAsync(service, split, ct);
         return Math.Min(percent, 100);
     }
+
+    /// <summary>
+    /// The revision the candidate shares the traffic with: from the candidate's start in this process, else from the live
+    /// split (a rollout resumed by another process). Null when neither tells.
+    /// </summary>
+    private string? Stable(string service, CloudRunServiceStatus? status)
+        => _stableRevision.TryGetValue(service, out var known) ? known
+            : status is { LatestCreatedRevision: { } candidate } ? status.StableBeside(candidate)
+            : null;
 
     /// <summary>Applies the generated spec, whose traffic all goes to the latest revision (the candidate) without a tag.</summary>
     public async Task<string?> PromoteAsync(

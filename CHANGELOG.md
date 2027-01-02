@@ -630,6 +630,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: a canary or blue-green rollout resumed by another process (the control plane after a restart, for example)
+  moves the traffic at each step ([#135](https://github.com/lv3rmeulen/Deployify/issues/135)). The revision the candidate shares
+  the traffic with was only kept in memory, so each step reported its share without changing the split, and the candidate went
+  from 0% to 100% at the promotion. It now comes from the live split when it isn't known, and a step that can't tell fails.
 <<<<<<< HEAD
 - Google Cloud Run: `apply` no longer writes a new version of every secret, and so a new revision of every service, each time it
   runs ([#126](https://github.com/lv3rmeulen/Deployify/issues/126)). The value read back for the comparison had a line break added,
