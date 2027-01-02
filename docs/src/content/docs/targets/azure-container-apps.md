@@ -208,6 +208,7 @@ addresses into the apps.
   Administrator. The Azure CLI installs Bicep by itself the first time.
 - **Virtual networks and private endpoints** in the AppHost are resources like the others. See [virtual networks](#virtual-networks)
   for how the apps get into one.
+- **Aspire's Container Apps jobs** (`PublishAsScheduledAzureContainerAppJob`) become [scheduled jobs](/Deployify/guides/jobs/#scheduled-jobs).
 - **With `aspire deploy`** and [`AddDeployify()`](/Deployify/guides/aspire-deploy/), Aspire's own steps for these resources
   don't run on this target, so that nothing is created twice.
 

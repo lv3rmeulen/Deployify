@@ -51,7 +51,7 @@ public static class AspireManifestJobExtensions
     /// on the resources that wait, and marks run-once jobs: resources something waits for with
     /// <c>WaitForCompletion</c>, and those <c>RunOnce</c> is true for in
     /// <paramref name="config"/>'s service overrides, less those it is false for. A resource with a schedule, from the
-    /// overrides or else the AppHost, is a scheduled job, unless <c>RunOnce</c> says otherwise. Run after
+    /// overrides or else the AppHost (<c>WithDeployifySchedule</c>, or on Container Apps Aspire's own job), is a scheduled job, unless <c>RunOnce</c> says otherwise. Run after
     /// <see cref="AspireManifestExtensions.WithInferredReferences"/>, so jobs keep their references.
     /// </summary>
     public static AspireManifest WithJobs(this AspireManifest manifest, EnvironmentConfig config)
@@ -83,7 +83,7 @@ public static class AspireManifestJobExtensions
         foreach (var (name, resource) in resources)
         {
             var over = config.ServiceOverrides.GetValueOrDefault(name);
-            if (over?.RunOnce is null && (over?.Schedule ?? AppHostSchedule(resource)) is { } schedule)
+            if (over?.RunOnce is null && (over?.Schedule ?? AppHostSchedule(resource) ?? ContainerAppJobs.ScheduleOf(resource, config)) is { } schedule)
             {
                 jobs.Add(name);
                 schedules[name] = schedule.Trim();

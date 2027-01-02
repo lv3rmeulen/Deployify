@@ -644,6 +644,8 @@ public static class AspireManifestExtensions
     /// </summary>
     public static AspireManifest WithAzureModules(this AspireManifest manifest, string manifestDirectory)
     {
+        Jobs.ContainerAppJobs.Annotate(manifest, manifestDirectory);
+
         foreach (var resource in manifest.Resources.Values.Where(r => ResourceTypes.IsAzureModule(r.Type) && !string.IsNullOrEmpty(r.Path)))
         {
             var file = System.IO.Path.GetFullPath(System.IO.Path.Combine(manifestDirectory,

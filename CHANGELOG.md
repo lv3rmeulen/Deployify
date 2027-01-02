@@ -613,6 +613,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Azure Container Apps: a job from Aspire's own `PublishAsScheduledAzureContainerAppJob` was deployed as a service, which started
+  over each time it ended ([#42](https://github.com/lv3rmeulen/Deployify/issues/42)). It is now a scheduled job with that schedule. **One that is
+  started by hand (`PublishAsAzureContainerAppJob`) stops plan and apply** until the environment says when it runs, unless a
+  service waits for it. The first deploy removes the service it ran as.
 - Aspire Dashboard: with `deployDashboard`, your services now send their telemetry to it
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)) on Docker Compose, the Kubernetes targets, Nomad + Consul and Azure
   Container Apps. Before, nothing told them where it was, and it stayed empty. Projects get the variables, and with
