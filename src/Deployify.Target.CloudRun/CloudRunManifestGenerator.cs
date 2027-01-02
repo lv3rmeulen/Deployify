@@ -138,7 +138,47 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
         }
 
         Unresolved = [.. resolver.Unresolved];
+        foreach (var problem in Unreachable(services, cfg).Where(p => _warned.Add($"reach/{p.Caller}/{p.Callee}")))
+        {
+            logger?.LogWarning("{Problem}", problem.Message);
+        }
+
         return services;
+    }
+
+    /// <summary>
+    /// Services that call one with internal ingress (a reference to it, in the AppHost) without a way in. A call to a
+    /// <c>*.run.app</c> address goes through the VPC only with VPC egress (a connector, or Direct VPC egress) set to
+    /// <c>all-traffic</c>; otherwise it leaves over the internet, which internal ingress turns away.
+    /// </summary>
+    public static IReadOnlyList<(string Caller, string Callee, string Message)> Unreachable(
+        IReadOnlyList<CloudRunService> services, CloudRunTargetConfig cfg)
+    {
+        if (string.Equals(cfg.InternalIngress, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        var throughVpc = (!string.IsNullOrWhiteSpace(cfg.VpcConnector) || !string.IsNullOrWhiteSpace(cfg.Network)) &&
+                         string.Equals(cfg.VpcEgress, "all-traffic", StringComparison.OrdinalIgnoreCase);
+        if (throughVpc)
+        {
+            return [];
+        }
+
+        var internalOnes = services.Where(s => !s.External).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        var how = string.IsNullOrWhiteSpace(cfg.VpcConnector) && string.IsNullOrWhiteSpace(cfg.Network)
+            ? "it has no VPC egress"
+            : $"its vpcEgress is {cfg.VpcEgress}";
+        return
+        [
+            .. services.SelectMany(caller => caller.Dependencies.Distinct(StringComparer.Ordinal)
+                .Where(internalOnes.Contains)
+                .Select(callee => (caller.Name, callee,
+                    $"{caller.Name} calls {callee}, whose ingress is {cfg.InternalIngress}, and {how}, so its calls leave over the internet " +
+                    "and Cloud Run turns them away. Set cloudrun.vpcConnector (or network and subnet) with vpcEgress all-traffic, " +
+                    $"or set internalIngress to all, or mark {callee}'s endpoint external in the AppHost.")))
+        ];
     }
 
     /// <summary>The AppHost's probes, without those Cloud Run can't call: it only calls the service's own port, over HTTP.</summary>

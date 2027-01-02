@@ -51,6 +51,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                 Name = name,
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
                 DesiredCount = overrides?.Count ?? ResourceReplicas.Read(resource) ?? ecsConfig.DefaultDesiredCount,
+                CountIsSet = overrides?.Count is not null || ResourceReplicas.Read(resource) is not null,
                 Cpu = ecsConfig.DefaultCpu,
                 Memory = ecsConfig.DefaultMemory,
                 IsProjectService = resource.IsProject,
@@ -73,7 +74,9 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                     {
                         Name = label,
                         ContainerPort = ports[(name, label)],
-                        Protocol = binding.Protocol?.ToLowerInvariant() == "udp" ? "udp" : "tcp"
+                        Protocol = binding.Protocol?.ToLowerInvariant() == "udp" ? "udp" : "tcp",
+                        IsHttp = binding.IsHttp,
+                        IsExternal = binding.IsExternal
                     });
                 }
             }

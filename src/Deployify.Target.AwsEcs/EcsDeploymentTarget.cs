@@ -57,16 +57,39 @@ public sealed partial class EcsDeploymentTarget(
         }
     }
 
-    private EcsCliClient ClientFor(EcsTargetConfig cfg, IEnumerable<EcsService>? services = null)
+    private EcsCliClient ClientFor(EcsTargetConfig cfg, IReadOnlyList<EcsService>? services = null)
     {
         var client = new EcsCliClient(cfg, logger, Runner);
-        foreach (var svc in services ?? Enumerable.Empty<EcsService>())
+        foreach (var svc in services ?? [])
         {
-            client.ServicePorts[svc.Name] = [.. svc.PortMappings.Select(p => (p.Name, p.ContainerPort))];
+            client.ServicePorts[svc.Name] = [.. svc.PortMappings.Where(p => p.Protocol == "tcp").Select(p => (p.Name, p.ContainerPort))];
             client.ServiceStrategies[svc.Name] = svc.Rollout;
         }
 
+        if (services is not null)
+        {
+            foreach (var (name, lb) in EcsLoadBalancing.Resolve(services, cfg, WarnOnce))
+            {
+                client.ServiceLoadBalancers[name] = lb;
+            }
+        }
+
         return client;
+    }
+
+    private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
+
+    private void WarnOnce(string message)
+    {
+        lock (_warned)
+        {
+            if (!_warned.Add(message))
+            {
+                return;
+            }
+        }
+
+        logger.LogWarning("{Message}", message);
     }
 
     // ── Secrets ───────────────────────────────────────────────────────────────
@@ -298,25 +321,17 @@ public sealed partial class EcsDeploymentTarget(
         EcsService svc, EnvironmentConfig config, EcsTargetConfig cfg, EcsCliClient client,
         string outputDirectory, bool waitForStable, CancellationToken ct)
     {
-        var taskDefPath = Path.Combine(outputDirectory, $"{svc.Name}.taskdef.json");
-        if (!File.Exists(taskDefPath))
-        {
-            return (new DeploymentResult
-            {
-                ServiceName = svc.Name,
-                Success = false,
-                Error = $"Task definition not found: {taskDefPath}. Run 'deployify plan' first."
-            }, null);
-        }
-
         string? taskDefArn = null;
         try
         {
+            // Written again from what this run generated, so the task definition and the secrets it refers to always
+            // match, also when the manifest or config changed since plan wrote the file.
+            var taskDefPath = await _generator.WriteTaskDefinitionAsync(svc, config, cfg, outputDirectory, ct);
             await client.EnsureClusterAsync(ct);
             taskDefArn = await RegisterTaskDefinitionAsync(svc, config, cfg, client, taskDefPath, ct);
 
             var serviceArn = await client.UpsertServiceAsync(
-                svc.Name, taskDefArn, svc.DesiredCount, ct);
+                svc.Name, taskDefArn, svc.DesiredCount, ct, setCountOnUpdate: svc.CountIsSet);
 
             if (waitForStable)
             {
@@ -477,10 +492,8 @@ public sealed partial class EcsDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var status = await ClientFor(cfg).DescribeServiceAsync(service, ct);
-        // ECS's canary, linear and blue-green deployments roll back by themselves too.
-        var platformRollsBack = cfg.DeploymentCircuitBreaker ||
-                                status?.Strategy is { } strategy && !strategy.Equals("ROLLING", StringComparison.OrdinalIgnoreCase);
-        return EcsRolloutHealth.Evaluate(status, revision, platformRollsBack);
+        // The circuit breaker goes with every strategy (see EcsCliClient), so ECS rolls back by itself exactly when it's on.
+        return EcsRolloutHealth.Evaluate(status, revision, cfg.DeploymentCircuitBreaker);
     }
 
     public async Task<string?> RestoreAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct = default)
@@ -692,7 +705,7 @@ public sealed partial class EcsDeploymentTarget(
         {
             return
             [
-                .. (await client.GetManagedServicesAsync(ct))
+                .. Owned(await client.GetManagedServicesAsync(ct), cfg)
                     .Where(m => m.Environment is null || cfg.DeployifyEnvironment is null || m.Environment == cfg.DeployifyEnvironment)
                     .Select(m => m.Name)
             ];
@@ -707,7 +720,33 @@ public sealed partial class EcsDeploymentTarget(
     // ── Lifecycle (destroy / prune) ───────────────────────────────────────────
 
     public async Task<IReadOnlyList<ManagedService>> ListManagedAsync(EnvironmentConfig config, CancellationToken ct = default)
-        => [.. (await ClientFor(GetConfig(config)).GetManagedServicesAsync(ct)).Select(m => new ManagedService(m.Name, m.Arn, m.Environment))];
+    {
+        var cfg = GetConfig(config);
+        return [.. Owned(await ClientFor(cfg).GetManagedServicesAsync(ct), cfg).Select(m => new ManagedService(m.Name, m.Arn, m.Environment))];
+    }
+
+    /// <summary>
+    /// Leaves out services tagged as Deployify's but with no environment tag, when this environment has a name: they
+    /// were deployed before environments were tagged, possibly by another environment on the same cluster, so neither
+    /// prune nor destroy may take them. Their next deploy tags them; until then they get a warning.
+    /// </summary>
+    private IEnumerable<EcsManagedService> Owned(IReadOnlyList<EcsManagedService> managed, EcsTargetConfig cfg)
+    {
+        if (cfg.DeployifyEnvironment is null)
+        {
+            return managed;
+        }
+
+        var untagged = managed.Where(m => m.Environment is null).Select(m => m.Name).ToList();
+        if (untagged.Count > 0)
+        {
+            logger.LogWarning(
+                "ECS services {Services} carry no {Tag} tag, so it isn't known which environment they belong to: prune and destroy " +
+                "leave them alone. Deploying them from their environment tags them.", string.Join(", ", untagged), EcsOwnership.EnvironmentTag);
+        }
+
+        return managed.Where(m => m.Environment is not null);
+    }
 
     /// <summary>
     /// Deletes the service, deregisters its task definition revisions, and (unless secrets are

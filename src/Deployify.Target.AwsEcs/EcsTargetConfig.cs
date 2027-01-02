@@ -63,20 +63,30 @@ public sealed class EcsTargetConfig
     /// <summary>Default memory in MiB for tasks.</summary>
     public int DefaultMemory { get; set; } = 512;
 
-    /// <summary>Default number of desired task instances per service.</summary>
+    /// <summary>
+    /// Number of tasks a new service starts with. An existing service keeps its count (from autoscaling or set by hand);
+    /// a service's own <c>count</c>, or the AppHost's <c>WithReplicas</c>, is set on every deploy instead.
+    /// </summary>
     public int DefaultDesiredCount { get; set; } = 1;
 
     /// <summary>
-    /// Whether to create an Application Load Balancer for services with HTTP bindings.
-    /// When false, services are only accessible within the VPC.
+    /// Not supported yet: Deployify doesn't create load balancers. Setting it logs a warning; create the load balancer,
+    /// its listeners and target groups yourself and name them in <see cref="TargetGroups"/>.
     /// </summary>
     public bool CreateLoadBalancer { get; set; } = false;
 
     /// <summary>
-    /// ARN of an existing ALB target group to register services with.
-    /// Only used when CreateLoadBalancer = false and you want to attach to an existing ALB.
+    /// ARN of an existing target group (of target type <c>ip</c>) for the app's one service with an external HTTP
+    /// endpoint. With more than one such service, use <see cref="TargetGroups"/>.
     /// </summary>
     public string? TargetGroupArn { get; set; }
+
+    /// <summary>
+    /// An existing target group (of target type <c>ip</c>) per service: service name → target group ARN. ECS registers
+    /// the service's tasks in it on the port of its external HTTP endpoint (or its first HTTP endpoint). A target group
+    /// serves one service.
+    /// </summary>
+    public Dictionary<string, string>? TargetGroups { get; set; }
 
     /// <summary>AWS profile name from ~/.aws/credentials. Null = default credential chain.</summary>
     public string? AwsProfile { get; set; }
