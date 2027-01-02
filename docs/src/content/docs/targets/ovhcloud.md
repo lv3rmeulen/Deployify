@@ -9,7 +9,7 @@ Deploys to an [OVHcloud Managed Kubernetes](https://www.ovhcloud.com/en/public-c
 cluster. The services are deployed exactly as on the [Kubernetes target](/Deployify/targets/kubernetes/)
 (same manifests, secret backends, health-gated rollouts, destroy and prune); what this target adds
 is the OVHcloud side. Before it touches the cluster it checks the cluster's status through the
-OVHcloud API (waiting while it is still being installed or updated), and it fetches the cluster's
+OVHcloud API (waiting while it is still being installed), and it fetches the cluster's
 kubeconfig from the API, so you don't download one from the Control Panel or keep one in CI.
 Needs `kubectl` on `PATH`.
 
@@ -36,8 +36,12 @@ Needs `kubectl` on `PATH`.
   `{LocalApplicationData}/deployify/ovhcloud/{projectId}-{clusterId}.kubeconfig`, owner-only on
   Linux and macOS. It is fetched again on every run, so it never goes stale.
 - `waitForReady` / `readyTimeoutSeconds`: wait (up to 10 minutes by default) for a cluster that is
-  `INSTALLING`, `UPDATING`, `REDEPLOYING`, `RESETTING` or `REOPENING`. A cluster in `ERROR`,
+  `INSTALLING`, `RESETTING` or `REOPENING`. A cluster that is `UPDATING` or `REDEPLOYING` (OVHcloud
+  applies patch updates by itself) is used as soon as its API server answers, with a warning that
+  pods may move while the nodes are updated; until then it is waited for too. A cluster in `ERROR`,
   `SUSPENDED` or another state it won't leave on its own stops the run before anything is applied.
+  When the cluster can't be reached, the run says so once: later steps report the same reason
+  without waiting again.
 
 Namespaces, ingress, resources and probes are the Kubernetes target's settings
 (`targetConfig.kubernetes`). `kubernetes.context` is optional: the API's kubeconfig has a single

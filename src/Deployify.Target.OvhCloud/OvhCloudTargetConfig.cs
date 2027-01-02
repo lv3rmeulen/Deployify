@@ -48,8 +48,9 @@ public sealed class OvhCloudTargetConfig
     public string? KubeconfigPath { get; set; }
 
     /// <summary>
-    /// Wait for a cluster that is still being created, updated or resized before talking to it,
-    /// instead of failing straight away.
+    /// Wait for a cluster that is still being created, reset or reopened before talking to it,
+    /// instead of failing straight away. A cluster being updated in place (UPDATING, REDEPLOYING)
+    /// is used as soon as its API server answers, and waited for until then.
     /// </summary>
     public bool WaitForReady { get; set; } = true;
 
