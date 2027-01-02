@@ -134,7 +134,8 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         {
             ["name"] = service.Name,
             ["unit"] = service.UnitName,
-            ["release"] = release.Release
+            ["release"] = release.Release,
+            ["environment"] = service.Environment ?? ""
         };
 
         var prepared = await RunAsync("prepare", args, sensitive: false, ct);
@@ -155,7 +156,6 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
 
         args["archive"] = archive;
         args["service"] = service.Service;
-        args["environment"] = service.Environment ?? "";
         args["fingerprint"] = release.Fingerprint;
         args["entry"] = release.EntryPoint;
         args["runtime"] = config.EffectiveRuntime;
@@ -174,7 +174,8 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         {
             ["name"] = service.Name,
             ["unit"] = service.UnitName,
-            ["release"] = release.Release
+            ["release"] = release.Release,
+            ["environment"] = service.Environment ?? ""
         };
 
         var prepared = await RunAsync("prepare", args, sensitive: false, ct);
@@ -212,7 +213,7 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
     {
         var result = await RunAsync("activate", new Dictionary<string, string>
         {
-            ["name"] = service.Name, ["unit"] = service.UnitName, ["release"] = release
+            ["name"] = service.Name, ["unit"] = service.UnitName, ["release"] = release, ["environment"] = service.Environment ?? ""
         }, sensitive: false, ct);
         return One(result, "changed") != "no";
     }
@@ -249,7 +250,10 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
 
     public async Task<IReadOnlyList<string>> DeleteAsync(ServiceRef service, CancellationToken ct)
     {
-        var result = await RunAsync("delete", new Dictionary<string, string> { ["name"] = service.Name, ["unit"] = service.UnitName },
+        var result = await RunAsync("delete", new Dictionary<string, string>
+            {
+                ["name"] = service.Name, ["unit"] = service.UnitName, ["environment"] = service.Environment ?? ""
+            },
             sensitive: false, ct);
         return result.TryGetValue("removed", out var removed) ? removed : [];
     }

@@ -259,7 +259,8 @@ Each service's folder holds a marker (`deployify.marker` on Linux, `deployify.js
 naming its service and environment. `destroy` and `apply --prune` only remove services with that
 marker: they stop and remove the unit or Windows service, and its folder with every release. A
 folder or unit that Deployify didn't create is never touched, and a deploy that would overwrite one
-stops instead. The root folder stays.
+stops instead. The same goes for a service of another environment with the same name (when two
+environments share a `namePrefix`): deploy, rollback and destroy stop and ask for another prefix. The root folder stays.
 
 Only the `Rolling` strategy is available: traffic between hosts is up to your load balancer. See
 [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).

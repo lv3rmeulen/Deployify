@@ -39,6 +39,17 @@ require_owned() {
     local d; d="$(service_dir)"
     [ "$(marker_field "$d/deployify.marker" managedBy)" = deployify ] ||
         fail "'$arg_name' was not deployed by Deployify on $HOSTNAME_ ($d has no Deployify marker)."
+    require_environment "$d"
+}
+
+# With two environments on one host under the same name (the same host.namePrefix), the second
+# would take over the first one's service; its destroy or prune could later remove it. Refused.
+require_environment() {
+    local owner
+    [ -f "$1/deployify.marker" ] && [ -n "${arg_environment+set}" ] || return 0
+    owner="$(marker_field "$1/deployify.marker" environment)"
+    [ "$owner" = "$arg_environment" ] ||
+        fail "'$arg_name' on $HOSTNAME_ belongs to environment '${owner:-(none)}', not '${arg_environment:-(none)}'; give one of them another host.namePrefix."
 }
 
 restarts() { systemctl show -p NRestarts --value "$1.service" 2>/dev/null || echo 0; }
@@ -149,6 +160,7 @@ prepare)
     if [ ! -f "$d/deployify.marker" ] && [ -n "$(find "$d" -mindepth 1 -maxdepth 1 ! -name releases ! -name incoming -print -quit 2>/dev/null)" ]; then
         fail "$d on $HOSTNAME_ already exists and was not deployed by Deployify; remove it or set host.namePrefix."
     fi
+    require_environment "$d"
     link="$UNIT_DIR/$arg_unit.service"
     if [ ! -f "$d/deployify.marker" ] && [ -e "$link" ] && [ "$(readlink "$link" 2>/dev/null || true)" != "$d/$arg_unit.service" ]; then
         fail "systemd unit $arg_unit.service already exists on $HOSTNAME_ and was not installed by Deployify."

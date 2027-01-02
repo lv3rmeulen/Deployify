@@ -200,7 +200,10 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
 
     public async Task<bool> ActivateAsync(ServiceRef service, string release, CancellationToken ct)
     {
-        var request = new JsonObject { ["name"] = service.Name, ["unitName"] = service.UnitName, ["release"] = release };
+        var request = new JsonObject
+        {
+            ["name"] = service.Name, ["unitName"] = service.UnitName, ["release"] = release, ["environment"] = service.Environment
+        };
         AddAccount(request);
         var result = await RunAsync("Activate", request, ct);
         return !(result.TryGetProperty("changed", out var c) && c.ValueKind == JsonValueKind.False);
@@ -238,7 +241,10 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
 
     public async Task<IReadOnlyList<string>> DeleteAsync(ServiceRef service, CancellationToken ct)
     {
-        var result = await RunAsync("Delete", new JsonObject { ["name"] = service.Name, ["unitName"] = service.UnitName }, ct);
+        var result = await RunAsync("Delete", new JsonObject
+        {
+            ["name"] = service.Name, ["unitName"] = service.UnitName, ["environment"] = service.Environment
+        }, ct);
         if (!result.TryGetProperty("removed", out var removed))
         {
             return [];
