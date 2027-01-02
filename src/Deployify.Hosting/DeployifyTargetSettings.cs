@@ -24,7 +24,7 @@ internal sealed record DeployifyScheduleAnnotation(string Cron) : IResourceAnnot
 
 /// <summary>
 /// Writes what Aspire's manifest leaves out about single resources into the Deployify resource's manifest entry:
-/// their health probes (<c>WithHttpProbe</c>), their replicas (<c>WithReplicas</c>), how they export telemetry (<c>WithOtlpExporter</c>), their schedule and their settings for a target. That way they also reach
+/// their health probes (<c>WithHttpProbe</c>), their replicas (<c>WithReplicas</c>), how they export telemetry (<c>WithOtlpExporter</c>), their files (<c>WithContainerFiles</c>), their schedule and their settings for a target. That way they also reach
 /// Deployify's own CLI, which only sees the manifest.
 /// </summary>
 internal static class DeployifyTargetSettings
@@ -35,7 +35,7 @@ internal static class DeployifyTargetSettings
     /// </summary>
     private const string KubernetesCustomization = "Aspire.Hosting.Kubernetes.KubernetesServiceCustomizationAnnotation";
 
-    public static void Write(ManifestPublishingContext context, IEnumerable<IResource> resources)
+    public static void Write(ManifestPublishingContext context, IEnumerable<IResource> resources, JsonObject containerFiles)
     {
         var probes = new JsonObject();
         var replicas = new JsonObject();
@@ -133,6 +133,11 @@ internal static class DeployifyTargetSettings
         if (customizations.Count > 0)
         {
             all[AspireCustomizations.ManifestKey] = customizations;
+        }
+
+        if (containerFiles.Count > 0)
+        {
+            all[ContainerFiles.ManifestKey] = containerFiles;
         }
 
         if (all.Count > 0)

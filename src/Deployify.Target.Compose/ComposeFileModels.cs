@@ -18,6 +18,11 @@ internal sealed class ComposeFileVolumes
     public required Dictionary<string, ComposeVolumeDefinition?> Volumes { get; init; }
 }
 
+internal sealed class ComposeFileConfigs
+{
+    public required Dictionary<string, ComposeConfigDefinition> Configs { get; init; }
+}
+
 internal sealed class ComposeFileNetworks
 {
     public required Dictionary<string, ComposeNetworkDefinition> Networks { get; init; }
@@ -35,6 +40,7 @@ internal sealed class ComposeServiceDefinition
     public Dictionary<string, Quoted>? Environment { get; init; }
     /// <summary>Short-syntax strings from the target config, and <see cref="ComposeMountDefinition"/>s from the AppHost.</summary>
     public List<object>? Volumes { get; init; }
+    public List<ComposeServiceConfig>? Configs { get; init; }
     /// <summary>Only <c>replicas</c>, and only when a service runs other than one container.</summary>
     public ComposeDeploy? Deploy { get; init; }
 
@@ -55,6 +61,21 @@ internal sealed class ComposeMountDefinition
     public required string Source { get; init; }
     public required string Target { get; init; }
     public bool? ReadOnly { get; init; }
+}
+
+/// <summary>A config in a service: where the container sees it.</summary>
+internal sealed class ComposeServiceConfig
+{
+    public required string Source { get; init; }
+    public required string Target { get; init; }
+    public required Quoted Uid { get; init; }
+    public required Quoted Gid { get; init; }
+    public required Quoted Mode { get; init; }
+}
+
+internal sealed class ComposeConfigDefinition
+{
+    public required Quoted Content { get; init; }
 }
 
 internal sealed class ComposeDeploy

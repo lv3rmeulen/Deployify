@@ -212,6 +212,9 @@ internal sealed partial class YamlWriter
         @"|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([Tt ].*)?)$")]
     private static partial System.Text.RegularExpressions.Regex NonStringScalar();
 
+    [System.Text.RegularExpressions.GeneratedRegex(@"[\r\u0085\u2028\u2029]|[ \t](\n|\z)|\A[ \t\n]")]
+    private static partial System.Text.RegularExpressions.Regex LostInBlock();
+
     private sealed class QuotedConverter : IYamlTypeConverter
     {
         public bool Accepts(Type type) => type == typeof(Quoted);
@@ -222,9 +225,9 @@ internal sealed partial class YamlWriter
         public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
         {
             var text = ((Quoted)value!).Value;
-            // |- keeps multi-line text (Vault templates, Key Vault object lists) readable; the
-            // emitter falls back to a quoted scalar when a block can't hold the text exactly.
-            var style = text.Contains('\n') ? ScalarStyle.Literal : ScalarStyle.DoubleQuoted;
+            // |- keeps multi-line text (Vault templates, Key Vault object lists) readable. A block can't hold
+            // every text exactly: white space at the end of a line or the start of the text, and a \r, would get lost.
+            var style = text.Contains('\n') && !LostInBlock().IsMatch(text) ? ScalarStyle.Literal : ScalarStyle.DoubleQuoted;
             emitter.Emit(new Scalar(null, null, text, style, isPlainImplicit: true, isQuotedImplicit: true));
         }
     }
