@@ -662,15 +662,22 @@ public sealed partial class RailwayDeploymentTarget(IPublisher publisher, ILogge
 
             var environments = await api.ListEnvironmentsAsync(tokenScope.ProjectId, ct);
             var tokenEnvironment = environments.FirstOrDefault(e => e.Id == tokenScope.EnvironmentId);
-            if (!string.IsNullOrWhiteSpace(cfg.Environment) && !Matches(tokenEnvironment, cfg.EffectiveEnvironment))
+            var tokenName = tokenEnvironment?.Name ?? tokenScope.EnvironmentId;
+            if (tokenScope.EnvironmentId != cfg.EffectiveEnvironment && !Matches(tokenEnvironment, cfg.EffectiveEnvironment))
             {
+                // Also without an explicit Environment: a PR environment would otherwise deploy over the token's
+                // environment, and destroying it would delete what runs there.
                 throw new InvalidOperationException(
-                    $"RAILWAY_TOKEN is a token for environment '{tokenEnvironment?.Name ?? tokenScope.EnvironmentId}', but " +
-                    $"TargetConfig.railway.Environment is '{cfg.EffectiveEnvironment}'. Use a token for that environment.");
+                    $"RAILWAY_TOKEN is a token for environment '{tokenName}', but this deploys to Railway environment " +
+                    $"'{cfg.EffectiveEnvironment}'. " +
+                    (cfg.CreateEnvironment
+                        ? $"A project token can't create environments: set {cfg.TokenVariable} to an account or workspace token instead."
+                        : string.IsNullOrWhiteSpace(cfg.Environment)
+                            ? $"Use a token for that environment, or set TargetConfig.railway.Environment to '{tokenName}' to deploy there."
+                            : "Use a token for that environment."));
             }
 
-            scope = new RailwayTargetScope(tokenScope.ProjectId, tokenScope.EnvironmentId,
-                tokenEnvironment?.Name ?? cfg.EffectiveEnvironment, tokenEnvironment?.IsEphemeral ?? false);
+            scope = new RailwayTargetScope(tokenScope.ProjectId, tokenScope.EnvironmentId, tokenName, tokenEnvironment?.IsEphemeral ?? false);
         }
         else
         {
