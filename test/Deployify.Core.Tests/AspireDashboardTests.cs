@@ -126,6 +126,7 @@ public sealed class AspireDashboardTests
 
         var db = result.Resources[AspireDashboard.ResourceName];
         db.Bindings!.ContainsKey("otlp").ShouldBeTrue();
+        db.Bindings!["otlp"].IsExternal.ShouldBeFalse("anyone who can reach it can send telemetry");
     }
 
     [Fact]
@@ -158,24 +159,25 @@ public sealed class AspireDashboardTests
     public void WithDashboardIfEnabled_DashboardResource_HasOtlpEndpointEnvVar()
     {
         var manifest = SimpleManifest();
-        var config = new EnvironmentConfig { DeployDashboard = true, Dashboard = new DashboardConfig { OtlpPort = 18889 } };
+        var config = new EnvironmentConfig { DeployDashboard = true, Dashboard = new DashboardConfig { OtlpPort = 19001 } };
 
         var result = manifest.WithDashboardIfEnabled(config);
 
         var db = result.Resources[AspireDashboard.ResourceName];
-        db.Env!["DASHBOARD__OTLP__ENDPOINT_URL"].ShouldBe("http://0.0.0.0:18889");
+        db.Env!["ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL"].ShouldBe("http://+:19001");
+        db.Env!["DOTNET_DASHBOARD_OTLP_ENDPOINT_URL"].ShouldBe("http://+:19001", "older dashboard images read this name");
     }
 
     [Fact]
     public void WithDashboardIfEnabled_DashboardResource_HasFrontendEndpointEnvVar()
     {
         var manifest = SimpleManifest();
-        var config = new EnvironmentConfig { DeployDashboard = true, Dashboard = new DashboardConfig { Port = 18888 } };
+        var config = new EnvironmentConfig { DeployDashboard = true, Dashboard = new DashboardConfig { Port = 19000 } };
 
         var result = manifest.WithDashboardIfEnabled(config);
 
         var db = result.Resources[AspireDashboard.ResourceName];
-        db.Env!["DASHBOARD__FRONTEND__ENDPOINT_URL"].ShouldBe("http://0.0.0.0:18888");
+        db.Env!["ASPNETCORE_URLS"].ShouldBe("http://+:19000");
     }
 
     [Fact]

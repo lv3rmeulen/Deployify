@@ -120,6 +120,23 @@ public sealed class AcaIngressTests
     }
 
     [Fact]
+    public async Task TheDashboard_TakesTelemetry_OnAnInternalPort()
+    {
+        var config = AcaFixtures.AcaConfig();
+        config.Target = DeploymentTargetType.AzureContainerApps;
+        config.DeployDashboard = true;
+        var manifest = new AspireManifest { Resources = new() { ["web"] = new() { Type = "project.v1", Path = "Web/Web.csproj" } } }
+            .WithDashboardIfEnabled(config).WithDashboardTelemetry(config);
+
+        var apps = await new AcaManifestGenerator().GenerateAsync(manifest, config, new AcaTargetConfig(), Ct);
+
+        apps.Single(a => a.Name == "web").Env["OTEL_EXPORTER_OTLP_ENDPOINT"].ShouldBe("http://aspire-dashboard:18889");
+        var otlp = AcaManifestGenerator.AdditionalPorts(apps.Single(a => a.Name == "aspire-dashboard")).ShouldHaveSingleItem();
+        otlp.ContainerPort.ShouldBe(18889);
+        otlp.IsExternal.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task UdpBindings_AreLeftOut_SinceContainerAppsCarriesOnlyTcp()
     {
         var dns = Ingress((await SpecsAsync(new AcaTargetConfig()))["dns"]);

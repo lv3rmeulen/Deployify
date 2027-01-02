@@ -596,6 +596,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Aspire Dashboard: with `deployDashboard`, your services now send their telemetry to it
+  ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)) on Docker Compose, the Kubernetes targets, Nomad + Consul and Azure
+  Container Apps. Before, nothing told them where it was, and it stayed empty. Projects get the variables, and with
+  `AddDeployify()` so does any resource with `WithOtlpExporter()`. **The next apply changes the environment of those services, so
+  they restart.** A service with its own `OTEL_EXPORTER_OTLP_ENDPOINT` keeps it. See
+  [telemetry](https://lv3rmeulen.github.io/Deployify/guides/dashboard/#telemetry-from-your-services).
+- Aspire Dashboard: `dashboard.port` and `dashboard.otlpPort` work with other values than the defaults
+  ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). Before, the dashboard kept listening on 18888 and 18889.
 - `WithReplicas` in the AppHost counts on every target ([#36](https://github.com/lv3rmeulen/Deployify/issues/36)). Before, it was
   ignored without a warning, and each service got the target's default. **An AppHost that already calls `WithReplicas` runs
   that many on its next apply**; set `count` under `serviceOverrides` to keep an environment at fewer. On Azure Container Apps and
@@ -1520,6 +1528,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- Aspire Dashboard: the port that takes telemetry is no longer an external endpoint
+  ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). It has no authentication, and Docker Compose published it on every
+  address of the Docker host. **Anything outside the deployment that sends telemetry to it stops working**; on Compose,
+  `compose.publishInternalPorts` publishes it on `127.0.0.1`. On Railway, remove the TCP proxy an earlier deploy made for
+  it by hand.
 - Docker Compose: the `.env` files that hold secrets are owner-only from the moment they exist
   ([#19](https://github.com/lv3rmeulen/Deployify/issues/19)); before, a file was written first and restricted afterward,
   so others could read it in between. The files of a service no longer in the AppHost, with its secrets, are now
