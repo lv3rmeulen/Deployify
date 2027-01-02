@@ -145,6 +145,7 @@ base's resource group and Container Apps environment, next to the base's apps, w
 its own.
 On Google Cloud Run it gets a `servicePrefix` of its own, so `pr-42` runs the services `pr-42-{service}` in the
 base's project and region, next to the base's services, with Secret Manager secrets of its own.
+On Railway it deploys to the Railway environment `pr-42`, also when the base names one with `Environment`.
 
 `preview` runs `deployify ci` against it and comments where the preview is. `preview-cleanup` runs
 `deployify destroy --auto-approve --volumes`, which takes the environment's data with it.

@@ -258,6 +258,11 @@ The [GitHub Action](/Deployify/guides/github-action/#pr-environments)'s `preview
 exist yet, so `apply` creates it, as an ephemeral environment. When the pull request closes,
 `preview-cleanup` runs `destroy --volumes`, which deletes the whole Railway environment.
 
+An environment made with `env add --extends` doesn't take over the base's `Environment`: it gets its own name there, so
+`pr-42` extending `prod` deploys to the Railway environment `pr-42` and never over production. Without
+`CreateEnvironment`, that one has to exist. An environment you add to `deployify-state.json` by hand does
+inherit `Environment`, so give it its own.
+
 Deployify only ever deletes a Railway environment that is ephemeral and that `CreateEnvironment`
 allowed it to create. Each PR environment keeps its own state, release history and lock, under its
 own name.

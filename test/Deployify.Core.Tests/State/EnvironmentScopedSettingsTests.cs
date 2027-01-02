@@ -156,6 +156,19 @@ public sealed class EnvironmentScopedSettingsTests : IDisposable
     }
 
     [Theory]
+    [InlineData("""{"targetConfig":{"railway":{"projectId":"p","environment":"production"}}}""", """{"targetConfig":{"railway":{"projectId":"p","environment":"pr-42"}}}""")]
+    [InlineData("""{"TargetConfig":{"railway":{"ProjectId":"p","Environment":"production"}}}""", """{"TargetConfig":{"railway":{"ProjectId":"p","Environment":"pr-42"}}}""")]
+    [InlineData("""{"TargetConfig":{"railway":{"ProjectId":"p"}}}""", """{"TargetConfig":{"railway":{"ProjectId":"p"}}}""")]
+    public void Scope_GivesRailway_AnEnvironmentOfItsOwn(string inherited, string expected)
+    {
+        // The base's Railway environment holds the base's services under the same names and owner. The default already
+        // follows the environment's name, so only an explicit one needs replacing.
+        var env = JsonNode.Parse(inherited)!.AsObject();
+        EnvironmentScopedSettings.Scope(env, "pr-42");
+        env.ToJsonString().ShouldBe(expected);
+    }
+
+    [Theory]
     [InlineData("""{"TargetConfig":{"nomad":{"namespace":"apps"}}}""", """{"TargetConfig":{"nomad":{"namespace":"apps","jobPrefix":"pr-42"}}}""")]
     [InlineData("""{"TargetConfig":{"nomad":{"Namespace":"apps"}}}""", """{"TargetConfig":{"nomad":{"Namespace":"apps","JobPrefix":"pr-42"}}}""")]
     [InlineData("""{"TargetConfig":{"nomad":{"jobPrefix":"shop"}}}""", """{"TargetConfig":{"nomad":{"jobPrefix":"pr-42-shop"}}}""")]
