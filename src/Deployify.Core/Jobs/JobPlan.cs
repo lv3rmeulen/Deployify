@@ -103,6 +103,19 @@ public sealed class JobPlan
             }
         }
 
+        // A job of Aspire's own that nothing says when to run: as a service it would start over each time it ends.
+        foreach (var (name, resource) in resources.Where(kv => !kv.Value.IsJob && ResourceTypes.IsRunnable(kv.Value)).OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (ContainerAppJobs.TriggerOf(resource, config) is { } trigger && config.ServiceOverrides.GetValueOrDefault(name)?.RunOnce is null)
+            {
+                problems.Add(new(name, resource.Type, ManifestDiagnosticSeverity.Error,
+                    $"The AppHost deploys '{name}' as a Container Apps job (PublishAsAzureContainerAppJob) that " +
+                    (trigger == ContainerAppJobs.Manual ? "is started by hand" : "starts on something else than a schedule") + ", which Deployify can't deploy. " +
+                    $"Set serviceOverrides.{name}.runOnce to true to run it on every apply, or to false to deploy it as a service that keeps running, " +
+                    $"or serviceOverrides.{name}.schedule to a cron expression."));
+            }
+        }
+
         if (jobNames.Count == 0)
         {
             return problems.Count == 0 ? Empty : new JobPlan([], [], [], problems);
@@ -275,7 +288,8 @@ public sealed class JobPlan
         => config.ServiceOverrides.TryGetValue(name, out var o) && o.RunOnce == true
             ? $"serviceOverrides.{name}.runOnce"
             : o?.Schedule is not null ? $"serviceOverrides.{name}.schedule"
-            : manifest.Resources.GetValueOrDefault(name)?.JobSchedule is not null ? "WithDeployifySchedule in the AppHost"
+            : manifest.Resources.GetValueOrDefault(name) is { JobSchedule: { } schedule } job
+                ? (schedule == ContainerAppJobs.ScheduleOf(job, config)?.Trim() ? "PublishAsScheduledAzureContainerAppJob" : "WithDeployifySchedule") + " in the AppHost"
             : "the AppHost waits for it with WaitForCompletion";
 
     /// <summary>"migrations (after postgres)", one line per job, for plan output.</summary>

@@ -97,6 +97,12 @@ scheduled job without Deployify.Hosting:
 }
 ```
 
+Aspire's own `PublishAsScheduledAzureContainerAppJob("0 3 * * *")` works too on Azure Container Apps: Deployify takes over its
+schedule, and `WithDeployifySchedule` and the environment go before it. Retries and time limits from its callback aren't taken over:
+`jobTimeoutSeconds` sets the time limit.
+A job from `PublishAsAzureContainerAppJob`, which somebody starts by hand, stops the deploy, unless another service waits for it with
+`WaitForCompletion`. Say in the environment when it runs: `runOnce: true` for every apply, or a `schedule`.
+
 - **Deploying** creates or updates the job and doesn't start a run. That happens last, when every service is deployed
   and healthy. So a deploy that fails before it leaves the job as it was.
 - **A run** may take `jobTimeoutSeconds` (default 1800), after which the platform stops it. A run that fails isn't tried
