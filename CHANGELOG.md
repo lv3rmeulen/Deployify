@@ -630,6 +630,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: `validate` and `ci` stop when a service calls one with internal ingress and has no way to reach it, and `plan` and
+  `generate` warn ([#128](https://github.com/lv3rmeulen/Deployify/issues/128)). With the default settings (`internalIngress: internal`
+  and no VPC egress), the usual front end calling an API was deployed, and every call was turned away. See
+  [Google Cloud Run](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/).
 - Docker Compose: a rollback restores a service's arguments, mounts, ports, files, health check and labels too
   ([#77](https://github.com/lv3rmeulen/Deployify/issues/77)). Before, only its image and environment came back, and the rest came from
   the new version, so a rollback failed when that was what broke the service. Each deploy now saves the service for this, so it works
