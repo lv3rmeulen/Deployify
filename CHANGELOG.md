@@ -1766,6 +1766,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- Host: on Linux, a run-once job's log is readable by its owner only from the moment it's created
+  ([#106](https://github.com/lv3rmeulen/Deployify/issues/106)). It used to be readable by other users on the host while the job ran,
+  and migrations can print connection strings.
 - Aspire Dashboard: the port that takes telemetry is no longer an external endpoint
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). It has no authentication, and Docker Compose published it on every
   address of the Docker host. **Anything outside the deployment that sends telemetry to it stops working**; on Compose,

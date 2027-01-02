@@ -263,12 +263,13 @@ run)
         vars+=("${v%x}")
     done <<< "$arg_jobenv"
     log="$r/run-$(date -u +%Y%m%dT%H%M%SZ).log"
+    # Owner-only from the start: a migration can print connection strings.
+    (umask 077 && : > "$log")
     set +e
     (cd "$r/app" && timeout --kill-after=15 "$arg_timeout" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         HOME="${HOME:-/}" LANG="${LANG:-C.UTF-8}" ${vars[@]+"${vars[@]}"} "$r/run") > "$log" 2>&1
     code=$?
     set -e
-    chmod 600 "$log" 2>/dev/null || true
     out exit "$code"
     out output "$(tail -n 50 "$log")"
     prune "$d" "$arg_keep"
