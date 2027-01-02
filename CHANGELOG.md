@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
+  ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret
+  parameter stopped `plan`. An environment that `env add --extends` switches to Cloud Run gets it too, unless it has another backend.
 <<<<<<< HEAD
 - Google Cloud Run: a canary or blue-green rollout resumed by another process (the control plane after a restart, for example)
   moves the traffic at each step ([#135](https://github.com/lv3rmeulen/Deployify/issues/135)). The revision the candidate shares
