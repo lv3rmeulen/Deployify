@@ -67,6 +67,19 @@ public sealed class LiveEnvironment
                 ? partials.GetValueOrDefault($"service.{name}") ?? partials.GetValueOrDefault($"database.{name}")
                 : partials.GetValueOrDefault($"{type}.{name}");
 
+    /// <summary>
+    /// What <paramref name="partial"/> deployed under this name, <c>service</c> or <c>database</c>, or null when that isn't
+    /// clear: it owns neither, or both, when one was deleted and its entry stayed. On Railway both are services; the
+    /// address it is owned by tells them apart.
+    /// </summary>
+    public string? DeployedAs(string name, string partial)
+        => (Snapshot.Partials?.GetValueOrDefault($"database.{name}") == partial, Snapshot.Partials?.GetValueOrDefault($"service.{name}") == partial) switch
+        {
+            (true, false) => "database",
+            (false, true) => "service",
+            _ => null
+        };
+
     /// <summary>True when the service has a generated or custom domain in this environment.</summary>
     public bool HasDomain(RailwayService service)
         => Config(service)["networking"] is JsonObject networking &&
@@ -185,6 +198,18 @@ public static class ChangeSetBuilder
                 }
 
                 needsClaim = true;
+            }
+
+            if (resource.Type is "service" or "database" && live.DeployedAs(resource.Name, cfg.Partial) is { } deployedAs &&
+                deployedAs != resource.Type)
+            {
+                blocked[resource.Name] = deployedAs == "database"
+                    ? "it is deployed as a Railway database, and this would turn it into a container that can't use the database's data and " +
+                      $"credentials. Set Databases.{resource.Name}.Mode back to \"Railway\", or move its data away, delete {resource.Name} in Railway and " +
+                      "deploy again"
+                    : "it is deployed as a container, and a Railway database in its place wouldn't have its data. " +
+                      $"Set Databases.{resource.Name}.Mode to \"Container\", or move its data away, delete {resource.Name} in Railway and deploy again";
+                continue;
             }
 
             switch (resource.Type)

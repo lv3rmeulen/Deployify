@@ -131,7 +131,8 @@ public static partial class RailwayDatabases
             if (engine is "postgres" or "mysql" && databases.Count > 1)
             {
                 problems.Add($"{name}: Railway's {display} holds one database, but the app uses {string.Join(", ", databases)}. " +
-                             $"Use one database, or set Databases.{name}.Mode to \"Container\" to run the container instead.");
+                             $"Use one database, or set Databases.{name}.Mode to \"Container\" to run the container instead " +
+                             "(not for a database that is already deployed: its data doesn't move along).");
             }
             else if (engine is "postgres" or "mysql" && databases.Count == 1 && databases[0] != "railway")
             {
