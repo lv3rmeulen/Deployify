@@ -57,6 +57,8 @@ public sealed class HostServiceGeneratorTests
         var api = await Service("api");
 
         web.Env["services__api__http__0"].ShouldBe("http://localhost:5100");
+        web.Env.ShouldNotContainKey("services__api__https__0"); // nothing listens on the https port
+        web.Env.ShouldNotContainKey("API_HTTPS");
         api.Env["ConnectionStrings__cache"].ShouldBe("redis.internal:6379");
         web.DependsOn.ShouldBe(["api"]);
     }

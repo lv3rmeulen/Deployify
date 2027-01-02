@@ -51,7 +51,11 @@ internal static class Fixtures
             "web": {
               "type": "project.v0",
               "path": "../Web/Web.csproj",
-              "env": { "services__api__http__0": "{api.bindings.http.url}" },
+              "env": {
+                "services__api__http__0": "{api.bindings.http.url}",
+                "services__api__https__0": "{api.bindings.https.url}",
+                "API_HTTPS": "{api.bindings.https.url}"
+              },
               "bindings": { "http": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 5200 } },
               "references": [ { "name": "api" } ]
             },

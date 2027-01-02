@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: a project no longer gets the variables that point at another project's https endpoint, such as `services__api__https__0`
+  and `API_HTTPS` ([#89](https://github.com/lv3rmeulen/Deployify/issues/89)). The host target leaves https endpoints out, so nothing
+  listened there, and a client calling `https+http://api`, as Aspire's templates do, picked the https address and failed.
 <<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: two env vars that would share a Secret Manager secret stop `plan`, and `validate` reports them
