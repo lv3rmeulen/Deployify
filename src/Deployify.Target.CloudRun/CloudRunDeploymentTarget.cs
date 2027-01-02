@@ -34,7 +34,7 @@ public sealed partial class CloudRunDeploymentTarget(
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource
 {
     private readonly CloudRunManifestGenerator _generator = new(logger);
-    private readonly ConcurrentDictionary<string, string?> _projectNumbers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _projectNumbers = new(StringComparer.Ordinal);
 
     /// <summary>The revision each running candidate shares the traffic with, from its snapshot.</summary>
     private readonly ConcurrentDictionary<string, string> _stableRevision = new(StringComparer.Ordinal);
@@ -118,7 +118,13 @@ public sealed partial class CloudRunDeploymentTarget(
             logger.LogDebug("Could not look up the number of project {Project}: {Message}", projectId, ex.Message);
         }
 
-        _projectNumbers[projectId] = number;
+        // Only a number that was found: a failed look-up (gcloud not signed in yet, a network error) is tried again
+        // next time, which matters in a long-running process such as the control plane.
+        if (number is not null)
+        {
+            _projectNumbers[projectId] = number;
+        }
+
         return number;
     }
 
