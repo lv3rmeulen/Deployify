@@ -659,6 +659,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   ([#136](https://github.com/lv3rmeulen/Deployify/issues/136)). A rollback only moves the traffic, so the spec label still matched,
   and the environment looked up to date while it ran the old revision. Settings changed in the console or with `gcloud` now show
   up too, as drift.
+- Railway: a project token no longer deploys a PR environment over the token's own environment
+  ([#276](https://github.com/lv3rmeulen/Deployify/issues/276)). Without `Environment`, whatever environment `RAILWAY_TOKEN` was made
+  for was used, so `pr-42` replaced production's services and `destroy --volumes` deleted them, databases included. **A project token
+  for an environment with another name than the Deployify environment now stops the run** until `Environment` names it. PR
+  environments need an account or workspace token.
 - Google Cloud Run: a canary or blue-green rollout resumed by another process (the control plane after a restart, for example)
   moves the traffic at each step ([#135](https://github.com/lv3rmeulen/Deployify/issues/135)). The revision the candidate shares
   the traffic with was only kept in memory, so each step reported its share without changing the split, and the candidate went

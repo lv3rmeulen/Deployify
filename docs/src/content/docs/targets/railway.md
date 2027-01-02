@@ -38,7 +38,7 @@ Deployify reads the token from the environment and never stores it. Use either k
 # An account or workspace token (https://railway.com/account/tokens). Set ProjectId too.
 export RAILWAY_API_TOKEN=...
 
-# Or a project token (Project Settings → Tokens), which names its own project and environment.
+# Or a project token (Project Settings → Tokens), which only works for its own project and environment.
 export RAILWAY_TOKEN=...
 ```
 
@@ -69,7 +69,7 @@ export RAILWAY_TOKEN=...
 | Setting | Default | |
 |---|---|---|
 | `ProjectId` | the project token's | The Railway project. Required with an account or workspace token. |
-| `Environment` | the Deployify environment's name | The Railway environment, by name or ID. With a project token, it must be the token's environment. |
+| `Environment` | the Deployify environment's name | The Railway environment, by name or ID. With a project token, this must be the token's environment, so set it when the names differ. |
 | `CreateEnvironment` | `false` | Create the Railway environment when it doesn't exist, as an ephemeral one, and delete it on `destroy --volumes`. For [PR environments](#pr-environments). |
 | `Partial` | `deployify` | The IaC partial Deployify applies as. Use a different one for each app that shares a Railway environment. |
 | `TokenVariable` | `RAILWAY_API_TOKEN` | The variable holding an account or workspace token. `RAILWAY_TOKEN` (a project token) is used when it isn't set. |
@@ -257,6 +257,9 @@ The [GitHub Action](/Deployify/guides/github-action/#pr-environments)'s `preview
 `pr-<number>` extending `preview` and deploys it. The Railway environment `pr-<number>` doesn't
 exist yet, so `apply` creates it, as an ephemeral environment. When the pull request closes,
 `preview-cleanup` runs `destroy --volumes`, which deletes the whole Railway environment.
+
+This needs an account or workspace token. A project token only reaches the environment it was made for, so
+Deployify refuses to use one for a PR environment.
 
 Deployify only ever deletes a Railway environment that is ephemeral and that `CreateEnvironment`
 allowed it to create. Each PR environment keeps its own state, release history and lock, under its
