@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,7 +19,7 @@ namespace Deployify.Target.Host;
 /// databases) can't run this way: they are skipped, and references to them go to
 /// <see cref="HostTargetConfig.ExternalHosts"/>.
 /// </summary>
-public sealed class HostServiceGenerator
+public sealed partial class HostServiceGenerator
 {
     private static readonly UTF8Encoding s_utf8NoBom = new(false);
 
@@ -88,7 +89,7 @@ public sealed class HostServiceGenerator
             }
 
             config.ServiceOverrides.TryGetValue(name, out var overrides);
-            var env = await resolver.ResolveEnvironmentAsync(resource.Env, overrides?.Env, ct);
+            var env = await resolver.ResolveEnvironmentAsync(WithoutDroppedEndpoints(resource.Env, manifest), overrides?.Env, ct);
             foreach (var key in env.Plain.Keys.Where(OwnedVariables.Contains).ToList())
             {
                 env.Plain.Remove(key);
@@ -140,6 +141,32 @@ public sealed class HostServiceGenerator
         Unresolved = [.. resolver.Unresolved];
         return services;
     }
+
+    /// <summary>
+    /// The variables without those that point at a project's https endpoint, which the host target
+    /// leaves out (see <see cref="HttpPorts"/>): nothing listens there. Aspire gives a referencing
+    /// project <c>services__api__https__0</c> (and <c>API_HTTPS</c>) next to the http ones, and a client
+    /// calling <c>https+http://api</c> would pick the https address and fail. Without them it uses http.
+    /// </summary>
+    internal static Dictionary<string, string>? WithoutDroppedEndpoints(Dictionary<string, string>? env, AspireManifest manifest)
+    {
+        if (env is null)
+        {
+            return null;
+        }
+
+        return env
+            .Where(kv => !BindingReference().Matches(kv.Value).Any(m => IsDroppedBinding(manifest, m.Groups[1].Value, m.Groups[2].Value)))
+            .ToDictionary(kv => kv.Key, kv => kv.Value, env.Comparer);
+    }
+
+    private static bool IsDroppedBinding(AspireManifest manifest, string resource, string binding)
+        => manifest.Resources.TryGetValue(resource, out var r) && r.IsProject &&
+           r.Bindings?.TryGetValue(binding, out var b) == true &&
+           (b.Scheme ?? b.Protocol ?? binding).Equals("https", StringComparison.OrdinalIgnoreCase);
+
+    [GeneratedRegex(@"\{([^.{}]+)\.bindings\.([^.{}]+)\.")]
+    private static partial Regex BindingReference();
 
     /// <summary>
     /// The ports of the project's http bindings. Aspire's https bindings are left out: the host

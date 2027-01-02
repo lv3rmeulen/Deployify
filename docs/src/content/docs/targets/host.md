@@ -216,7 +216,9 @@ Every service runs on every host, so the services call each other at `http://loc
 Deployify sets `ASPNETCORE_URLS` from each project's http bindings and `listenAddress`, and drops
 the port settings Aspire adds (`HTTP_PORTS` and the like).
 
-Aspire's https bindings are left out: there's no certificate to give Kestrel. Terminate TLS in a
+Aspire's https bindings are left out: there's no certificate to give Kestrel. Variables that point at
+them, such as `services__api__https__0`, are left out too, so a client that calls `https+http://api`
+uses http. Terminate TLS in a
 reverse proxy or load balancer in front of the hosts. Deployify doesn't configure one, so it never
 touches an nginx, Caddy or IIS setup you already have.
 

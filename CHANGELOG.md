@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: a project no longer gets the variables that point at another project's https endpoint, such as `services__api__https__0`
+  and `API_HTTPS` ([#89](https://github.com/lv3rmeulen/Deployify/issues/89)). The host target leaves https endpoints out, so nothing
+  listened there, and a client calling `https+http://api`, as Aspire's templates do, picked the https address and failed.
 <<<<<<< HEAD
 - Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
   ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret
