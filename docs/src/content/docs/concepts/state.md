@@ -114,6 +114,7 @@ Every resource Deployify creates carries an ownership marker:
 | Compose | the Compose project (`com.docker.compose.project` label) |
 | AWS ECS | service tags `deployify-managed-by=deployify` and `deployify-env=<environment>` |
 | Azure Container Apps | resource tags `deployify-managed-by=deployify`, `deployify-env=<environment>` and `deployify-service=<service>` (the app is named `{appPrefix}-{service}` with an `appPrefix`) |
+| Google Cloud Run | service and job labels `deployify-managed-by=deployify`, `deployify-env=<environment>` and `deployify-service=<service>` (the service is named `{servicePrefix}-{service}` with a `servicePrefix`) |
 | Railway | ownership by the IaC partial `deployify` (or `TargetConfig.railway.Partial`), which Railway records for the environment |
 | Render | membership of the Render project environment (`TargetConfig.render.Project`, and `Environment`, by default the Deployify environment's name); a resource outside it is only taken over when listed in `Adopt` |
 | Fly.io | the app secret `DEPLOYIFY_OWNER`, holding the name prefix, on apps whose name starts with the prefix; an app without it is only taken over when listed in `Adopt` |

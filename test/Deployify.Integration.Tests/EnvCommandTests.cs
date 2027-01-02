@@ -357,6 +357,38 @@ public sealed class EnvCommandTests
     }
 
     [Fact]
+    public async Task APrEnvironmentOnCloudRun_GetsItsOwnServicePrefix_WhichEnvSetChanges()
+    {
+        // Services are named after their Aspire service in the base's project and region: without a prefix, a PR
+        // environment would deploy over its base's services.
+        using var dir = new TempDir();
+        var ct = TestContext.Current.CancellationToken;
+        await Harness.WriteMultiEnvStateAsync(dir.Path, ct);
+        (await Root().InvokeAsync($"env add preview --project-path {dir.Path} --target CloudRun --non-interactive", ct)).ShouldBe(0);
+        (await ServicePrefix("preview")).ShouldBeNull();
+        (await Root().InvokeAsync($"env add pr-42 --project-path {dir.Path} --extends preview", ct)).ShouldBe(0);
+        (await ServicePrefix("pr-42")).ShouldBe("pr-42");
+
+        (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --cloudrun-service-prefix review-42", ct)).ShouldBe(0);
+        (await ServicePrefix("pr-42")).ShouldBe("review-42");
+
+        (await Root().InvokeAsync($"env set pr-42 --project-path {dir.Path} --cloudrun-service-prefix Review_42", ct)).ShouldNotBe(0);
+        (await ServicePrefix("pr-42")).ShouldBe("review-42");
+
+        (await Root().InvokeAsync(new[] { "env", "set", "pr-42", "--project-path", dir.Path, "--cloudrun-service-prefix", "" }, ct)).ShouldBe(0);
+        (await ServicePrefix("pr-42")).ShouldBeNull();
+
+        async Task<string?> ServicePrefix(string environment)
+        {
+            var config = (JsonElement)(await new StateManager().LoadFileAsync(dir.Path, ct)).Environments[environment].TargetConfig["cloudrun"]!;
+            return System.Linq.Enumerable.FirstOrDefault(config.EnumerateObject(),
+                p => p.Name.Equals("servicePrefix", System.StringComparison.OrdinalIgnoreCase)) is { Value.ValueKind: JsonValueKind.String } p
+                ? p.Value.GetString()
+                : null;
+        }
+    }
+
+    [Fact]
     public async Task APrEnvironmentOnContainerApps_GetsItsOwnAppPrefix_WhichEnvSetChanges()
     {
         // Apps are named after their service in the base's resource group: without a prefix, a PR

@@ -34,6 +34,7 @@ public sealed class EcsJobTests
 
     private static FakeProcessRunner Aws(string stoppedTask)
         => new FakeProcessRunner()
+            .When(["describe-clusters"], new ProcessResult(0, """{"clusters":[{"clusterName":"test-cluster","status":"ACTIVE"}]}""", ""))
             .When(["describe-services"], new ProcessResult(0, """{"services":[],"failures":[{"reason":"MISSING"}]}""", ""))
             .When(["register-task-definition"], new ProcessResult(0, """{"taskDefinition":{"taskDefinitionArn":"arn:aws:ecs:us-east-1:1:task-definition/worker:3"}}""", ""))
             .When(["run-task"], new ProcessResult(0, $$"""{"tasks":[{"taskArn":"{{TaskArn}}"}],"failures":[]}""", ""))

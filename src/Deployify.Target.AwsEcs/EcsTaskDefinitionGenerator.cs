@@ -36,6 +36,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
         var ports = ServicePorts.Assign(manifest, ecsConfig.BasePort);
         // With Service Connect each service is reachable at <name>:<port>.
         var resolver = new PlaceholderResolver(manifest, ports, new EndpointStrategy(), ParameterResolution.For(config));
+        IReadOnlyList<(string Name, string Content)>? daprComponents = null;
 
         foreach (var (name, resource) in manifest.Resources)
         {
@@ -51,6 +52,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                 Name = name,
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
                 DesiredCount = overrides?.Count ?? ResourceReplicas.Read(resource) ?? ecsConfig.DefaultDesiredCount,
+                CountIsSet = overrides?.Count is not null || ResourceReplicas.Read(resource) is not null,
                 Cpu = ecsConfig.DefaultCpu,
                 Memory = ecsConfig.DefaultMemory,
                 IsProjectService = resource.IsProject,
@@ -73,7 +75,9 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                     {
                         Name = label,
                         ContainerPort = ports[(name, label)],
-                        Protocol = binding.Protocol?.ToLowerInvariant() == "udp" ? "udp" : "tcp"
+                        Protocol = binding.Protocol?.ToLowerInvariant() == "udp" ? "udp" : "tcp",
+                        IsHttp = binding.IsHttp,
+                        IsExternal = binding.IsExternal
                     });
                 }
             }
@@ -99,6 +103,12 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                 }
 
                 svc.DaprVersion = config.Dapr.DaprVersion;
+                svc.DaprComponents = daprComponents ??= EcsDaprComponents.Read(config.Dapr, config.StateDirectory);
+                if (string.Equals(svc.DaprVersion, "latest", StringComparison.OrdinalIgnoreCase))
+                {
+                    Warn("The Dapr sidecar runs daprio/daprd:latest, so tasks started at different times can run different Dapr " +
+                         "versions. Set dapr.daprVersion (deployify env set --dapr-version) to the version your app is built for.");
+                }
             }
 
             services.Add(svc);
@@ -121,18 +131,33 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
             Warn($"{svc.Name}: its health probes are left out: ECS runs a check inside the container, which needs a shell there. " +
                  "If its image has one, set ecs.generateHealthChecks to true.");
         }
+    }
 
-        void Warn(string message)
+    private void Warn(string message)
+    {
+        if (_warned.Add(message))
         {
-            if (_warned.Add(message))
-            {
-                logger?.LogWarning("{Message}", message);
-            }
+            logger?.LogWarning("{Message}", message);
         }
     }
 
     /// <summary>Placeholders from the last <see cref="Generate"/> call that could not be resolved.</summary>
     public IReadOnlyList<string> Unresolved { get; private set; } = [];
+
+    /// <summary>The task definition file's contents for a service, as <see cref="WriteTaskDefinitionAsync"/> writes them.</summary>
+    public static string SerializeTaskDefinition(EcsService service, EnvironmentConfig config, EcsTargetConfig ecsConfig)
+        => JsonSerializer.Serialize(BuildTaskDefinition(service, config, ecsConfig), new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        });
+
+    /// <summary>
+    /// A short hash of a task definition file, which apply puts on the service as its <c>deployify-spec</c> tag and diff
+    /// compares with the file it would deploy now. Secret values aren't in the file, so they aren't in the hash.
+    /// </summary>
+    public static string SpecHash(string taskDefinitionJson)
+        => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(taskDefinitionJson.ReplaceLineEndings("\n"))))[..16];
 
     public async Task<string> WriteTaskDefinitionAsync(
         EcsService service,
@@ -143,12 +168,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
     {
         Directory.CreateDirectory(outputDirectory);
 
-        var taskDef = BuildTaskDefinition(service, config, ecsConfig);
-        var json = JsonSerializer.Serialize(taskDef, new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-        });
+        var json = SerializeTaskDefinition(service, config, ecsConfig);
 
         var path = Path.Combine(outputDirectory, $"{service.Name}.taskdef.json");
         // No BOM: the AWS CLI rejects JSON input that starts with one.
@@ -162,7 +182,27 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
         return path;
     }
 
-    /// <summary>The SSM parameter that holds secret env var <paramref name="key"/> of a service.</summary>
+    /// <summary>
+    /// The task definition family of a service: <c>{prefix}-{service}</c>. Families belong to the whole account and
+    /// region, so the prefix is <c>taskDefinitionFamilyPrefix</c>, or the cluster and the Deployify environment
+    /// (<c>{cluster}-{environment}</c>), which keeps environments in one account apart. Only letters, digits, hyphens
+    /// and underscores are kept, and the name is cut to ECS's 255 characters.
+    /// </summary>
+    public static string Family(EcsTargetConfig ecsConfig, string serviceName)
+    {
+        var prefix = !string.IsNullOrWhiteSpace(ecsConfig.TaskDefinitionFamilyPrefix)
+            ? ecsConfig.TaskDefinitionFamilyPrefix
+            : string.IsNullOrWhiteSpace(ecsConfig.DeployifyEnvironment)
+                ? ecsConfig.ClusterName
+                : $"{ecsConfig.ClusterName}-{ecsConfig.DeployifyEnvironment}";
+        var family = new string([.. $"{prefix}-{serviceName}".Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '-')]);
+        return family.Length > 255 ? family[..255] : family;
+    }
+
+    /// <summary>
+    /// The SSM parameter that held secret env var <paramref name="key"/> of a service before secrets got revisions of
+    /// their own (revision 0 of <see cref="EcsSecretRevisions"/>).
+    /// </summary>
     public static string SecretParameterName(EcsTargetConfig ecsConfig, string serviceName, string key)
         => $"{SecretsPrefix(ecsConfig)}/{serviceName}/{key}";
 
@@ -235,6 +275,18 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
+    /// <summary>Whether a task definition names an execution role.</summary>
+    public static bool HasExecutionRole(string taskDefinitionJson)
+        => System.Text.Json.Nodes.JsonNode.Parse(taskDefinitionJson)?["executionRoleArn"]?.GetValue<string>() is { Length: > 0 };
+
+    /// <summary>The task definition with <paramref name="roleArn"/> as its execution role.</summary>
+    public static string WithExecutionRole(string taskDefinitionJson, string roleArn)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(taskDefinitionJson)!;
+        root["executionRoleArn"] = roleArn;
+        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
     // ── Task definition builder ───────────────────────────────────────────────
 
     private static object BuildTaskDefinition(
@@ -297,7 +349,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                     ["name"] = key,
                     ["valueFrom"] = secretsManager
                         ? SecretsManagerValueFrom(ecsConfig, service.Name, key)
-                        : SecretParameterName(ecsConfig, service.Name, key)
+                        : EcsSecretRevisions.TemplateName(ecsConfig, service.Name, key)
                 }).ToList();
         }
 
@@ -317,6 +369,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
         };
 
         var containerDefs = new List<Dictionary<string, object?>> { containerDef };
+        var volumes = new List<Dictionary<string, object>>();
 
         if (service.DaprEnabled)
         {
@@ -339,13 +392,11 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                 daprArgs.AddRange(["--app-protocol", protocol]);
             }
 
-            if (config.Dapr.ComponentsPath is not null)
+            var dependsOn = new List<Dictionary<string, object>>
             {
-                daprArgs.Add("--resources-path");
-                daprArgs.Add(config.Dapr.ComponentsPath);
-            }
-
-            containerDefs.Add(new Dictionary<string, object?>
+                new() { ["containerName"] = service.Name, ["condition"] = "START" }
+            };
+            var sidecar = new Dictionary<string, object?>
             {
                 ["name"] = $"{service.Name}-dapr",
                 ["image"] = $"{DaprConstants.SidecarImage}:{service.DaprVersion}",
@@ -356,23 +407,57 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                     new Dictionary<string, object> { ["containerPort"] = service.DaprHttpPort, ["protocol"] = "tcp" },
                     new Dictionary<string, object> { ["containerPort"] = service.DaprGrpcPort, ["protocol"] = "tcp" }
                 },
-                ["dependsOn"] = new[]
-                {
-                    new Dictionary<string, object> { ["containerName"] = service.Name, ["condition"] = "START" }
-                },
+                ["dependsOn"] = dependsOn,
                 ["memoryReservation"] = 64
-            });
+            };
+
+            // The components folder is on the machine that runs Deployify: a container writes its files to a task
+            // volume, and the sidecar starts once it has.
+            if (service.DaprComponents.Count > 0)
+            {
+                var writer = $"{service.Name}-dapr-components";
+                daprArgs.AddRange(["--resources-path", EcsDaprComponents.MountPath]);
+                sidecar["mountPoints"] = new[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        ["sourceVolume"] = EcsDaprComponents.Volume, ["containerPath"] = EcsDaprComponents.MountPath, ["readOnly"] = true
+                    }
+                };
+                dependsOn.Add(new() { ["containerName"] = writer, ["condition"] = "SUCCESS" });
+                containerDefs.Add(new Dictionary<string, object?>
+                {
+                    ["name"] = writer,
+                    ["image"] = EcsDaprComponents.WriterImage,
+                    ["essential"] = false,
+                    ["entryPoint"] = new[] { "sh", "-c" },
+                    ["command"] = new[] { EcsDaprComponents.Script(service.DaprComponents) },
+                    ["mountPoints"] = new[]
+                    {
+                        new Dictionary<string, object> { ["sourceVolume"] = EcsDaprComponents.Volume, ["containerPath"] = EcsDaprComponents.MountPath }
+                    },
+                    ["memoryReservation"] = 16
+                });
+                volumes.Add(new Dictionary<string, object> { ["name"] = EcsDaprComponents.Volume });
+            }
+
+            containerDefs.Add(sidecar);
         }
 
         var taskDef = new Dictionary<string, object?>
         {
-            ["family"] = service.Name,
+            ["family"] = Family(ecsConfig, service.Name),
             ["containerDefinitions"] = containerDefs,
             ["cpu"] = service.Cpu.ToString(),
             ["memory"] = service.Memory.ToString(),
             ["networkMode"] = "awsvpc",
             ["requiresCompatibilities"] = new[] { ecsConfig.LaunchType.ToString().ToUpperInvariant() }
         };
+
+        if (volumes.Count > 0)
+        {
+            taskDef["volumes"] = volumes;
+        }
 
         if (ecsConfig.ExecutionRoleArn is not null)
         {
@@ -384,6 +469,17 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
             taskDef["taskRoleArn"] = ecsConfig.TaskRoleArn;
         }
 
+        // The service's tags, so a revision can be traced to its environment.
+        var tags = new List<Dictionary<string, string>>
+        {
+            new() { ["key"] = EcsOwnership.ManagedByTag, ["value"] = EcsOwnership.ManagedByValue }
+        };
+        if (!string.IsNullOrWhiteSpace(ecsConfig.DeployifyEnvironment))
+        {
+            tags.Add(new() { ["key"] = EcsOwnership.EnvironmentTag, ["value"] = ecsConfig.DeployifyEnvironment });
+        }
+
+        taskDef["tags"] = tags;
         return taskDef;
     }
 }
