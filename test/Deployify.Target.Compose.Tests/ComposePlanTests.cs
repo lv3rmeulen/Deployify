@@ -117,7 +117,7 @@ public sealed class ComposePlanTests : IDisposable
     [Fact]
     public async Task NoComposeCli_IsUnknown_NotAFirstDeploy()
     {
-        var fake = new FakeProcessRunner { Missing = { "docker", "docker-compose" } };
+        var fake = new FakeProcessRunner { Missing = { "docker", "docker-compose", "podman" } };
 
         var plan = await Target(fake).PlanAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(), _dir.Path, Ct);
 

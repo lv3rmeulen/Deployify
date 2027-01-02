@@ -13,6 +13,18 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Docker Compose: `deployify generate --portable` writes a `compose.yml` that runs with `docker compose up` on a server without Deployify
+  ([#155](https://github.com/lv3rmeulen/Deployify/issues/155)). It has no secrets in it: an `.env.example` lists what to fill in, and the
+  secrets don't need a value to generate it. See
+  [run without Deployify](https://lv3rmeulen.github.io/Deployify/targets/compose/#run-without-deployify).
+- `deployify ping` checks that an environment's target can be reached with its settings and credentials, and says why when it can't
+  ([#78](https://github.com/lv3rmeulen/Deployify/issues/78)). The docs already mentioned it, but the command didn't exist. See
+  [ping](https://lv3rmeulen.github.io/Deployify/guides/deploying/#ping).
+- Docker Compose: a service gets labels, CPU and memory limits, a user, a pull policy, and any other Compose field Deployify doesn't manage
+  itself ([#54](https://github.com/lv3rmeulen/Deployify/issues/54)), with `WithDeployifyCompose` in the AppHost or `compose.services` in an
+  environment. It can join the network of a reverse proxy such as Traefik. A service with Aspire's own
+  `PublishAsDockerComposeService` gets a warning that Deployify leaves the customization out. See
+  [settings per service](https://lv3rmeulen.github.io/Deployify/targets/compose/#settings-per-service).
 - A control plane for several applications (`src/Deployify.MultiControlPlane`, Blazor with SignalR). Its main screen lists what
   needs attention in any application and the version each one runs in every environment, and each application has a page with
   its environments, requests, services and releases. Requests and approvals work as in the control plane. Viewers,
@@ -532,6 +544,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- Docker Compose: an environment with `containerRuntime` set to `Podman` is deployed with `podman compose`
+  ([#56](https://github.com/lv3rmeulen/Deployify/issues/56)). Before, its images were built with Podman and then deployed with Docker. It
+  needs Podman 5.4.0 or later and Docker Compose. **An environment with that setting that runs on Docker today moves to Podman on the next
+  apply**: destroy it first, or set `containerRuntime` to `Docker`. See
+  [Podman](https://lv3rmeulen.github.io/Deployify/targets/compose/#podman).
 - Azure Container Apps: publishing images without a `containerRegistry` stops with an error that says what to set. Before,
   the images stayed on the machine that built them, and Azure failed to pull them.
 - `init` and the docs say which target to pick when Consul is there only for service discovery: `Nomad`
@@ -613,6 +630,21 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: a rollback restores a service's arguments, mounts, ports, files, health check and labels too
+  ([#77](https://github.com/lv3rmeulen/Deployify/issues/77)). Before, only its image and environment came back, and the rest came from
+  the new version, so a rollback failed when that was what broke the service. Each deploy now saves the service for this, so it works
+  from the second deploy with this version. See [rollouts](https://lv3rmeulen.github.io/Deployify/guides/rollouts/).
+- Docker Compose: files from `WithContainerFiles` reach the container, as Compose `configs`
+  ([#55](https://github.com/lv3rmeulen/Deployify/issues/55)). Before, they were left out without a warning. Secret parameters in them
+  are references, filled from an `.env` file. It needs `AddDeployify()`. Other targets now warn that they leave these files out. See
+  [files](https://lv3rmeulen.github.io/Deployify/targets/compose/#container-files).
+- Docker Compose: a service starts after the ones it waits for with `WaitFor`, also when it doesn't refer to them
+  ([#55](https://github.com/lv3rmeulen/Deployify/issues/55)). It needs `AddDeployify()`.
+- Docker Compose: an app in which two services refer to each other can be deployed
+  ([#73](https://github.com/lv3rmeulen/Deployify/issues/73)). Before, both got a `depends_on` for the other, and Compose stopped with
+  "dependency cycle detected".
+- Docker Compose and the Kubernetes targets: an environment value or file of several lines keeps the spaces at the end of a line and
+  Windows line endings. Before, they got lost in the YAML.
 - OVHcloud: two environments on one cluster with different `ovhcloud.kubeconfigPath` values, run in one process (`drift`
   across environments, `env expire`), each get the kubeconfig they ask for ([#82](https://github.com/lv3rmeulen/Deployify/issues/82)).
   Before, the second was handed a file that wasn't written in that run: missing, or left over from an earlier one.
@@ -665,6 +697,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - Docker Compose: a `compose.projectName` Compose refuses (capitals, dots, spaces) stops the run before Compose runs, with
   a valid name to use instead ([#18](https://github.com/lv3rmeulen/Deployify/issues/18)). `deployify init` suggests a valid
   name made from the environment's (`Staging` becomes `staging`), and fixes up one typed with other characters.
+- OVHcloud: a cluster that OVHcloud is updating (`UPDATING`, `REDEPLOYING`) no longer holds up a deploy
+  ([#79](https://github.com/lv3rmeulen/Deployify/issues/79)). Deployify goes ahead as soon as its API server answers, with a
+  warning, where it waited up to `readyTimeoutSeconds` before. A cluster that can't be reached is reported once per run: later
+  steps give the same reason at once, where each waited the full timeout again.
 - Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux: a service the AppHost customizes with Aspire's
   `PublishAsKubernetesService` gets a warning that Deployify leaves the customization out
   ([#38](https://github.com/lv3rmeulen/Deployify/issues/38)). Before, it was ignored silently. It needs `AddDeployify()`.
@@ -712,6 +748,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   their service names, and after `docker compose up` the old network is removed. A container Compose doesn't recreate
   loses its connections on the old network then, and opens new ones. `deployify destroy` removes the old network too, and
   a network Deployify can't create stops the run instead of failing later in Compose.
+- OVHcloud: Ctrl+C stops a run that waits for the cluster on behalf of the `KubernetesSecret` backend
+  ([#80](https://github.com/lv3rmeulen/Deployify/issues/80)). The secret store now connects when it's first used, with the run's
+  cancellation token. Before, it blocked on the connection without one, for up to `readyTimeoutSeconds`.
 - `deployify publish` shows what is wrong in one line, such as Docker not running, instead of a stack trace.
 - A user name or password in a connection URI is percent-encoded, as Aspire asks for (`annotated.string` with the filter
   `uri`), on every target. Before, a password with a character such as `@`, `/` or `+` broke variables like `DB_URI`;
@@ -760,6 +799,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   ran: Aspire's Redis, which sets its password in them, ran without one. An argument that holds a secret
   is kept as an app secret (or in Key Vault), not written into the args. Existing apps with an entrypoint
   or args show as changed once, and the next `apply` gives them their command.
+- OVHcloud: a call to the OVHcloud API that gets a 429, 502, 503 or 504 is tried again, up to three times in all
+  ([#84](https://github.com/lv3rmeulen/Deployify/issues/84)). Before, one such answer while connecting failed every service in
+  the apply. A request that changes something is only tried again after a 429.
 - Azure Container Apps: a run-once job that ends just as its time runs out is reported as it ended.
   The run's state was read, then the deadline checked, so an execution that finished in between
   was stopped and reported as "still running … it was stopped". Its state is now read again before
@@ -836,6 +878,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   a changed secret makes a new revision that rolls out like any other, the running revision keeps its
   values, and a rollback brings the old values back. Secrets that active and recent revisions use are
   kept on the app.
+- OVHcloud: a service account with `ovhcloud.endpoint` set to a URL on another host than OVHcloud's own API hosts no longer
+  sends its secret to a token endpoint guessed from the host name ([#86](https://github.com/lv3rmeulen/Deployify/issues/86)).
+  Set the new `ovhcloud.tokenUrl`; without it, such a run stops and says so. URLs on `eu.api.ovh.com`, `ca.api.ovh.com` and
+  `api.us.ovhcloud.com` get their region's token endpoint as before, and API applications are unchanged.
 - Azure Container Apps: volumes are no longer dropped without a word. A Container App keeps nothing on
   its own disk, so a container's volume data (a database's, for one) was lost with every new revision
   or restart. `plan`, `generate` and `apply` now stop when a container has volumes, until the new
@@ -897,6 +943,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   container is still being created: kubectl stopped at the first error, so the logs of the healthy pods
   went too. The same goes for a pod with a sidecar that is still waiting. Following a Deployment now
   works up to 50 containers rather than 20, as `deployify logs` does.
+- OVHcloud: `deployify init` and `deployify env` no longer save `"endpoint": "ovh-eu"` when no endpoint was chosen
+  ([#83](https://github.com/lv3rmeulen/Deployify/issues/83)), so `OVH_ENDPOINT` decides at run time as the docs say. Before, a
+  Canadian or US account that only set `OVH_ENDPOINT` called the EU API and got an authentication error. `init` asks with
+  "OVH_ENDPOINT at run time" as the first choice. An environment that already has the setting keeps it.
 - In `deployify dashboard`, a pod Kubernetes keeps after evicting it no longer makes a Deployment with every
   replica ready look unhealthy, or a stopped one look as if it's still stopping. The pod itself is still
   shown.
@@ -931,6 +981,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `NET_BIND_SERVICE` capability doesn't help under `restricted-v2`. Its pod now gets the
   `net.ipv4.ip_unprivileged_port_start` sysctl, set to its lowest port, which is a safe sysctl on
   Kubernetes and OpenShift. `explain` shows it under *pod security*.
+- OVHcloud: `deployify validate` (and the validate step of `deployify ci`) fails when the OVHcloud settings can never work
+  ([#85](https://github.com/lv3rmeulen/Deployify/issues/85)): no credentials, no `projectId` and `clusterId` without a
+  `kubeConfigPath`, an unknown `endpoint`, or credentials the API refuses (401, 403). Before, it skipped the server-side check
+  with a warning and passed. **A pipeline that runs `validate` without OVHcloud credentials now fails there**; a cluster that
+  can't be reached or isn't ready is still only a warning.
 - On OpenShift, pods with the Vault agent (the `Vault` secret backend) never started under the
   default `restricted-v2` SCC: the agent injector asks for UID 100 unless told otherwise, outside the
   project's UID range. With `restrictedPodSecurity` on, Deployify now sets
@@ -999,6 +1054,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - A Helm chart's `appVersion` names the image pinned by digest: the tag with the digest's first 12
   hex digits (`v1.2@sha256:0123456789ab`), or the digest alone. It was `latest` for any digest
   reference, so `helm history` and `helm list` showed every revision of a pinned image the same.
+- OVHcloud: the kubeconfig Deployify fetches, which gives full admin access to the cluster, no longer stays on disk after the run
+  ([#87](https://github.com/lv3rmeulen/Deployify/issues/87)). Each run writes its own file in Deployify's folder and deletes it
+  when it ends, like OpenShift's; files that killed runs left, and those of earlier versions once a day old, are deleted by the
+  next run. A kubeconfig at `ovhcloud.kubeconfigPath` is kept. The docs now say what the API rights give, and where the CA and
+  US regions create API applications.
 - The Helm charts Deployify writes put every object in the release's namespace
   (`{{ .Release.Namespace }}`) instead of naming `{namespacePrefix}-{service}`, so `helm install -n`
   puts a chart where it's asked. Deployify installs into that same namespace, so its deploys don't

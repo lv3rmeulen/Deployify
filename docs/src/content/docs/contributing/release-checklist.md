@@ -151,15 +151,16 @@ the Azure CLI on `PATH`.
 ## OVHcloud Managed Kubernetes
 
 Needs: a Public Cloud project with a Managed Kubernetes cluster, an ingress controller (for example
-ingress-nginx) if you test ingress, a Managed Private Registry project, `kubectl` on `PATH`.
+Traefik) if you test ingress, a Managed Private Registry project, `kubectl` on `PATH`.
 
 - [ ] With only the API credentials in the environment (no kubeconfig on disk), `apply` fetches
   the kubeconfig and writes it owner-only to the default path.
 - [ ] Credentials: run once with an API application (`OVH_APPLICATION_KEY`, `_SECRET`,
   `OVH_CONSUMER_KEY`) and once with a service account (`OVH_CLIENT_ID`, `OVH_CLIENT_SECRET`).
 - [ ] An application with only the two documented rights is enough.
-- [ ] While the cluster is `UPDATING` (start a minor version or node pool change), `apply` waits
-  and then continues; a short `readyTimeoutSeconds` makes it stop with a clear message.
+- [ ] While the cluster is `UPDATING` (start a minor version update), `apply` goes ahead with a
+  warning once the API server answers. While it is `INSTALLING`, `apply` waits and then continues;
+  a short `readyTimeoutSeconds` makes it stop with a clear message, given once for the whole run.
 - [ ] `generate`, `explain` and `graph` work with no credentials set.
 - [ ] Private registry: the `deployify-registry` pull Secret appears in every service namespace,
   and pods pull with a Harbor robot account.

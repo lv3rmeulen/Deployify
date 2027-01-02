@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 using Deployify.Core.Models;
 
 namespace Deployify.Target.Compose;
@@ -77,4 +78,12 @@ public sealed class ComposeTargetConfig
     /// of the volumes and bind mounts the AppHost gives the service.
     /// </summary>
     public Dictionary<string, List<string>> BindMounts { get; set; } = [];
+
+    /// <summary>
+    /// Settings for single services, keyed by their Aspire resource name, such as
+    /// <c>"services": { "api": { "memory": "512m" } }</c>. They win over what the AppHost sets with
+    /// <c>WithDeployifyCompose</c>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, ComposeServiceSettings>? Services { get; set; }
 }

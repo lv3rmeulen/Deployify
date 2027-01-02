@@ -117,12 +117,14 @@ public sealed class OvhApiClientTests
     [InlineData("OVH-CA", "https://ca.api.ovh.com/1.0/", "https://ca.ovh.com/auth/oauth2/token")]
     [InlineData("ovh-us", "https://api.us.ovhcloud.com/1.0/", "https://us.ovhcloud.com/auth/oauth2/token")]
     [InlineData("https://eu.api.ovh.com/1.0", "https://eu.api.ovh.com/1.0/", "https://www.ovh.com/auth/oauth2/token")]
+    [InlineData("https://CA.api.ovh.com/1.0/", "https://ca.api.ovh.com/1.0/", "https://ca.ovh.com/auth/oauth2/token")]
+    [InlineData("https://api.us.ovhcloud.com/1.0", "https://api.us.ovhcloud.com/1.0/", "https://us.ovhcloud.com/auth/oauth2/token")]
     public void Endpoints_MapToTheirApiAndTokenUrls(string endpoint, string api, string token)
     {
         var (apiUri, tokenUri) = OvhApiClient.ResolveEndpoint(endpoint);
 
         apiUri.AbsoluteUri.ShouldBe(api);
-        tokenUri.AbsoluteUri.ShouldBe(token);
+        tokenUri!.AbsoluteUri.ShouldBe(token);
     }
 
     [Fact]

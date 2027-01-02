@@ -35,6 +35,8 @@
     <PackageVersion Include="Aspire.Hosting.Azure.Storage" Version="17.0.2" />
     <!-- Only the hosting tests: an AppHost that customizes a service for Aspire's own Kubernetes publisher. -->
     <PackageVersion Include="Aspire.Hosting.Kubernetes" Version="17.0.2" />
+    <!-- Only the hosting tests: an AppHost that customizes a service for Aspire's own Compose publisher. -->
+    <PackageVersion Include="Aspire.Hosting.Docker" Version="17.0.2" />
   </ItemGroup>
   <ItemGroup Label="Kubernetes">
     <!-- Writes the Kubernetes target's manifests from typed models. -->

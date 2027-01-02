@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json.Nodes;
 using Deployify.Core.Expressions;
 using Deployify.Core.Models;
 
@@ -41,7 +42,17 @@ public sealed class ComposeService
 
     public List<ComposePort> Ports { get; set; } = [];
 
+    /// <summary>The services that start before this one, without circles: see <see cref="ComposeDependencies.Order"/>.</summary>
     public List<string> DependsOn { get; set; } = [];
+
+    /// <summary>The run-once jobs that must have completed before this one starts. Only in portable files: apply runs the jobs itself.</summary>
+    internal List<string> AfterJobs { get; } = [];
+
+    /// <summary>Every service this one refers to or waits for.</summary>
+    public List<string> Uses { get; set; } = [];
+
+    /// <summary>The files the AppHost puts in the container (<c>WithContainerFiles</c>).</summary>
+    public List<ComposeFileEntry> Files { get; set; } = [];
 
     /// <summary>The volumes and bind mounts the AppHost gives the resource, see <see cref="ComposeVolumes"/>.</summary>
     public List<ComposeMount> Mounts { get; set; } = [];
@@ -50,6 +61,18 @@ public sealed class ComposeService
     public List<string> BindMounts { get; set; } = [];
 
     public List<string> Profiles { get; set; } = [];
+
+    /// <summary>
+    /// The service's own settings as fields of a Compose service, the AppHost's first, then the environment's: see
+    /// <see cref="ComposeServiceSettings"/>. Their strings are as the compose file has them.
+    /// </summary>
+    internal List<JsonObject> Settings { get; } = [];
+
+    /// <summary>The values in <see cref="Settings"/> that hold a secret parameter, which the compose file refers to.</summary>
+    internal List<ResolvedValue> SecretSettings { get; } = [];
+
+    /// <summary>True for a run-once job's own compose file.</summary>
+    internal bool IsJob { get; set; }
 
     public string RestartPolicy { get; set; } = "unless-stopped";
 
@@ -77,6 +100,10 @@ public sealed class ComposeService
     public int DaprGrpcPort { get; set; } = 50001;
     public string DaprVersion { get; set; } = "latest";
 }
+
+/// <summary>A file in a service's container, written as a Compose config.</summary>
+/// <param name="Name">The config's name. It changes with the content: Compose only recreates a container when its own settings change.</param>
+public sealed record ComposeFileEntry(string Name, string Path, ResolvedValue Content, string Mode, int Uid, int Gid);
 
 public sealed class ComposePort
 {

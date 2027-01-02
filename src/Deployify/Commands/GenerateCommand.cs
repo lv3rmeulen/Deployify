@@ -2,12 +2,20 @@ using System;
 using System.Collections.Generic;
 using System.CommandLine;
 using System.IO;
+using Deployify.Core.Expressions;
+using Deployify.Core.Interfaces;
 using Spectre.Console;
 
 namespace Deployify.Commands;
 
 public static class GenerateCommand
 {
+    private static readonly Option<bool> s_portable = new("--portable")
+    {
+        Description = "Write files that run without Deployify, to a folder of their own (<outputPath>-portable). Secrets are left out, for whoever " +
+                      "runs them to fill in, so they don't need a value here. Docker Compose only."
+    };
+
     public static Command Build()
     {
         var cmd = new Command("generate",
@@ -16,6 +24,7 @@ public static class GenerateCommand
         cmd.Options.Add(GlobalOptions.Environment);
         cmd.Options.Add(GlobalOptions.Target);
         cmd.Options.Add(GlobalOptions.AllowUnverified);
+        cmd.Options.Add(s_portable);
 
         cmd.SetAction(async (parseResult, ct) =>
         {
@@ -36,9 +45,25 @@ public static class GenerateCommand
             }
 
             var (_, config, envName, _, target, directory) = resolved;
+            var portable = parseResult.GetValue(s_portable);
             var outputDir = Path.Combine(directory, config.OutputPath);
+            if (portable)
+            {
+                outputDir = Path.TrimEndingDirectorySeparator(outputDir) + "-portable";
+            }
 
             AnsiConsole.MarkupLineInterpolated($"[dim]Environment: [cyan]{envName}[/] Target: [cyan]{target.DisplayName}[/][/]\n");
+
+            if (portable)
+            {
+                if (target is not IPortableTarget)
+                {
+                    AnsiConsole.MarkupLineInterpolated($"[red]✗[/] {target.DisplayName} has no files that run without Deployify: --portable is for Docker Compose.");
+                    return 1;
+                }
+
+                config.ParameterSource = new WithheldSecretsParameterSource(ParameterResolution.For(config));
+            }
 
             var manifest = await resolved.LoadManifestAsync(ct);
             if (manifest is null)
@@ -59,7 +84,9 @@ public static class GenerateCommand
             try
             {
                 paths = await ConsoleStatus.RunAsync("Generating artifacts...",
-                    () => target.GenerateAsync(manifest, config, outputDir, ct));
+                    () => portable
+                        ? ((IPortableTarget)target).GeneratePortableAsync(manifest, resolved.Jobs, config, outputDir, ct)
+                        : target.GenerateAsync(manifest, config, outputDir, ct));
             }
             catch (Exception ex)
             {

@@ -23,9 +23,9 @@ public sealed partial class ComposeDeploymentTarget : IJobTarget
 
     public async Task<JobRunResult> RunJobAsync(JobRunRequest request, CancellationToken ct = default)
     {
-        if (!await CliAvailableAsync(ct))
+        if (await CliProblemAsync(request.Config, ct) is { } problem)
         {
-            return JobRunResult.Failed("Neither 'docker compose' nor 'docker-compose' found on PATH.");
+            return JobRunResult.Failed(FirstUpper(problem) + ".");
         }
 
         var cfg = GetConfig(request.Config);
@@ -36,12 +36,13 @@ public sealed partial class ComposeDeploymentTarget : IJobTarget
         }
 
         // Started by Deployify after what it needs is up; it must not come back on its own.
+        svc.IsJob = true;
         svc.RestartPolicy = "no";
         svc.DependsOn = [];
         svc.Ports = [];
         var file = await _generator.WriteServiceFileAsync(svc, request.OutputDirectory, cfg, ct);
 
-        var runner = Runner(cfg);
+        var runner = Runner(request.Config, cfg);
         await runner.EnsureNetworkAsync(ct);
 
         var container = $"{cfg.ProjectName}-{request.Job}-run-{Clock().UtcDateTime.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)}";

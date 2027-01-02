@@ -26,6 +26,12 @@ public interface IDeploymentTarget
     IReadOnlyCollection<string> AdditionalResourceTypes => [];
 
     /// <summary>
+    /// Whether the target puts the AppHost's files (<c>WithContainerFiles</c>, see <see cref="ContainerFiles"/>) in the
+    /// containers. Loading the manifest warns about them when it doesn't.
+    /// </summary>
+    bool SupportsContainerFiles => false;
+
+    /// <summary>
     /// Checks connectivity to the target cluster/daemon.
     /// Returns (true, null) on success, or (false, errorMessage) on failure.
     /// </summary>

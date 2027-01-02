@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Runtime.CompilerServices;
@@ -24,7 +25,8 @@ namespace Deployify.Target.OvhCloud;
 /// fetched from the API, so neither the Control Panel nor a hand-copied kubeconfig is needed.
 /// Manifest settings come from targetConfig["kubernetes"], OVHcloud ones from targetConfig["ovhcloud"].
 /// </summary>
-public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource
+public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource,
+    IDisposable
 {
     private readonly ILogger _logger;
     private readonly HttpMessageHandler? _apiHandler;
@@ -37,6 +39,9 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
     private readonly HashSet<string> _connected = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _connectLock = new(1, 1);
 
+    /// <summary>Kubeconfigs in Deployify's own folder that this target wrote, deleted when it's disposed.</summary>
+    private readonly HashSet<string> _owned = new(StringComparer.Ordinal);
+
     /// <summary>Does the cluster work once it has been reached.</summary>
     internal KubernetesDeploymentTarget Kubernetes { get; }
 
@@ -44,6 +49,9 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
     internal TimeSpan ReadyPollInterval { get; init; } = TimeSpan.FromSeconds(15);
 
     internal TimeProvider Time { get; init; } = TimeProvider.System;
+
+    /// <summary>Connections that failed in this process, by the same key as the kubeconfigs, with the reason.</summary>
+    private readonly Dictionary<string, string> _failed = new(StringComparer.Ordinal);
 
     public OvhCloudDeploymentTarget(IPublisher publisher, ILoggerFactory loggers)
         : this(publisher, loggers, ProcessRunner.Default, apiHandler: null)
@@ -73,8 +81,8 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
 
     internal static string? ProjectId(OvhCloudTargetConfig cfg) => Secrets.Resolve(cfg.ProjectId, "OVH_CLOUD_PROJECT_SERVICE");
 
-    /// <summary>Where a cluster's kubeconfig is kept unless ovhcloud.kubeconfigPath says otherwise.</summary>
-    internal static string DefaultKubeconfigPath(string projectId, string clusterId)
+    /// <summary>The folder of the kubeconfigs Deployify fetches: <c>{LocalApplicationData}/deployify/ovhcloud</c>.</summary>
+    internal static string DefaultKubeconfigDirectory()
     {
         var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrEmpty(root))
@@ -82,7 +90,22 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
             root = Path.GetTempPath();
         }
 
-        return Path.Combine(root, "deployify", "ovhcloud", $"{Sanitize(projectId)}-{Sanitize(clusterId)}.kubeconfig");
+        return Path.Combine(root, "deployify", "ovhcloud");
+    }
+
+    /// <summary>
+    /// Where a cluster's kubeconfig is kept unless ovhcloud.kubeconfigPath says otherwise:
+    /// <c>{projectId}-{clusterId}-{fingerprint}-{process id}.kubeconfig</c>. It gives full admin
+    /// access to the cluster, so every run writes a file of its own and deletes it when it ends
+    /// (see <see cref="KubeconfigFiles"/>); the fingerprint of project and cluster lets the next run
+    /// tell the files that a killed run left apart from anyone else's.
+    /// </summary>
+    internal static string DefaultKubeconfigPath(string projectId, string clusterId)
+    {
+        var fingerprint = Convert.ToHexStringLower(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{projectId}/{clusterId}")), 0, 8);
+        return Path.Combine(DefaultKubeconfigDirectory(),
+            $"{Sanitize(projectId)}-{Sanitize(clusterId)}-{fingerprint}-{Environment.ProcessId}.kubeconfig");
 
         static string Sanitize(string s)
         {
@@ -100,7 +123,7 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
     }
 
     private OvhApiClient Api(OvhCloudTargetConfig cfg)
-        => new(cfg.Endpoint, OvhCredentials.From(cfg), _apiHandler, Time);
+        => new(cfg.Endpoint, OvhCredentials.From(cfg), _apiHandler, Time, cfg.TokenUrl);
 
     /// <summary>
     /// The environment as the Kubernetes target should see it: its kubeconfig is the one fetched
@@ -129,6 +152,19 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
         var path = ovh.KubeconfigPath is { Length: > 0 } custom
             ? Path.GetFullPath(custom)
             : DefaultKubeconfigPath(projectId, ovh.ClusterId);
+        if (ovh.KubeconfigPath is not { Length: > 0 })
+        {
+            lock (_owned)
+            {
+                if (_owned.Add(path))
+                {
+                    // Clear out the admin kubeconfigs that killed or crashed runs left, then make this
+                    // run's file one that is deleted when the run ends.
+                    KubeconfigFiles.SweepOnce(DefaultKubeconfigDirectory());
+                    KubeconfigFiles.Acquire(path);
+                }
+            }
+        }
 
         await _connectLock.WaitAsync(ct);
         try
@@ -136,12 +172,7 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
             var key = $"{projectId}/{ovh.ClusterId}|{path}";
             if (!_connected.Contains(key))
             {
-                using var api = Api(ovh);
-                var cluster = new OvhKubernetesCluster(api, projectId, ovh.ClusterId);
-                var info = await cluster.WaitUntilReadyAsync(
-                    ovh.WaitForReady, TimeSpan.FromSeconds(Math.Max(0, ovh.ReadyTimeoutSeconds)), ReadyPollInterval,
-                    _logger, Time, ct);
-                await cluster.WriteKubeconfigAsync(path, ct);
+                var info = await FetchKubeconfigAsync(config, ovh, projectId, key, path, ct);
                 _logger.LogInformation("Connected to OVHcloud cluster {Name} ({Region}, Kubernetes {Version}).",
                     info.Name, info.Region, info.Version ?? "?");
                 _connected.Add(key);
@@ -154,9 +185,81 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
 
         // An explicit kubeconfig would point at another cluster: the API's is the one for clusterId.
         // The context stays as configured; null uses the kubeconfig's current context.
+        return WithKubeconfig(config, kubernetes, path);
+    }
+
+    private static EnvironmentConfig WithKubeconfig(EnvironmentConfig config, KubernetesTargetConfig kubernetes, string path)
+    {
         kubernetes.KubeConfigPath = path;
         return config.WithTargetConfig("kubernetes",
             JsonSerializer.SerializeToElement(kubernetes, TargetConfigJsonOptions.Default));
+    }
+
+    /// <summary>
+    /// Waits for the cluster and writes its kubeconfig to <paramref name="path"/>. A cluster that is
+    /// being updated in place (UPDATING, REDEPLOYING) is used as soon as its API server answers,
+    /// with a warning, rather than waited for: OVHcloud applies patch updates by itself, and its
+    /// API server keeps working through a rolling node update. A failure is remembered for the
+    /// rest of the run, so later steps report it at once instead of waiting all over again.
+    /// </summary>
+    private async Task<OvhKubeCluster> FetchKubeconfigAsync(
+        EnvironmentConfig config, OvhCloudTargetConfig ovh, string projectId, string key, string path, CancellationToken ct)
+    {
+        if (_failed.TryGetValue(key, out var earlier))
+        {
+            throw new InvalidOperationException(earlier);
+        }
+
+        try
+        {
+            using var api = Api(ovh);
+            var cluster = new OvhKubernetesCluster(api, projectId, ovh.ClusterId!);
+            var written = false;
+            var info = await cluster.WaitUntilReadyAsync(
+                ovh.WaitForReady, TimeSpan.FromSeconds(Math.Max(0, ovh.ReadyTimeoutSeconds)), ReadyPollInterval,
+                _logger, Time, ct,
+                usableWhileChanging: async (_, token) =>
+                {
+                    if (!written)
+                    {
+                        await cluster.WriteKubeconfigAsync(path, token);
+                        written = true;
+                    }
+
+                    return await AnswersAsync(WithKubeconfig(config, KubernetesDeploymentTarget.GetConfig(config), path), token);
+                });
+            if (!written)
+            {
+                await cluster.WriteKubeconfigAsync(path, ct);
+            }
+
+            if (!info.IsReady)
+            {
+                _logger.LogWarning(
+                    "OVHcloud cluster {Name} is {Status}, but its API server answers, so Deployify goes ahead. " +
+                    "Pods may move while OVHcloud updates the nodes.", info.Name, info.Status);
+            }
+
+            return info;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _failed[key] = ex.Message;
+            throw;
+        }
+    }
+
+    /// <summary>True when the cluster's API server answers through the given kubeconfig.</summary>
+    private async Task<bool> AnswersAsync(EnvironmentConfig connected, CancellationToken ct)
+    {
+        try
+        {
+            return (await Kubernetes.PingAsync(connected, ct)).Ok;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     // ── Secrets ───────────────────────────────────────────────────────────────
@@ -165,12 +268,11 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
 
     public ISecretStore CreateSecretStore(EnvironmentConfig config, ILogger storeLogger)
     {
-        // Only the Kubernetes Secret store talks to the cluster. The interface is synchronous, and
-        // the CLI has no synchronization context, so blocking on the (cached) connection is safe.
-        var effective = config.Secrets.Backend == SecretBackendType.KubernetesSecret
-            ? ConnectAsync(config, CancellationToken.None).GetAwaiter().GetResult()
-            : config;
-        return Kubernetes.CreateSecretStore(effective, storeLogger);
+        // Only the Kubernetes Secret store talks to the cluster; it connects when it's first used,
+        // with the caller's cancellation token.
+        return config.Secrets.Backend == SecretBackendType.KubernetesSecret
+            ? new OvhCloudSecretStore(this, config, storeLogger)
+            : Kubernetes.CreateSecretStore(config, storeLogger);
     }
 
     // ── Logs ──────────────────────────────────────────────────────────────────
@@ -198,7 +300,7 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
             {
                 using var api = Api(ovh);
                 var cluster = await new OvhKubernetesCluster(api, projectId, ovh.ClusterId).GetAsync(ct);
-                if (!cluster.IsReady)
+                if (!cluster.IsReady && !cluster.IsInService)
                 {
                     return (false, $"OVHcloud cluster '{cluster.Name}' ({cluster.Region}) is {cluster.Status}, not READY.");
                 }
@@ -248,15 +350,69 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
     public async Task<IReadOnlyList<ValidationResult>> ValidateAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
-        var (connected, error) = await TryConnectAsync(config, ct);
+        // A setup that can never deploy is an error here, not a cluster that happens to be away.
+        var mistake = ConfigurationError(config);
+        EnvironmentConfig? connected = null;
+        string? error = null;
+        if (mistake is null)
+        {
+            try
+            {
+                connected = await ConnectAsync(config, ct);
+            }
+            catch (OvhApiException ex) when (ex.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                mistake = ex.Message;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                error = ex.Message;
+            }
+        }
+
         if (connected is not null)
         {
             return await Kubernetes.ValidateAsync(manifest, connected, outputDirectory, ct);
         }
 
-        _logger.LogWarning("Skipping server-side validation: {Error}", error);
         var files = await Kubernetes.GenerateAsync(manifest, config, outputDirectory, ct);
+        if (mistake is not null)
+        {
+            return [new ValidationResult { ArtifactName = "targetConfig.ovhcloud", Errors = [mistake] },
+                .. files.Select(f => new ValidationResult { ArtifactName = f, Errors = [] })];
+        }
+
+        _logger.LogWarning("Skipping server-side validation: {Error}", error);
         return [.. files.Select(f => new ValidationResult { ArtifactName = f, Errors = [] })];
+    }
+
+    /// <summary>
+    /// What is wrong with the OVHcloud settings themselves, found without calling the API: no
+    /// project and cluster (and no kubeconfig instead), no complete credentials, an unknown
+    /// endpoint. Null when they can be used.
+    /// </summary>
+    internal string? ConfigurationError(EnvironmentConfig config)
+    {
+        var ovh = GetOvhConfig(config);
+        if (ProjectId(ovh) is null || string.IsNullOrWhiteSpace(ovh.ClusterId))
+        {
+            return KubernetesDeploymentTarget.GetConfig(config).KubeConfigPath is not null
+                ? null
+                : "The OVHcloud target needs targetConfig.ovhcloud.projectId (or OVH_CLOUD_PROJECT_SERVICE) and " +
+                  "targetConfig.ovhcloud.clusterId, or targetConfig.kubernetes.kubeConfigPath set to a kubeconfig " +
+                  "downloaded from the OVHcloud Control Panel.";
+        }
+
+        try
+        {
+            // Checks the credentials and the endpoint, and sends nothing.
+            using var api = Api(ovh);
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
     }
 
     public async Task<PlanResult> PlanAsync(
@@ -403,5 +559,36 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
             ? "the OVHcloud cluster and its node pools"
             : $"the OVHcloud cluster {ovh.ClusterId} and its node pools");
         return kept;
+    }
+
+    // ── Cleanup ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Deletes the kubeconfigs this target wrote to Deployify's own folder, which give full admin
+    /// access to the cluster. The CLI doesn't dispose its targets, so they are deleted when the process
+    /// exits too; aspire deploy disposes them when it is done. A target used again afterwards
+    /// fetches its kubeconfigs again.
+    /// </summary>
+    public void Dispose()
+    {
+        _connectLock.Wait();
+        try
+        {
+            lock (_owned)
+            {
+                foreach (var path in _owned)
+                {
+                    KubeconfigFiles.Release(path);
+                }
+
+                _owned.Clear();
+            }
+
+            _connected.Clear();
+        }
+        finally
+        {
+            _connectLock.Release();
+        }
     }
 }

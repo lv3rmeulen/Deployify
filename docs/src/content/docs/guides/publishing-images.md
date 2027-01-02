@@ -343,6 +343,8 @@ When `containerRuntime` is `Docker` (the default), Deployify:
 When Podman is used, the publish runs with `-p:LocalRegistry=podman` so the .NET SDK loads
 the image into Podman's local store rather than Docker's.
 
+The [Docker Compose](/Deployify/targets/compose/#podman) target doesn't detect Podman by itself. Set `containerRuntime` to deploy with it.
+
 ### Explicit configuration
 
 Set `containerRuntime` in the state file or pass `--container-runtime` per run:

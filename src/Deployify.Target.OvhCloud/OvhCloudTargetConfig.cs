@@ -17,6 +17,12 @@ public sealed class OvhCloudTargetConfig
     /// </summary>
     public string? Endpoint { get; set; }
 
+    /// <summary>
+    /// OAuth2 token endpoint for a service account. Only needed when <see cref="Endpoint"/> is a
+    /// URL on a host other than OVHcloud's own API hosts; the regions' token endpoints are known.
+    /// </summary>
+    public string? TokenUrl { get; set; }
+
     /// <summary>Public Cloud project ID (the API's serviceName). When unset, OVH_CLOUD_PROJECT_SERVICE is used.</summary>
     public string? ProjectId { get; set; }
 
@@ -42,14 +48,15 @@ public sealed class OvhCloudTargetConfig
     public string? ClientSecret { get; set; }
 
     /// <summary>
-    /// Where the kubeconfig fetched from the API is written. Default:
-    /// <c>{LocalApplicationData}/deployify/ovhcloud/{projectId}-{clusterId}.kubeconfig</c>.
+    /// Where the kubeconfig fetched from the API is written, and kept. Default: a file of the run's
+    /// own in <c>{LocalApplicationData}/deployify/ovhcloud/</c>, deleted when the run ends.
     /// </summary>
     public string? KubeconfigPath { get; set; }
 
     /// <summary>
-    /// Wait for a cluster that is still being created, updated or resized before talking to it,
-    /// instead of failing straight away.
+    /// Wait for a cluster that is still being created, reset or reopened before talking to it,
+    /// instead of failing straight away. A cluster being updated in place (UPDATING, REDEPLOYING)
+    /// is used as soon as its API server answers, and waited for until then.
     /// </summary>
     public bool WaitForReady { get; set; } = true;
 

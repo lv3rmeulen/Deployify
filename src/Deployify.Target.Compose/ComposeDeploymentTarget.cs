@@ -41,28 +41,34 @@ public sealed partial class ComposeDeploymentTarget(
     /// <summary>Starts docker; replaceable in tests.</summary>
     internal IProcessRunner Processes { get; init; } = ProcessRunner.Default;
 
-    private Task<bool> CliAvailableAsync(CancellationToken ct) => ComposeRunner.IsAvailableAsync(Processes, ct);
+    /// <summary>Why no Compose CLI can be used with the environment's container runtime, or null when one can.</summary>
+    private async Task<string?> CliProblemAsync(EnvironmentConfig config, CancellationToken ct)
+        => (await ComposeRunner.FindCliAsync(Processes, config.ContainerRuntime, ct)).Problem;
 
-    private ComposeRunner Runner(ComposeTargetConfig cfg) => new(cfg, logger, Processes);
+    private ComposeRunner Runner(EnvironmentConfig config, ComposeTargetConfig cfg) => new(cfg, logger, Processes, config.ContainerRuntime);
+
+    private static string FirstUpper(string text) => char.ToUpperInvariant(text[0]) + text[1..];
 
     /// <summary><c>docker logs</c> of the service's containers in the Compose project.</summary>
     public IAsyncEnumerable<ServiceLogLine> ReadLogsAsync(EnvironmentConfig config, ServiceLogQuery query, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        return ComposeLogs.ReadAsync(Runner(cfg), cfg.ProjectName, query, ct);
+        return ComposeLogs.ReadAsync(Runner(config, cfg), cfg.ProjectName, query, ct);
     }
 
     public DeploymentTargetType TargetType => DeploymentTargetType.Compose;
     public string DisplayName => "Docker Compose";
+    public bool SupportsContainerFiles => true;
 
     // ── Ping ─────────────────────────────────────────────────────────────────
 
     public async Task<(bool Ok, string? Error)> PingAsync(
         EnvironmentConfig config, CancellationToken ct = default)
     {
-        if (await ComposeRunner.DetectCliAsync(Processes, ct) is not { } cli)
+        var (cli, problem) = await ComposeRunner.FindCliAsync(Processes, config.ContainerRuntime, ct);
+        if (cli is null)
         {
-            return (false, "Neither 'docker compose' nor 'docker-compose' found on PATH.");
+            return (false, FirstUpper(problem!) + ".");
         }
 
         foreach (var warning in cli.Warnings())
@@ -71,7 +77,7 @@ public sealed partial class ComposeDeploymentTarget(
         }
 
         var cfg = GetConfig(config);
-        var runner = Runner(cfg);
+        var runner = Runner(config, cfg);
         return await runner.PingAsync(ct);
     }
 
@@ -109,8 +115,8 @@ public sealed partial class ComposeDeploymentTarget(
         var services = await _generator.GenerateAsync(manifest, config, cfg, ct);
         var results = new List<ValidationResult>();
 
-        var cliAvailable = await CliAvailableAsync(ct);
-        var runner = cliAvailable ? Runner(cfg) : null;
+        var cliProblem = await CliProblemAsync(config, ct);
+        var runner = cliProblem is null ? Runner(config, cfg) : null;
 
         // Validate each per-service file
         foreach (var svc in services)
@@ -147,7 +153,7 @@ public sealed partial class ComposeDeploymentTarget(
         else
         {
             results.Add(new ValidationResult { ArtifactName = mergedPath, Errors = [] });
-            logger.LogWarning("docker compose not found — skipping config validation.");
+            logger.LogWarning("Compose can't check the files: {Problem}.", cliProblem);
         }
 
         return results;
@@ -163,7 +169,7 @@ public sealed partial class ComposeDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var services = await _generator.GenerateAsync(manifest, config, cfg, ct);
-        return PlanResult.FromDiff(await CompareWithRunningAsync(services, cfg, outputDirectory, ct));
+        return PlanResult.FromDiff(await CompareWithRunningAsync(config, services, cfg, outputDirectory, ct));
     }
 
     /// <summary>
@@ -175,7 +181,7 @@ public sealed partial class ComposeDeploymentTarget(
     /// the reason: reporting them as Added would look like a first deploy.
     /// </summary>
     private async Task<List<DiffEntry>> CompareWithRunningAsync(
-        IReadOnlyList<ComposeService> services, ComposeTargetConfig cfg, string outputDirectory, CancellationToken ct)
+        EnvironmentConfig config, IReadOnlyList<ComposeService> services, ComposeTargetConfig cfg, string outputDirectory, CancellationToken ct)
     {
         foreach (var svc in services)
         {
@@ -186,9 +192,9 @@ public sealed partial class ComposeDeploymentTarget(
 
         var desired = services.Select(s => s.Name).ToHashSet();
         var mergedPath = Path.Combine(outputDirectory, "compose.yml");
-        if (!await CliAvailableAsync(ct))
+        if (await CliProblemAsync(config, ct) is { } problem)
         {
-            return Unknown(desired, "neither 'docker compose' nor 'docker-compose' is installed");
+            return Unknown(desired, problem);
         }
 
         if (!File.Exists(mergedPath))
@@ -196,7 +202,7 @@ public sealed partial class ComposeDeploymentTarget(
             return Unknown(desired, "there is no compose.yml to compare");
         }
 
-        var runner = Runner(cfg);
+        var runner = Runner(config, cfg);
         // Every service with a container in the project, running or not (by Compose's labels, so
         // services no longer in the file are seen too), and the ones that run.
         IReadOnlyList<string> existing;
@@ -336,7 +342,7 @@ public sealed partial class ComposeDeploymentTarget(
             ];
         }
 
-        var runner = Runner(cfg);
+        var runner = Runner(config, cfg);
 
         // Ensure infrastructure exists
         await runner.EnsureNetworkAsync(ct);
@@ -356,6 +362,7 @@ public sealed partial class ComposeDeploymentTarget(
 
         logger.LogInformation("docker compose up succeeded:\n{Output}", output);
         await RemoveLegacyNetworkAsync(runner, ct);
+        await SaveServicesAsync(runner, [mergedPath], [.. services.Select(s => s.Name)], cfg, ct);
 
         HashSet<string> nowRunning;
         try
@@ -387,16 +394,18 @@ public sealed partial class ComposeDeploymentTarget(
     private static IEnumerable<string>? Profiles(ComposeTargetConfig cfg) => cfg.GenerateProfiles ? new[] { "prod" } : null;
 
     public async Task<string?> GetUnavailableReasonAsync(EnvironmentConfig config, CancellationToken ct = default)
-        => await CliAvailableAsync(ct) ? null : "neither 'docker compose' nor 'docker-compose' is installed";
+        => await CliProblemAsync(config, ct);
 
     /// <summary>
-    /// Records the image ID the service's containers run, and the compose files they were
-    /// created from (Compose keeps those paths in a container label).
+    /// Records the image ID the service's containers run, the compose files they were created from (Compose
+    /// keeps those paths in a container label) and the service as it was saved when it was deployed
+    /// (<see cref="ComposeSavedService"/>). Without a saved one, which a service deployed by an earlier Deployify
+    /// doesn't have, it saves the container's environment: the compose files are the next version's by now.
     /// </summary>
     public async Task<ServiceSnapshot> CaptureAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct = default)
     {
-        var containers = await Runner(GetConfig(config)).GetServiceContainersAsync(service, ct);
+        var containers = await Runner(config, GetConfig(config)).GetServiceContainersAsync(service, ct);
         var current = containers.FirstOrDefault(c => c.Status == "running") ?? containers.FirstOrDefault();
         if (current is null)
         {
@@ -407,7 +416,13 @@ public sealed partial class ComposeDeploymentTarget(
         if (current.ConfigFiles is { } files)
         {
             data[ConfigFilesKey] = files;
-            if (current.Env is { } env && await BackUpEnvironmentAsync(files, service, current.ImageId, env, ct) is { } backup)
+            if (current.ConfigHash is { } hash &&
+                ComposeSavedService.PathOf(ComposeSavedService.OutputDirectory(files), service, hash) is var saved && File.Exists(saved))
+            {
+                data[SavedServiceKey] = saved;
+                data[ConfigHashKey] = hash;
+            }
+            else if (current.Env is { } env && await BackUpEnvironmentAsync(files, service, current.ImageId, env, ct) is { } backup)
             {
                 data[EnvBackupKey] = backup;
             }
@@ -416,6 +431,40 @@ public sealed partial class ComposeDeploymentTarget(
         return new ServiceSnapshot { ServiceName = service, Existed = true, Revision = current.ImageId, Data = data };
     }
 
+    /// <summary>
+    /// Saves services as they now run, for a later rollback: <paramref name="files"/> are the compose files they were just brought up
+    /// from. The deployment itself worked, so a service that can't be saved is only a warning.
+    /// </summary>
+    private async Task SaveServicesAsync(
+        ComposeRunner runner, IReadOnlyList<string> files, IReadOnlyList<string> services, ComposeTargetConfig cfg, CancellationToken ct)
+    {
+        try
+        {
+            string? project = null;
+            foreach (var service in services)
+            {
+                if ((await runner.GetServiceContainersAsync(service, ct)).FirstOrDefault()?.ConfigHash is not { } hash)
+                {
+                    continue; // scaled to 0
+                }
+
+                project ??= await runner.ResolveConfigAsync(files, Profiles(cfg), ct);
+                if (ComposeSavedService.Extract(project, service, SidecarName(service)) is { } content)
+                {
+                    var path = ComposeSavedService.PathOf(ComposeSavedService.OutputDirectory(files[0]), service, hash);
+                    await ComposeSavedService.WriteAsync(path, service, content, ct);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Could not save {Names} for a later rollback ({Message}); it will restore the image and environment only.",
+                string.Join(", ", services), ex.Message);
+        }
+    }
+
+    private const string SavedServiceKey = "savedService";
+    private const string ConfigHashKey = "configHash";
     private const string EnvBackupKey = "envBackup";
     private const int EnvBackupsKept = 5;
 
@@ -429,8 +478,7 @@ public sealed partial class ComposeDeploymentTarget(
     {
         try
         {
-            var first = configFiles.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[0];
-            var dir = Path.Combine(Path.GetDirectoryName(first)!, ".deployify-rollback");
+            var dir = Path.Combine(ComposeSavedService.OutputDirectory(configFiles), ComposeSavedService.FolderName);
             Directory.CreateDirectory(dir);
             var path = Path.Combine(dir, $"{service}.{ComposeRolloutHealth.ShortHex(imageId)}.json");
             await WriteOwnerOnlyAsync(path, JsonSerializer.Serialize(env), ct);
@@ -470,7 +518,7 @@ public sealed partial class ComposeDeploymentTarget(
             };
         }
 
-        var runner = Runner(cfg);
+        var runner = Runner(config, cfg);
         await runner.EnsureNetworkAsync(ct);
 
         var (ok, output) = await runner.UpServiceAsync([mergedPath], service, Profiles(cfg), ct);
@@ -485,6 +533,7 @@ public sealed partial class ComposeDeploymentTarget(
             return new AppliedRevision { ServiceName = service, Success = false, Error = sidecarError };
         }
 
+        await SaveServicesAsync(runner, [mergedPath], [service], cfg, ct);
         var containers = await runner.GetServiceContainersAsync(service, ct);
         var container = containers.FirstOrDefault(c => c.Status == "running") ?? containers.FirstOrDefault();
         return container is null
@@ -494,17 +543,18 @@ public sealed partial class ComposeDeploymentTarget(
 
     public async Task<HealthObservation> ObserveAsync(
         EnvironmentConfig config, string service, string revision, CancellationToken ct = default)
-        => ComposeRolloutHealth.Evaluate(await Runner(GetConfig(config)).GetServiceContainersAsync(service, ct), revision);
+        => ComposeRolloutHealth.Evaluate(await Runner(config, GetConfig(config)).GetServiceContainersAsync(service, ct), revision);
 
     /// <summary>
-    /// Brings the service back up on its previous image ID, through a small override file next to
-    /// the compose file that pins the image and never pulls. A service this rollout created has its
-    /// containers removed. The old image must still be in the local image store.
+    /// Brings the service back up as it was saved when it was deployed, on its previous image ID: a small
+    /// override file pins the image and never pulls. A service without a saved file comes up from the
+    /// current compose files, with its old image and environment only. A service this rollout created has
+    /// its containers removed. The old image must still be in the local image store.
     /// </summary>
     public async Task<string?> RestoreAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        var runner = Runner(cfg);
+        var runner = Runner(config, cfg);
         var service = snapshot.ServiceName;
         var containers = await runner.GetServiceContainersAsync(service, ct);
 
@@ -517,6 +567,13 @@ public sealed partial class ComposeDeploymentTarget(
             }
 
             return null;
+        }
+
+        var savedPath = snapshot.Data.GetValueOrDefault(SavedServiceKey);
+        if (savedPath is not null && !File.Exists(savedPath))
+        {
+            logger.LogWarning("The saved configuration of {Name} ({Path}) is gone; restoring its image only.", service, savedPath);
+            savedPath = null;
         }
 
         IReadOnlyList<string>? environment = null;
@@ -532,16 +589,16 @@ public sealed partial class ComposeDeploymentTarget(
             }
         }
 
-        // Nothing to undo only when neither the image nor the environment changed: a rollout that
-        // changed only config or secrets keeps the image, and must still get its old environment back.
-        if (containers.Count > 0 && containers.All(c => c.ImageId == previous && SameEnvironment(c.Env, environment)))
+        // Nothing to undo only when neither the image nor the configuration changed: a rollout that
+        // changed only config or secrets keeps the image, and must still get its old ones back.
+        if (containers.Count > 0 && containers.All(c => c.ImageId == previous &&
+                (savedPath is not null ? c.ConfigHash == snapshot.Data.GetValueOrDefault(ConfigHashKey) : SameEnvironment(c.Env, environment))))
         {
             return previous;
         }
 
-        var files = (snapshot.Data.TryGetValue(ConfigFilesKey, out var raw) ? raw : "")
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
+        var configFiles = snapshot.Data.GetValueOrDefault(ConfigFilesKey) ?? "";
+        var files = savedPath is not null ? [savedPath] : ComposeSavedService.Split(configFiles);
         if (files.Count == 0 || !files.All(File.Exists))
         {
             throw new InvalidOperationException(
@@ -549,9 +606,15 @@ public sealed partial class ComposeDeploymentTarget(
                 "so it can't be brought back up.");
         }
 
+        if (savedPath is null)
+        {
+            logger.LogWarning("There is no saved configuration of {Name}, so its arguments, mounts and other settings stay as they are in {Files}.",
+                service, string.Join(", ", files));
+        }
 
         // Owner-only: with the environment it holds the same secrets as the .env files.
-        var overridePath = Path.Combine(Path.GetDirectoryName(files[0])!, $"rollback.{service}.override.yml");
+        var overridePath = Path.Combine(ComposeSavedService.OutputDirectory(files[0]), $"rollback.{service}.override.yml");
+        files.Remove(overridePath); // in the label of a container that an earlier rollback brought back
         await WriteOwnerOnlyAsync(overridePath, ComposeRolloutHealth.PinImageOverride(service, previous, environment), ct);
 
         var (ok, output) = await runner.UpServiceAsync([.. files, overridePath], service, Profiles(cfg), ct);
@@ -561,10 +624,21 @@ public sealed partial class ComposeDeploymentTarget(
                 $"Could not bring {service} back up on {ComposeRolloutHealth.Short(previous)}: {output.Trim()}");
         }
 
-        if ((await runner.GetServiceContainersAsync(SidecarName(service), ct)).Count > 0 &&
-            await RecreateSidecarAsync(runner, [.. files, overridePath], service, cfg, ct) is { } sidecarError)
+        var sidecar = await runner.GetServiceContainersAsync(SidecarName(service), ct);
+        var hadSidecar = savedPath is null ? sidecar.Count > 0 : await ComposeSavedService.HasServiceAsync(savedPath, SidecarName(service), ct);
+        if (!hadSidecar)
+        {
+            await runner.RemoveContainersAsync(sidecar.Select(c => c.Id), ct); // the new version's
+        }
+        else if (await RecreateSidecarAsync(runner, [.. files, overridePath], service, cfg, ct) is { } sidecarError)
         {
             throw new InvalidOperationException($"Brought {service} back up, but not its Dapr sidecar: {sidecarError}");
+        }
+
+        if (savedPath is not null)
+        {
+            // The override changed its hash: the next rollout looks for it under the new one.
+            await SaveServicesAsync(runner, [.. files, overridePath], [service], cfg, ct);
         }
 
         logger.LogInformation("Brought {Name} back up on image {Image}.", service, previous);
@@ -605,7 +679,7 @@ public sealed partial class ComposeDeploymentTarget(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        var runner = Runner(cfg);
+        var runner = Runner(config, cfg);
         var (ok, output) = await runner.UpAsync(
             Path.Combine(outputDirectory, "compose.yml"), Profiles(cfg), forceRecreate: false, ct: ct);
         if (!ok)
@@ -614,6 +688,16 @@ public sealed partial class ComposeDeploymentTarget(
         }
 
         await RemoveLegacyNetworkAsync(runner, ct);
+
+        // Also the services that were up to date, which the rollout didn't bring up itself.
+        await SaveServicesAsync(runner, [Path.Combine(outputDirectory, "compose.yml")], await ComposeServicesAsync(runner, ct), cfg, ct);
+    }
+
+    /// <summary>The project's services that have containers, without the sidecars, which are saved with their service.</summary>
+    private static async Task<IReadOnlyList<string>> ComposeServicesAsync(ComposeRunner runner, CancellationToken ct)
+    {
+        var names = (await runner.GetProjectServicesAsync(ct, servicesOnly: true)).ToHashSet(StringComparer.Ordinal);
+        return [.. names.Where(n => !(n.EndsWith("-dapr", StringComparison.Ordinal) && names.Contains(n[..^5])))];
     }
 
     /// <summary>
@@ -649,12 +733,12 @@ public sealed partial class ComposeDeploymentTarget(
     public async Task<IReadOnlyList<ManagedService>> ListManagedAsync(EnvironmentConfig config, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        if (!await CliAvailableAsync(ct))
+        if (await CliProblemAsync(config, ct) is { } problem)
         {
-            throw new InvalidOperationException("docker compose was not found on PATH.");
+            throw new InvalidOperationException(FirstUpper(problem) + ".");
         }
 
-        var services = await Runner(cfg).GetProjectServicesAsync(ct);
+        var services = await Runner(config, cfg).GetProjectServicesAsync(ct);
         var set = services.ToHashSet(StringComparer.Ordinal);
         return
         [
@@ -667,7 +751,7 @@ public sealed partial class ComposeDeploymentTarget(
     /// <summary>Stops and removes the service's containers, and its Dapr sidecar's.</summary>
     public async Task DeleteServiceAsync(EnvironmentConfig config, string service, DeleteOptions options, CancellationToken ct = default)
     {
-        var runner = Runner(GetConfig(config));
+        var runner = Runner(config, GetConfig(config));
         foreach (var name in new[] { service, service + "-dapr" })
         {
             var containers = await runner.GetServiceContainersAsync(name, ct);
@@ -679,7 +763,7 @@ public sealed partial class ComposeDeploymentTarget(
     public Task<IReadOnlyList<string>> DestroyEnvironmentAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        return Runner(cfg).RemoveProjectResourcesAsync(options.RemoveVolumes, ct);
+        return Runner(config, cfg).RemoveProjectResourcesAsync(options.RemoveVolumes, ct);
     }
 
     public Task<IReadOnlyList<string>> DescribeKeptAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
@@ -718,7 +802,7 @@ public sealed partial class ComposeDeploymentTarget(
                 Ports = [.. svc.Ports.Select(p => ComposeFileGenerator.PortMapping(p, cfg) is { } published
                     ? published.Replace($":{p.ContainerPort}/", $"→{p.ContainerPort}/", StringComparison.Ordinal)
                     : $"{p.ContainerPort}/{p.Protocol} (internal, not published)")],
-                Dependencies = svc.DependsOn,
+                Dependencies = svc.Uses,
                 AdditionalInfo = new Dictionary<string, string>
                 {
                     ["restart"] = svc.RestartPolicy,
@@ -744,7 +828,7 @@ public sealed partial class ComposeDeploymentTarget(
 
         return [
             .. services
-                .SelectMany(svc => svc.DependsOn.Select(dep =>
+                .SelectMany(svc => svc.Uses.Select(dep =>
                     new ServiceDependency { From = dep, To = svc.Name }))
         ];
     }
@@ -759,7 +843,7 @@ public sealed partial class ComposeDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var services = await _generator.GenerateAsync(manifest, config, cfg, ct);
-        return await CompareWithRunningAsync(services, cfg, outputDirectory, ct);
+        return await CompareWithRunningAsync(config, services, cfg, outputDirectory, ct);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
