@@ -187,6 +187,12 @@ public sealed class GcpSecretManagerConfig
     public string? ProjectId { get; set; }
 
     /// <summary>
+    /// The number of <see cref="ProjectId"/>, which a Cloud Run revision names a secret in another project by. Looked up
+    /// with <c>gcloud projects describe</c> when not set.
+    /// </summary>
+    public string? ProjectNumber { get; set; }
+
+    /// <summary>
     /// Prefix for secret names, so several environments can share a project. Defaults to
     /// <c>deployify-{environment name}</c>.
     /// </summary>
