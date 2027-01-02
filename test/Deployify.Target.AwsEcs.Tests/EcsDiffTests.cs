@@ -47,6 +47,7 @@ public sealed class EcsDiffTests
     {
         using var dir = new EcsFixtures.TempDir();
         var fake = new FakeProcessRunner()
+            .When(["describe-clusters"], Ok("""{"clusters":[{"status":"ACTIVE"}]}"""))
             .When(["register-task-definition"], Ok("""{"taskDefinition":{"taskDefinitionArn":"arn:td/myapp:4"}}"""))
             .When(["list-services"], Ok("""{"serviceArns":["arn:aws:ecs:us-east-1:1:service/test-cluster/myapp"]}"""))
             .When(["update-service"], Ok("""{"service":{"serviceArn":"arn:aws:ecs:us-east-1:1:service/test-cluster/myapp"}}"""));

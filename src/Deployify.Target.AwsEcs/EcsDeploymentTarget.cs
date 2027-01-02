@@ -120,28 +120,67 @@ public sealed partial class EcsDeploymentTarget(
     }
 
     /// <summary>
-    /// Stores a service's secret env vars as SecureStrings. With the ssm backend, unchanged
-    /// values aren't rewritten and each parameter's version is recorded in the state file.
+    /// Stores a service's secret env vars as SecureStrings, in a revision of their own (see
+    /// <see cref="EcsSecretRevisions"/>), and returns the revision its task definition must read; null when it has no
+    /// secrets. With the ssm backend, each parameter's location and version is recorded in the state file.
     /// </summary>
-    internal static async Task SyncSecretsAsync(
-        EcsService svc, EnvironmentConfig config, EcsTargetConfig cfg, ISsmParameterClient client, CancellationToken ct)
+    internal static async Task<int?> SyncSecretsAsync(
+        EcsService svc, EnvironmentConfig config, EcsTargetConfig cfg, ISsmParameterClient client,
+        IReadOnlySet<int>? inUse, CancellationToken ct)
     {
-        foreach (var (key, value) in svc.SecretEnv)
+        if (svc.SecretEnv.Count == 0)
         {
-            var name = EcsTaskDefinitionGenerator.SecretParameterName(cfg, svc.Name, key);
-            if (!config.Secrets.IsExternal)
+            return null;
+        }
+
+        var secrets = svc.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.Ordinal);
+        var (revision, versions) = await EcsSecretRevisions.StageAsync(client, cfg, svc.Name, secrets, inUse, ct);
+        if (config.Secrets.IsExternal)
+        {
+            foreach (var (key, version) in versions)
             {
-                await client.PutSecureStringParameterAsync(name, value.ToString(), ct);
-                continue;
+                config.Secrets.References[$"{svc.Name}/{key}"] = new SecretReference
+                {
+                    Backend = SecretBackendType.Ssm,
+                    Location = EcsSecretRevisions.ParameterName(cfg, svc.Name, revision, key),
+                    Version = version.ToString(CultureInfo.InvariantCulture)
+                };
+            }
+        }
+
+        return revision;
+    }
+
+    /// <summary>
+    /// The secret revisions the service's current deployments read, so staging a new one never deletes them. Null when
+    /// they can't be read; then nothing is deleted.
+    /// </summary>
+    private async Task<IReadOnlySet<int>?> SecretRevisionsInUseAsync(EcsCliClient client, EcsTargetConfig cfg, string service, CancellationToken ct)
+    {
+        try
+        {
+            var status = await client.DescribeServiceAsync(service, ct);
+            var taskDefinitions = status is null
+                ? []
+                : status.Deployments.Select(d => d.TaskDefinition).Append(status.TaskDefinition).OfType<string>().Distinct().ToList();
+            var inUse = new HashSet<int>();
+            foreach (var arn in taskDefinitions)
+            {
+                foreach (var source in await client.GetTaskDefinitionSecretSourcesAsync(arn, ct))
+                {
+                    if (EcsSecretRevisions.RevisionOf(cfg, service, source) is { } revision)
+                    {
+                        inUse.Add(revision);
+                    }
+                }
             }
 
-            var (version, _) = await SsmSecrets.PutIfChangedAsync(client, name, new SensitiveValue(value.ToString()), ct);
-            config.Secrets.References[$"{svc.Name}/{key}"] = new SecretReference
-            {
-                Backend = SecretBackendType.Ssm,
-                Location = name,
-                Version = version.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            };
+            return inUse;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Could not read which secrets {Service} runs with ({Message}); old secret revisions are kept.", service, ex.Message);
+            return null;
         }
     }
 
@@ -273,6 +312,7 @@ public sealed partial class EcsDeploymentTarget(
         string? taskDefArn = null;
         try
         {
+            await client.EnsureClusterAsync(ct);
             taskDefArn = await RegisterTaskDefinitionAsync(svc, config, cfg, client, taskDefPath, ct);
 
             var serviceArn = await client.UpsertServiceAsync(
@@ -281,6 +321,7 @@ public sealed partial class EcsDeploymentTarget(
             if (waitForStable)
             {
                 await client.WaitForStableAsync(svc.Name, ct);
+                await EnsureRunsRevisionAsync(client, svc.Name, taskDefArn, ct);
             }
 
             // What diff compares with. A rollout that fails removes it again (see RestoreAsync).
@@ -306,6 +347,27 @@ public sealed partial class EcsDeploymentTarget(
     }
 
     /// <summary>
+    /// After <c>services-stable</c>: throws unless the service settled on <paramref name="taskDefArn"/>. A service the
+    /// circuit breaker rolled back (or that another deploy replaced) is stable too, on another revision.
+    /// </summary>
+    private static async Task EnsureRunsRevisionAsync(EcsCliClient client, string service, string taskDefArn, CancellationToken ct)
+    {
+        var status = await client.DescribeServiceAsync(service, ct);
+        var primary = status?.Deployments.FirstOrDefault(d => d.Status == "PRIMARY");
+        var running = primary?.TaskDefinition ?? status?.TaskDefinition;
+        if (running is null || running == taskDefArn)
+        {
+            return;
+        }
+
+        var ours = status!.Deployments.FirstOrDefault(d => d.TaskDefinition == taskDefArn);
+        var why = ours?.RolloutStateReason is { Length: > 0 } reason ? $": {reason}" : ".";
+        throw new InvalidOperationException(
+            $"ECS went back to {EcsRolloutHealth.Short(running)} instead of running {EcsRolloutHealth.Short(taskDefArn)}{why} " +
+            "Check the new tasks' logs (deployify logs) for why they failed.");
+    }
+
+    /// <summary>
     /// Writes the service's secrets to their backend, then registers the task definition at
     /// <paramref name="taskDefPath"/> and returns its ARN. With Secrets Manager the file only
     /// names the secret, so a copy pinned to its full ARN and version is registered instead.
@@ -317,20 +379,32 @@ public sealed partial class EcsDeploymentTarget(
         try
         {
             var registerPath = taskDefPath;
+            var original = await File.ReadAllTextAsync(taskDefPath, ct);
+            var json = original;
             if (UsesSecretsManager(config))
             {
                 if (await SyncSecretsManagerAsync(svc, config, cfg, client, ct) is { } version)
                 {
-                    pinnedPath = Path.Combine(Path.GetTempPath(), $"deployify-taskdef-{svc.Name}-{Guid.NewGuid():N}.json");
-                    var pinned = EcsTaskDefinitionGenerator.PinSecretsManagerReferences(
-                        await File.ReadAllTextAsync(taskDefPath, ct), version.Arn, version.VersionId);
-                    await File.WriteAllTextAsync(pinnedPath, pinned, new System.Text.UTF8Encoding(false), ct);
-                    registerPath = pinnedPath;
+                    json = EcsTaskDefinitionGenerator.PinSecretsManagerReferences(json, version.Arn, version.VersionId);
                 }
             }
-            else
+            else if (await SyncSecretsAsync(svc, config, cfg, client, await SecretRevisionsInUseAsync(client, cfg, svc.Name, ct), ct) is { } revision)
             {
-                await SyncSecretsAsync(svc, config, cfg, client, ct);
+                // The file names the secrets' revision with a placeholder: register a copy that names this one.
+                json = EcsSecretRevisions.Fill(json, revision);
+            }
+
+            // Without executionRoleArn the file has none: fill in the account's ecsTaskExecutionRole.
+            if (!EcsTaskDefinitionGenerator.HasExecutionRole(json))
+            {
+                json = EcsTaskDefinitionGenerator.WithExecutionRole(json, await client.ResolveExecutionRoleArnAsync(ct));
+            }
+
+            if (!ReferenceEquals(json, original))
+            {
+                pinnedPath = Path.Combine(Path.GetTempPath(), $"deployify-taskdef-{svc.Name}-{Guid.NewGuid():N}.json");
+                await File.WriteAllTextAsync(pinnedPath, json, new System.Text.UTF8Encoding(false), ct);
+                registerPath = pinnedPath;
             }
 
             var arn = await client.RegisterTaskDefinitionAsync(registerPath, ct);
@@ -363,13 +437,8 @@ public sealed partial class EcsDeploymentTarget(
         {
             [DesiredCountKey] = status.DesiredCount.ToString(CultureInfo.InvariantCulture)
         };
-        // With Secrets Manager each task definition revision is pinned to its secret version,
-        // so going back to the previous revision is enough.
-        if (!UsesSecretsManager(config) && await CaptureSsmVersionsAsync(client, cfg, service, ct) is { } versions)
-        {
-            data[SsmVersionsKey] = versions;
-        }
-
+        // Each task definition revision reads its own secrets (a pinned Secrets Manager version, or an SSM revision that
+        // is never overwritten), so going back to the previous revision brings its secrets back too.
         return new ServiceSnapshot
         {
             ServiceName = service,
@@ -465,31 +534,9 @@ public sealed partial class EcsDeploymentTarget(
     private const string SsmVersionsKey = "ssmVersions";
 
     /// <summary>
-    /// The version of every SSM parameter under the service's secrets path, as JSON. Versions
-    /// only, never values, so it can go in the journal. Null when there are none or they can't be read.
-    /// </summary>
-    private async Task<string?> CaptureSsmVersionsAsync(
-        EcsCliClient client, EcsTargetConfig cfg, string service, CancellationToken ct)
-    {
-        try
-        {
-            var parameters = await client.GetParametersByPathAsync(
-                $"{EcsTaskDefinitionGenerator.SecretsPrefix(cfg)}/{service}", ct);
-            return parameters.Count == 0
-                ? null
-                : JsonSerializer.Serialize(parameters.ToDictionary(kv => kv.Key, kv => kv.Value.Version));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning("Could not read the SSM parameters of {Name} ({Message}); a rollback will not restore them.",
-                service, ex.Message);
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Writes each parameter's captured version back as its newest version. SSM keeps the last
-    /// 100 versions of a parameter, so this works from a later process too.
+    /// Snapshots from earlier versions, which overwrote SSM parameters in place, recorded each parameter's version:
+    /// writes each one's captured version back as its newest version. SSM keeps the last 100 versions of a parameter,
+    /// so this works from a later process too. New snapshots don't record them (see <see cref="EcsSecretRevisions"/>).
     /// </summary>
     private async Task RestoreSsmVersionsAsync(EcsCliClient client, ServiceSnapshot snapshot, CancellationToken ct)
     {
@@ -672,8 +719,13 @@ public sealed partial class EcsDeploymentTarget(
         var cfg = GetConfig(config);
         var client = ClientFor(cfg);
         await client.DeleteServiceAsync(service, ct);
-        var revisions = await client.DeregisterTaskDefinitionsAsync(service, ct);
-        logger.LogInformation("Deleted ECS service {Service} and deregistered {Count} task definition revision(s).", service, revisions);
+        var family = EcsTaskDefinitionGenerator.Family(cfg, service);
+        var revisions = await client.DeregisterTaskDefinitionsAsync(family, ct);
+        logger.LogInformation(
+            "Deleted ECS service {Service} and deregistered {Count} revision(s) of task definition family {Family}.",
+            service, revisions, family);
+        // Before families were named per environment, a service's family was its bare name, shared by every
+        // environment in the account. Those revisions may still be another environment's, so they're left alone.
         if (!options.KeepSecrets)
         {
             var path = $"{EcsTaskDefinitionGenerator.SecretsPrefix(cfg)}/{service}";
