@@ -31,8 +31,10 @@ public sealed class ComposeService
 
     public List<string> DependsOn { get; set; } = [];
 
-    public List<string> NamedVolumes { get; set; } = [];
+    /// <summary>The volumes and bind mounts the AppHost gives the resource, see <see cref="ComposeVolumes"/>.</summary>
+    public List<ComposeMount> Mounts { get; set; } = [];
 
+    /// <summary>Entries from <see cref="ComposeTargetConfig.BindMounts"/>, in Compose's short syntax.</summary>
     public List<string> BindMounts { get; set; } = [];
 
     public List<string> Profiles { get; set; } = [];

@@ -695,6 +695,37 @@ public static class AspireManifestExtensions
     /// them relative to the manifest file, which Deployify keeps in the output folder, so they
     /// can't be read relative to the AppHost.
     /// </summary>
+    /// <summary>
+    /// Makes every bind mount's <c>source</c> (<c>WithBindMount</c>) an absolute path. Aspire writes it
+    /// relative to the manifest's folder, and a target that mounts it (Compose) runs Docker from elsewhere.
+    /// </summary>
+    public static AspireManifest WithBindMountsRelativeTo(this AspireManifest manifest, string manifestDirectory)
+    {
+        foreach (var resource in manifest.Resources.Values)
+        {
+            if (resource.ExtensionData is not { } ext || !ext.TryGetValue("bindMounts", out var binds) ||
+                binds.ValueKind != JsonValueKind.Array ||
+                System.Text.Json.Nodes.JsonNode.Parse(binds.GetRawText()) is not System.Text.Json.Nodes.JsonArray list)
+            {
+                continue;
+            }
+
+            foreach (var mount in list.OfType<System.Text.Json.Nodes.JsonObject>())
+            {
+                if (mount["source"] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var source) &&
+                    source.Length > 0 && !System.IO.Path.IsPathRooted(source))
+                {
+                    mount["source"] = System.IO.Path.GetFullPath(System.IO.Path.Combine(manifestDirectory,
+                        source.Replace('\\', System.IO.Path.DirectorySeparatorChar).Replace('/', System.IO.Path.DirectorySeparatorChar)));
+                }
+            }
+
+            ext["bindMounts"] = JsonSerializer.SerializeToElement(list);
+        }
+
+        return manifest;
+    }
+
     public static AspireManifest WithBuildPathsRelativeTo(this AspireManifest manifest, string manifestDirectory)
     {
         string Absolute(string path)

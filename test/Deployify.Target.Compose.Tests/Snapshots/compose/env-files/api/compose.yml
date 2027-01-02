@@ -12,8 +12,6 @@ services:
     env_file:
       - ./.env
     volumes:
-      - data:/data/data
-      - cache:/data/cache
       - ./config:/app/config:ro
     networks:
       - shop
@@ -39,11 +37,6 @@ services:
     network_mode: service:api
     depends_on:
       - api
-
-volumes:
-  data:
-  cache:
-    driver: local
 
 networks:
   shop:

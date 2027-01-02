@@ -30,7 +30,8 @@ public sealed class ComposeFileSnapshotTests
               "image": "docker.io/library/postgres:17",
               "connectionString": "Host={pg.bindings.tcp.host};Password={pg-password.value}",
               "env": { "POSTGRES_PASSWORD": "{pg-password.value}" },
-              "bindings": { "tcp": { "scheme": "tcp", "protocol": "tcp", "transport": "tcp", "targetPort": 5432 } }
+              "bindings": { "tcp": { "scheme": "tcp", "protocol": "tcp", "transport": "tcp", "targetPort": 5432 } },
+              "volumes": [ { "name": "shop.apphost-3f2a1b-pg-data", "target": "/var/lib/postgresql/data", "readOnly": false } ]
             },
             "api": {
               "type": "project.v0",
@@ -75,7 +76,7 @@ public sealed class ComposeFileSnapshotTests
             RestartPolicy = scenario == "no-profiles-restart-no" ? "no" : "unless-stopped",
             PublishInternalPorts = scenario == "no-profiles-restart-no",
             Volumes = new() { ["data"] = null, ["cache"] = "local" },
-            BindMounts = new() { ["api"] = ["./config:/app/config:ro"] }
+            BindMounts = new() { ["api"] = ["./config:/app/config:ro"], ["worker"] = ["cache:/var/cache/worker"] }
         };
 
         var generator = new ComposeFileGenerator();

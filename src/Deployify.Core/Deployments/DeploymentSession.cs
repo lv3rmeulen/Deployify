@@ -373,6 +373,7 @@ public sealed record DeploymentSession(
                 manifest = (await reader.ReadAsync(ManifestPath, ct))
                     .WithProjectPathsRelativeTo(directory)
                     .WithBuildPathsRelativeTo(directory)
+                    .WithBindMountsRelativeTo(directory)
                     .WithAzureModules(directory);
             }
             else
@@ -385,6 +386,7 @@ public sealed record DeploymentSession(
 
                 manifest = (await reader.ReadAsync(path, ct))
                     .WithBuildPathsRelativeTo(Path.GetDirectoryName(Path.GetFullPath(path))!)
+                    .WithBindMountsRelativeTo(Path.GetDirectoryName(Path.GetFullPath(path))!)
                     .WithAzureModules(Path.GetDirectoryName(Path.GetFullPath(path))!);
             }
 
