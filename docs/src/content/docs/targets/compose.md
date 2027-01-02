@@ -20,7 +20,7 @@ the AppHost by default):
 | `<service>/compose.yml` | One service, without its dependencies. Run-once jobs run theirs. |
 | `<service>/.env` | The service's environment variables, secrets included (with `generateEnvFile`). |
 | `.env` | The secret parameters `compose.yml` refers to as `${...}` (without `generateEnvFile`). |
-| `.deployify-rollback/` | Each service's environment before a rollout, so a rollback can restore it. |
+| `.deployify-rollback/` | The last versions of each service that were deployed, so a rollback can restore them. |
 
 The `.env` files and the rollback files hold secrets: on Linux and macOS, only their owner can read them.
 Files of a service that's no longer in the AppHost are deleted. Don't commit any of them.
@@ -217,7 +217,7 @@ builder.AddContainer("web", "nginx")
   is and has at least 4 characters, not for one that is encoded first. Other parameters keep the value they have
   when the AppHost writes the manifest.
 - **Text only.** Binary files and files over 1 MB are left out with a warning. So are files whose callback fails.
-- **Rollback.** A rollback restores a service's image and environment, not its files.
+- **Rollback.** A rollback restores the files too.
 
 `WithContainerFiles` with the path of a file or folder (`WithContainerFiles("/import", "./realms")`) is different: Aspire
 makes it a read-only bind mount when it publishes. See [Volumes](#volumes).

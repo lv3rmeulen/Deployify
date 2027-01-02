@@ -626,6 +626,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: a rollback restores a service's arguments, mounts, ports, files, health check and labels too
+  ([#77](https://github.com/lv3rmeulen/Deployify/issues/77)). Before, only its image and environment came back, and the rest came from
+  the new version, so a rollback failed when that was what broke the service. Each deploy now saves the service for this, so it works
+  from the second deploy with this version. See [rollouts](https://lv3rmeulen.github.io/Deployify/guides/rollouts/).
 - Docker Compose: files from `WithContainerFiles` reach the container, as Compose `configs`
   ([#55](https://github.com/lv3rmeulen/Deployify/issues/55)). Before, they were left out without a warning. Secret parameters in them
   are references, filled from an `.env` file. It needs `AddDeployify()`. Other targets now warn that they leave these files out. See

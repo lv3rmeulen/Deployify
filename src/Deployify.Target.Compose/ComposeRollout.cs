@@ -17,8 +17,12 @@ public sealed record ComposeContainerStatus(
     int ExitCode,
     string? ConfigFiles,
     IReadOnlyList<string>? Env = null,
-    IReadOnlyList<ComposeContainerMount>? Mounts = null)
+    IReadOnlyList<ComposeContainerMount>? Mounts = null,
+    string? ConfigHash = null)
 {
+    /// <summary>Compose's hash of the service's configuration, which tells it whether to recreate the container.</summary>
+    public const string ConfigHashLabel = "com.docker.compose.config-hash";
+
     public const string ConfigFilesLabel = "com.docker.compose.project.config_files";
 
     public static IReadOnlyList<ComposeContainerStatus> ParseInspect(string json)
@@ -45,12 +49,14 @@ public sealed record ComposeContainerStatus(
             }
 
             string? configFiles = null;
+            string? configHash = null;
             List<string>? env = null;
             if (c.TryGetProperty("Config", out var cfg) && cfg.ValueKind == JsonValueKind.Object)
             {
                 if (cfg.TryGetProperty("Labels", out var labels) && labels.ValueKind == JsonValueKind.Object)
                 {
                     configFiles = Str(labels, ConfigFilesLabel);
+                    configHash = Str(labels, ConfigHashLabel);
                 }
 
                 if (cfg.TryGetProperty("Env", out var envArray) && envArray.ValueKind == JsonValueKind.Array)
@@ -69,7 +75,8 @@ public sealed record ComposeContainerStatus(
                 Int(state, "ExitCode"),
                 configFiles,
                 env,
-                mounts));
+                mounts,
+                configHash));
         }
 
         return result;
