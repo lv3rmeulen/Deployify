@@ -3,7 +3,7 @@ title: deployify update
 description: "Update the project's plugins to their newest version without breaking changes (like 'deployify plugin update') and check that the AppHost's Deployify.Hosting package matches this Deployify. With --self, update Deployify itself."
 sidebar:
   label: update
-  order: 24
+  order: 25
 ---
 
 :::note

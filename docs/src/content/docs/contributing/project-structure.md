@@ -18,6 +18,7 @@ src/
       EnvCommand.cs                       env list | use | add | set | remove
       GenerateCommand.cs
       ValidateCommand.cs
+      PingCommand.cs                      whether the target can be reached
       PlanCommand.cs
       PlanOutput.cs                       the plan table, shared by plan, apply, ci and watch
       ApplyCommand.cs

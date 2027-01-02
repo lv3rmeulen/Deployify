@@ -34,4 +34,5 @@ Generated from the command definitions by `tools/Deployify.DocGen`; don't edit b
 | [`destroy`](./destroy/) | Remove everything Deployify deployed in an environment. |
 | [`state`](./state/) | Inspect and manage deployment state (inventory, lock, remote backend). |
 | [`plugin`](./plugin/) | Find, install, update, show and lock the target plugins this project can use. |
+| [`ping`](./ping/) | Check that the environment's target can be reached with its settings and credentials. Changes nothing, and exits with 1 when it can't. |
 | [`update`](./update/) | Update the project's plugins to their newest version without breaking changes (like 'deployify plugin update') and check that the AppHost's Deployify.Hosting package matches this Deployify. With --self, update Deployify itself. |

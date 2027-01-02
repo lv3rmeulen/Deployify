@@ -257,7 +257,7 @@ With `containerRuntime` set to `Podman` on the environment, the target deploys w
   Compose can recreate every container on each apply, and `plan` can show every service as changed; Deployify warns about it. The
   separate `podman-compose` tool isn't supported, since it lacks what plan and rollback need.
 - Docker Compose talks to Podman's API. On Linux, start it with `systemctl --user enable --now podman.socket` (without
-  `--user` for root).
+  `--user` for root). `deployify ping` checks it.
 - Podman starts containers again after a reboot only with its `podman-restart` service enabled, and older versions then
   only start those whose restart policy is `always`. Set `restartPolicy` to `always` to be sure.
 - Deployify never switches to Podman by itself here, as it does when it builds images: when Docker is only stopped, that
