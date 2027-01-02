@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: a project number that couldn't be looked up is tried again next time
+  ([#143](https://github.com/lv3rmeulen/Deployify/issues/143)). Before, a long-running process such as the control plane kept the
+  failure, and every later plan or apply in that project stopped until it restarted.
 <<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed

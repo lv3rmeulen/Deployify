@@ -197,6 +197,24 @@ public sealed class CloudRunGeneratorTests
     }
 
     [Fact]
+    public async Task AFailedProjectNumberLookup_IsTriedAgain_AndAFoundOneIsKept()
+    {
+        // In a long-running process (the control plane), one failed look-up mustn't stop every later plan.
+        var looks = 0;
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("projects") && s.Args.Contains("describe"), _ => ++looks == 1 ? new ProcessResult(1, "", "ERROR: network unreachable") : Fixtures.Ok("123456"));
+        var target = Fixtures.Target(fake);
+        var config = Fixtures.Config(projectNumber: null);
+        var dir = Directory.CreateTempSubdirectory("deployify-cloudrun-").FullName;
+
+        await Should.ThrowAsync<InvalidOperationException>(() => target.GenerateAsync(Fixtures.Manifest(), config, dir, Ct));
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir, Ct);
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir, Ct);
+
+        looks.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task UnknownProjectNumber_IsAnErrorOnlyWhenAnAddressIsNeeded()
     {
         var ex = await Should.ThrowAsync<InvalidOperationException>(() => GenerateAsync(Fixtures.Config(projectNumber: null), projectNumber: null));
