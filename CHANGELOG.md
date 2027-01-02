@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: `deployify logs --follow` no longer drops lines that Cloud Logging takes in late, or that share a time with the
+  last line shown ([#140](https://github.com/lv3rmeulen/Deployify/issues/140)). Each look now starts a little before the newest line
+  shown, and lines already shown are left out by their `insertId`.
 - Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
   `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
   compared with `Production`, so every service looked like another environment's and nothing was deleted.
