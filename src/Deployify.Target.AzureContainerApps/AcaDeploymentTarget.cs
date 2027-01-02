@@ -364,12 +364,28 @@ public sealed partial class AcaDeploymentTarget(
         }
     }
 
+    /// <summary>The services that were warned about for customizations that are left out.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _leftOut = new(StringComparer.Ordinal);
+
     /// <summary>
     /// Stops plan and generate when a service's settings can't be deployed, and warns about settings for a service
     /// that isn't in the manifest, most likely a typo.
     /// </summary>
     private void CheckSettings(IReadOnlyList<AcaApp> apps, AspireManifest manifest, AcaTargetConfig cfg)
     {
+        foreach (var (name, resource) in manifest.Resources)
+        {
+            // The probes of WithHttpProbe get to the app another way.
+            var left = (AspireContainerApp.Read(resource)?.Left ?? [])
+                .Where(p => p != "container.probes" || resource.Annotations?.ContainsKey(TargetSettings.Annotation(ResourceProbe.ManifestKey)) != true).ToList();
+            if (left.Count > 0 && _leftOut.TryAdd(name, true))
+            {
+                logger.LogWarning(
+                    "The AppHost customizes {Service} with PublishAsAzureContainerApp, and Deployify can't take over {Properties}. Set what you need of it with " +
+                    "WithDeployifyContainerApp in the AppHost, or in aca.services.{Service}.", name, string.Join(", ", left), name);
+            }
+        }
+
         foreach (var name in (cfg.Services?.Keys ?? Enumerable.Empty<string>()).Where(n => !manifest.Resources.ContainsKey(n)).Order(StringComparer.Ordinal))
         {
             logger.LogWarning("aca.services.{Service} is ignored: there is no resource named {Service} in the AppHost.", name, name);

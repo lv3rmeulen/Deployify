@@ -667,6 +667,7 @@ public static class AspireManifestExtensions
             }
         }
 
+        AspireContainerApp.Annotate(manifest, manifestDirectory);
         return manifest;
 
         static void Read(string file, HashSet<string> seen, System.Text.StringBuilder text)
