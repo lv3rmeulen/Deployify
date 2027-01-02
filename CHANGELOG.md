@@ -631,6 +631,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `command` and `entrypoint` ([#23](https://github.com/lv3rmeulen/Deployify/issues/23)). Before, they were dropped, and the
   container started with the image's defaults. An argument with a secret parameter is a `${...}` reference, filled from
   the `.env` file next to the compose file.
+- Azure Container Apps: an AppHost that spreads its services over several Container Apps environments (`WithComputeEnvironment`)
+  **stops plan and apply** ([#58](https://github.com/lv3rmeulen/Deployify/issues/58)). Before, they all went into the one environment
+  Deployify uses, without a warning, where services meant to be kept apart can reach each other. To accept that, list the
+  AppHost's other environments in `ignoreResources`.
 - Docker Compose: a Compose too old for what Deployify needs now says so, once per run and in `deployify ping`
   ([#20](https://github.com/lv3rmeulen/Deployify/issues/20)): before 2.18, plan can't tell what changes; before 2.24.4, a
   rollback that restores a service's environment fails. Before, those failed with errors that didn't point at the cause.

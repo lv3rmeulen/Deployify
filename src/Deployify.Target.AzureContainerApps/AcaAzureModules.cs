@@ -192,6 +192,10 @@ internal static partial class AcaAzureModules
     public static string? IdentityOf(AspireResource workload)
         => ClientId().Match(Deployment(workload)) is { Success: true } match ? match.Groups["res"].Value : null;
 
+    /// <summary>The Container Apps environment of the AppHost that a workload is meant for, or null without one.</summary>
+    public static string? EnvironmentOf(AspireResource workload)
+        => EnvironmentId().Match(Deployment(workload)) is { Success: true } match ? match.Groups["res"].Value : null;
+
     private static string Deployment(AspireResource resource)
         => resource.ExtensionData?.TryGetValue("deployment", out var d) == true && d.ValueKind == JsonValueKind.Object &&
            d.TryGetProperty("params", out var p) ? p.GetRawText() : "";
@@ -251,6 +255,9 @@ internal static partial class AcaAzureModules
 
     [GeneratedRegex(@"\{(?<res>[A-Za-z0-9_-]+)\.outputs\.AZURE_CONTAINER_(APPS_ENVIRONMENT|REGISTRY)_")]
     private static partial Regex ComputeOutput();
+
+    [GeneratedRegex(@"\{(?<res>[A-Za-z0-9_-]+)\.outputs\.AZURE_CONTAINER_APPS_ENVIRONMENT_ID\}")]
+    private static partial Regex EnvironmentId();
 
     [GeneratedRegex(@"\{(?<res>[A-Za-z0-9_-]+)\.outputs\.clientId\}")]
     private static partial Regex ClientId();

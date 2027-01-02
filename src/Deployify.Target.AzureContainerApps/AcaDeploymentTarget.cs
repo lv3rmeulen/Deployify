@@ -118,6 +118,7 @@ public sealed partial class AcaDeploymentTarget(
         WarnWithoutSubscription(cfg, "The generated specs have no properties.environmentId");
         var apps = await AppsAsync(manifest, config, cfg, ct);
         CheckVolumes(apps, cfg);
+        CheckEnvironments(manifest, config);
         CheckDapr(apps);
         CheckSettings(apps, manifest, cfg);
         CheckNetwork(cfg);
@@ -171,6 +172,11 @@ public sealed partial class AcaDeploymentTarget(
             results.Add(new ValidationResult { ArtifactName = path, Errors = errors });
         }
 
+        if (EnvironmentsProblem(manifest, config.IgnoreResources) is { } environmentsProblem)
+        {
+            results.Add(new ValidationResult { ArtifactName = "aca", Errors = [environmentsProblem] });
+        }
+
         if (AcaNetwork.SettingsProblem(cfg) is { } networkProblem)
         {
             results.Add(new ValidationResult { ArtifactName = "aca", Errors = [networkProblem] });
@@ -199,6 +205,7 @@ public sealed partial class AcaDeploymentTarget(
         var cfg = await ConfigWithSubscriptionAsync(config, ct);
         var apps = await AppsAsync(manifest, config, cfg, ct);
         CheckVolumes(apps, cfg);
+        CheckEnvironments(manifest, config);
         CheckDapr(apps);
         CheckSettings(apps, manifest, cfg);
         CheckNetwork(cfg);
