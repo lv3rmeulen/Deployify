@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: two env vars that would share a Secret Manager secret stop `plan`, and `validate` reports them
+  ([#147](https://github.com/lv3rmeulen/Deployify/issues/147)). Secret names turn characters they can't hold into `-`, so service
+  `a-b`'s `C` and service `a`'s `b-C` were both `{prefix}-a-b-C`, and each deploy overwrote the other's value.
 <<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed
