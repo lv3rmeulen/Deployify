@@ -577,11 +577,18 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Deprecated
 
+- Docker Compose v1 (the standalone, Python `docker-compose`, end of life since 2023) on the Compose target. It still runs,
+  with a warning, and support for it goes away in a later release: it has no `up --dry-run` and no `!override`, so plan
+  can't tell what changes and a rollback fails. Install the Docker Compose plugin, 2.24.4 or later
+  ([#20](https://github.com/lv3rmeulen/Deployify/issues/20)). A standalone Compose v2 binary is fine.
 - `compose.generateMergedFile`. It is ignored now: apply, health-gated rollouts and run-once jobs all need the merged
   `compose.yml`, so it is always written, and setting the option to `false` logs a warning. It goes away in a later release.
 
 ### Fixed
 
+- Docker Compose: a Compose too old for what Deployify needs now says so, once per run and in `deployify ping`
+  ([#20](https://github.com/lv3rmeulen/Deployify/issues/20)): before 2.18, plan can't tell what changes; before 2.24.4, a
+  rollback that restores a service's environment fails. Before, those failed with errors that didn't point at the cause.
 - Docker Compose: a `compose.projectName` Compose refuses (capitals, dots, spaces) stops the run before Compose runs, with
   a valid name to use instead ([#18](https://github.com/lv3rmeulen/Deployify/issues/18)). `deployify init` suggests a valid
   name made from the environment's (`Staging` becomes `staging`), and fixes up one typed with other characters.

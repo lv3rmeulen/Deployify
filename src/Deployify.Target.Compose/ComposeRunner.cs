@@ -31,25 +31,49 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     public static async Task<bool> IsAvailableAsync(IProcessRunner runner, CancellationToken ct = default)
         => await DetectCliAsync(runner, ct) is not null;
 
-    /// <summary>Returns a description of which CLI will be used, or null if none found.</summary>
-    public static Task<string?> DetectCliAsync(CancellationToken ct = default)
+    /// <summary>The Compose CLI that will be used, with its version, or null if none is found.</summary>
+    public static Task<ComposeCli?> DetectCliAsync(CancellationToken ct = default)
         => DetectCliAsync(ProcessRunner.Default, ct);
 
-    /// <summary>Returns a description of which CLI will be used, or null if none found.</summary>
-    public static async Task<string?> DetectCliAsync(IProcessRunner runner, CancellationToken ct = default)
+    /// <summary>
+    /// The Compose CLI that will be used, with its version: the <c>docker compose</c> plugin, else a
+    /// standalone <c>docker-compose</c>. Null if neither is found.
+    /// </summary>
+    public static async Task<ComposeCli?> DetectCliAsync(IProcessRunner runner, CancellationToken ct = default)
     {
-        if (await runner.IsAvailableAsync("docker", ["compose", "version"], ct: ct))
+        if (await ProbeAsync(runner, "docker", ["compose", "version", "--short"], ct) is { } plugin)
         {
-            return "docker compose (plugin)";
+            return new ComposeCli("docker", IsPlugin: true, ComposeCli.ParseVersion(plugin));
         }
 
-        if (await runner.IsAvailableAsync("docker-compose", ["--version"], ct: ct))
+        if (await ProbeAsync(runner, "docker-compose", ["version", "--short"], ct) is { } standalone)
         {
-            return "docker-compose (standalone)";
+            return new ComposeCli("docker-compose", IsPlugin: false, ComposeCli.ParseVersion(standalone));
         }
 
         return null;
     }
+
+    /// <summary>The probe's output when it ran and succeeded, else null.</summary>
+    private static async Task<string?> ProbeAsync(IProcessRunner runner, string fileName, string[] args, CancellationToken ct)
+    {
+        try
+        {
+            var result = await runner.RunAsync(new ProcessSpec(fileName, args) { Timeout = TimeSpan.FromSeconds(30) }, ct);
+            return result.Ok ? result.Stdout : null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is ToolNotFoundException or TimeoutException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Problems already logged in this process, so each shows once per run.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> s_warned = new();
 
     // ── Core operations ───────────────────────────────────────────────────────
 
@@ -541,23 +565,15 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             return;
         }
 
-        if (await _runner.IsAvailableAsync("docker", ["compose", "version"], ct: ct))
+        var cli = await DetectCliAsync(_runner, ct) ?? throw new InvalidOperationException(
+            "Neither 'docker compose' nor 'docker-compose' found on PATH. " +
+            "Install Docker Desktop or the Compose plugin.");
+        _resolvedBinary = cli.FileName;
+        _usePlugin = cli.IsPlugin;
+        logger.LogDebug("Using {Cli}.", cli.Description);
+        foreach (var warning in cli.Warnings().Where(w => s_warned.TryAdd(w, true)))
         {
-            _resolvedBinary = "docker";
-            _usePlugin = true;
-            logger.LogDebug("Using Docker Compose plugin (docker compose).");
-        }
-        else if (await _runner.IsAvailableAsync("docker-compose", ["--version"], ct: ct))
-        {
-            _resolvedBinary = "docker-compose";
-            _usePlugin = false;
-            logger.LogDebug("Using Docker Compose standalone (docker-compose).");
-        }
-        else
-        {
-            throw new InvalidOperationException(
-                "Neither 'docker compose' nor 'docker-compose' found on PATH. " +
-                "Install Docker Desktop or the Compose plugin.");
+            logger.LogWarning("{Warning}", warning);
         }
     }
 

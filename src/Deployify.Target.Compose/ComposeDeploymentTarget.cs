@@ -60,9 +60,14 @@ public sealed partial class ComposeDeploymentTarget(
     public async Task<(bool Ok, string? Error)> PingAsync(
         EnvironmentConfig config, CancellationToken ct = default)
     {
-        if (!await CliAvailableAsync(ct))
+        if (await ComposeRunner.DetectCliAsync(Processes, ct) is not { } cli)
         {
             return (false, "Neither 'docker compose' nor 'docker-compose' found on PATH.");
+        }
+
+        foreach (var warning in cli.Warnings())
+        {
+            logger.LogWarning("{Warning}", warning);
         }
 
         var cfg = GetConfig(config);
