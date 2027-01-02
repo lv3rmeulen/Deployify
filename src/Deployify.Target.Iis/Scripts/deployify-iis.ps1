@@ -270,6 +270,21 @@ $server = {
         } | ConvertTo-Json | Set-Content -Path (Join-Path $serviceDir $markerName) -Encoding UTF8
     }
 
+    # Marks a new site as Deployify's before it is created. It runs no release yet, so the next
+    # apply changes it whatever the fingerprint, and a rollback of the rollout that created it removes it.
+    function Write-PendingMarker([string]$serviceDir, $site) {
+        [pscustomobject]@{
+            managedBy   = 'deployify'
+            service     = $site.service
+            environment = $site.environment
+            siteName    = $site.siteName
+            fingerprint = $null
+            release     = $null
+            previous    = $null
+            deployedAt  = $null
+        } | ConvertTo-Json | Set-Content -Path (Join-Path $serviceDir $markerName) -Encoding UTF8
+    }
+
     # Each release's settings (secrets included), so a rollback restores them with its files.
     # The folder is readable by Administrators and SYSTEM only, like applicationHost.config.
     function Save-Settings([string]$serviceDir, $site, $secrets) {
@@ -418,6 +433,9 @@ $server = {
                 return Out-Result ([pscustomobject]@{ siteName = $site.siteName; release = $site.release; changed = $false })
             }
 
+            # A new site is ours before IIS hears of it: if it then fails to start, the next apply,
+            # destroy or rollback still knows it as a Deployify site.
+            if ($null -eq $existing) { Write-PendingMarker $serviceDir $site }
             Save-Settings $serviceDir $site $request.secrets
             Set-Site $sm $site $request.secrets $release
             Write-Marker $serviceDir $site

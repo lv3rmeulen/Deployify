@@ -91,3 +91,16 @@ function New-ManualSite([string]$Name, [int]$Port) {
     New-Item -ItemType Directory -Force -Path $path | Out-Null
     & $script:AppCmd add site /name:$Name /bindings:"http/*:${Port}:" /physicalPath:$path | Out-Null
 }
+
+# Another program listening on $Port, as when something outside IIS already uses it. Stop it
+# with Stop-Process.
+function Start-PortHolder([int]$Port) {
+    $command = "`$l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $Port); `$l.Start(); Start-Sleep -Seconds 900"
+    $process = Start-Process -FilePath 'pwsh' -ArgumentList '-NoProfile', '-Command', $command -WindowStyle Hidden -PassThru
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
+        if ((Get-Date) -gt $deadline) { throw "Nothing started listening on port $Port." }
+        Start-Sleep -Milliseconds 250
+    }
+    return $process
+}
