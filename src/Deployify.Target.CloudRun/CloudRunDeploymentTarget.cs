@@ -269,8 +269,8 @@ public sealed partial class CloudRunDeploymentTarget(
         var entries = new List<DiffEntry>();
         foreach (var svc in services)
         {
-            var hash = CloudRunManifestGenerator.BuildSpec(svc, cfg, SecretPrefix(config))["metadata"]!["labels"]![CloudRunManifestGenerator.SpecLabel]!
-                .GetValue<string>();
+            var spec = CloudRunManifestGenerator.BuildSpec(svc, cfg, SecretPrefix(config));
+            var hash = spec["metadata"]!["labels"]![CloudRunManifestGenerator.SpecLabel]!.GetValue<string>();
             if (!byName.TryGetValue(svc.Name, out var current))
             {
                 entries.Add(new DiffEntry { ServiceName = svc.Name, Kind = DiffKind.Added });
@@ -278,9 +278,7 @@ public sealed partial class CloudRunDeploymentTarget(
             }
 
             current.Labels.TryGetValue(CloudRunManifestGenerator.SpecLabel, out var liveHash);
-            entries.Add(liveHash == hash
-                ? new DiffEntry { ServiceName = svc.Name, Kind = DiffKind.Unchanged }
-                : new DiffEntry { ServiceName = svc.Name, Kind = DiffKind.Changed, Field = "spec", OldValue = liveHash, NewValue = hash });
+            entries.Add(Compare(svc.Name, spec, hash, current, liveHash));
         }
 
         var desired = services.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
@@ -291,6 +289,41 @@ public sealed partial class CloudRunDeploymentTarget(
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// One service: changed when its spec label differs from the generated spec's hash; when the label matches, still
+    /// changed when its traffic is pinned to revisions by name (after a rollback, or during a canary), or when settings
+    /// Deployify sets were changed outside it, which leaves the label as it was.
+    /// </summary>
+    private static DiffEntry Compare(string service, JsonObject spec, string hash, CloudRunServiceStatus current, string? liveHash)
+    {
+        if (liveHash != hash)
+        {
+            return new DiffEntry { ServiceName = service, Kind = DiffKind.Changed, Field = "spec", OldValue = liveHash, NewValue = hash };
+        }
+
+        if (current.Traffic.Count > 0 && current.LatestPercent < 100)
+        {
+            var pinned = string.Join(", ", current.Traffic.Where(t => t.Percent > 0)
+                .Select(t => $"{t.RevisionName ?? "latest"} {t.Percent}%"));
+            return new DiffEntry
+            {
+                ServiceName = service, Kind = DiffKind.Changed, Field = "traffic", OldValue = pinned, NewValue = "latest revision 100%",
+                Reason = "the traffic is pinned to revisions by name, as after a rollback"
+            };
+        }
+
+        if (current.Resource is { } live && CloudRunManifestGenerator.LiveChanges(spec, live) is { Count: > 0 } changed)
+        {
+            return new DiffEntry
+            {
+                ServiceName = service, Kind = DiffKind.Changed, Field = string.Join(", ", changed),
+                Reason = "changed outside Deployify"
+            };
+        }
+
+        return new DiffEntry { ServiceName = service, Kind = DiffKind.Unchanged };
     }
 
     private static bool OurEnvironment(CloudRunServiceStatus service, string? env)

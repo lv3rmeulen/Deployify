@@ -631,10 +631,17 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 ### Fixed
 
 <<<<<<< HEAD
+<<<<<<< HEAD
+- Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed
+  ([#136](https://github.com/lv3rmeulen/Deployify/issues/136)). A rollback only moves the traffic, so the spec label still matched,
+  and the environment looked up to date while it ran the old revision. Settings changed in the console or with `gcloud` now show
+  up too, as drift.
+=======
 - Google Cloud Run: a canary or blue-green rollout resumed by another process (the control plane after a restart, for example)
   moves the traffic at each step ([#135](https://github.com/lv3rmeulen/Deployify/issues/135)). The revision the candidate shares
   the traffic with was only kept in memory, so each step reported its share without changing the split, and the candidate went
   from 0% to 100% at the promotion. It now comes from the live split when it isn't known, and a step that can't tell fails.
+>>>>>>> origin/main
 =======
 - Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
   `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
