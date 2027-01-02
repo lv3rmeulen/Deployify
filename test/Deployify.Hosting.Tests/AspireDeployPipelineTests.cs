@@ -278,6 +278,28 @@ public sealed class AspireDeployPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task Replicas_ReachTheTarget_ThroughTheManifest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await WriteStateAsync(ct);
+        var target = FakeTarget();
+        var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
+        builder.AddDotnetProject("api", WriteProject("Api")).WithReplicas(2).WithReplicas(3);
+        builder.AddDotnetProject("worker", WriteProject("Worker"));
+        builder.AddDeployify(configure: o =>
+        {
+            o.AutoApprove = true;
+            o.ImageTag = "build-42";
+        }).Resource.ConfigureServices = s => s.AddSingleton<IDeploymentTargetFactory>(new DeploymentTargetFactory([target]));
+
+        await RunAsync(builder, ct);
+
+        var manifest = (AspireManifest)target.ReceivedCalls().Single(c => c.GetMethodInfo().Name == "ApplyAsync").GetArguments()[0]!;
+        ResourceReplicas.Read(manifest.Resources["api"]).ShouldBe(3);
+        ResourceReplicas.Read(manifest.Resources["worker"]).ShouldBeNull("the AppHost gives none, so the target's default counts");
+    }
+
+    [Fact]
     public async Task AScheduledJob_ReachesTheTarget_AfterTheServices()
     {
         var ct = TestContext.Current.CancellationToken;

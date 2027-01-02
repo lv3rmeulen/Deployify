@@ -68,7 +68,7 @@ export DIGITALOCEAN_ACCESS_TOKEN=dop_v1_...
 | `ProjectId` | default project | The DigitalOcean project a new app is created in. |
 | `TokenVariable` | `DIGITALOCEAN_ACCESS_TOKEN` | The variable holding the API token. `DIGITALOCEAN_TOKEN` is read as a fallback. |
 | `DefaultInstanceSize` | `apps-s-1vcpu-0.5gb` | Instance size of services and workers. |
-| `DefaultInstanceCount` | `1` | Instance count. A `serviceOverrides` `Count` wins. |
+| `DefaultInstanceCount` | `1` | Instance count. A `serviceOverrides` `Count`, `Services.<name>` and the AppHost's `WithReplicas` win, [in that order](/Deployify/reference/state-file/#replicas). |
 | `Services.<name>` | | `InstanceSize`, `InstanceCount`, `Route` and `HealthCheckPath` for one resource. `HealthCheckPath` replaces the AppHost's readiness [probe](/Deployify/guides/health-probes/); `""` turns its probes off. |
 | `Databases.<name>` | see below | How a Postgres or Redis resource is deployed. |
 | `RegistryCredentialsVariable` | | A variable holding `username:token`, for images Deployify built into a private GHCR or Docker Hub repository. Not needed for DOCR. |

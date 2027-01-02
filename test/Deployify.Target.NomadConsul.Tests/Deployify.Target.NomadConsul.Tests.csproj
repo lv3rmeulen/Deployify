@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\src\Deployify.Target.NomadConsul\Deployify.Target.NomadConsul.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\Replicas.cs" Link="Shared\Replicas.cs" />
     <Compile Include="..\Shared\FakeHttpServer.cs" Link="Shared\FakeHttpServer.cs" />
     <Compile Include="..\Shared\Snapshot.cs" Link="Shared\Snapshot.cs" />
     <None Include="..\Shared\dapr\**" LinkBase="dapr" CopyToOutputDirectory="PreserveNewest" />

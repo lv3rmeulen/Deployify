@@ -63,8 +63,9 @@ A container's arguments (`WithArgs`) and entrypoint (`WithEntrypoint`) are its `
 with a secret parameter is a `${...}` reference, filled from the `.env` file next to the compose file; with
 `generateEnvFile`, that is the service's own `.env`, so the container also gets the parameter as `Parameters__<name>`.
 
-A service's `count` runs that many containers. A count above 1 isn't possible for a service that publishes a port
-on the host or has a Dapr sidecar.
+A service's `count`, or `WithReplicas` in the AppHost, runs that many containers. More than one isn't possible for a
+service that publishes a port on the host or has a Dapr sidecar: a `count` above 1 then stops the run, and `WithReplicas`
+gives a warning and one container. See [replicas](/Deployify/reference/state-file/#replicas).
 
 `generateHealthChecks` writes a healthcheck for each service with a [health probe](/Deployify/guides/health-probes/) in the
 AppHost. It is off by default: Compose runs the check inside the container, so the image needs a shell. .NET's

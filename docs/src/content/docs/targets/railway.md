@@ -74,7 +74,7 @@ export RAILWAY_TOKEN=...
 | `Partial` | `deployify` | The IaC partial Deployify applies as. Use a different one for each app that shares a Railway environment. |
 | `TokenVariable` | `RAILWAY_API_TOKEN` | The variable holding an account or workspace token. `RAILWAY_TOKEN` (a project token) is used when it isn't set. |
 | `Region` | Railway's choice | The region of every service, e.g. `europe-west4-drams3a`. |
-| `DefaultReplicas` | `1` | The replica count. A `serviceOverrides` `Count` wins. |
+| `DefaultReplicas` | `1` | The replica count. A `serviceOverrides` `Count`, `Services.<name>` and the AppHost's `WithReplicas` win, [in that order](/Deployify/reference/state-file/#replicas). |
 | `Services.<name>` | | `Replicas`, `Region`, `HealthCheckPath`, `PublicDomain`, `CustomDomains`, `TcpProxy` and `VolumeMountPath` for one resource. |
 | `Databases.<name>` | see below | How a Postgres, MySQL, MongoDB or Redis resource is deployed. |
 | `Buckets.<name>` | | A Railway bucket: `Region` (`sjc`, `iad`, `ams` or `sin`), the `Services` that use it, and their `VariablePrefix`. See [Buckets](#buckets). |

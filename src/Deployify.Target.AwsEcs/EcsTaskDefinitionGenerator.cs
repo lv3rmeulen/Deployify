@@ -50,7 +50,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
             {
                 Name = name,
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
-                DesiredCount = overrides?.Count ?? ecsConfig.DefaultDesiredCount,
+                DesiredCount = overrides?.Count ?? ResourceReplicas.Read(resource) ?? ecsConfig.DefaultDesiredCount,
                 Cpu = ecsConfig.DefaultCpu,
                 Memory = ecsConfig.DefaultMemory,
                 IsProjectService = resource.IsProject,

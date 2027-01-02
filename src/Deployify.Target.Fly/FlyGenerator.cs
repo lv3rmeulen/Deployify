@@ -520,7 +520,7 @@ public sealed class FlyGenerator
             }
 
             // Machines
-            var instances = overrides?.Count ?? appCfg?.Instances ?? cfg.DefaultInstances;
+            var instances = overrides?.Count ?? appCfg?.Instances ?? ResourceReplicas.Read(resource) ?? cfg.DefaultInstances;
             if (instances < 1)
             {
                 problems.Add($"{name}: needs at least one Machine; to stop idle Machines, set Services.{name}.AutoStop instead.");

@@ -19,6 +19,9 @@ public sealed class ComposeService
 
     public int Replicas { get; set; } = 1;
 
+    /// <summary>Whether <see cref="Replicas"/> is the AppHost's, not a count of the environment.</summary>
+    public bool ReplicasFromAppHost { get; set; }
+
     public Dictionary<string, string> Env { get; set; } = [];
 
     /// <summary>

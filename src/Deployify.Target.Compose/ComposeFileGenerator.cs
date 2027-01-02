@@ -68,7 +68,8 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
             {
                 Name = name,
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
-                Replicas = overrides?.Count ?? 1,
+                Replicas = overrides?.Count ?? ResourceReplicas.Read(resource) ?? 1,
+                ReplicasFromAppHost = overrides?.Count is null,
                 RestartPolicy = composeConfig.RestartPolicy,
                 IsProjectService = resource.IsProject
             };
@@ -592,24 +593,37 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
 
     /// <summary>
     /// Refuses a <c>count</c> Compose can't run: every container of a service would publish the same host
-    /// port, and a Dapr sidecar shares the network of one container only. A count of 0 stops the service.
+    /// port, and a Dapr sidecar shares the network of one container only. When the number is the AppHost's
+    /// (<c>WithReplicas</c>), which is the same for every environment, the service runs one container
+    /// instead, with a warning. A count of 0 stops the service.
     /// </summary>
-    internal static void CheckReplicas(IReadOnlyList<ComposeService> services, ComposeTargetConfig cfg)
+    internal void CheckReplicas(IReadOnlyList<ComposeService> services, ComposeTargetConfig cfg)
     {
         foreach (var svc in services.Where(s => s.Replicas > 1))
         {
-            if (svc.Ports.FirstOrDefault(p => PortMapping(p, cfg) is not null) is { } port)
+            var reason = svc.Ports.FirstOrDefault(p => PortMapping(p, cfg) is not null) is { } port
+                ? $"publishes {port.ContainerPort}/{port.Protocol} on the Docker host, where only one container can have a port"
+                : svc.DaprEnabled ? "has a Dapr sidecar, which shares the network of one container only"
+                : null;
+            if (reason is null)
             {
-                throw new InvalidOperationException(
-                    $"{svc.Name} has a count of {svc.Replicas}, but publishes {port.ContainerPort}/{port.Protocol} on the Docker host, " +
-                    "where only one container can have a port. Use a count of 1, or publish no port (services reach it by name).");
+                continue;
             }
 
-            if (svc.DaprEnabled)
+            if (!svc.ReplicasFromAppHost)
             {
                 throw new InvalidOperationException(
-                    $"{svc.Name} has a count of {svc.Replicas} and a Dapr sidecar, which shares the network of one container only. Use a count of 1.");
+                    $"{svc.Name} has a count of {svc.Replicas}, but {reason}. Use a count of 1" +
+                    (svc.DaprEnabled ? "." : ", or publish no port (services reach it by name)."));
             }
+
+            if (_warned.Add($"replicas:{svc.Name}"))
+            {
+                logger?.LogWarning("{Service} runs one container, not the {Replicas} replicas of the AppHost: it {Reason}.",
+                    svc.Name, svc.Replicas, reason);
+            }
+
+            svc.Replicas = 1;
         }
     }
 

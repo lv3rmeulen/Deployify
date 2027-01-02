@@ -362,7 +362,7 @@ public sealed class RenderGenerator
             }
 
             var plan = serviceCfg?.Plan ?? cfg.DefaultPlan;
-            var instances = overrides?.Count ?? serviceCfg?.Instances ?? cfg.DefaultInstances;
+            var instances = overrides?.Count ?? serviceCfg?.Instances ?? ResourceReplicas.Read(resource) ?? cfg.DefaultInstances;
             if (instances < 1)
             {
                 problems.Add($"{name}: needs at least one instance; Render can't scale an image service to zero.");

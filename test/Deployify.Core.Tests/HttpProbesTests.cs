@@ -48,12 +48,14 @@ public sealed class HttpProbesTests
     }
 
     [Fact]
-    public void AJob_HasNoProbes()
+    public void AJob_HasNoProbes_AndNoReplicas()
     {
         var manifest = new AspireManifest { Resources = new() { ["migrate"] = new AspireResource { Type = "project.v0", Annotations = new() { [JobAnnotations.Job] = "true" } } } };
         manifest.WithProbes("migrate", Probes.Readiness());
+        manifest.WithReplicas("migrate", 3);
 
         ResourceProbe.Read(manifest.ForJob("migrate").Resources["migrate"]).ShouldBeEmpty();
+        ResourceReplicas.Read(manifest.ForJob("migrate").Resources["migrate"]).ShouldBeNull();
         ResourceProbe.Read(manifest.Resources["migrate"]).ShouldNotBeEmpty();
     }
 }

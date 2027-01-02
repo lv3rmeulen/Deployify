@@ -20,6 +20,8 @@
     <ProjectReference Include="..\..\src\Deployify.Target.Iis\Deployify.Target.Iis.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\Replicas.cs" Link="Shared\Replicas.cs" />
+    <Compile Include="..\Shared\WarningLoggers.cs" Link="Shared\WarningLoggers.cs" />
     <Compile Include="..\Shared\FakeProcessRunner.cs" Link="Shared\FakeProcessRunner.cs" />
     <Compile Include="..\Shared\Probes.cs" Link="Shared\Probes.cs" />
     <Compile Include="..\Shared\RecordingFileTransfer.cs" Link="Shared\RecordingFileTransfer.cs" />

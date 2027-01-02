@@ -160,6 +160,12 @@ public sealed partial class IisDeploymentTarget(ILogger<IisDeploymentTarget> log
             logger.LogWarning("{Name} is not deployed to IIS: {Reason}.", name, reason);
         }
 
+        foreach (var site in sites.Where(s => ResourceReplicas.Read(manifest.Resources[s.Service]) > 1))
+        {
+            logger.LogWarning("{Name} runs as one site on the server: IIS doesn't run the {Replicas} replicas of the AppHost.",
+                site.Service, ResourceReplicas.Read(manifest.Resources[site.Service]));
+        }
+
         foreach (var site in sites)
         {
             _healthPaths[(config.Name, site.Service)] = site.HealthPath;

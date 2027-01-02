@@ -466,7 +466,7 @@ public sealed class RadiusAppGenerator
                 Resource = name,
                 Name = containerName,
                 Image = image is null ? null : ImageReference.Format(image, ServiceImage.Tag(name, config)),
-                Replicas = overrides?.Count ?? serviceCfg?.Replicas ?? cfg.DefaultReplicas,
+                Replicas = overrides?.Count ?? serviceCfg?.Replicas ?? ResourceReplicas.Read(resource) ?? cfg.DefaultReplicas,
                 Ports = containerPorts,
                 HttpPort = httpPort,
                 IsPublic = isPublic,

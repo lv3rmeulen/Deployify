@@ -31,7 +31,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     private readonly IPublisher _publisher;
     private readonly ILogger _logger;
     private readonly IProcessRunner _processes;
-    private readonly KubernetesManifestGenerator _generator = new();
+    private readonly KubernetesManifestGenerator _generator;
     private readonly HelmChartWriter _charts = new();
 
     /// <summary>
@@ -54,6 +54,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     {
         _publisher = publisher;
         _logger = loggers.CreateLogger<HelmDeploymentTarget>();
+        _generator = new KubernetesManifestGenerator(_logger);
         _processes = processes;
         Kubernetes = new KubernetesDeploymentTarget(publisher, loggers.CreateLogger<KubernetesDeploymentTarget>())
         {

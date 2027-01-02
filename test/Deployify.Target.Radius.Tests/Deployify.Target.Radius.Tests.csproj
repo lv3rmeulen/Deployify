@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\src\Deployify.Target.Radius\Deployify.Target.Radius.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\Replicas.cs" Link="Shared\Replicas.cs" />
     <Compile Include="..\Shared\Probes.cs" Link="Shared\Probes.cs" />
   </ItemGroup>
 

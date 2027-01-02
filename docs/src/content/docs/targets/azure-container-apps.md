@@ -250,7 +250,8 @@ in the same region. This wins over the AppHost's:
 
 ## Settings per service
 
-`defaultCpu`, `defaultMemory`, `minReplicas` and `maxReplicas` apply to every service. A service gets its own
+`defaultCpu`, `defaultMemory`, `minReplicas` and `maxReplicas` apply to every service. `WithReplicas` in the AppHost
+is a service's own `minReplicas` (see [replicas](/Deployify/reference/state-file/#replicas)). A service gets its own
 in the AppHost, with the [Deployify.Hosting](/Deployify/guides/aspire-deploy/) package:
 
 ```csharp

@@ -61,7 +61,7 @@ Deployify uses whatever `rad` is signed in to; it stores no credentials.
 | `Workspace` | Radius workspace (`-w`). Default: the current one. |
 | `Namespace` | Kubernetes namespace for the application's objects. Default: Radius chooses. |
 | `RadPath` | The `rad` executable. Default `rad`. |
-| `DefaultReplicas` | Replicas of every service without an override. A `serviceOverrides` `Count` wins. |
+| `DefaultReplicas` | Replicas of every service without an override. A `serviceOverrides` `Count`, `Services.<name>` and the AppHost's `WithReplicas` win, [in that order](/Deployify/reference/state-file/#replicas). |
 | `GatewayHostname` | Public host name of the gateway. Default: Radius assigns one. |
 | `Services.<name>` | `Replicas`, `Route` (public path prefix) and `HealthCheckPath`, which replaces the AppHost's readiness [probe](/Deployify/guides/health-probes/) (`""` turns its probes off). |
 | `BicepExtension` | The line that loads Radius's Bicep types. Default `extension radius`; older Radius releases need `import radius as radius`. |

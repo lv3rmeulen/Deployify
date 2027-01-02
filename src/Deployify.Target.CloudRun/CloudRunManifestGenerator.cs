@@ -106,6 +106,9 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
 
             config.ServiceOverrides.TryGetValue(name, out var overrides);
             var env = await resolver.ResolveEnvironmentAsync(resource.Env, overrides?.Env, ct);
+            // WithReplicas is the least the service runs. Cloud Run still scales it up from there.
+            var replicas = ResourceReplicas.Read(resource);
+            var maxInstances = overrides?.Count ?? Math.Max(cfg.MaxInstances, replicas ?? 0);
             services.Add(new CloudRunService
             {
                 Name = name,
@@ -113,8 +116,8 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
                 Port = http is { } h ? ports[(name, h.Key)] : 0,
                 External = http?.Value.IsExternal ?? false,
-                MinInstances = cfg.MinInstances,
-                MaxInstances = overrides?.Count ?? cfg.MaxInstances,
+                MinInstances = replicas is { } least ? Math.Min(least, maxInstances) : cfg.MinInstances,
+                MaxInstances = maxInstances,
                 Cpu = cfg.Cpu,
                 Memory = cfg.Memory,
                 Env = env.Plain.Where(kv => !s_reserved.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal),

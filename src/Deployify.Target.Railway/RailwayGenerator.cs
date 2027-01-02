@@ -244,7 +244,7 @@ public sealed class RailwayGenerator
             }
 
             var volume = Volume(name, resource, serviceCfg, warnings);
-            var replicas = overrides?.Count ?? serviceCfg?.Replicas ?? cfg.DefaultReplicas;
+            var replicas = overrides?.Count ?? serviceCfg?.Replicas ?? ResourceReplicas.Read(resource) ?? cfg.DefaultReplicas;
             var region = serviceCfg?.Region ?? cfg.Region;
             var deploy = new JsonObject();
             if (healthCheckPath is { Length: > 0 } path)

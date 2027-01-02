@@ -191,7 +191,7 @@ public sealed class AppSpecGenerator
                 : otherPorts.Count > 0 || httpPort is not null ? ComponentKind.InternalService
                 : ComponentKind.Worker;
 
-            var instanceCount = overrides?.Count ?? serviceCfg?.InstanceCount ?? cfg.DefaultInstanceCount;
+            var instanceCount = overrides?.Count ?? serviceCfg?.InstanceCount ?? ResourceReplicas.Read(resource) ?? cfg.DefaultInstanceCount;
             var instanceSize = serviceCfg?.InstanceSize ?? cfg.DefaultInstanceSize;
 
             // HealthCheckPath is the environment's: a path replaces the AppHost's readiness probe, "" turns every check off.
