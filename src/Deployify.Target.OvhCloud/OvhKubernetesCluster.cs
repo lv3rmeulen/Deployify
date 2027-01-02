@@ -15,6 +15,12 @@ internal sealed record OvhKubeCluster(string Id, string Name, string Region, str
 
     /// <summary>The cluster is on its way to READY (being created, updated, redeployed or reset).</summary>
     public bool IsTransitioning => Status.ToUpperInvariant() is "INSTALLING" or "UPDATING" or "REDEPLOYING" or "RESETTING" or "REOPENING";
+
+    /// <summary>
+    /// The cluster exists and is being changed in place (a version or patch update, or a redeploy
+    /// of its control plane). Its API server normally keeps answering, so it can take work.
+    /// </summary>
+    public bool IsInService => Status.ToUpperInvariant() is "UPDATING" or "REDEPLOYING";
 }
 
 /// <summary>
@@ -30,9 +36,12 @@ internal sealed class OvhKubernetesCluster(OvhApiClient api, string projectId, s
     /// Waits until the cluster is READY. Fails at once for a cluster in a state it won't leave on
     /// its own (ERROR, SUSPENDED, …), and after <paramref name="timeout"/> for one that is still
     /// changing. With <paramref name="wait"/> false, only READY passes.
+    /// A cluster that is being updated in place (<see cref="OvhKubeCluster.IsInService"/>) also
+    /// passes once <paramref name="usableWhileChanging"/> says its API server answers.
     /// </summary>
     public async Task<OvhKubeCluster> WaitUntilReadyAsync(
-        bool wait, TimeSpan timeout, TimeSpan pollInterval, ILogger logger, TimeProvider? time = null, CancellationToken ct = default)
+        bool wait, TimeSpan timeout, TimeSpan pollInterval, ILogger logger, TimeProvider? time = null, CancellationToken ct = default,
+        Func<OvhKubeCluster, CancellationToken, Task<bool>>? usableWhileChanging = null)
     {
         time ??= TimeProvider.System;
         var deadline = time.GetUtcNow() + timeout;
@@ -41,6 +50,11 @@ internal sealed class OvhKubernetesCluster(OvhApiClient api, string projectId, s
         {
             var cluster = await GetAsync(ct);
             if (cluster.IsReady)
+            {
+                return cluster;
+            }
+
+            if (cluster.IsInService && usableWhileChanging is not null && await usableWhileChanging(cluster, ct))
             {
                 return cluster;
             }

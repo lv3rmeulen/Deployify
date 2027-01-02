@@ -41,6 +41,9 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
 
     internal TimeProvider Time { get; init; } = TimeProvider.System;
 
+    /// <summary>Connections that failed in this process, by the same key as the kubeconfigs, with the reason.</summary>
+    private readonly Dictionary<string, string> _failed = new(StringComparer.Ordinal);
+
     public OvhCloudDeploymentTarget(IPublisher publisher, ILoggerFactory loggers)
         : this(publisher, loggers, ProcessRunner.Default, apiHandler: null)
     {
@@ -132,12 +135,7 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
             var key = $"{projectId}/{ovh.ClusterId}";
             if (!_connected.ContainsKey(key))
             {
-                using var api = Api(ovh);
-                var cluster = new OvhKubernetesCluster(api, projectId, ovh.ClusterId);
-                var info = await cluster.WaitUntilReadyAsync(
-                    ovh.WaitForReady, TimeSpan.FromSeconds(Math.Max(0, ovh.ReadyTimeoutSeconds)), ReadyPollInterval,
-                    _logger, Time, ct);
-                await cluster.WriteKubeconfigAsync(path, ct);
+                var info = await FetchKubeconfigAsync(config, ovh, projectId, key, path, ct);
                 _logger.LogInformation("Connected to OVHcloud cluster {Name} ({Region}, Kubernetes {Version}).",
                     info.Name, info.Region, info.Version ?? "?");
                 _connected[key] = path;
@@ -150,9 +148,81 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
 
         // An explicit kubeconfig would point at another cluster: the API's is the one for clusterId.
         // The context stays as configured; null uses the kubeconfig's current context.
+        return WithKubeconfig(config, kubernetes, path);
+    }
+
+    private static EnvironmentConfig WithKubeconfig(EnvironmentConfig config, KubernetesTargetConfig kubernetes, string path)
+    {
         kubernetes.KubeConfigPath = path;
         return config.WithTargetConfig("kubernetes",
             JsonSerializer.SerializeToElement(kubernetes, TargetConfigJsonOptions.Default));
+    }
+
+    /// <summary>
+    /// Waits for the cluster and writes its kubeconfig to <paramref name="path"/>. A cluster that is
+    /// being updated in place (UPDATING, REDEPLOYING) is used as soon as its API server answers,
+    /// with a warning, rather than waited for: OVHcloud applies patch updates by itself, and its
+    /// API server keeps working through a rolling node update. A failure is remembered for the
+    /// rest of the run, so later steps report it at once instead of waiting all over again.
+    /// </summary>
+    private async Task<OvhKubeCluster> FetchKubeconfigAsync(
+        EnvironmentConfig config, OvhCloudTargetConfig ovh, string projectId, string key, string path, CancellationToken ct)
+    {
+        if (_failed.TryGetValue(key, out var earlier))
+        {
+            throw new InvalidOperationException(earlier);
+        }
+
+        try
+        {
+            using var api = Api(ovh);
+            var cluster = new OvhKubernetesCluster(api, projectId, ovh.ClusterId!);
+            var written = false;
+            var info = await cluster.WaitUntilReadyAsync(
+                ovh.WaitForReady, TimeSpan.FromSeconds(Math.Max(0, ovh.ReadyTimeoutSeconds)), ReadyPollInterval,
+                _logger, Time, ct,
+                usableWhileChanging: async (_, token) =>
+                {
+                    if (!written)
+                    {
+                        await cluster.WriteKubeconfigAsync(path, token);
+                        written = true;
+                    }
+
+                    return await AnswersAsync(WithKubeconfig(config, KubernetesDeploymentTarget.GetConfig(config), path), token);
+                });
+            if (!written)
+            {
+                await cluster.WriteKubeconfigAsync(path, ct);
+            }
+
+            if (!info.IsReady)
+            {
+                _logger.LogWarning(
+                    "OVHcloud cluster {Name} is {Status}, but its API server answers, so Deployify goes ahead. " +
+                    "Pods may move while OVHcloud updates the nodes.", info.Name, info.Status);
+            }
+
+            return info;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _failed[key] = ex.Message;
+            throw;
+        }
+    }
+
+    /// <summary>True when the cluster's API server answers through the given kubeconfig.</summary>
+    private async Task<bool> AnswersAsync(EnvironmentConfig connected, CancellationToken ct)
+    {
+        try
+        {
+            return (await Kubernetes.PingAsync(connected, ct)).Ok;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     // ── Secrets ───────────────────────────────────────────────────────────────
@@ -194,7 +264,7 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
             {
                 using var api = Api(ovh);
                 var cluster = await new OvhKubernetesCluster(api, projectId, ovh.ClusterId).GetAsync(ct);
-                if (!cluster.IsReady)
+                if (!cluster.IsReady && !cluster.IsInService)
                 {
                     return (false, $"OVHcloud cluster '{cluster.Name}' ({cluster.Region}) is {cluster.Status}, not READY.");
                 }

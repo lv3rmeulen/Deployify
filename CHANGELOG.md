@@ -694,6 +694,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - Docker Compose: a `compose.projectName` Compose refuses (capitals, dots, spaces) stops the run before Compose runs, with
   a valid name to use instead ([#18](https://github.com/lv3rmeulen/Deployify/issues/18)). `deployify init` suggests a valid
   name made from the environment's (`Staging` becomes `staging`), and fixes up one typed with other characters.
+- OVHcloud: a cluster that OVHcloud is updating (`UPDATING`, `REDEPLOYING`) no longer holds up a deploy
+  ([#79](https://github.com/lv3rmeulen/Deployify/issues/79)). Deployify goes ahead as soon as its API server answers, with a
+  warning, where it waited up to `readyTimeoutSeconds` before. A cluster that can't be reached is reported once per run: later
+  steps give the same reason at once, where each waited the full timeout again.
 - Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux: a service the AppHost customizes with Aspire's
   `PublishAsKubernetesService` gets a warning that Deployify leaves the customization out
   ([#38](https://github.com/lv3rmeulen/Deployify/issues/38)). Before, it was ignored silently. It needs `AddDeployify()`.

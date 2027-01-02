@@ -102,6 +102,65 @@ public sealed class OvhCloudDeploymentTargetTests
         File.Exists(dir.File("k.kubeconfig")).ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData("UPDATING")]
+    [InlineData("REDEPLOYING")]
+    public async Task AClusterBeingUpdated_IsUsed_AsSoonAsItsApiServerAnswers(string status)
+    {
+        using var dir = new TempDir();
+        var api = FakeOvhApi.Cluster(status);
+        var kubectl = new FakeProcessRunner();
+        var target = Target(kubectl, api);
+
+        await target.ConnectAsync(Fixtures.Config(dir.File("k.kubeconfig")), Ct);
+
+        api.To("/1.0/cloud/project/proj1/kube/kube1").Count().ShouldBe(1);
+        api.To("/1.0/cloud/project/proj1/kube/kube1/kubeconfig").Count().ShouldBe(1);
+        kubectl.Calls.ShouldContain(c => c.Args.Contains("cluster-info") && PassesKubeconfig(c, dir.File("k.kubeconfig")));
+    }
+
+    [Fact]
+    public async Task AClusterBeingUpdated_IsWaitedFor_WhileItsApiServerDoesNotAnswer()
+    {
+        using var dir = new TempDir();
+        var api = FakeOvhApi.Cluster("UPDATING", "UPDATING", "READY");
+        var kubectl = new FakeProcessRunner().When(["cluster-info"], new(1, "", "connection refused"));
+        var target = Target(kubectl, api);
+
+        await target.ConnectAsync(Fixtures.Config(dir.File("k.kubeconfig")), Ct);
+
+        api.To("/1.0/cloud/project/proj1/kube/kube1").Count().ShouldBe(3);
+        api.To("/1.0/cloud/project/proj1/kube/kube1/kubeconfig").Count().ShouldBe(1);
+        File.Exists(dir.File("k.kubeconfig")).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task AFailedConnection_IsReportedAtOnce_ByLaterSteps()
+    {
+        using var dir = new TempDir();
+        var api = FakeOvhApi.Cluster("INSTALLING");
+        var kubectl = new FakeProcessRunner();
+        var target = Target(kubectl, api);
+        var config = Fixtures.Config(dir.File("k.kubeconfig"), ovhcloud: new
+        {
+            endpoint = "ovh-eu", projectId = "proj1", clusterId = "kube1",
+            applicationKey = "ak", applicationSecret = "as", consumerKey = "ck",
+            kubeconfigPath = dir.File("k.kubeconfig"), readyTimeoutSeconds = 0
+        });
+
+        var reason = await target.GetUnavailableReasonAsync(config, Ct);
+        var results = await target.ApplyAsync(Fixtures.Manifest(), config, dir.File("out"), Ct);
+        var (ok, error) = await target.PingAsync(config, Ct);
+
+        reason!.ShouldContain("still INSTALLING");
+        results.ShouldAllBe(r => !r.Success && r.Error!.Contains("still INSTALLING"));
+        ok.ShouldBeFalse();
+        error!.ShouldContain("INSTALLING");
+        // The first step waited; the rest reused its answer.
+        api.To("/1.0/cloud/project/proj1/kube/kube1").Count().ShouldBe(2);
+        kubectl.Calls.ShouldNotContain(c => c.Args.Contains("apply"));
+    }
+
     [Fact]
     public async Task AClusterInError_FailsEveryService_BeforeKubectlRuns()
     {
@@ -148,12 +207,12 @@ public sealed class OvhCloudDeploymentTargetTests
     public async Task Ping_ReportsAClusterThatIsNotReady()
     {
         using var dir = new TempDir();
-        var target = Target(new FakeProcessRunner(), FakeOvhApi.Cluster("UPDATING"));
+        var target = Target(new FakeProcessRunner(), FakeOvhApi.Cluster("INSTALLING"));
 
         var (ok, error) = await target.PingAsync(Fixtures.Config(dir.File("k.kubeconfig")), Ct);
 
         ok.ShouldBeFalse();
-        error!.ShouldContain("UPDATING");
+        error!.ShouldContain("INSTALLING");
     }
 
     [Fact]
