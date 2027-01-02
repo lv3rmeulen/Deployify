@@ -1,0 +1,81 @@
+name: IIS
+
+# Runs deployify-iis.ps1 against a real IIS: the Build workflow only tests the C# side of the
+# IIS target, with the script replaced by a stub.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/Deployify.Target.Iis/**'
+      - 'test/Deployify.Target.Iis.ScriptTests/**'
+      - '.github/workflows/iis.yml'
+  pull_request:
+    paths:
+      - 'src/Deployify.Target.Iis/**'
+      - 'test/Deployify.Target.Iis.ScriptTests/**'
+      - '.github/workflows/iis.yml'
+  workflow_dispatch:
+
+jobs:
+  script:
+    name: deployify-iis.ps1 (${{ matrix.shell }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        # The script must work in Windows PowerShell 5.1 as well as PowerShell 7.
+        shell: [ pwsh, powershell ]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Install IIS
+        shell: pwsh
+        run: |
+          $result = Install-WindowsFeature -Name Web-Server, Web-Scripting-Tools, Web-AppInit
+          if (-not $result.Success) { throw "IIS was not installed: $($result.ExitCode)" }
+
+      - name: Install the ASP.NET Core Hosting Bundle
+        shell: pwsh
+        run: |
+          $meta = Invoke-RestMethod 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
+          $release = $meta.releases | Where-Object { $_.'release-version' -eq $meta.'latest-release' } | Select-Object -First 1
+          $file = $release.'aspnetcore-runtime'.files | Where-Object { $_.name -eq 'dotnet-hosting-win.exe' } | Select-Object -First 1
+          $installer = Join-Path $env:RUNNER_TEMP 'dotnet-hosting-win.exe'
+          Invoke-WebRequest -Uri $file.url -OutFile $installer
+          $process = Start-Process -FilePath $installer -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+          if ($process.ExitCode -notin 0, 3010) { throw "The Hosting Bundle installer exited with $($process.ExitCode)." }
+          # IIS picks up the module's changes to the machine's PATH and config after a restart.
+          iisreset /restart
+
+      - name: Publish the test app
+        run: dotnet publish test/Deployify.Target.Iis.ScriptTests/TestApp --configuration Release --runtime win-x64 --self-contained false --output "${{ runner.temp }}\testapp"
+
+      - name: Test
+        shell: pwsh
+        env:
+          IIS_TEST_SHELL: ${{ matrix.shell }}
+          IIS_TEST_PACKAGE: ${{ runner.temp }}\testapp
+        run: |
+          if (-not (Get-Module -ListAvailable Pester | Where-Object Version -ge '5.5.0')) {
+            Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          }
+          Import-Module Pester -MinimumVersion 5.5.0
+          $config = New-PesterConfiguration
+          $config.Run.Path = 'test/Deployify.Target.Iis.ScriptTests'
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = 'Detailed'
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputPath = "${{ runner.temp }}\iis-tests.xml"
+          Invoke-Pester -Configuration $config
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: iis-tests-${{ matrix.shell }}
+          path: ${{ runner.temp }}\iis-tests.xml
+          if-no-files-found: ignore
