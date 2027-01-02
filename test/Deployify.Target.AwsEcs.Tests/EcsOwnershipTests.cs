@@ -83,6 +83,7 @@ public sealed class EcsOwnershipTests
         var manifest = EcsFixtures.SimpleManifest().WithInferredReferences().WithJobs(config).ForJob("worker");
         var fake = new FakeProcessRunner()
             .When(["describe-services"], Ok($$"""{"services":[{{existingService}}],"failures":[]}"""))
+            .When(["describe-clusters"], Ok("""{"clusters":[{"status":"ACTIVE"}]}"""))
             .When(["register-task-definition"], Ok("""{"taskDefinition":{"taskDefinitionArn":"arn:td/worker:3"}}"""))
             .When(["run-task"], Ok("""{"tasks":[{"taskArn":"arn:aws:ecs:us-east-1:1:task/test-cluster/abc"}],"failures":[]}"""))
             .When(["describe-tasks"], Ok("""{"tasks":[{"lastStatus":"STOPPED","containers":[{"name":"worker","exitCode":0}]}]}"""));
