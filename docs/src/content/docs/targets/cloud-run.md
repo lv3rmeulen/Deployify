@@ -16,6 +16,7 @@ only has to send the traffic back to the revision that ran before.
     "projectId": "shop-prod",
     "projectNumber": "123456789012",
     "region": "europe-west1",
+    "servicePrefix": "shop",
     "serviceAccount": "run@shop-prod.iam.gserviceaccount.com",
     "minInstances": 0,
     "maxInstances": 3,
@@ -36,6 +37,7 @@ only has to send the traffic back to the revision that ran before.
 | `projectId` | | The Google Cloud project. Required. |
 | `projectNumber` | looked up | Part of every service's address; looked up with `gcloud projects describe` when not set |
 | `region` | `us-central1` | |
+| `servicePrefix` | none | Names the services and jobs `{servicePrefix}-{service}`; see [Sharing a project](#sharing-a-project) |
 | `serviceAccount` | the default compute service account | What the services run as |
 | `minInstances`, `maxInstances` | `0`, `3` | A service's `count` override replaces `maxInstances`, and `WithReplicas` in the AppHost `minInstances` (see [replicas](/Deployify/reference/state-file/#replicas)) |
 | `cpu`, `memory` | `1`, `512Mi` | Limits per instance |
@@ -45,8 +47,8 @@ only has to send the traffic back to the revision that ran before.
 | `vpcConnector`, or `network` and `subnet` | | VPC egress: a Serverless VPC Access connector, or Direct VPC egress |
 | `vpcEgress` | `private-ranges-only` | `all-traffic` sends everything through the VPC |
 
-- **Addresses.** Services reach each other at their `https://<service>-<projectNumber>.<region>.run.app`
-  address. That's what Aspire's endpoint references (`{api.bindings.http.url}`) resolve to.
+- **Addresses.** Services reach each other at their `https://<name>-<projectNumber>.<region>.run.app`
+  address, where the name is `<servicePrefix>-<service>`, or the service's name without a prefix. That's what Aspire's endpoint references (`{api.bindings.http.url}`) resolve to.
 - **Ingress.** An endpoint marked external in the AppHost gets ingress `all`. Everything else gets
   `internalIngress`. With `internal`, only traffic from the project's VPC networks gets in, so a
   service that calls an internal one needs VPC egress (`vpcConnector`, or `network` and `subnet`) with
@@ -62,6 +64,20 @@ only has to send the traffic back to the revision that ran before.
   as a parameter, and list it in `ignoreResources`.
 - `PORT`, `K_SERVICE`, `K_REVISION` and `K_CONFIGURATION` are set by Cloud Run and left out of the
   spec.
+
+## Sharing a project
+
+Services and jobs are named after their Aspire service, in the environment's project and region. So
+two environments in the same project and region need different `servicePrefix` values, or they would
+deploy over each other. An environment added with `env add --extends` (a PR environment) gets a
+prefix of its own: `{environment}`, or `{environment}-{prefix}` when its base has one. So `pr-42` runs
+`pr-42-api` next to its base's `api`. Change it with `env set <name> --cloudrun-service-prefix`.
+
+Every service and job carries the labels `deployify-managed-by`, `deployify-env` and `deployify-service`.
+`apply` stops, before it changes anything, when a service of the same name belongs to another
+environment or has no `deployify-managed-by` label, and `destroy`, `prune` and `plan` only see the
+environment's own services. Changing `servicePrefix` on an environment that is already deployed
+deploys new services next to the old ones. Destroy it first, or delete the old services yourself.
 
 ## Secrets
 
