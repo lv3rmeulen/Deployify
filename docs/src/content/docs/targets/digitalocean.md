@@ -63,7 +63,7 @@ export DIGITALOCEAN_ACCESS_TOKEN=dop_v1_...
 
 | Setting | Default | |
 |---|---|---|
-| `AppName` | `deployify-{environment}` | The App Platform app: 2–32 lowercase letters, digits and `-`. |
+| `AppName` | `deployify-{environment}` | The App Platform app: 2–32 lowercase letters, digits and `-`. A default that would be longer ends in a short hash. |
 | `Region` | nearest | `nyc`, `ams`, `sfo`, `sgp`, `lon`, `fra`, `tor`, `blr`, `syd` or `atl`. Required when Deployify creates a database cluster. |
 | `ProjectId` | default project | The DigitalOcean project a new app is created in. |
 | `TokenVariable` | `DIGITALOCEAN_ACCESS_TOKEN` | The variable holding the API token. `DIGITALOCEAN_TOKEN` is read as a fallback. |
@@ -74,6 +74,11 @@ export DIGITALOCEAN_ACCESS_TOKEN=dop_v1_...
 | `RegistryCredentialsVariable` | | A variable holding `username:token`, for images Deployify built into a private GHCR or Docker Hub repository. Not needed for DOCR. |
 | `DeployTimeoutMinutes` | `20` | How long `apply` waits for the deployment to go live. |
 | `DatabaseTimeoutMinutes` | `20` | How long `apply` waits for a new database cluster to come online. |
+
+An environment created with `env add --extends`, such as a PR environment, doesn't share these names with
+its base: an explicit `AppName` becomes `{app}-{environment}`, and an explicit `ClusterName` becomes
+`{cluster}-{environment}`. Apply creates that cluster, which is billed, unless the database's `Create` is `false`; then
+`plan` stops. To share a cluster on purpose, set `ClusterName` in the environment itself.
 
 ## How the app is built
 

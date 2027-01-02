@@ -145,6 +145,8 @@ base's resource group and Container Apps environment, next to the base's apps, w
 its own.
 On Google Cloud Run it gets a `servicePrefix` of its own, so `pr-42` runs the services `pr-42-{service}` in the
 base's project and region, next to the base's services, with Secret Manager secrets of its own.
+On DigitalOcean App Platform it gets an app of its own: an explicit `AppName` becomes `{app}-pr-42`, and an
+explicit `ClusterName` of a database `{cluster}-pr-42`, which apply creates (and bills) unless `Create` is false.
 
 `preview` runs `deployify ci` against it and comments where the preview is. `preview-cleanup` runs
 `deployify destroy --auto-approve --volumes`, which takes the environment's data with it.

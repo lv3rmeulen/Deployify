@@ -185,6 +185,51 @@ public sealed class EnvironmentScopedSettingsTests : IDisposable
     }
 
     [Fact]
+    public void Scope_GivesDigitalOcean_AnAppAndClustersOfItsOwn()
+    {
+        var env = JsonNode.Parse(
+            """
+            { "target": "digitalocean", "targetConfig": { "digitalocean": {
+                "appName": "shop-prod", "region": "ams",
+                "databases": { "pg": { "mode": "Cluster", "clusterName": "shop-pg" }, "cache": { "size": "db-s-1vcpu-2gb" } } } } }
+            """)!.AsObject();
+
+        EnvironmentScopedSettings.Scope(env, "PR_42");
+
+        var section = env["targetConfig"]!["digitalocean"]!;
+        section["appName"]!.GetValue<string>().ShouldBe("shop-prod-pr-42");
+        section["region"]!.GetValue<string>().ShouldBe("ams");
+        section["databases"]!["pg"]!["clusterName"]!.GetValue<string>().ShouldBe("shop-pg-pr-42");
+        section["databases"]!["cache"]!.AsObject().ContainsKey("clusterName").ShouldBeFalse("the default follows the app's name");
+    }
+
+    [Fact]
+    public void Scope_KeepsALongDigitalOceanAppName_ValidAndDifferentPerEnvironment()
+    {
+        static string AppName(string environment)
+        {
+            var env = JsonNode.Parse("""{ "TargetConfig": { "digitalocean": { "AppName": "contoso-storefront-prod" } } }""")!.AsObject();
+            EnvironmentScopedSettings.Scope(env, environment);
+            return env["TargetConfig"]!["digitalocean"]!["AppName"]!.GetValue<string>();
+        }
+
+        var names = new[] { AppName("feature-login-page"), AppName("feature-login-form") };
+
+        names.Distinct().Count().ShouldBe(2);
+        names.ShouldAllBe(n => n.Length <= 32 && n.StartsWith("contoso-storefront-prod", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Scope_LeavesADigitalOceanSectionWithoutNamesAlone()
+    {
+        var env = JsonNode.Parse("""{ "targetConfig": { "digitalocean": { "region": "ams" } } }""")!.AsObject();
+
+        EnvironmentScopedSettings.Scope(env, "pr-42");
+
+        env.ToJsonString().ShouldBe("""{"targetConfig":{"digitalocean":{"region":"ams"}}}""");
+    }
+
+    [Fact]
     public void Scope_LeavesTheDefaultGitOpsPathAlone_SinceItFollowsTheEnvironmentsName()
     {
         var env = JsonNode.Parse("""{ "TargetConfig": { "gitops": { "repoUrl": "https://git.example.com/c.git" } } }""")!.AsObject();

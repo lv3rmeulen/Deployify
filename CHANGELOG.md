@@ -630,6 +630,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- DigitalOcean: a PR environment gets an app of its own ([#237](https://github.com/lv3rmeulen/Deployify/issues/237)). With an explicit
+  `AppName` it deployed over its base's app, and destroying it deleted the base. `env add --extends` now turns `AppName` into
+  `{app}-{environment}`, and an explicit `ClusterName` into `{cluster}-{environment}`. **An extending environment that already
+  exists keeps its names**: set them with a value of its own. Default app names too long for App Platform end in a short hash, so two
+  environments can't share one; `plan` says when an app exists under the old name.
 - IIS: a new site that fails to start (its port in use, for example) can be deployed again, destroyed and rolled back
   ([#90](https://github.com/lv3rmeulen/Deployify/issues/90)). Its `deployify.json` marker was only written after a successful start,
   so every later `apply`, `destroy` and rollback refused the site as not deployed by Deployify.

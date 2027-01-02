@@ -111,6 +111,18 @@ public sealed class DoDeploymentTargetTests : IDisposable
     }
 
     [Fact]
+    public async Task Plan_PointsAtAnAppUnderTheNameEarlierVersionsGaveALongEnvironment()
+    {
+        var config = DoFixtures.Config();
+        config.Name = "preview-feature-login-page";
+        _api.Existing(new System.Text.Json.Nodes.JsonObject { ["name"] = "deployify-preview-feature-login" });
+
+        await Target().PlanAsync(DoFixtures.ShopManifest(), config, _dir.Path, Ct);
+
+        _log.Lines.ShouldContain(l => l.Contains("set TargetConfig.digitalocean.AppName to 'deployify-preview-feature-login' to keep it"));
+    }
+
+    [Fact]
     public async Task Plan_FailsWhenAppPlatformRejectsTheSpec()
     {
         _api.ProposeError = FakeDigitalOceanApi.Rejection("region xyz is not available");

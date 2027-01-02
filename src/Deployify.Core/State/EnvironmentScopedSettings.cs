@@ -15,8 +15,9 @@ namespace Deployify.Core.State;
 /// Route hosts, the jobs of the Nomad targets (named after their service in one Nomad namespace, and in
 /// Consul's catalog), the Container Apps of the Azure Container Apps target (named after their service in one
 /// resource group), the services and jobs of the Cloud Run target (named after their service in one project
-/// and region), secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, and the
-/// folder an explicit <c>gitops.path</c> gives the Argo CD and Flux targets in their config repository.
+/// and region), secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, the
+/// folder an explicit <c>gitops.path</c> gives the Argo CD and Flux targets in their config repository, and an
+/// explicit app or database cluster of the DigitalOcean plugin.
 /// </summary>
 /// <remarks>
 /// Applied only when an extending environment is created (<see cref="Services.StateManager.CreateExtending"/>),
@@ -37,6 +38,7 @@ public static class EnvironmentScopedSettings
         ScopeSecretPrefixes(inherited, NamespaceLabel(environment));
         ScopeGitOpsPath(inherited, NamespaceLabel(environment));
         ScopeAzureResourceGroup(inherited, NamespaceLabel(environment));
+        ScopeDigitalOcean(inherited, NamespaceLabel(environment));
         ScopeNamePrefix(inherited, "nomad", DeploymentTargetType.Names.Nomad, "jobPrefix", NamespaceLabel(environment));
         ScopeNamePrefix(inherited, "nomadconsul", DeploymentTargetType.Names.NomadConsul, "jobPrefix", NamespaceLabel(environment));
         ScopeNamePrefix(inherited, "aca", DeploymentTargetType.Names.AzureContainerApps, "appPrefix", NamespaceLabel(environment));
@@ -99,6 +101,40 @@ public static class EnvironmentScopedSettings
             aca[groupKey] is JsonValue value && value.TryGetValue<string>(out var group) && !string.IsNullOrWhiteSpace(group))
         {
             aca[groupKey] = $"{group.Trim()}-{label}";
+        }
+    }
+
+    /// <summary>
+    /// An explicit <c>digitalocean.appName</c> becomes <c>{app}-{label}</c>, and an explicit <c>clusterName</c> of a
+    /// database <c>{cluster}-{label}</c>. With the base's, a PR environment would deploy over the base's app, be
+    /// destroyed with it, and use its data. The defaults already follow the environment's name.
+    /// </summary>
+    private static void ScopeDigitalOcean(JsonObject inherited, string label)
+    {
+        if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig)) is not { } targetKey ||
+            inherited[targetKey] is not JsonObject targetConfig ||
+            EnvironmentInheritance.FindKey(targetConfig, "digitalocean") is not { } sectionKey ||
+            targetConfig[sectionKey] is not JsonObject section)
+        {
+            return;
+        }
+
+        AddLabel(section, "appName", 32);
+        if (EnvironmentInheritance.FindKey(section, "databases") is { } databasesKey && section[databasesKey] is JsonObject databases)
+        {
+            foreach (var database in databases.Select(d => d.Value).OfType<JsonObject>())
+            {
+                AddLabel(database, "clusterName", 63);
+            }
+        }
+
+        void AddLabel(JsonObject settings, string name, int maxLength)
+        {
+            if (EnvironmentInheritance.FindKey(settings, name) is { } key && settings[key] is JsonValue value &&
+                value.TryGetValue<string>(out var current) && !string.IsNullOrWhiteSpace(current))
+            {
+                settings[key] = ShortNames.Fit($"{current.Trim()}-{label}", maxLength);
+            }
         }
     }
 

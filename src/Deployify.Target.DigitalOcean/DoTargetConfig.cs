@@ -70,7 +70,16 @@ public sealed class DoTargetConfig
     public string EffectiveAppName
         => !string.IsNullOrWhiteSpace(AppName)
             ? AppName
-            : Names.Component($"deployify-{DeployifyEnvironment ?? "default"}");
+            : ShortNames.Fit(DefaultAppName, Names.MaxLength);
+
+    /// <summary>
+    /// The app name earlier versions gave an environment with a long name, which two environments could share.
+    /// Null when the name didn't change.
+    /// </summary>
+    public string? FormerAppName
+        => string.IsNullOrWhiteSpace(AppName) && DefaultAppName.Length > Names.MaxLength ? Names.Component(DefaultAppName) : null;
+
+    private string DefaultAppName => Names.Clean($"deployify-{DeployifyEnvironment ?? "default"}");
 
     public static DoTargetConfig From(EnvironmentConfig config)
     {

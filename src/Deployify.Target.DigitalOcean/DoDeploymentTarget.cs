@@ -126,6 +126,14 @@ public sealed partial class DoDeploymentTarget(IPublisher publisher, ILogger<DoD
         var desired = app.Spec.ToJson();
         var plan = PlanResult.FromDiff(Collapse(SpecDiff.Compare(desired, existing?.Spec, ResourceNames(app))));
 
+        if (existing is null && cfg.FormerAppName is { } former && await api.FindAppAsync(former, ct) is not null)
+        {
+            logger.LogWarning(
+                "This environment gets a new app, '{App}'. Earlier versions named it '{Former}', which other environments with a long " +
+                "name could share. That app exists: if it is this environment's, set TargetConfig.digitalocean.AppName to '{Former}' to keep it.",
+                app.Spec.Name, former, former);
+        }
+
         await ReportCostAsync(api, app, desired, existing, ct);
         await ReportClustersAsync(api, app, ct);
         return plan;
