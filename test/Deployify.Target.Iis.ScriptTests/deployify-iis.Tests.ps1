@@ -90,10 +90,22 @@ Describe 'A new release and rollback' {
 
     It 'keeps only keepReleases releases, and always the previous one' {
         foreach ($tag in 'v3', 'v4', 'v5') {
-            Publish-TestSite (New-TestSite 'roll' 18102 @{ GREETING = $tag } $tag) | Out-Null
+            $next = New-TestSite 'roll' 18102 @{ GREETING = $tag } $tag
+            Publish-TestSite $next | Out-Null
+            # As in a rollout: the next release goes out once this one is up and the old worker is gone.
+            Wait-TestSite $next | Out-Null
+            Start-Sleep -Seconds 3
         }
         $releases = @(Get-ChildItem -Path (Join-Path $script:SitesRoot 'test-roll\releases') -Directory | ForEach-Object Name)
-        $releases.Count | Should -Be 3
+        $why = ''
+        if ($releases.Count -gt 3) {
+            # Why the extra ones stayed: try removing them here.
+            foreach ($extra in $releases | Where-Object { $_ -notlike 'v5-*' -and $_ -notlike 'v4-*' -and $_ -notlike 'v3-*' }) {
+                try { Remove-Item -Path (Join-Path $script:SitesRoot "test-roll\releases\$extra") -Recurse -Force -ErrorAction Stop; $why += " $extra removed on a second try;" }
+                catch { $why += " $extra`: $($_.Exception.Message);" }
+            }
+        }
+        $releases.Count | Should -Be 3 -Because "these are left: $($releases -join ', ').$why"
         $releases | Where-Object { $_ -like 'v5-*' } | Should -Not -BeNullOrEmpty
         $releases | Where-Object { $_ -like 'v4-*' } | Should -Not -BeNullOrEmpty
     }
