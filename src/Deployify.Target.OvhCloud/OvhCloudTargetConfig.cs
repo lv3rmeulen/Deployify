@@ -17,6 +17,12 @@ public sealed class OvhCloudTargetConfig
     /// </summary>
     public string? Endpoint { get; set; }
 
+    /// <summary>
+    /// OAuth2 token endpoint for a service account. Only needed when <see cref="Endpoint"/> is a
+    /// URL on a host other than OVHcloud's own API hosts; the regions' token endpoints are known.
+    /// </summary>
+    public string? TokenUrl { get; set; }
+
     /// <summary>Public Cloud project ID (the API's serviceName). When unset, OVH_CLOUD_PROJECT_SERVICE is used.</summary>
     public string? ProjectId { get; set; }
 

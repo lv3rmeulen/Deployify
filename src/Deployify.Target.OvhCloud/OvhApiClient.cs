@@ -68,7 +68,9 @@ internal sealed class OvhApiClient : IDisposable
     private string? _accessToken;
     private DateTimeOffset _accessTokenExpires;
 
-    public OvhApiClient(string? endpoint, OvhCredentials credentials, HttpMessageHandler? handler = null, TimeProvider? time = null)
+    public OvhApiClient(
+        string? endpoint, OvhCredentials credentials, HttpMessageHandler? handler = null, TimeProvider? time = null,
+        string? tokenUrl = null)
     {
         if (!credentials.IsComplete)
         {
@@ -78,42 +80,67 @@ internal sealed class OvhApiClient : IDisposable
                 "targetConfig.ovhcloud as \"env:NAME\" references.");
         }
 
-        (_baseUri, _tokenUri) = ResolveEndpoint(endpoint);
+        (_baseUri, var token) = ResolveEndpoint(endpoint, tokenUrl);
+        if (token is null && credentials.IsServiceAccount)
+        {
+            throw new InvalidOperationException(
+                $"The OVHcloud endpoint {_baseUri} isn't one of OVHcloud's own, so Deployify can't tell where its " +
+                "service accounts get their tokens. Set targetConfig.ovhcloud.tokenUrl to its OAuth2 token endpoint, " +
+                "or use an API application (OVH_APPLICATION_KEY, OVH_APPLICATION_SECRET, OVH_CONSUMER_KEY).");
+        }
+
+        // An API application signs its requests and never asks for a token.
+        _tokenUri = token ?? _baseUri;
         _credentials = credentials;
         _time = time ?? TimeProvider.System;
         _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
         _http.Timeout = TimeSpan.FromSeconds(60);
     }
 
+    /// <summary>The OVHcloud regions: endpoint name, API host and OAuth2 token URL.</summary>
+    private static readonly (string Name, string ApiHost, string Token)[] s_regions =
+    [
+        ("ovh-eu", "eu.api.ovh.com", "https://www.ovh.com/auth/oauth2/token"),
+        ("ovh-ca", "ca.api.ovh.com", "https://ca.ovh.com/auth/oauth2/token"),
+        ("ovh-us", "api.us.ovhcloud.com", "https://us.ovhcloud.com/auth/oauth2/token")
+    ];
+
     /// <summary>
     /// API base URL and OAuth2 token URL for an endpoint name (<c>ovh-eu</c>, <c>ovh-ca</c>,
     /// <c>ovh-us</c>; default <c>ovh-eu</c>, or OVH_ENDPOINT when unset) or a full API URL.
+    /// <paramref name="tokenUrl"/> (ovhcloud.tokenUrl) comes first. Without it, a full URL on one
+    /// of OVHcloud's own API hosts gets that region's token URL, and any other URL gets none: a
+    /// service account's secret is never sent to a token endpoint guessed from a host name.
     /// </summary>
-    internal static (Uri Api, Uri Token) ResolveEndpoint(string? endpoint)
+    internal static (Uri Api, Uri? Token) ResolveEndpoint(string? endpoint, string? tokenUrl = null)
     {
         var name = string.IsNullOrWhiteSpace(endpoint)
             ? Environment.GetEnvironmentVariable("OVH_ENDPOINT")
             : endpoint;
         name = string.IsNullOrWhiteSpace(name) ? "ovh-eu" : name.Trim();
 
-        switch (name.ToLowerInvariant())
+        Uri? explicitToken = null;
+        if (!string.IsNullOrWhiteSpace(tokenUrl))
         {
-            case "ovh-eu":
-                return (new Uri("https://eu.api.ovh.com/1.0/"), new Uri("https://www.ovh.com/auth/oauth2/token"));
-            case "ovh-ca":
-                return (new Uri("https://ca.api.ovh.com/1.0/"), new Uri("https://ca.ovh.com/auth/oauth2/token"));
-            case "ovh-us":
-                return (new Uri("https://api.us.ovhcloud.com/1.0/"), new Uri("https://us.ovhcloud.com/auth/oauth2/token"));
+            if (!Uri.TryCreate(tokenUrl.Trim(), UriKind.Absolute, out explicitToken) || explicitToken.Scheme != Uri.UriSchemeHttps)
+            {
+                throw new InvalidOperationException($"ovhcloud.tokenUrl '{tokenUrl}' isn't an https URL.");
+            }
+        }
+
+        foreach (var region in s_regions)
+        {
+            if (name.Equals(region.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                return (new Uri($"https://{region.ApiHost}/1.0/"), explicitToken ?? new Uri(region.Token));
+            }
         }
 
         if (Uri.TryCreate(name, UriKind.Absolute, out var custom) && custom.Scheme == Uri.UriSchemeHttps)
         {
             var api = new Uri(custom.AbsoluteUri.TrimEnd('/') + "/");
-            var host = api.Host;
-            var token = host.Contains("ca.api.ovh.com", StringComparison.OrdinalIgnoreCase) ? "https://ca.ovh.com/auth/oauth2/token"
-                : host.Contains("ovhcloud.com", StringComparison.OrdinalIgnoreCase) ? "https://us.ovhcloud.com/auth/oauth2/token"
-                : "https://www.ovh.com/auth/oauth2/token";
-            return (api, new Uri(token));
+            var known = Array.Find(s_regions, r => api.Host.Equals(r.ApiHost, StringComparison.OrdinalIgnoreCase));
+            return (api, explicitToken ?? (known.Token is null ? null : new Uri(known.Token)));
         }
 
         throw new InvalidOperationException(

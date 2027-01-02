@@ -99,7 +99,7 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
     }
 
     private OvhApiClient Api(OvhCloudTargetConfig cfg)
-        => new(cfg.Endpoint, OvhCredentials.From(cfg), _apiHandler, Time);
+        => new(cfg.Endpoint, OvhCredentials.From(cfg), _apiHandler, Time, cfg.TokenUrl);
 
     /// <summary>
     /// The environment as the Kubernetes target should see it: its kubeconfig is the one fetched

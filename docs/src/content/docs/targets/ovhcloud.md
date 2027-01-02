@@ -27,7 +27,12 @@ Needs `kubectl` on `PATH`.
 }
 ```
 
-- `endpoint`: `ovh-eu` (default), `ovh-ca` or `ovh-us`. Falls back to `OVH_ENDPOINT`.
+- `endpoint`: `ovh-eu` (default), `ovh-ca` or `ovh-us`, or a full API URL. Falls back to `OVH_ENDPOINT`.
+- `tokenUrl`: the OAuth2 token endpoint a service account gets its tokens from. Only needed when
+  `endpoint` is a URL on another host than OVHcloud's own API hosts (`eu.api.ovh.com`,
+  `ca.api.ovh.com`, `api.us.ovhcloud.com`), such as a proxy. Deployify doesn't guess it from the host
+  name: without it, a service account on such an endpoint stops the run, and an API application
+  (which signs its requests) works as before.
 - `projectId`: the Public Cloud project ID (the API's `serviceName`). Falls back to
   `OVH_CLOUD_PROJECT_SERVICE`.
 - `clusterId`: the Managed Kubernetes cluster ID, shown on the cluster's page in the Control Panel
