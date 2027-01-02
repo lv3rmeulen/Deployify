@@ -151,7 +151,7 @@ the Azure CLI on `PATH`.
 ## OVHcloud Managed Kubernetes
 
 Needs: a Public Cloud project with a Managed Kubernetes cluster, an ingress controller (for example
-ingress-nginx) if you test ingress, a Managed Private Registry project, `kubectl` on `PATH`.
+Traefik) if you test ingress, a Managed Private Registry project, `kubectl` on `PATH`.
 
 - [ ] With only the API credentials in the environment (no kubeconfig on disk), `apply` fetches
   the kubeconfig and writes it owner-only to the default path.

@@ -91,9 +91,12 @@ Deployify then keeps a `deployify-registry` pull Secret in every service namespa
 taken from `containerRegistry`. See
 [private registries](/Deployify/targets/kubernetes/#private-registries) for the details.
 
-Managed Kubernetes has no ingress controller installed by default. Install one (for example
-ingress-nginx, which gets an OVHcloud Load Balancer for its `LoadBalancer` Service) before setting
-`ingressBaseDomain`, and point the domain's DNS at the load balancer.
+Managed Kubernetes has no ingress controller installed by default. Install a maintained one before
+setting `ingressBaseDomain`, for example Traefik (with `kubernetes.ingressClassName` set to
+`traefik`), and point the domain's DNS at the OVHcloud Load Balancer its `LoadBalancer` Service
+gets. Or attach the services to a Gateway you run, with the
+[Gateway API](/Deployify/targets/kubernetes/#gateway-api). Don't start with ingress-nginx: the
+Kubernetes project retired it in March 2026, and it gets no more releases or security fixes.
 
 **Destroy** and `apply --prune` remove the service namespaces, as on Kubernetes. The cluster and its
 node pools are never touched.
