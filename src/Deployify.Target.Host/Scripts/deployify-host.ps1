@@ -465,16 +465,26 @@ $server = {
             foreach ($s in $sources) {
                 $last = 0
                 if ($null -ne $cursor -and $null -ne $cursor.($s.key)) { $last = [long]$cursor.($s.key) }
-                $filter = @{ LogName = $s.log; ProviderName = $s.provider }
-                if ($null -ne $since) { $filter.StartTime = $since.ToLocalTime() }
                 $events = @()
-                try { $events = @(Get-WinEvent -FilterHashtable $filter -MaxEvents 2000 -ErrorAction Stop) } catch { }
+                if ($null -ne $cursor) {
+                    # What came after the cursor, oldest first: more than 2000 new events are read over the
+                    # next polls instead of the older ones being skipped.
+                    $xpath = "*[System[Provider[@Name='$($s.provider)'] and (EventRecordID > $last)]]"
+                    try { $events = @(Get-WinEvent -LogName $s.log -FilterXPath $xpath -Oldest -MaxEvents 2000 -ErrorAction Stop) } catch { }
+                } else {
+                    $filter = @{ LogName = $s.log; ProviderName = $s.provider }
+                    if ($null -ne $since) { $filter.StartTime = $since.ToLocalTime() }
+                    try { $events = @(Get-WinEvent -FilterHashtable $filter -MaxEvents 2000 -ErrorAction Stop) } catch { }
+                }
                 $events = @($events | Where-Object { $_.RecordId -gt $last } | Sort-Object RecordId)
+                # The cursor moves past every event read, also those the match leaves out, or a run of
+                # other services' entries would be read again at every poll.
+                $nextRecord = $last
+                foreach ($e in $events) { $nextRecord = [Math]::Max($nextRecord, $e.RecordId) }
                 if ($null -ne $s.match) {
                     $events = @($events | Where-Object { $null -ne $_.Message -and $_.Message.IndexOf($s.match, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
                 }
                 if ($null -eq $cursor) { $events = @($events | Select-Object -Last $tail) }
-                $nextRecord = $last
                 foreach ($e in $events) {
                     $time = $e.TimeCreated.ToUniversalTime().ToString('o')
                     $message = $e.Message
@@ -482,7 +492,6 @@ $server = {
                     foreach ($line in @($message -split "`r?`n" | Where-Object { $_ -ne '' })) {
                         $collected.Add([pscustomobject]@{ text = [string]$line; instance = $s.instance; time = $time; error = ($e.Level -le 2) })
                     }
-                    $nextRecord = [Math]::Max($nextRecord, $e.RecordId)
                 }
                 if ($null -eq $cursor -and $events.Count -eq 0) {
                     try {

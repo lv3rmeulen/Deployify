@@ -273,6 +273,52 @@ public sealed class WindowsScriptTests : IDisposable
     }
 
     [Fact]
+    public async Task FollowingLogs_ReadsEveryNewEvent_EvenMoreThanOnePollHolds()
+    {
+        RequirePwsh();
+        await Host().ApplyAsync(Release("aaaa"), Ct);
+        WriteAppEvents(1, 1);
+        var host = new WindowsHost(new HostTargetConfig { Os = HostOs.Windows, Root = Root, PowerShell = s_pwsh }, null,
+            NullLogger.Instance, new MockedRunner(StateFile))
+        {
+            ScriptPath = MockedScript(),
+            LogPollInterval = TimeSpan.FromMilliseconds(10)
+        };
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var seen = new List<string>();
+
+        await using var lines = host.LogsAsync(ServiceRef.Of(Api), new ServiceLogQuery { Service = "api", Follow = true }, cts.Token)
+            .GetAsyncEnumerator(cts.Token);
+        (await lines.MoveNextAsync()).ShouldBeTrue();
+        seen.Add(lines.Current.Text);
+        WriteAppEvents(2, 2600); // more than the 2000 one poll reads
+        while (seen.Count < 2600 && await lines.MoveNextAsync())
+        {
+            seen.Add(lines.Current.Text);
+        }
+
+        await cts.CancelAsync();
+        seen.ShouldBe(Enumerable.Range(1, 2600).Select(i => $"event {i}"));
+    }
+
+    private void WriteAppEvents(int from, int to)
+    {
+        var state = File.Exists(StateFile) ? State() : new JsonObject { ["services"] = new JsonObject(), ["calls"] = new JsonArray() };
+        var events = new JsonArray();
+        for (var i = from; i <= to; i++)
+        {
+            events.Add(new JsonObject
+            {
+                ["log"] = "Application", ["provider"] = "Api", ["recordId"] = i,
+                ["time"] = new DateTime(2026, 11, 28, 10, 0, 0, DateTimeKind.Utc).AddMilliseconds(i).ToString("o"), ["message"] = $"event {i}", ["level"] = 4
+            });
+        }
+
+        state["events"] = events;
+        File.WriteAllText(StateFile, state.ToJsonString());
+    }
+
+    [Fact]
     public async Task Delete_RemovesTheServiceAndTheFolder()
     {
         RequirePwsh();

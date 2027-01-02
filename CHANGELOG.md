@@ -630,6 +630,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: following the logs of a Windows service shows every new event, even when more than 2000 arrive between two polls
+  ([#113](https://github.com/lv3rmeulen/Deployify/issues/113)). The older ones used to be skipped without a word.
 <<<<<<< HEAD
 - Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
   ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret

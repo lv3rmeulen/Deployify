@@ -100,11 +100,21 @@ function sc.exe {
     }
 }
 
-function Get-WinEvent($FilterHashtable, $MaxEvents, $ErrorAction) {
-    $events = @((Get-MockState).events | Where-Object { $_.log -eq $FilterHashtable.LogName -and $_.provider -eq $FilterHashtable.ProviderName })
+function Get-WinEvent($FilterHashtable, $LogName, $FilterXPath, [switch]$Oldest, $MaxEvents, $ErrorAction) {
+    if ($null -ne $FilterXPath) {
+        # Only the query the script sends: a provider and the records after one.
+        if ($FilterXPath -notmatch "@Name='([^']+)'.*EventRecordID > (\d+)") { throw "unexpected query $FilterXPath" }
+        $provider = $Matches[1]; $after = [long]$Matches[2]
+        Add-MockCall "events $LogName $provider after $after"
+    } else {
+        $LogName = $FilterHashtable.LogName; $provider = $FilterHashtable.ProviderName; $after = 0
+    }
+    $events = @((Get-MockState).events | Where-Object { $_.log -eq $LogName -and $_.provider -eq $provider -and [long]$_.recordId -gt $after })
     if ($events.Count -eq 0) { throw 'No events were found that match the specified selection criteria.' }
-    return @($events | ForEach-Object {
+    $events = @($events | ForEach-Object {
         [pscustomobject]@{ RecordId = [long]$_.recordId; TimeCreated = [datetime]$_.time; Message = $_.message; Level = [int]$_.level }
-    } | Sort-Object RecordId -Descending | Select-Object -First $MaxEvents)
+    })
+    if ($Oldest) { return @($events | Sort-Object RecordId | Select-Object -First $MaxEvents) }
+    return @($events | Sort-Object RecordId -Descending | Select-Object -First $MaxEvents)
 }
 
