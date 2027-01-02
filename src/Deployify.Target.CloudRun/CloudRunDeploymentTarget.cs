@@ -654,12 +654,20 @@ public sealed partial class CloudRunDeploymentTarget(
     public async Task<IReadOnlyList<ManagedService>> ListManagedAsync(EnvironmentConfig config, CancellationToken ct = default)
     {
         var client = Client(GetConfig(config));
-        var services = (await client.ListManagedAsync(ct)).Select(s => new ManagedService(
-            s.Name, s.Url, s.Labels.TryGetValue(CloudRunManifestGenerator.EnvironmentLabel, out var env) ? env : null));
-        var jobs = (await client.ListManagedJobsAsync(ct)).Select(j => new ManagedService(
-            j.Name, null, j.Labels.TryGetValue(CloudRunManifestGenerator.EnvironmentLabel, out var env) ? env : null));
+        var services = (await client.ListManagedAsync(ct)).Select(s => new ManagedService(s.Name, s.Url, EnvironmentOf(s, config)));
+        var jobs = (await client.ListManagedJobsAsync(ct)).Select(j => new ManagedService(j.Name, null, EnvironmentOf(j, config)));
         return [.. services.Concat(jobs).DistinctBy(s => s.Name, StringComparer.Ordinal)];
     }
+
+    /// <summary>
+    /// The environment a service or job is labelled for. A label holds the name as a label value can (lowercase, and
+    /// <c>-</c> for other characters), so this environment's label stands for its real name, which destroy and prune
+    /// compare with: <c>production</c> is <c>Production</c>'s. Another environment's label is returned as it is.
+    /// </summary>
+    private static string? EnvironmentOf(CloudRunServiceStatus resource, EnvironmentConfig config)
+        => !resource.Labels.TryGetValue(CloudRunManifestGenerator.EnvironmentLabel, out var label) ? null
+            : config.Name is { } name && label == CloudRunManifestGenerator.LabelValue(name) ? name
+            : label;
 
     /// <summary>
     /// Deletes the service, this environment's job of the same name if there is one, and, unless asked to
