@@ -195,6 +195,9 @@ public sealed partial class EcsDeploymentTarget(
         var results = new List<ValidationResult>();
         var client = ClientFor(cfg);
 
+        // The files only hold what the task definitions say; the settings ECS checks on apply are checked here.
+        results.Add(new ValidationResult { ArtifactName = EcsConfigValidation.ArtifactName, Errors = EcsConfigValidation.Errors(cfg) });
+
         foreach (var svc in services)
         {
             var path = await _generator.WriteTaskDefinitionAsync(svc, config, cfg, outputDirectory, ct);
