@@ -205,7 +205,7 @@ public sealed class BindingsHandler : IReferenceHandler
         }
 
         var strategy = resolver.Strategy;
-        var scheme = binding.EffectiveScheme;
+        var scheme = strategy.Scheme?.Invoke(resourceName, bindingName) ?? binding.EffectiveScheme;
         var port = strategy.PortText?.Invoke(resourceName, bindingName, containerPort)
                    ?? strategy.Port(resourceName, bindingName, containerPort).ToString();
         // Asked for only when it is used: a strategy may refuse to name a host.

@@ -133,6 +133,12 @@ public sealed class EndpointStrategy
     public Func<string, string, int, int> Port { get; init; } = (_, _, containerPort) => containerPort;
 
     /// <summary>
+    /// Optional scheme used to reach <c>(resource, binding)</c>, for a target that serves a binding over another one than
+    /// the container does. Return null to use the binding's own.
+    /// </summary>
+    public Func<string, string, string?>? Scheme { get; init; }
+
+    /// <summary>
     /// Optional override for full URLs, e.g. Azure Container Apps where internal ingress
     /// is plain <c>http://app-name</c> with no port. Return null to use host + port.
     /// </summary>

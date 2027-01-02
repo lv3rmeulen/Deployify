@@ -627,6 +627,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   Cloud Run it is the least that runs, so such a service no longer scales to zero. Where a service can't run more than one
   (a published port or Dapr sidecar on Compose, a writable volume on Kubernetes, the host target and IIS), Deployify warns
   and runs one. It needs `AddDeployify()`. See [replicas](https://lv3rmeulen.github.io/Deployify/reference/state-file/#replicas).
+- Azure Container Apps: services call a public service at its full address, `https://<app>.<domain>`, as with Aspire
+  ([#44](https://github.com/lv3rmeulen/Deployify/issues/44)). Before, they got `http://<app>`, while a public app only takes HTTPS: a
+  redirect would lead to `https://<app>`, which its certificate isn't for. **The next apply changes the environment of services that
+  call a public one, so they restart.** Plan and generate leave the address open until the Container Apps environment exists.
 - Docker Compose: a container's arguments (`WithArgs`) and entrypoint (`WithEntrypoint`) from the AppHost are its
   `command` and `entrypoint` ([#23](https://github.com/lv3rmeulen/Deployify/issues/23)). Before, they were dropped, and the
   container started with the image's defaults. An argument with a secret parameter is a `${...}` reference, filled from

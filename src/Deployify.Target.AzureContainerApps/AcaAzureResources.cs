@@ -35,7 +35,7 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
 
         public AcaManagedIdentity? SharedIdentity { get; set; }
 
-        /// <summary>The Container Apps environment; only read when the AppHost has a network for it.</summary>
+        /// <summary>The Container Apps environment; only read when the AppHost has a network for it, or an app's address needs its domain.</summary>
         public AcaEnvironment? Environment { get; set; }
     }
 
@@ -52,7 +52,8 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
     private async Task<AcaAzureState> AzureStateAsync(AspireManifest manifest, EnvironmentConfig config, AcaTargetConfig cfg, CancellationToken ct)
     {
         var modules = AcaAzureModules.Read(manifest, config.IgnoreResources);
-        if (modules.Count == 0)
+        var needsDomain = AcaPublicAddress.IsUsed(manifest, cfg);
+        if (modules.Count == 0 && !needsDomain)
         {
             return AcaAzureState.None;
         }
@@ -118,7 +119,7 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
             facts.SharedIdentity = await client.GetIdentityAsync(SharedIdentityName(cfg), cfg.AzureGroup, ct);
         }
 
-        if (AcaAzureModules.Network(manifest, ignore) is not null)
+        if (AcaPublicAddress.IsUsed(manifest, cfg) || AcaAzureModules.Network(manifest, ignore) is not null)
         {
             facts.Environment = await client.GetEnvironmentAsync(ct);
         }
@@ -137,7 +138,10 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
         IReadOnlyList<AcaAzureModule> modules, AzureFacts facts, AspireManifest manifest, EnvironmentConfig config, AcaTargetConfig cfg, CancellationToken ct)
     {
         var network = AcaAzureModules.Network(manifest, config.IgnoreResources);
-        var state = new AcaAzureState { SharesIdentity = modules.Any(m => m.WantsIdentity), SharedIdentity = facts.SharedIdentity, Environment = network?.Environment };
+        var state = new AcaAzureState
+        {
+            SharesIdentity = modules.Any(m => m.WantsIdentity), SharedIdentity = facts.SharedIdentity, Environment = network?.Environment, Domain = facts.Environment?.DefaultDomain
+        };
         if (network is not null && facts.Environment is not null)
         {
             state.Outputs[network.Environment] = facts.Environment.Outputs;
@@ -237,6 +241,12 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
 
             foreach (var open in value.UnresolvedPlaceholders)
             {
+                if (string.IsNullOrEmpty(state.Domain) && open.Contains(".bindings.", StringComparison.Ordinal))
+                {
+                    pending ??= "the Container Apps environment";
+                    continue;
+                }
+
                 if (state.Environment is { } environment && !state.Outputs.ContainsKey(environment) && open.StartsWith($"{{{environment}.outputs.", StringComparison.Ordinal))
                 {
                     pending ??= "the Container Apps environment";
@@ -317,14 +327,15 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
     {
         var (manifest, config) = (request.Manifest, request.Config);
         var modules = AcaAzureModules.Read(manifest, config.IgnoreResources);
-        if (modules.Count == 0)
+        var needsDomain = AcaPublicAddress.IsUsed(manifest, GetConfig(config));
+        if (modules.Count == 0 && !needsDomain)
         {
             return;
         }
 
         CheckAzureModules(modules, needsFile: true);
         var cfg = await ConfigWithSubscriptionAsync(config, ct);
-        if (string.IsNullOrWhiteSpace(cfg.SubscriptionId))
+        if (modules.Count > 0 && string.IsNullOrWhiteSpace(cfg.SubscriptionId))
         {
             throw new InvalidOperationException("The AppHost's Azure resources need a subscription: set aca.subscriptionId, or run 'az login'.");
         }
@@ -379,13 +390,13 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
 
             if (wave.Count == 0)
             {
-                if (state.Environment is null || facts.Environment is not null)
+                if (facts.Environment is not null || (state.Environment is null && !needsDomain))
                 {
                     break;
                 }
 
-                // The network is there now. What needs the environment itself, such as its DNS zone, comes after it.
-                Report(cfg.EnvironmentName, "creating the Container Apps environment in its virtual network; this takes a few minutes");
+                // Its network, if it has one, is there now. What needs the environment itself comes after it: a DNS zone, or its domain in an app's address.
+                Report(cfg.EnvironmentName, $"creating the Container Apps environment{(AcaNetwork.Wanted(cfg) is null ? "" : " in its virtual network")}; this takes a few minutes");
                 await EnsureEnvironmentAsync(cfg, client, ct);
                 facts.Environment = await client.GetEnvironmentAsync(ct)
                                     ?? throw new InvalidOperationException($"Azure doesn't show the Container Apps environment '{cfg.EnvironmentName}' that was just created. Run apply again.");
@@ -413,6 +424,11 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
             {
                 throw new InvalidOperationException("Azure resources could not be deployed, so no service was: " + string.Join(Environment.NewLine, failures));
             }
+        }
+
+        if (needsDomain && string.IsNullOrEmpty(facts.Environment?.DefaultDomain))
+        {
+            throw new InvalidOperationException($"Azure doesn't say what the default domain of the Container Apps environment '{cfg.EnvironmentName}' is, which services need to call each other. Is it still being created?");
         }
 
         // The specs plan wrote don't have what was only known now.

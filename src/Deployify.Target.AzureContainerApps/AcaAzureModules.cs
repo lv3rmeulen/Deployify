@@ -271,6 +271,9 @@ internal sealed class AcaAzureState
 
     public AcaManagedIdentity? SharedIdentity { get; init; }
 
+    /// <summary>The default domain of the Container Apps environment; null while that is unknown.</summary>
+    public string? Domain { get; init; }
+
     /// <summary>The AppHost's Container Apps environment that <c>aca.environmentName</c> stands in for (see <see cref="AcaAppHostNetwork"/>).</summary>
     public string? Environment { get; init; }
 
