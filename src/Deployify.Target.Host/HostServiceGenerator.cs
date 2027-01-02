@@ -69,6 +69,7 @@ public sealed class HostServiceGenerator
         var resolver = new PlaceholderResolver(manifest, ports, strategy, ParameterResolution.For(config));
         var prefix = Prefix(config, host);
         var listen = string.IsNullOrWhiteSpace(host.ListenAddress) ? "*" : host.ListenAddress.Trim();
+        var internalListen = string.IsNullOrWhiteSpace(host.InternalListenAddress) ? "localhost" : host.InternalListenAddress.Trim();
         var services = new List<HostService>();
         var skipped = new List<(string, string)>();
 
@@ -100,10 +101,13 @@ public sealed class HostServiceGenerator
             }
 
             var httpPorts = HttpPorts(name, resource, ports);
+            var externalPorts = HttpPorts(name, resource, ports, externalOnly: true);
             var plain = new Dictionary<string, string>(env.Plain, StringComparer.Ordinal);
             if (httpPorts.Count > 0)
             {
-                plain["ASPNETCORE_URLS"] = string.Join(';', httpPorts.Select(p => $"http://{listen}:{p}"));
+                // Every service runs on every host and calls the others on localhost, so only the endpoints
+                // the AppHost makes external need to be reachable from other machines.
+                plain["ASPNETCORE_URLS"] = string.Join(';', httpPorts.Select(p => $"http://{(externalPorts.Contains(p) ? listen : internalListen)}:{p}"));
             }
 
             if (host.EffectiveOs == HostOs.Linux && !host.SelfContained && !string.IsNullOrWhiteSpace(host.DotnetRoot))
@@ -124,6 +128,7 @@ public sealed class HostServiceGenerator
                 ProjectPath = resource.Path is null ? null : FolderPackage.ResolveProjectPath(appHostDirectory, resource.Path),
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
                 Ports = httpPorts,
+                ExternalPorts = externalPorts,
                 HealthPath = probe?.Path,
                 HealthPort = probe?.Port,
                 Env = plain,
@@ -143,15 +148,18 @@ public sealed class HostServiceGenerator
 
     /// <summary>
     /// The ports of the project's http bindings. Aspire's https bindings are left out: the host
-    /// target has no certificate to give Kestrel, so TLS belongs in a proxy in front of it.
+    /// target has no certificate to give Kestrel, so TLS belongs in a proxy in front of it. With
+    /// <paramref name="externalOnly"/>, only those the AppHost makes external (<c>WithExternalHttpEndpoints</c>).
     /// </summary>
-    internal static List<int> HttpPorts(string name, AspireResource resource, IReadOnlyDictionary<(string, string), int> ports)
+    internal static List<int> HttpPorts(
+        string name, AspireResource resource, IReadOnlyDictionary<(string, string), int> ports, bool externalOnly = false)
     {
         var result = new List<int>();
         foreach (var (label, binding) in resource.Bindings ?? [])
         {
             var scheme = (binding.Scheme ?? binding.Protocol ?? label).ToLowerInvariant();
-            if (scheme != "https" && (scheme == "http" || binding.IsHttp) && ports.TryGetValue((name, label), out var port) &&
+            if (scheme != "https" && (scheme == "http" || binding.IsHttp) && (!externalOnly || binding.IsExternal) &&
+                ports.TryGetValue((name, label), out var port) &&
                 !result.Contains(port))
             {
                 result.Add(port);

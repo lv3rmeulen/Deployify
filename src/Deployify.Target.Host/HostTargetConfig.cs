@@ -142,11 +142,18 @@ public sealed class HostTargetConfig
     public int BasePort { get; set; } = 8080;
 
     /// <summary>
-    /// Address services listen on. <c>*</c> (the default) listens on every interface, so the
-    /// services are reachable from other machines; <c>localhost</c> keeps them on the host, for
-    /// a reverse proxy you run yourself.
+    /// Address the external endpoints (<c>WithExternalHttpEndpoints</c> in the AppHost) listen on.
+    /// <c>*</c> (the default) listens on every interface, so they are reachable from other machines;
+    /// <c>localhost</c> keeps them on the host, for a reverse proxy you run yourself.
     /// </summary>
     public string ListenAddress { get; set; } = "*";
+
+    /// <summary>
+    /// Address the other endpoints listen on. Every service runs on every host and calls the others
+    /// on localhost, so <c>localhost</c> (the default) is all they need; set <c>*</c> to reach them from
+    /// other machines too, as every endpoint did before.
+    /// </summary>
+    public string InternalListenAddress { get; set; } = "localhost";
 
     /// <summary>
     /// Where to reach resources the host target can't run (Redis, databases and other containers),
