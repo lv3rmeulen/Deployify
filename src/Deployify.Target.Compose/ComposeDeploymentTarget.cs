@@ -211,6 +211,8 @@ public sealed partial class ComposeDeploymentTarget(
             return Unknown(desired, $"could not reach Docker: {ex.Message}");
         }
 
+        await CheckVolumeDataAsync(services, cfg, runner, ct);
+
         // Same profiles as apply, or services in the "prod" profile would be left out.
         var dryRun = await runner.DryRunUpAsync(mergedPath, cfg.GenerateProfiles ? ["prod"] : null, ct);
 
@@ -256,6 +258,55 @@ public sealed partial class ComposeDeploymentTarget(
         => [.. services.Select(s => new DiffEntry { ServiceName = s, Kind = DiffKind.Unknown, Reason = reason })];
 
     /// <summary>
+    /// Stops plan (and so apply) when a service would start on a new, empty volume while its data is
+    /// somewhere else: the running container has a volume or a folder at the same path that isn't the
+    /// volume the compose file names. Every service deployed before Deployify mounted the AppHost's
+    /// volumes is in that case (a database kept its data in the image's anonymous volume). The message
+    /// says how to carry the data over, or how to start empty on purpose. Once the volume exists, the
+    /// check passes, and the next apply moves the service onto it.
+    /// </summary>
+    private static async Task CheckVolumeDataAsync(
+        IReadOnlyList<ComposeService> services, ComposeTargetConfig cfg, ComposeRunner runner, CancellationToken ct)
+    {
+        var problems = new List<string>();
+        foreach (var svc in services.Where(s => s.Mounts.Any(m => m.IsVolume)))
+        {
+            IReadOnlyList<ComposeContainerStatus>? containers = null;
+            foreach (var mount in svc.Mounts.Where(m => m.IsVolume))
+            {
+                var volume = $"{cfg.ProjectName}_{mount.Source}";
+                if (await runner.VolumeExistsAsync(volume, ct))
+                {
+                    continue;
+                }
+
+                containers ??= await runner.GetServiceContainersAsync(svc.Name, ct);
+                if (containers.SelectMany(c => (c.Mounts ?? []).Select(m => (Container: c, Mount: m)))
+                        .FirstOrDefault(x => x.Mount.Destination == mount.Target) is not { Container: { } container, Mount: { } old })
+                {
+                    continue; // nothing there yet: Compose creates the volume
+                }
+
+                var id = container.Id.Length > 12 ? container.Id[..12] : container.Id;
+                var where = old.Type == "volume" ? $"volume {old.Name}" : $"{old.Source} on the host";
+                problems.Add(
+                    $"{svc.Name} keeps its data at {mount.Target} in {where}. This version mounts the volume {volume} there, " +
+                    "which doesn't exist yet and would start empty. To carry the data over, run:\n" +
+                    $"    docker stop {id}\n" +
+                    $"    docker volume create --label com.docker.compose.project={cfg.ProjectName} --label com.docker.compose.volume={mount.Source} {volume}\n" +
+                    $"    docker run --rm --volumes-from {id}:ro -v {volume}:/to alpine cp -a {mount.Target}/. /to/\n" +
+                    "  To start with an empty volume instead, run only the 'docker volume create' line.");
+            }
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "Some data would be left behind, so nothing was changed.\n" + string.Join("\n", problems.Select(p => "- " + p)));
+        }
+    }
+
+    /// <summary>
     /// <c>up --dry-run</c> names every container it would create or recreate, e.g.
     /// <c>DRY-RUN MODE -  Container shop-api-1  Recreate</c>.
     /// </summary>
@@ -288,10 +339,6 @@ public sealed partial class ComposeDeploymentTarget(
 
         // Ensure infrastructure exists
         await runner.EnsureNetworkAsync(ct);
-        if (cfg.Volumes.Count > 0)
-        {
-            await runner.EnsureVolumesAsync(cfg.Volumes.Keys, ct);
-        }
 
         // Bring everything up using the file plan already wrote
         var profiles = cfg.GenerateProfiles ? new[] { "prod" } : null;
@@ -430,10 +477,6 @@ public sealed partial class ComposeDeploymentTarget(
 
         var runner = Runner(cfg);
         await runner.EnsureNetworkAsync(ct);
-        if (cfg.Volumes.Count > 0)
-        {
-            await runner.EnsureVolumesAsync(cfg.Volumes.Keys, ct);
-        }
 
         var (ok, output) = await runner.UpServiceAsync([mergedPath], service, Profiles(cfg), ct);
         if (!ok)
@@ -604,7 +647,7 @@ public sealed partial class ComposeDeploymentTarget(
     public Task<IReadOnlyList<string>> DestroyEnvironmentAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
     {
         var cfg = GetConfig(config);
-        return Runner(cfg).RemoveProjectResourcesAsync(cfg.Volumes.Keys, options.RemoveVolumes, ct);
+        return Runner(cfg).RemoveProjectResourcesAsync(options.RemoveVolumes, ct);
     }
 
     public Task<IReadOnlyList<string>> DescribeKeptAsync(EnvironmentConfig config, DeleteOptions options, CancellationToken ct = default)
@@ -648,8 +691,8 @@ public sealed partial class ComposeDeploymentTarget(
                 {
                     ["restart"] = svc.RestartPolicy,
                     ["profiles"] = svc.Profiles.Count > 0 ? string.Join(", ", svc.Profiles) : "none",
-                    ["volumes"] = svc.NamedVolumes.Count + svc.BindMounts.Count > 0
-                        ? $"{svc.NamedVolumes.Count} named, {svc.BindMounts.Count} bind"
+                    ["volumes"] = svc.Mounts.Count + svc.BindMounts.Count > 0
+                        ? string.Join(", ", svc.Mounts.Select(m => $"{m.Source} → {m.Target}{(m.ReadOnly ? " (read-only)" : "")}").Concat(svc.BindMounts))
                         : "none",
                     ["network"] = cfg.ProjectName,
                     ["type"] = svc.IsProjectService ? "project" : "container",

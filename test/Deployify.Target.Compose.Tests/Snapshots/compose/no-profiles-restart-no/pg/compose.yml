@@ -10,15 +10,14 @@ services:
     environment:
       POSTGRES_PASSWORD: "${Parameters__pg_password}"
     volumes:
-      - data:/data/data
-      - cache:/data/cache
+      - type: volume
+        source: shop.apphost-3f2a1b-pg-data
+        target: /var/lib/postgresql/data
     networks:
       - shop
 
 volumes:
-  data:
-  cache:
-    driver: local
+  shop.apphost-3f2a1b-pg-data:
 
 networks:
   shop:

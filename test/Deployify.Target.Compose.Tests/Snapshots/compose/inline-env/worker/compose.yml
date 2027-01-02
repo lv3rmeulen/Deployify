@@ -9,8 +9,7 @@ services:
       - dev
       - prod
     volumes:
-      - data:/data/data
-      - cache:/data/cache
+      - cache:/var/cache/worker
     networks:
       - shop
     depends_on:
@@ -18,7 +17,6 @@ services:
         condition: service_started
 
 volumes:
-  data:
   cache:
     driver: local
 

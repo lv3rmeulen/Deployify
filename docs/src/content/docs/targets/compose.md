@@ -60,3 +60,31 @@ A published endpoint gets the host port set in the AppHost (`port`), and otherwi
 endpoint already has that host port (two databases on 5432, say), it takes the next free one, with a warning; set `port`
 to choose it. Two endpoints that set the same `port` stop plan and apply. Services reach each other on container ports,
 so the host port never changes what they connect to.
+
+## Volumes
+
+Volumes and bind mounts from the AppHost are mounted where it says. A volume (`WithVolume`, `WithDataVolume`) becomes a
+named volume of the Compose project, created as `<projectName>_<name>`; one without a name gets `<service>-volume-<n>`, so
+its data survives a redeploy. A bind mount (`WithBindMount`) mounts its folder from the Docker host, with a relative path
+resolved next to the AppHost's manifest.
+
+```csharp
+builder.AddPostgres("pg").WithDataVolume(); // its data at /var/lib/postgresql/data, in a named volume
+```
+
+`volumes` in the target config declares more named volumes, with their driver (`null` for Docker's default). A declared
+volume isn't mounted anywhere by itself: mount it into a service with `bindMounts`, which takes Compose's short syntax.
+
+```json
+"compose": {
+  "volumes": { "uploads": "local" },
+  "bindMounts": { "api": [ "uploads:/app/uploads", "./config:/app/config:ro" ] }
+}
+```
+
+`deployify destroy --volumes` removes the volumes Compose made for this project, and no other volume.
+
+Plan stops when a service would start on a new, empty volume while a container of that service keeps data at the same
+path somewhere else. A database deployed with a Deployify version before this one kept its data in the image's own,
+unnamed volume, for example. The message gives the commands that copy the data into the new volume, or that create it
+empty on purpose. Once the volume exists, plan goes on, and the next apply moves the service onto it.

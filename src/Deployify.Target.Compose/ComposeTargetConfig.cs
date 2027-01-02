@@ -62,13 +62,17 @@ public sealed class ComposeTargetConfig
     public bool GenerateProfiles { get; set; } = true;
 
     /// <summary>
-    /// Named volumes to declare at the top level.
-    /// Keyed by volume name, value is the driver (null = default local).
+    /// Named volumes to declare, keyed by name, with their driver (null for Docker's default, local).
+    /// A volume from the AppHost with the same name gets that driver. Declaring a volume doesn't mount
+    /// it anywhere: a service mounts one through <see cref="BindMounts"/> (<c>"data:/app/data"</c>).
+    /// Compose creates each as <c>{projectName}_{name}</c>.
     /// </summary>
     public Dictionary<string, string?> Volumes { get; set; } = [];
 
     /// <summary>
-    /// Per-service bind mount overrides. Key = service name, value = list of "host:container" paths.
+    /// Extra mounts per service, in Compose's short syntax: <c>"./config:/app/config:ro"</c> for a folder
+    /// on the Docker host, <c>"data:/app/data"</c> for a volume from <see cref="Volumes"/>. They come on top
+    /// of the volumes and bind mounts the AppHost gives the service.
     /// </summary>
     public Dictionary<string, List<string>> BindMounts { get; set; } = [];
 }

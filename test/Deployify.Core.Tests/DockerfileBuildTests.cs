@@ -115,6 +115,26 @@ public sealed class DockerfileBuildTests
         manifest.Resources["api"].Path.ShouldBe("../../Api/Api.csproj"); // project paths are resolved by the publisher
     }
 
+    /// <summary>Compose mounts bind mounts from wherever it runs, so they must not stay relative to the manifest.</summary>
+    [Fact]
+    public void BindMountSources_AreMadeAbsolute_FromTheManifestFolder()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "app");
+        var manifestDir = Path.Combine(root, "AppHost", "deployify-output");
+        var absolute = Path.Combine(root, "already-absolute");
+        var manifest = Parse($$"""
+            { "resources": { "pg": { "type": "container.v0", "image": "postgres:17", "bindMounts": [
+                { "source": "../../init", "target": "/docker-entrypoint-initdb.d", "readOnly": true },
+                { "source": {{JsonSerializer.Serialize(absolute)}}, "target": "/other", "readOnly": false } ] } } }
+            """).WithBindMountsRelativeTo(manifestDir);
+
+        var mounts = manifest.Resources["pg"].ExtensionData!["bindMounts"].EnumerateArray().ToList();
+        mounts[0].GetProperty("source").GetString().ShouldBe(Path.Combine(root, "init"));
+        mounts[0].GetProperty("target").GetString().ShouldBe("/docker-entrypoint-initdb.d");
+        mounts[0].GetProperty("readOnly").GetBoolean().ShouldBeTrue();
+        mounts[1].GetProperty("source").GetString().ShouldBe(absolute);
+    }
+
     // ── Build command ───────────────────────────────────────────────────────
 
     [Theory]

@@ -32,7 +32,8 @@ internal sealed class ComposeServiceDefinition
     public List<Quoted>? Ports { get; init; }
     public List<string>? EnvFile { get; init; }
     public Dictionary<string, Quoted>? Environment { get; init; }
-    public List<string>? Volumes { get; init; }
+    /// <summary>Short-syntax strings from the target config, and <see cref="ComposeMountDefinition"/>s from the AppHost.</summary>
+    public List<object>? Volumes { get; init; }
     public ComposeHealthcheck? Healthcheck { get; init; }
     public string? NetworkMode { get; init; }
     public List<string>? Networks { get; init; }
@@ -42,6 +43,14 @@ internal sealed class ComposeServiceDefinition
     /// <see cref="ComposeDependency"/>).
     /// </summary>
     public object? DependsOn { get; init; }
+}
+
+internal sealed class ComposeMountDefinition
+{
+    public required string Type { get; init; }
+    public required string Source { get; init; }
+    public required string Target { get; init; }
+    public bool? ReadOnly { get; init; }
 }
 
 internal sealed class ComposeHealthcheck

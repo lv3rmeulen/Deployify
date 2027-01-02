@@ -265,17 +265,21 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         return true;
     }
 
-    /// <summary>Creates any declared named volumes if they don't exist.</summary>
-    public async Task EnsureVolumesAsync(IEnumerable<string> volumeNames, CancellationToken ct = default)
+    /// <summary>
+    /// True when Docker has a volume named <paramref name="name"/>. Throws when Docker can't be asked, so an
+    /// unreachable daemon is never taken for a missing volume.
+    /// </summary>
+    public async Task<bool> VolumeExistsAsync(string name, CancellationToken ct = default)
     {
-        foreach (var vol in volumeNames)
+        var inspect = await RunDockerAsync(["volume", "inspect", name], ct);
+        if (inspect.Ok)
         {
-            var check = await RunDockerAsync(["volume", "inspect", vol], ct);
-            if (!check.Ok)
-            {
-                await RunDockerAsync(["volume", "create", vol], ct);
-            }
+            return true;
         }
+
+        return inspect.Stderr.Contains("no such volume", StringComparison.OrdinalIgnoreCase)
+            ? false
+            : throw new InvalidOperationException($"docker could not inspect volume {name}: {inspect.Stderr.Trim()}");
     }
 
     // ── Rollout ───────────────────────────────────────────────────────────────
@@ -451,9 +455,13 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         ];
     }
 
-    /// <summary>Removes the project's network (when it exists) and, when asked, its volumes. Returns what it removed.</summary>
+    /// <summary>
+    /// Removes the project's network (when it exists) and, when asked, its volumes: those Compose made for
+    /// this project (the <c>com.docker.compose.project</c> label), never a volume found only by its name.
+    /// Returns what it removed.
+    /// </summary>
     public async Task<IReadOnlyList<string>> RemoveProjectResourcesAsync(
-        IEnumerable<string> declaredVolumes, bool removeVolumes, CancellationToken ct = default)
+        bool removeVolumes, CancellationToken ct = default)
     {
         var removed = new List<string>();
         if ((await RunDockerAsync(["network", "inspect", config.ProjectName], ct)).Ok)
@@ -484,7 +492,6 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         }
 
         var volumes = ls.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Concat(declaredVolumes)
             .Distinct(StringComparer.Ordinal)
             .ToList();
         foreach (var volume in volumes)

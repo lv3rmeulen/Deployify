@@ -11,8 +11,9 @@ services:
     env_file:
       - ./pg/.env
     volumes:
-      - data:/data/data
-      - cache:/data/cache
+      - type: volume
+        source: shop.apphost-3f2a1b-pg-data
+        target: /var/lib/postgresql/data
     networks:
       - shop
 
@@ -26,8 +27,6 @@ services:
     env_file:
       - ./api/.env
     volumes:
-      - data:/data/data
-      - cache:/data/cache
       - ./config:/app/config:ro
     networks:
       - shop
@@ -61,8 +60,7 @@ services:
       - dev
       - prod
     volumes:
-      - data:/data/data
-      - cache:/data/cache
+      - cache:/var/cache/worker
     networks:
       - shop
     depends_on:
@@ -70,9 +68,10 @@ services:
         condition: service_started
 
 volumes:
-  data:
   cache:
     driver: local
+  data:
+  shop.apphost-3f2a1b-pg-data:
 
 networks:
   shop:

@@ -43,10 +43,6 @@ public sealed partial class ComposeDeploymentTarget : IJobTarget
 
         var runner = Runner(cfg);
         await runner.EnsureNetworkAsync(ct);
-        if (cfg.Volumes.Count > 0)
-        {
-            await runner.EnsureVolumesAsync(cfg.Volumes.Keys, ct);
-        }
 
         var container = $"{cfg.ProjectName}-{request.Job}-run-{Clock().UtcDateTime.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)}";
         request.OnProgress?.Invoke($"running container {container}");

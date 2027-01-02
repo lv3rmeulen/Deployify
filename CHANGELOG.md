@@ -577,6 +577,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: volumes and bind mounts from the AppHost (`WithDataVolume`, `WithVolume`, `WithBindMount`) are mounted
+  where it says ([#11](https://github.com/lv3rmeulen/Deployify/issues/11)). Before, they were left out, so a database kept
+  its data in the image's unnamed volume, and every volume in `compose.volumes` was mounted into every service at
+  `/data/<name>`. **`compose.volumes` now only declares volumes**: mount one with `compose.bindMounts`
+  (`"uploads:/app/uploads"`). Apply no longer creates unprefixed volumes, and `destroy --volumes` removes only the
+  volumes Compose made for the project; before, it also removed any volume named in `compose.volumes`, host-wide.
+  **Plan stops the first deploy after upgrading** when a service's data would be left behind in its old volume, and says
+  how to copy it into the new one.
 - Docker Compose: two published endpoints on the same container port, such as two databases on 5432, no longer both
   claim that port on the Docker host, which made `docker compose up` fail. The second one takes the next free host port,
   with a warning, and `deployify explain` shows it. A host port set in the AppHost (`port` on the endpoint) is now the one

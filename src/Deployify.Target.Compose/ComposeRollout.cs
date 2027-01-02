@@ -16,7 +16,8 @@ public sealed record ComposeContainerStatus(
     int RestartCount,
     int ExitCode,
     string? ConfigFiles,
-    IReadOnlyList<string>? Env = null)
+    IReadOnlyList<string>? Env = null,
+    IReadOnlyList<ComposeContainerMount>? Mounts = null)
 {
     public const string ConfigFilesLabel = "com.docker.compose.project.config_files";
 
@@ -32,6 +33,15 @@ public sealed record ComposeContainerStatus(
                 h.ValueKind == JsonValueKind.Object)
             {
                 health = Str(h, "Status");
+            }
+
+            var mounts = new List<ComposeContainerMount>();
+            if (c.TryGetProperty("Mounts", out var mountList) && mountList.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var m in mountList.EnumerateArray())
+                {
+                    mounts.Add(new ComposeContainerMount(Str(m, "Type") ?? "", Str(m, "Name"), Str(m, "Source"), Str(m, "Destination") ?? ""));
+                }
             }
 
             string? configFiles = null;
@@ -57,7 +67,8 @@ public sealed record ComposeContainerStatus(
                 Int(c, "RestartCount"),
                 Int(state, "ExitCode"),
                 configFiles,
-                env));
+                env,
+                mounts));
         }
 
         return result;
@@ -73,6 +84,9 @@ public sealed record ComposeContainerStatus(
             ? v.GetInt32()
             : 0;
 }
+
+/// <summary>A mount of a container, from <c>docker inspect</c>: a volume (with its name) or a bind mount (with its source).</summary>
+public sealed record ComposeContainerMount(string Type, string? Name, string? Source, string Destination);
 
 /// <summary>
 /// Health of a Compose service. A revision is the image ID (<c>sha256:…</c>) its containers run,
