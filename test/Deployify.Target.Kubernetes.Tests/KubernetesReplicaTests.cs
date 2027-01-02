@@ -30,9 +30,9 @@ public sealed class KubernetesReplicaTests
         {
             ["volumes"] = JsonDocument.Parse("""[{ "name": "data", "target": "/data", "readOnly": false }]""").RootElement
         };
-        var log = new WarningLog<KubernetesManifestGenerator>();
+        using var log = new WarningLoggers();
 
-        var svc = (await new KubernetesManifestGenerator(log).GenerateAsync(manifest, Fixtures.KubernetesConfig(), new KubernetesTargetConfig(),
+        var svc = (await new KubernetesManifestGenerator(log.CreateLogger("test")).GenerateAsync(manifest, Fixtures.KubernetesConfig(), new KubernetesTargetConfig(),
             TestContext.Current.CancellationToken)).Single();
 
         svc.Replicas.ShouldBe(1);

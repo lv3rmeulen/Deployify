@@ -21,10 +21,10 @@ public sealed class ComposeReplicaTests
         return manifest;
     }
 
-    private static async Task<(ComposeService Service, List<string> Warnings)> ServiceAsync(AspireManifest manifest, int? count = null)
+    private static async Task<(ComposeService Service, IReadOnlyList<string> Warnings)> ServiceAsync(AspireManifest manifest, int? count = null)
     {
-        var log = new WarningLog<ComposeFileGenerator>();
-        var generator = new ComposeFileGenerator(log);
+        using var log = new WarningLoggers();
+        var generator = new ComposeFileGenerator(log.CreateLogger("test"));
         var config = Fixtures.ComposeConfig().WithCount("api", count);
         await generator.GenerateAsync(manifest, config, new ComposeTargetConfig(), TestContext.Current.CancellationToken); // apply generates more than once
         return ((await generator.GenerateAsync(manifest, config, new ComposeTargetConfig(), TestContext.Current.CancellationToken)).Single(), log.Warnings);

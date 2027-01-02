@@ -1,6 +1,7 @@
-using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Deployify.Tests.Shared;
+using Microsoft.Extensions.Logging;
 using Shouldly;
 using Xunit;
 
@@ -14,11 +15,11 @@ public sealed class HostReplicaTests
     [InlineData(1, false)]
     public async Task Replicas_AreWarnedAbout(int replicas, bool warns)
     {
-        var log = new WarningLog<HostDeploymentTarget>();
+        using var log = new WarningLoggers();
 
-        await new HostDeploymentTarget(log).GenerateAsync(
+        await new HostDeploymentTarget(log.CreateLogger<HostDeploymentTarget>()).GenerateAsync(
             Fixtures.Manifest().WithReplicas("api", replicas), Fixtures.Config(), Fixtures.TempDir(), TestContext.Current.CancellationToken);
 
-        log.Warnings.Exists(w => w.Contains("doesn't run the 3 replicas")).ShouldBe(warns);
+        log.Warnings.Any(w => w.Contains("doesn't run the 3 replicas")).ShouldBe(warns);
     }
 }

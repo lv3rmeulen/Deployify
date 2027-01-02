@@ -30,7 +30,7 @@ public abstract partial class GitOpsDeploymentTarget
     : IDeploymentTarget, ISecretStoreProvider, IResourceLifecycle, IServiceLogSource, IRolloutStrategyTarget
 {
     private readonly IPublisher _publisher;
-    private readonly KubernetesManifestGenerator _generator = new();
+    private readonly KubernetesManifestGenerator _generator;
 
     protected ILogger Logger { get; }
 
@@ -58,6 +58,7 @@ public abstract partial class GitOpsDeploymentTarget
     {
         _publisher = publisher;
         Logger = loggers.CreateLogger(GetType());
+        _generator = new KubernetesManifestGenerator(Logger);
         Processes = processes;
         Kubernetes = new KubernetesDeploymentTarget(publisher, loggers.CreateLogger<KubernetesDeploymentTarget>())
         {

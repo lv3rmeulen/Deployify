@@ -26,6 +26,9 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     /// <summary>Env var pointing at the file the Vault agent renders.</summary>
     public const string SecretsFileVariable = "DEPLOYIFY_SECRETS_FILE";
 
+    /// <summary>The warnings already given, since a run generates more than once.</summary>
+    private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
+
     public async Task<IReadOnlyList<KubernetesServiceManifest>> GenerateAsync(
         AspireManifest manifest,
         EnvironmentConfig config,
@@ -374,7 +377,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                 $"Set serviceOverrides.{service}.count to 1.");
         }
 
-        if (count is null && appHost > 1)
+        if (count is null && appHost > 1 && _warned.Add($"replicas:{service}"))
         {
             Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
                 "{Service} runs one pod, not the {Replicas} replicas of the AppHost: it has a volume ({Volumes}), which only one pod can use.",
