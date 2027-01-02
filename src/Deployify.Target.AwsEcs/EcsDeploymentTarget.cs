@@ -500,10 +500,8 @@ public sealed partial class EcsDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var status = await ClientFor(cfg).DescribeServiceAsync(service, ct);
-        // ECS's canary, linear and blue-green deployments roll back by themselves too.
-        var platformRollsBack = cfg.DeploymentCircuitBreaker ||
-                                status?.Strategy is { } strategy && !strategy.Equals("ROLLING", StringComparison.OrdinalIgnoreCase);
-        return EcsRolloutHealth.Evaluate(status, revision, platformRollsBack);
+        // The circuit breaker goes with every strategy (see EcsCliClient), so ECS rolls back by itself exactly when it's on.
+        return EcsRolloutHealth.Evaluate(status, revision, cfg.DeploymentCircuitBreaker);
     }
 
     public async Task<string?> RestoreAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct = default)
