@@ -549,28 +549,54 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
     public async Task<string?> RestoreAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct = default)
     {
         var host = GetConfig(config);
-        var live = await ListAllAsync(host, ct);
+
+        // Host by host, each on its own: one that can't be reached, or whose release is gone,
+        // mustn't keep the others on the failed release. The errors are reported together.
+        var errors = new List<string>();
         foreach (var driver in Drivers(host))
         {
-            var mine = live.TryGetValue(driver.Where, out var services)
-                ? services.FirstOrDefault(l => l.Service == snapshot.ServiceName && l.Environment == config.Name)
-                : null;
-            var reference = mine?.Ref ?? Ref(config, host, snapshot.ServiceName);
-            if (snapshot.Data.TryGetValue(ReleaseKeyPrefix + driver.Where, out var previous))
+            try
             {
-                if (await driver.ActivateAsync(reference, previous, ct))
-                {
-                    logger.LogInformation("Switched {Unit} on {Host} back to release {Release}.", reference.UnitName, driver.Where, previous);
-                }
+                await RestoreOnAsync(driver, config, host, snapshot, ct);
             }
-            else if (mine is not null)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                await driver.DeleteAsync(reference, ct);
-                logger.LogInformation("Removed {Unit} from {Host}, which this rollout created.", reference.UnitName, driver.Where);
+                logger.LogError("Rolling back {Service} on {Host} failed: {Message}", snapshot.ServiceName, driver.Where, ex.Message);
+                errors.Add($"{driver.Where}: {ex.Message}");
             }
         }
 
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException($"{snapshot.ServiceName} could not be rolled back on every host: {string.Join("; ", errors)}");
+        }
+
         return snapshot.Existed ? snapshot.Revision : null;
+    }
+
+    private async Task RestoreOnAsync(
+        IHostDriver driver, EnvironmentConfig config, HostTargetConfig host, ServiceSnapshot snapshot, CancellationToken ct)
+    {
+        if (await driver.UnavailableReasonAsync(ct) is { } reason)
+        {
+            throw new InvalidOperationException(reason);
+        }
+
+        var mine = (await driver.ListAsync(ct))
+            .FirstOrDefault(l => l.Service == snapshot.ServiceName && l.Environment == config.Name);
+        var reference = mine?.Ref ?? Ref(config, host, snapshot.ServiceName);
+        if (snapshot.Data.TryGetValue(ReleaseKeyPrefix + driver.Where, out var previous))
+        {
+            if (await driver.ActivateAsync(reference, previous, ct))
+            {
+                logger.LogInformation("Switched {Unit} on {Host} back to release {Release}.", reference.UnitName, driver.Where, previous);
+            }
+        }
+        else if (mine is not null)
+        {
+            await driver.DeleteAsync(reference, ct);
+            logger.LogInformation("Removed {Unit} from {Host}, which this rollout created.", reference.UnitName, driver.Where);
+        }
     }
 
     public Task<bool> HasNativeRollbackAsync(EnvironmentConfig config, CancellationToken ct = default) => Task.FromResult(false);

@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: a rollback switches back every host it can reach, even when one host can't be reached or no longer has the old release,
+  and then reports every host it couldn't restore ([#93](https://github.com/lv3rmeulen/Deployify/issues/93)). It used to restore
+  no host at all when one was unreachable, and to stop at the first host that failed, leaving hosts on a mix of releases.
 <<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: two env vars that would share a Secret Manager secret stop `plan`, and `validate` reports them
