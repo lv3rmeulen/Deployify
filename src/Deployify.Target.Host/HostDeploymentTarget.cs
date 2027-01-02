@@ -84,6 +84,21 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
         return null;
     }
 
+    /// <summary>
+    /// What can go wrong when talking to a host and should fail that host or service, not end the
+    /// whole command: a failed action, ssh or PowerShell running past its timeout, a missing
+    /// client, an answer that can't be read, or a local file that can't be written.
+    /// </summary>
+    internal static bool IsHostFailure(Exception ex)
+        => ex is InvalidOperationException or TimeoutException or ToolNotFoundException or FormatException or JsonException
+            or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception;
+
+    /// <summary>The message for a failure on <paramref name="driver"/>, naming the host when the exception doesn't.</summary>
+    private static string Failure(IHostDriver driver, Exception ex)
+        => ex is InvalidOperationException || ex.Message.Contains(driver.Where, StringComparison.Ordinal)
+            ? ex.Message
+            : $"{driver.Where}: {ex.Message}";
+
     // ── Ping ─────────────────────────────────────────────────────────────────
 
     public async Task<(bool Ok, string? Error)> PingAsync(EnvironmentConfig config, CancellationToken ct = default)
@@ -105,9 +120,9 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
                     problems.Add($"{driver.Where}: {string.Join("; ", found)}");
                 }
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex) when (IsHostFailure(ex))
             {
-                problems.Add(ex.Message);
+                problems.Add(Failure(driver, ex));
             }
         }
 
@@ -258,7 +273,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
         {
             live = await ListAllAsync(host, ct);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (IsHostFailure(ex))
         {
             return [.. services.Select(s => new DiffEntry { ServiceName = s.Service, Kind = DiffKind.Unknown, Reason = ex.Message })];
         }
@@ -365,7 +380,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
         {
             release = Release(service, host, outputDirectory);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (IsHostFailure(ex))
         {
             return (null, ex.Message);
         }
@@ -386,10 +401,11 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
                     return (release.Release, error);
                 }
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex) when (IsHostFailure(ex))
             {
-                logger.LogError("{Name}: {Message}", service.Service, ex.Message);
-                return (null, ex.Message);
+                var error = Failure(driver, ex);
+                logger.LogError("{Name}: {Message}", service.Service, error);
+                return (null, error);
             }
         }
 
@@ -597,7 +613,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
         {
             live = await ListAllAsync(host, ct);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (IsHostFailure(ex))
         {
             throw new ServiceLogsException(ex.Message, ex);
         }
@@ -754,7 +770,14 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
         var result = new Dictionary<string, IReadOnlyList<LiveService>>(StringComparer.Ordinal);
         foreach (var driver in drivers)
         {
-            result[driver.Where] = await driver.ListAsync(ct);
+            try
+            {
+                result[driver.Where] = await driver.ListAsync(ct);
+            }
+            catch (Exception ex) when (IsHostFailure(ex) && ex is not InvalidOperationException)
+            {
+                throw new InvalidOperationException(Failure(driver, ex), ex);
+            }
         }
 
         return result;

@@ -630,6 +630,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: a host that times out, or whose answer can't be read, fails its services with a message naming the host, instead of ending
+  `apply`, `plan`, `ping` or `logs` with an unhandled error ([#98](https://github.com/lv3rmeulen/Deployify/issues/98)).
 <<<<<<< HEAD
 - Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
   ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret
