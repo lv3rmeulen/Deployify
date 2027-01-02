@@ -631,6 +631,7 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 ### Fixed
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 - Google Cloud Run: secrets kept in another project (`secrets.gcpSecretManager.projectId`) work
   ([#131](https://github.com/lv3rmeulen/Deployify/issues/131)). The spec named them by their bare name, which Cloud Run looks up in the
   service's own project, so the deploy failed. A revision now reads them through an alias that its `run.googleapis.com/secrets`
@@ -639,10 +640,19 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   [secrets](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/#secrets).
 =======
 <<<<<<< HEAD
+=======
+<<<<<<< HEAD
+- Google Cloud Run: `validate` and `ci` stop when a service calls one with internal ingress and has no way to reach it, and `plan` and
+  `generate` warn ([#128](https://github.com/lv3rmeulen/Deployify/issues/128)). With the default settings (`internalIngress: internal`
+  and no VPC egress), the usual front end calling an API was deployed, and every call was turned away. See
+  [Google Cloud Run](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/).
+=======
+>>>>>>> origin/main
 - Google Cloud Run: `apply` no longer writes a new version of every secret, and so a new revision of every service, each time it
   runs ([#126](https://github.com/lv3rmeulen/Deployify/issues/126)). The value read back for the comparison had a line break added,
   so it never matched. Values are now read exactly as stored, line breaks included, and the version comes with the value, which
   saves a call per secret.
+>>>>>>> origin/main
 =======
 >>>>>>> origin/main
 - Google Cloud Run: a PR environment no longer deploys over its base, and destroying it no longer deletes the base's services
@@ -1003,17 +1013,41 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   ([#83](https://github.com/lv3rmeulen/Deployify/issues/83)), so `OVH_ENDPOINT` decides at run time as the docs say. Before, a
   Canadian or US account that only set `OVH_ENDPOINT` called the EU API and got an authentication error. `init` asks with
   "OVH_ENDPOINT at run time" as the first choice. An environment that already has the setting keeps it.
+- AWS ECS: Service Connect covers every service and port ([#127](https://github.com/lv3rmeulen/Deployify/issues/127)). Only a
+  service's first port was published, so its other endpoints (a gRPC port, a second HTTP endpoint) couldn't be reached, and a
+  service without ports got no Service Connect at all, so it couldn't reach the others by name. Every TCP port is now published at
+  `{service}:{port}`, where its placeholders point, and a service without ports joins as a client. The temporary file the
+  configuration went through is gone.
 - In `deployify dashboard`, a pod Kubernetes keeps after evicting it no longer makes a Deployment with every
   replica ready look unhealthy, or a stopped one look as if it's still stopping. The pod itself is still
   shown.
+- AWS ECS: `ecs.targetGroupArn` and the new `ecs.targetGroups` put services behind an existing load balancer
+  ([#129](https://github.com/lv3rmeulen/Deployify/issues/129)). Both settings, and `createLoadBalancer`, were ignored without a word,
+  so a service with an external HTTP endpoint could only be reached at its tasks' changing public IPs. `targetGroups` maps each
+  service to its target group; `targetGroupArn` goes to the app's one service with an external HTTP endpoint. ECS registers the tasks
+  on that endpoint's port. `createLoadBalancer` now warns that Deployify doesn't create load balancers, and a service with an
+  external HTTP endpoint but no target group gets a warning too.
 - In `deployify dashboard`, a canary's pods are shown under the canary (`<service>-canary`) rather than under
   the service, so a crashing canary no longer makes the service look unhealthy. The logs of each cover its
   own pods only; the canary's used to be empty.
+- AWS ECS: canary, linear and blue-green deployments get the deployment circuit breaker too
+  ([#132](https://github.com/lv3rmeulen/Deployify/issues/132)). It was only sent with rolling updates, while Deployify's health gate
+  still left the rollback to ECS, so **a failing canary could end up with nobody rolling it back**. With
+  `deploymentCircuitBreaker: false`, the health gate now rolls back itself, whatever the strategy.
 - With `kubernetes.namespace`, `deployify dashboard` listed the cluster-internal URLs of every service in the
   namespace on each one. A Deployment now has only those of the Services that lead to its pods, which also
   keeps a blue-green preview's URL off the running version.
+- AWS ECS: prune, destroy and run-once jobs no longer remove services of another environment or services Deployify didn't make
+  ([#134](https://github.com/lv3rmeulen/Deployify/issues/134)). A service tagged as Deployify's but without an environment tag (from
+  before environments were tagged) could be pruned by any environment on the cluster; it's now left alone with a warning until its
+  next deploy tags it. A run-once job deleted any active service of its name; it now only removes one Deployify made for this
+  environment, and runs next to any other.
 - Ctrl+C stops `deployify dashboard` right away while a dashboard is connected. It took 5 seconds: the
   resource server waited for the streams the dashboard keeps open, which don't end by themselves.
+- AWS ECS: `apply` registers the task definition it generates itself, no longer the file an earlier `plan` left in the output folder
+  ([#137](https://github.com/lv3rmeulen/Deployify/issues/137)). When the AppHost or the environment changed in between, it wrote the
+  new secrets but registered a task definition that didn't refer to them, or referred to secrets it no longer wrote. Running `apply`
+  without a `plan` first works now too.
 - An Aspire dashboard you run yourself recovers when `deployify dashboard` is restarted. When the resource
   server was away for more than a moment, the dashboard could stay on a loading spinner until it was
   restarted too: it waits for a message on its interactions call, which now gets one.

@@ -39,7 +39,23 @@ Generates ECS task definition JSON files and registers/updates services via the 
   internet. ECS only gives Fargate tasks a public IP, so `true` can't go with `"launchType": "Ec2"`. `deployify init`
   writes `false`; an environment without the setting gets public IPs on Fargate, with a warning, as in earlier versions.
 - `serviceConnectNamespace` enables ECS Service Connect so services reach each other by name.
+  Without it, inter-service URLs can't be resolved on ECS. Each TCP port of a service is published at
+  `{service}:{port}`, where its placeholders point; the first port's discovery name is the service's, the others'
+  `{service}-{endpoint}`. A service without ports joins as a client, so it can still call the others. UDP ports
+  can't go through Service Connect.
   Without it, inter-service URLs can't be resolved on ECS.
+- `targetGroups` puts services behind a load balancer you made: service name → ARN of a target group of target type
+  `ip`. ECS registers the service's tasks in it on the port of its external HTTP endpoint (`WithExternalHttpEndpoints`),
+  or of its first HTTP endpoint. A target group serves one service. `targetGroupArn` is a shorthand for an app with
+  one external service. Deployify doesn't create load balancers (`createLoadBalancer` only warns), and a service with
+  an external HTTP endpoint but no target group gets a warning: it's only reachable inside the VPC, or at its tasks'
+  public IPs.
+
+  ```json
+  "targetGroups": {
+    "web": "arn:aws:elasticloadbalancing:eu-west-1:123456789:targetgroup/web/0123456789abcdef"
+  }
+  ```
 - `defaultDesiredCount` (default `1`) is the number of tasks a new service starts with. A deploy leaves an existing
   service's count alone, so Application Auto Scaling or a count set by hand stays; a service's own `count` (in
   `serviceOverrides`) or the AppHost's `WithReplicas` is set on every deploy instead.
@@ -60,6 +76,10 @@ Generates ECS task definition JSON files and registers/updates services via the 
   `"secrets": { "backend": "SecretsManager" }` they go to one Secrets Manager secret per service
   instead; `secretsKmsKeyId` picks the KMS key. See
   [secret backends](/Deployify/guides/parameters-and-secrets/#secret-backends-keeping-values-out-of-output-and-state).
+- Deployify tags the services it makes with `deployify-managed-by` and `deployify-env`. `prune` and `destroy` only
+  remove services with both tags, for their own environment; a service from before environments were tagged is left
+  alone, with a warning, until its next deploy tags it. A run-once job only removes a service of its name that
+  Deployify made for the same environment.
 - `diff`, `plan` and drift checks compare the task definition file Deployify would deploy now with the one each service
   was deployed from, whose hash apply puts on the service as its `deployify-spec` tag (this needs `ecs:TagResource`, and
   `ecs:UntagResource` for rollbacks, which take it off). The file holds the image, environment variables, the names of

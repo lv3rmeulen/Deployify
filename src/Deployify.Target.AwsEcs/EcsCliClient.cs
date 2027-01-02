@@ -685,7 +685,8 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
     /// <summary>
     /// <c>--deployment-configuration</c> for a service: ECS's own canary, linear or blue-green
-    /// strategy, or a rolling update with the circuit breaker (which ECS only allows for rolling).
+    /// strategy, or a rolling update, each with the circuit breaker unless it's turned off, so
+    /// ECS rolls back a deployment whose tasks keep failing whatever the strategy.
     /// A service going back to rolling gets <c>strategy=ROLLING</c>. A service whose strategy
     /// isn't known (a restore) keeps the strategy it has.
     /// </summary>
@@ -712,7 +713,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
         if (desired.IsProgressive)
         {
-            return ["--deployment-configuration", EcsStrategies.Shorthand(desired)];
+            return CircuitBreakerArgs([EcsStrategies.Shorthand(desired)]);
         }
 
         return CircuitBreakerArgs(liveIsRolling ? [] : ["strategy=ROLLING"]);
@@ -739,7 +740,8 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--desired-count", desiredCount.ToString(CultureInfo.InvariantCulture),
             "--launch-type", launchType,
             "--network-configuration", networkConfig,
-            .. await ServiceConnectArgsAsync(serviceName, ct),
+            .. ServiceConnectArgs(serviceName),
+            .. LoadBalancerArgs(serviceName),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: false, ct),
             "--tags", .. OwnershipTagArgs(),
             "--output", "json"
@@ -765,7 +767,8 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--service", serviceName,
             "--task-definition", taskDefinitionArn,
             .. (desiredCount is { } count ? ["--desired-count", count.ToString(CultureInfo.InvariantCulture)] : Array.Empty<string>()),
-            .. await ServiceConnectArgsAsync(serviceName, ct),
+            .. ServiceConnectArgs(serviceName),
+            .. LoadBalancerArgs(serviceName),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: true, ct),
             "--output", "json"
         ]);
@@ -900,6 +903,22 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         return result;
     }
 
+    /// <summary>
+    /// Whether a service of this name is active, and Deployify's tags when it carries them. Throws when ECS can't be asked.
+    /// </summary>
+    public async Task<(bool Active, EcsManagedService? Managed)> DescribeOwnershipAsync(string serviceName, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "ecs", "describe-services", "--cluster", config.ClusterName, "--services", serviceName, "--include", "TAGS", "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to describe ECS service '{serviceName}': {output.Trim()}");
+        }
+
+        var active = EcsServiceStatus.Parse(output) is { Status: "ACTIVE" };
+        return (active, EcsOwnership.ParseManaged(output).FirstOrDefault(m => m.Name == serviceName));
+    }
+
     /// <summary>Deletes the service (draining its tasks first: --force scales it down). An already deleted service is fine.</summary>
     public async Task DeleteServiceAsync(string serviceName, CancellationToken ct = default)
     {
@@ -957,6 +976,13 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         return names.Count;
     }
 
+    /// <summary>The existing target group of each service being deployed that has one (see <see cref="EcsLoadBalancing"/>).</summary>
+    public Dictionary<string, EcsLoadBalancer> ServiceLoadBalancers { get; } = [];
+
+    /// <summary><c>--load-balancers</c> for a service with a target group; nothing for the rest, which keep what they have.</summary>
+    private string[] LoadBalancerArgs(string serviceName)
+        => ServiceLoadBalancers.TryGetValue(serviceName, out var lb) ? ["--load-balancers", lb.Shorthand] : [];
+
     /// <inheritdoc />
     public async Task DeleteParametersAsync(IReadOnlyList<string> names, CancellationToken ct = default)
     {
@@ -999,40 +1025,46 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         ];
     }
 
-    /// <summary>Port mappings (name → port) per service, used for Service Connect.</summary>
+    /// <summary>
+    /// The TCP port mappings (name → port) of each service being deployed, used for Service Connect. A service that
+    /// isn't listed (a restore) keeps the Service Connect configuration it has.
+    /// </summary>
     public Dictionary<string, IReadOnlyList<(string Name, int Port)>> ServicePorts { get; } = [];
 
     /// <summary>
-    /// Builds the Service Connect argument when a namespace is configured: the service's
-    /// first port is published under the service name. The JSON goes through a temp file
-    /// to keep the command line short and readable in logs.
+    /// The Service Connect argument when a namespace is configured. Each port is published under the name its
+    /// placeholders resolve to, <c>{service}:{port}</c>: the first as discovery name <c>{service}</c>, the others as
+    /// <c>{service}-{port name}</c>. A service without ports is a client only, so it can still reach the others by name.
     /// </summary>
-    private async Task<string[]> ServiceConnectArgsAsync(string serviceName, CancellationToken ct)
+    internal string[] ServiceConnectArgs(string serviceName)
     {
-        if (config.ServiceConnectNamespace is null ||
-            !ServicePorts.TryGetValue(serviceName, out var ports) || ports.Count == 0)
+        if (config.ServiceConnectNamespace is null || !ServicePorts.TryGetValue(serviceName, out var ports))
         {
             return [];
         }
 
-        var (portName, port) = ports[0];
         var json = JsonSerializer.Serialize(new
         {
             enabled = true,
             @namespace = config.ServiceConnectNamespace,
-            services = new[]
+            services = ports.Select((p, i) => new
             {
-                new
-                {
-                    portName,
-                    discoveryName = serviceName,
-                    clientAliases = new[] { new { port, dnsName = serviceName } }
-                }
-            }
+                portName = p.Name,
+                discoveryName = i == 0 ? serviceName : DiscoveryName(serviceName, p.Name),
+                clientAliases = new[] { new { port = p.Port, dnsName = serviceName } }
+            }).ToArray()
         });
-        var path = Path.Combine(Path.GetTempPath(), $"deployify-sc-{serviceName}-{Guid.NewGuid():N}.json");
-        await File.WriteAllTextAsync(path, json, new System.Text.UTF8Encoding(false), ct);
-        return ["--service-connect-configuration", $"file://{path}"];
+        return ["--service-connect-configuration", json];
+    }
+
+    /// <summary>
+    /// <c>{service}-{port name}</c> in the characters Cloud Map allows, cut to its 64. ECS wants discovery names unique
+    /// in the namespace.
+    /// </summary>
+    private static string DiscoveryName(string service, string portName)
+    {
+        var name = new string([.. $"{service}-{portName}".ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) || c == '-' ? c : '-')]);
+        return name.Length > 64 ? name[..64] : name;
     }
 
     /// <summary>
