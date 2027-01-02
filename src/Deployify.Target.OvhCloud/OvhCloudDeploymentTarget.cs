@@ -231,12 +231,11 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
 
     public ISecretStore CreateSecretStore(EnvironmentConfig config, ILogger storeLogger)
     {
-        // Only the Kubernetes Secret store talks to the cluster. The interface is synchronous, and
-        // the CLI has no synchronization context, so blocking on the (cached) connection is safe.
-        var effective = config.Secrets.Backend == SecretBackendType.KubernetesSecret
-            ? ConnectAsync(config, CancellationToken.None).GetAwaiter().GetResult()
-            : config;
-        return Kubernetes.CreateSecretStore(effective, storeLogger);
+        // Only the Kubernetes Secret store talks to the cluster; it connects when it's first used,
+        // with the caller's cancellation token.
+        return config.Secrets.Backend == SecretBackendType.KubernetesSecret
+            ? new OvhCloudSecretStore(this, config, storeLogger)
+            : Kubernetes.CreateSecretStore(config, storeLogger);
     }
 
     // ── Logs ──────────────────────────────────────────────────────────────────

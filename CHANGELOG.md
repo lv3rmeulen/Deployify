@@ -745,6 +745,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   their service names, and after `docker compose up` the old network is removed. A container Compose doesn't recreate
   loses its connections on the old network then, and opens new ones. `deployify destroy` removes the old network too, and
   a network Deployify can't create stops the run instead of failing later in Compose.
+- OVHcloud: Ctrl+C stops a run that waits for the cluster on behalf of the `KubernetesSecret` backend
+  ([#80](https://github.com/lv3rmeulen/Deployify/issues/80)). The secret store now connects when it's first used, with the run's
+  cancellation token. Before, it blocked on the connection without one, for up to `readyTimeoutSeconds`.
 - `deployify publish` shows what is wrong in one line, such as Docker not running, instead of a stack trace.
 - A user name or password in a connection URI is percent-encoded, as Aspire asks for (`annotated.string` with the filter
   `uri`), on every target. Before, a password with a character such as `@`, `/` or `+` broke variables like `DB_URI`;
