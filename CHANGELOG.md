@@ -1773,6 +1773,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- IIS and Host: the PowerShell script is written to a new folder that only the current user can open, for every run, and removed
+  afterward ([#95](https://github.com/lv3rmeulen/Deployify/issues/95)). It used to go to a shared `deployify` folder in the temp folder
+  under a name that was the same for everyone, and a file already there was run as is. On a shared Linux machine, another user could
+  put their own script there, and it got the WinRM password and every secret. A second user on the same machine also couldn't deploy.
 - Host: on Linux, units set `NoNewPrivileges=yes`, so code running in a service can no longer use the deploy user's `sudo` rights
   to start a unit as root ([#152](https://github.com/lv3rmeulen/Deployify/issues/152)). They also set `ProtectSystem=full` and
   `PrivateTmp=yes`. **An app that writes to `/usr`, `/boot` or `/etc`, or shares files with other programs through `/tmp`, stops
