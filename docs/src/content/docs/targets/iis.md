@@ -216,4 +216,8 @@ and `apply --prune` only remove sites with that marker: the site, its applicatio
 settings in `applicationHost.config`, and its folder with every release and its saved settings. Sites you created by hand,
 IIS itself and the Hosting Bundle are never touched.
 
+The marker is written before a new site is created, so a site whose first start fails (its port is
+in use, for example) is still Deployify's: the next `apply` deploys it again, and `destroy` or a
+rollback removes it.
+
 Only the `Rolling` strategy is available: there's no traffic splitting on one host. See [canary and blue-green rollouts](/Deployify/guides/rollout-strategies/).

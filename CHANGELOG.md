@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- IIS: a new site that fails to start (its port in use, for example) can be deployed again, destroyed and rolled back
+  ([#90](https://github.com/lv3rmeulen/Deployify/issues/90)). Its `deployify.json` marker was only written after a successful start,
+  so every later `apply`, `destroy` and rollback refused the site as not deployed by Deployify.
 - Google Cloud Run: two env vars that would share a Secret Manager secret stop `plan`, and `validate` reports them
   ([#147](https://github.com/lv3rmeulen/Deployify/issues/147)). Secret names turn characters they can't hold into `-`, so service
   `a-b`'s `C` and service `a`'s `b-C` were both `{prefix}-a-b-C`, and each deploy overwrote the other's value.

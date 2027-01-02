@@ -296,7 +296,7 @@ public sealed partial class IisDeploymentTarget(ILogger<IisDeploymentTarget> log
                         : new DiffEntry
                         {
                             ServiceName = site.Service, Kind = DiffKind.Changed, Field = "release",
-                            OldValue = current.Release, NewValue = ReleaseName(site, fingerprint)
+                            OldValue = current.Release ?? "never started", NewValue = ReleaseName(site, fingerprint)
                         });
             }
         }

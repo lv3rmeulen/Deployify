@@ -127,6 +127,39 @@ Describe 'A release that fails to start' {
     }
 }
 
+Describe 'A new site that fails to start' {
+    BeforeAll {
+        $script:holder = Start-PortHolder 18106
+        $script:blocked = New-TestSite 'blocked' 18106
+    }
+
+    AfterAll {
+        if ($script:holder) { Stop-Process -Id $script:holder.Id -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'fails the apply' {
+        { Publish-TestSite $script:blocked } | Should -Throw '*could not start*'
+    }
+
+    It 'is still listed as a Deployify site, with no release' {
+        $listed = @((Invoke-Iis 'List').services) | Where-Object { $_.siteName -eq 'test-blocked' }
+        $listed | Should -Not -BeNullOrEmpty
+        $listed.release | Should -BeNullOrEmpty
+    }
+
+    It 'is deployed by the next apply once its port is free' {
+        Stop-Process -Id $script:holder.Id -Force
+        $script:holder.WaitForExit(10000) | Out-Null
+        (Publish-TestSite $script:blocked).changed | Should -BeTrue
+        (Wait-TestSite $script:blocked).state | Should -Be 'healthy'
+    }
+
+    It 'can be deleted' {
+        @((Invoke-Iis 'Delete' @{ siteName = 'test-blocked' }).removed) | Should -Contain 'site test-blocked'
+        Test-IisSite 'test-blocked' | Should -BeFalse
+    }
+}
+
 Describe 'Delete' {
     It 'removes the site, its application pool and its folder' {
         $site = New-TestSite 'gone' 18104
