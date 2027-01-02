@@ -36,7 +36,7 @@ images, and the ASP.NET Core Module hosts them. No container runtime is involved
 - `sitesRoot`: the folder on the server for the sites and their releases. Default
   `C:\inetpub\deployify`.
 - `siteNamePrefix`: prefix for site and pool names. Default: the environment name and a dash
-  (`prod-api`), so several environments can share a server.
+  (`prod-api`), so several environments can share a server, as long as each has its own `basePort`.
 - `runtime` / `selfContained`: the `dotnet publish` runtime identifier (default `win-x64`) and
   whether to bundle the .NET runtime (default no: the Hosting Bundle supplies it).
 - `appPoolIdentity`: `ApplicationPoolIdentity` (default), `NetworkService`, `LocalService` or
@@ -46,7 +46,8 @@ images, and the ASP.NET Core Module hosts them. No container runtime is involved
 - `keepReleases`: release folders kept per site, the current one included (default 3, at least 2).
   Rollback can only go back to a release that is still kept.
 - `healthPath`: what the health check requests on each site (default `/`).
-- `basePort`: first port given to bindings without one in the manifest (default 8080).
+- `basePort`: first port given to bindings without one in the manifest (default 8080). Environments
+  that share a server each need their own, such as 8080 for staging and 9080 for production.
 - `powerShell`: the local PowerShell to run. Default `pwsh`, then Windows PowerShell on Windows.
 - `captureStdout`: have the ASP.NET Core Module write each app's console output to files on the
   server, so [`deployify logs`](#logs) can show it (default off).
@@ -159,7 +160,10 @@ rollout journal on your machine only holds release names. Rollback can only go b
 ## Bindings and service-to-service calls
 
 Every service gets an http binding on its port with no host name, and the other services call it at
-`http://localhost:{port}`, since they run on the same server. Port settings Aspire adds to projects
+`http://localhost:{port}`, since they run on the same server. Before it changes a site, `apply` checks that no other
+site on the server has one of its bindings (the same port and host name, or the same port for the
+other protocol), and stops without changing anything when one does: IIS would save the binding and
+then fail to start the site. Port settings Aspire adds to projects
 (`HTTP_PORTS`, `ASPNETCORE_URLS` and the like) are dropped: IIS decides where the app listens.
 
 - `hostNames`: a host name per service adds a binding on port 80 for that name, so the service can
