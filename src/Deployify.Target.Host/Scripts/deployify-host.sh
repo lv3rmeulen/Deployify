@@ -252,7 +252,7 @@ run)
     # A run-once job (a database migration): the release's app runs once, in the foreground, as
     # the deploy user, with only the job's variables (each line of arg_jobenv is one base64
     # KEY=value), the way systemd would start it. No unit is installed. Prints its exit code and
-    # the end of its output; timeout gives 124 when the job ran out of time.
+    # the end of its output, and whether it ran out of time.
     d="$(service_dir)"
     r="$d/releases/$arg_release"
     unpack "$d" "$r"
@@ -264,12 +264,18 @@ run)
     done <<< "$arg_jobenv"
     log="$r/run-$(date -u +%Y%m%dT%H%M%SZ).log"
     set +e
+    started=$(date +%s)
     (cd "$r/app" && timeout --kill-after=15 "$arg_timeout" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         HOME="${HOME:-/}" LANG="${LANG:-C.UTF-8}" ${vars[@]+"${vars[@]}"} "$r/run") > "$log" 2>&1
     code=$?
     set -e
+    # timeout gives 124 when the time ran out, and 137 when it then had to kill the job, but a job
+    # killed for running out of memory also ends with 137: only one that ran its full time timed out.
+    timedout=no
+    if [ "$code" -eq 124 ] || { [ "$code" -eq 137 ] && [ $(( $(date +%s) - started )) -ge "$arg_timeout" ]; }; then timedout=yes; fi
     chmod 600 "$log" 2>/dev/null || true
     out exit "$code"
+    out timedout "$timedout"
     out output "$(tail -n 50 "$log")"
     prune "$d" "$arg_keep"
     ;;

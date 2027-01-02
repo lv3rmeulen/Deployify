@@ -225,6 +225,22 @@ public sealed class LinuxScriptTests : IDisposable
         health.Detail!.ShouldContain("keeps exiting");
     }
 
+    [Theory]
+    [InlineData("exit 137", 137, false)] // killed for running out of memory: not a timeout
+    [InlineData("exit 3", 3, false)]
+    [InlineData("sleep 30", null, true)]
+    public async Task ARunOnceJob_IsOnlyATimeout_WhenItRanOutOfTime(string body, int? exitCode, bool timedOut)
+    {
+        RequireLinux();
+        var release = Release("aaaa");
+        File.WriteAllText(Path.Combine(release.PackageDirectory, "Api"), $"#!/bin/sh\n{body}\n");
+
+        var run = await Host().RunOnceAsync(release, TimeSpan.FromSeconds(1), Ct);
+
+        run.ExitCode.ShouldBe(exitCode);
+        run.TimedOut.ShouldBe(timedOut);
+    }
+
     [Fact]
     public async Task Prepare_RefusesAFolderDeployifyDidntCreate()
     {

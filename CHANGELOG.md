@@ -630,6 +630,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: on Linux, a run-once job killed for running out of memory is reported with its exit code (137), not as "still running after N
+  min" ([#104](https://github.com/lv3rmeulen/Deployify/issues/104)). Only a job that ran its full time counts as timed out.
 <<<<<<< HEAD
 - Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
   ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret

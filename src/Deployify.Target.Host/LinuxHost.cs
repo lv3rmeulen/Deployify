@@ -205,7 +205,10 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
         // The job's own timeout ends it; the connection gets a minute more to report back.
         var result = await RunAsync("run", args, sensitive: true, ct, timeout + TimeSpan.FromMinutes(1));
         var code = int.TryParse(One(result, "exit"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var c) ? c : (int?)null;
-        return new HostRunResult(code is 124 or 137 ? null : code, code is 124 or 137, One(result, "output"));
+        // The script says whether the job ran out of time: 137 alone can also be a job killed for
+        // running out of memory, which keeps its exit code.
+        var timedOut = One(result, "timedout") is { } t ? t == "yes" : code is 124;
+        return new HostRunResult(timedOut ? null : code, timedOut, One(result, "output"));
     }
 
     public async Task<bool> ActivateAsync(ServiceRef service, string release, CancellationToken ct)
