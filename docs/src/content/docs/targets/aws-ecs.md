@@ -27,6 +27,11 @@ Generates ECS task definition JSON files and registers/updates services via the 
 }
 ```
 
+- `clusterName` is created by apply, tagged as Deployify's, when it doesn't exist. `destroy` leaves it.
+- `executionRoleArn` is the role tasks start with: it pulls the image, writes the logs and reads the secrets. Without it,
+  apply looks up the account's role named `ecsTaskExecutionRole` (the one the ECS console creates; this needs
+  `iam:GetRole`), and stops when there is
+  none. Give that role the `AmazonECSTaskExecutionRolePolicy` policy, plus access to the secrets (see below).
 - `serviceConnectNamespace` enables ECS Service Connect so services reach each other by name.
   Without it, inter-service URLs can't be resolved on ECS.
 - `waitForStable` (default `true`) makes `apply` wait until each service reaches a steady

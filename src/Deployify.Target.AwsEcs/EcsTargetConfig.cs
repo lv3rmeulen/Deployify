@@ -10,7 +10,7 @@ public sealed class EcsTargetConfig
     /// <summary>AWS region, e.g. "us-east-1".</summary>
     public string Region { get; set; } = "us-east-1";
 
-    /// <summary>ECS cluster name. Created if it does not exist.</summary>
+    /// <summary>ECS cluster name. Apply creates it (tagged as Deployify's) if it doesn't exist.</summary>
     public string ClusterName { get; set; } = "deployify";
 
     /// <summary>
@@ -30,7 +30,7 @@ public sealed class EcsTargetConfig
 
     /// <summary>
     /// IAM role ARN for task execution (pulling images, writing logs).
-    /// If null, deployify will look for ecsTaskExecutionRole in the account.
+    /// If null, apply uses the account's role named ecsTaskExecutionRole, and stops when there is none.
     /// </summary>
     public string? ExecutionRoleArn { get; set; }
 

@@ -41,7 +41,7 @@ internal sealed class AwsEcsInitFlow : ITargetInitFlow
 
     private readonly Option<string?> _executionRole = new("--ecs-execution-role")
     {
-        Description = "ECS task execution role ARN."
+        Description = "ECS task execution role ARN. Default: the account's ecsTaskExecutionRole."
     };
 
     public IReadOnlyList<DeploymentTargetType> Targets { get; } = [DeploymentTargetType.AwsEcs];
@@ -61,7 +61,7 @@ internal sealed class AwsEcsInitFlow : ITargetInitFlow
         var profile = await ConsolePrompts.AskAsync("AWS profile [dim](blank = default)[/]:", string.Empty, ct);
         var subnets = await ConsolePrompts.AskAsync("Subnet IDs [dim](comma-separated, required for Fargate)[/]:", string.Empty, ct);
         var securityGroups = await ConsolePrompts.AskAsync("Security group IDs [dim](comma-separated)[/]:", string.Empty, ct);
-        var executionRole = await ConsolePrompts.AskAsync("Execution role ARN [dim](blank = auto-detect)[/]:", string.Empty, ct);
+        var executionRole = await ConsolePrompts.AskAsync("Execution role ARN [dim](blank = the account's ecsTaskExecutionRole)[/]:", string.Empty, ct);
         return Config(region, cluster, profile, subnets, securityGroups, executionRole);
     }
 

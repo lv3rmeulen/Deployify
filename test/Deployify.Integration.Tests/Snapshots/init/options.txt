@@ -119,7 +119,7 @@
 --ecs-security-groups : String
     Comma-separated security group IDs.
 --ecs-execution-role : String
-    ECS task execution role ARN.
+    ECS task execution role ARN. Default: the account's ecsTaskExecutionRole.
 --aca-subscription : String
     Azure subscription ID.
 --aca-resource-group : String = deployify-rg

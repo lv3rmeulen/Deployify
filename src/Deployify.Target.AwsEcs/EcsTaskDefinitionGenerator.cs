@@ -235,6 +235,18 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
+    /// <summary>Whether a task definition names an execution role.</summary>
+    public static bool HasExecutionRole(string taskDefinitionJson)
+        => System.Text.Json.Nodes.JsonNode.Parse(taskDefinitionJson)?["executionRoleArn"]?.GetValue<string>() is { Length: > 0 };
+
+    /// <summary>The task definition with <paramref name="roleArn"/> as its execution role.</summary>
+    public static string WithExecutionRole(string taskDefinitionJson, string roleArn)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(taskDefinitionJson)!;
+        root["executionRoleArn"] = roleArn;
+        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
     // ── Task definition builder ───────────────────────────────────────────────
 
     private static object BuildTaskDefinition(

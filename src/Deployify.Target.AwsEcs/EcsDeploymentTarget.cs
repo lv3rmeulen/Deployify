@@ -284,6 +284,7 @@ public sealed partial class EcsDeploymentTarget(
         string? taskDefArn = null;
         try
         {
+            await client.EnsureClusterAsync(ct);
             taskDefArn = await RegisterTaskDefinitionAsync(svc, config, cfg, client, taskDefPath, ct);
 
             var serviceArn = await client.UpsertServiceAsync(
@@ -325,20 +326,31 @@ public sealed partial class EcsDeploymentTarget(
         try
         {
             var registerPath = taskDefPath;
+            var original = await File.ReadAllTextAsync(taskDefPath, ct);
+            var json = original;
             if (UsesSecretsManager(config))
             {
                 if (await SyncSecretsManagerAsync(svc, config, cfg, client, ct) is { } version)
                 {
-                    pinnedPath = Path.Combine(Path.GetTempPath(), $"deployify-taskdef-{svc.Name}-{Guid.NewGuid():N}.json");
-                    var pinned = EcsTaskDefinitionGenerator.PinSecretsManagerReferences(
-                        await File.ReadAllTextAsync(taskDefPath, ct), version.Arn, version.VersionId);
-                    await File.WriteAllTextAsync(pinnedPath, pinned, new System.Text.UTF8Encoding(false), ct);
-                    registerPath = pinnedPath;
+                    json = EcsTaskDefinitionGenerator.PinSecretsManagerReferences(json, version.Arn, version.VersionId);
                 }
             }
             else
             {
                 await SyncSecretsAsync(svc, config, cfg, client, ct);
+            }
+
+            // Without executionRoleArn the file has none: fill in the account's ecsTaskExecutionRole.
+            if (!EcsTaskDefinitionGenerator.HasExecutionRole(json))
+            {
+                json = EcsTaskDefinitionGenerator.WithExecutionRole(json, await client.ResolveExecutionRoleArnAsync(ct));
+            }
+
+            if (!ReferenceEquals(json, original))
+            {
+                pinnedPath = Path.Combine(Path.GetTempPath(), $"deployify-taskdef-{svc.Name}-{Guid.NewGuid():N}.json");
+                await File.WriteAllTextAsync(pinnedPath, json, new System.Text.UTF8Encoding(false), ct);
+                registerPath = pinnedPath;
             }
 
             var arn = await client.RegisterTaskDefinitionAsync(registerPath, ct);
