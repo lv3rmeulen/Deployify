@@ -121,6 +121,14 @@ public sealed partial class RenderDeploymentTarget(IPublisher publisher, ILogger
         // connection strings compare as apply will set them.
         var first = await GenerateCheckedAsync(manifest, config, null, ct);
         var live = await LoadLiveAsync(api, cfg, ownerId, first, ct);
+        foreach (var service in first.Services)
+        {
+            if (live.Services.TryGetValue(service.Name, out var current))
+            {
+                live.Deploys[current.Id] = await api.ListDeploysAsync(current.Id, RenderServing.DeploysToRead, ct);
+            }
+        }
+
         var known = new RenderKnownState
         {
             Hosts = live.Services.Values.ToDictionary(s => ResourceOf(first, s.Name), s => s.Slug, StringComparer.Ordinal),
@@ -315,10 +323,18 @@ public sealed partial class RenderDeploymentTarget(IPublisher publisher, ILogger
         var domains = (await api.ListCustomDomainsAsync(current.Id, ct)).Select(d => d.Name).ToList();
         await AddCustomDomainsAsync(api, current.Id, service, domains, ct);
 
-        if (!changed && current.ImagePath == service.ImagePath)
+        // The settings alone don't say what runs: a deploy that failed, or a rollback, leaves them as they were sent.
+        var deploys = await api.ListDeploysAsync(current.Id, RenderServing.DeploysToRead, ct);
+        var outdated = RenderServing.Outdated(deploys);
+        if (!changed && outdated is null && RenderServing.Image(deploys, current.ImagePath) == service.ImagePath)
         {
             logger.LogInformation("'{Name}' is up to date.", service.Name);
             return null;
+        }
+
+        if (!changed && outdated is not null)
+        {
+            logger.LogInformation("'{Name}' doesn't run its current settings ({Reason}).", service.Name, outdated);
         }
 
         var deploy = await api.DeployAsync(current.Id, service.ImagePath, ct);

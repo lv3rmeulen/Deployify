@@ -23,13 +23,17 @@ public sealed class RenderLive
     /// <summary>Each web service's custom domain names, by service ID.</summary>
     public Dictionary<string, IReadOnlyList<string>> CustomDomains { get; init; } = new(StringComparer.Ordinal);
 
+    /// <summary>Each service's latest deploys, newest first, by service ID, for the services the plan compares.</summary>
+    public Dictionary<string, IReadOnlyList<RenderDeploy>> Deploys { get; init; } = new(StringComparer.Ordinal);
+
     /// <summary>Postgres databases and Key Value instances, by name.</summary>
     public Dictionary<string, RenderDatastore> Datastores { get; init; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>
 /// Compares what Deployify wants with what runs, service by service. Only the settings Deployify
-/// manages are compared. Secret values are compared too (Render returns them), but shown masked.
+/// manages are compared, and whether the live deploy has them. Secret values are compared too
+/// (Render returns them), but shown masked.
 /// </summary>
 public static class RenderDiff
 {
@@ -55,7 +59,13 @@ public static class RenderDiff
 
             Check("type", current.Type, service.ApiType);
             Check("region", current.Region, desired.Region);
-            Check("image", current.ImagePath, service.ImagePath);
+            var deploys = live.Deploys.GetValueOrDefault(current.Id);
+            Check("image", deploys is null ? current.ImagePath : RenderServing.Image(deploys, current.ImagePath), service.ImagePath);
+            if (deploys is not null && RenderServing.Outdated(deploys) is { } outdated)
+            {
+                changes.Add(("deploy", outdated, "a new deploy"));
+            }
+
             Check("plan", current.Plan, service.Plan);
             Check("numInstances", Num(current.NumInstances), Num(service.Instances));
             if (service.Type == RenderServiceType.Web)

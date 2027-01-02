@@ -630,6 +630,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Render: `apply` deploys again after a deploy that failed or was rolled back
+  ([#215](https://github.com/lv3rmeulen/Deployify/issues/215)). Render keeps the settings it was sent either way, and Deployify
+  compared only those, so the next `apply` called the service up to date and reported success while the old version ran. `plan`,
+  `diff` and drift checks now show such a service as changed.
 - IIS: a new site that fails to start (its port in use, for example) can be deployed again, destroyed and rolled back
   ([#90](https://github.com/lv3rmeulen/Deployify/issues/90)). Its `deployify.json` marker was only written after a successful start,
   so every later `apply`, `destroy` and rollback refused the site as not deployed by Deployify.

@@ -55,9 +55,14 @@ public sealed record RenderService
     public bool Suspended { get; init; }
 }
 
-/// <summary>A deploy. Status is <c>live</c> when it went live.</summary>
-public sealed record RenderDeploy(string Id, string Status)
+/// <summary>
+/// A deploy. Status is <c>live</c> when it went live. <see cref="Trigger"/> says what started it
+/// (<c>api</c>, <c>manual</c>, <c>rollback</c>, …) and <see cref="ImageRef"/> which image it was started with.
+/// </summary>
+public sealed record RenderDeploy(string Id, string Status, string? Trigger = null, string? ImageRef = null)
 {
+    public bool IsLive => Status == "live";
+
     public bool IsFinished => Status is "live" or "deactivated" or "build_failed" or "update_failed" or "canceled" or "pre_deploy_failed";
 
     /// <summary>Live, or replaced by a newer deploy after it went live.</summary>
@@ -608,7 +613,9 @@ public sealed class RenderApi : IRenderApi, IDisposable
                 d["sizeGB"] is JsonValue v && v.TryGetValue<int>(out var size) ? size : 0);
 
     private static RenderDeploy? ReadDeploy(JsonNode? d)
-        => Str(d?["id"]) is not { } id ? null : new RenderDeploy(id, Str(d!["status"]) ?? "created");
+        => Str(d?["id"]) is not { } id
+            ? null
+            : new RenderDeploy(id, Str(d!["status"]) ?? "created", Str(d["trigger"]), Str(d["image"]?["ref"]));
 
     private static RenderDatastore? ReadDatastore(JsonNode? d)
         => Str(d?["id"]) is not { } id

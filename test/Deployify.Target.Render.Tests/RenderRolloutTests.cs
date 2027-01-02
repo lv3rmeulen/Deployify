@@ -122,7 +122,57 @@ public sealed class RenderRolloutTests : IDisposable
 
         rollback.ShouldNotBeNull();
         _api.Calls.ShouldContain($"rollback {WebService.Name} to {snapshot.Revision}");
-        WebService.ImagePath.ShouldEndWith("web:1");
+        _api.Deploys[rollback!].Image.ShouldEndWith("web:1");
+    }
+
+    [Theory]
+    [InlineData("update_failed")]
+    [InlineData("canceled")]
+    public async Task AfterAFailedDeploy_TheNextApplyDeploysAgain(string outcome)
+    {
+        var before = await DeployedAsync("1");
+        var target = Target();
+        var failed = await target.ApplyServiceAsync(Web("2"), Config, _dir.Path, "web", Ct);
+        _api.Finish(failed.Revision!, outcome);
+
+        var diff = await target.DiffAsync(Web("2"), Config, _dir.Path, Ct);
+        var again = await target.ApplyServiceAsync(Web("2"), Config, _dir.Path, "web", Ct);
+
+        diff.ShouldContain(d => d.ServiceName == "web" && d.Field == "deploy" && d.OldValue!.Contains(outcome));
+        again.Success.ShouldBeTrue(again.Error);
+        again.Revision.ShouldNotBe(before);
+        again.Revision.ShouldNotBe(failed.Revision);
+    }
+
+    [Fact]
+    public async Task AfterARollback_PlanShowsAChange_AndTheNextApplyDeploysAgain()
+    {
+        await DeployedAsync("1");
+        var target = Target();
+        var snapshot = await target.CaptureAsync(Web("2"), Config, "web", Ct);
+        var applied = await target.ApplyServiceAsync(Web("2"), Config, _dir.Path, "web", Ct);
+        _api.Finish(applied.Revision!);
+        var rollback = await target.RestoreAsync(Config, snapshot, Ct);
+        _api.Finish(rollback!);
+
+        (await target.PlanAsync(Web("2"), Config, _dir.Path, Ct)).ToUpdate.ShouldBe(["web"]);
+        var again = await target.ApplyServiceAsync(Web("2"), Config, _dir.Path, "web", Ct);
+        _api.Finish(again.Revision!);
+
+        again.Revision.ShouldNotBe(rollback);
+        (await target.PlanAsync(Web("2"), Config, _dir.Path, Ct)).IsUpToDate.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task GoingBackToAnEarlierImage_IsADeploy()
+    {
+        await DeployedAsync("1");
+        var second = await DeployedAsync("2");
+
+        var applied = await Target().ApplyServiceAsync(Web("1"), Config, _dir.Path, "web", Ct);
+
+        applied.Revision.ShouldNotBe(second);
+        _api.Deploys[applied.Revision!].Image.ShouldEndWith("web:1");
     }
 
     [Fact]

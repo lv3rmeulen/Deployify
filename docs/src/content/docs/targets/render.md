@@ -179,6 +179,10 @@ count, health check path, disk, custom domains and environment variables. Render
 values, so a changed secret shows up, as `(secret, changed)`. Render has no price API, so there's
 no cost estimate.
 
+`plan` also looks at which deploy is live. Render keeps the settings it was sent when a deploy
+fails or is rolled back, so a service whose live deploy is a rollback, or is older than its newest
+deploy, shows as changed (`deploy`), and the next `apply` deploys it again.
+
 `apply` only deploys a service when something changed. It sends the new settings and variables
 first and then starts one deploy of the image, so a change never deploys twice.
 

@@ -261,10 +261,27 @@ internal sealed class FakeRenderApi : IRenderApi
         return Task.FromResult(StartDeploy(serviceId, imageUrl));
     }
 
-    private RenderDeploy StartDeploy(string serviceId, string image)
+    private RenderDeploy StartDeploy(string serviceId, string image, string trigger = "api")
     {
-        var deploy = new RenderDeploy(Id("dep"), "build_in_progress");
+        var deploy = new RenderDeploy(Id("dep"), "build_in_progress", trigger, image);
         Deploys[deploy.Id] = (serviceId, image, deploy);
+        return deploy;
+    }
+
+    /// <summary>Gives a deploy a status; one that goes live replaces the service's live one.</summary>
+    private RenderDeploy SetStatus(string deployId, string status)
+    {
+        var entry = Deploys[deployId];
+        if (status == "live")
+        {
+            foreach (var (id, other) in Deploys.Where(d => d.Value.ServiceId == entry.ServiceId && d.Value.Deploy.IsLive).ToList())
+            {
+                Deploys[id] = other with { Deploy = other.Deploy with { Status = "deactivated" } };
+            }
+        }
+
+        var deploy = entry.Deploy with { Status = status };
+        Deploys[deployId] = entry with { Deploy = deploy };
         return deploy;
     }
 
@@ -277,15 +294,13 @@ internal sealed class FakeRenderApi : IRenderApi
 
     public Task<RenderDeploy> RollbackAsync(string serviceId, string deployId, CancellationToken ct)
     {
-        var image = Deploys[deployId].Image;
+        // Like Render, leaves the service's settings alone.
         Calls.Add($"rollback {Services[serviceId].Name} to {deployId}");
-        Services[serviceId] = Services[serviceId] with { ImagePath = image };
-        return Task.FromResult(StartDeploy(serviceId, image));
+        return Task.FromResult(StartDeploy(serviceId, Deploys[deployId].Image, "rollback"));
     }
 
     /// <summary>Marks a deploy as finished with <paramref name="status"/>.</summary>
-    public void Finish(string deployId, string status = "live")
-        => Deploys[deployId] = Deploys[deployId] with { Deploy = Deploys[deployId].Deploy with { Status = status } };
+    public void Finish(string deployId, string status = "live") => SetStatus(deployId, status);
 
     public Task<RenderDeploy?> GetDeployAsync(string serviceId, string deployId, CancellationToken ct)
     {
@@ -300,11 +315,8 @@ internal sealed class FakeRenderApi : IRenderApi
             return Task.FromResult<RenderDeploy?>(d.Deploy);
         }
 
-        var next = d.Deploy.Status == "build_in_progress"
-            ? d.Deploy with { Status = "update_in_progress" }
-            : d.Deploy with { Status = OutcomeOf.GetValueOrDefault(deployId, DeployOutcome) };
-        Deploys[deployId] = d with { Deploy = next };
-        return Task.FromResult<RenderDeploy?>(next);
+        var next = d.Deploy.Status == "build_in_progress" ? "update_in_progress" : OutcomeOf.GetValueOrDefault(deployId, DeployOutcome);
+        return Task.FromResult<RenderDeploy?>(SetStatus(deployId, next));
     }
 
     public Task<RenderDatastore?> FindPostgresAsync(string ownerId, string name, CancellationToken ct)
