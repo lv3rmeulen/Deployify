@@ -775,6 +775,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - Railway: a `HealthCheckPath` now reaches the app. Railway sends the check to the port in `PORT`, which nothing set, so
   an app that listened on another port never passed it. Deployify sets `PORT` to the service's HTTP port when it has a
   health check, unless the AppHost already sets it.
+- AWS ECS: `ecs.assignPublicIp` decides whether tasks get a public IP
+  ([#121](https://github.com/lv3rmeulen/Deployify/issues/121)). Every task got one, databases and caches included, with only the
+  security group in front of it, and the `Ec2` launch type couldn't deploy at all, because ECS only gives Fargate tasks a public IP.
+  `deployify init` now writes `false` (`--ecs-assign-public-ip` or the prompt turns it on). An environment without the setting keeps
+  public IPs on Fargate, with a warning; with `Ec2` tasks get none, and `true` there stops the run.
 - Azure Container Apps: secrets a service no longer uses are removed from its app. When it stopped using
   secrets altogether, the old values stayed on the app for good. They now go once the active and the five
   newest revisions no longer use them. Until then they are kept with inline secrets too, as they already

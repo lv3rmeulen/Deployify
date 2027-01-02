@@ -932,11 +932,40 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
     private static string? Str(JsonElement e, string name)
         => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    private string BuildNetworkConfig()
+    private static int s_warnedPublicIp;
+
+    internal string BuildNetworkConfig()
     {
         var subnets = string.Join(",", config.SubnetIds);
         var sgs = string.Join(",", config.SecurityGroupIds);
-        return $"awsvpcConfiguration={{subnets=[{subnets}],securityGroups=[{sgs}],assignPublicIp=ENABLED}}";
+        return $"awsvpcConfiguration={{subnets=[{subnets}],securityGroups=[{sgs}],assignPublicIp={(AssignsPublicIp() ? "ENABLED" : "DISABLED")}}}";
+    }
+
+    /// <summary>Whether tasks get a public IP: <c>assignPublicIp</c>, or (unset, on Fargate) yes, with a warning once per run.</summary>
+    private bool AssignsPublicIp()
+    {
+        if (config.LaunchType == EcsLaunchType.Ec2)
+        {
+            return config.AssignPublicIp == true
+                ? throw new InvalidOperationException(
+                    "ecs.assignPublicIp can't be true with the Ec2 launch type: ECS only gives Fargate tasks a public IP. " +
+                    "Set it to false, and reach the internet through a NAT gateway.")
+                : false;
+        }
+
+        if (config.AssignPublicIp is { } assign)
+        {
+            return assign;
+        }
+
+        if (Interlocked.Exchange(ref s_warnedPublicIp, 1) == 0)
+        {
+            logger.LogWarning(
+                "Every ECS task gets a public IP, because ecs.assignPublicIp isn't set. Set it to false for tasks in private " +
+                "subnets, or to true to keep public IPs (public subnets without a NAT gateway) and drop this warning.");
+        }
+
+        return true;
     }
 
     internal IReadOnlyList<string> BuildArgs(params string[] command)

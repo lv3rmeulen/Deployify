@@ -44,14 +44,20 @@ internal sealed class AwsEcsInitFlow : ITargetInitFlow
         Description = "ECS task execution role ARN."
     };
 
+    private readonly Option<bool> _assignPublicIp = new("--ecs-assign-public-ip")
+    {
+        Description = "Give tasks a public IP. Needed in public subnets without a NAT gateway; off by default."
+    };
+
     public IReadOnlyList<DeploymentTargetType> Targets { get; } = [DeploymentTargetType.AwsEcs];
 
-    public IEnumerable<Option> Options => [_region, _cluster, _profile, _subnets, _securityGroups, _executionRole];
+    public IEnumerable<Option> Options => [_region, _cluster, _profile, _subnets, _securityGroups, _executionRole, _assignPublicIp];
 
     public Dictionary<string, object?> FromOptions(DeploymentTargetType target, ParseResult parseResult, InitContext context)
         => Config(
             parseResult.GetValue(_region), parseResult.GetValue(_cluster), parseResult.GetValue(_profile),
-            parseResult.GetValue(_subnets), parseResult.GetValue(_securityGroups), parseResult.GetValue(_executionRole));
+            parseResult.GetValue(_subnets), parseResult.GetValue(_securityGroups), parseResult.GetValue(_executionRole),
+            parseResult.GetValue(_assignPublicIp));
 
     public async Task<Dictionary<string, object?>> PromptAsync(DeploymentTargetType target, InitContext context, CancellationToken ct)
     {
@@ -61,12 +67,14 @@ internal sealed class AwsEcsInitFlow : ITargetInitFlow
         var profile = await ConsolePrompts.AskAsync("AWS profile [dim](blank = default)[/]:", string.Empty, ct);
         var subnets = await ConsolePrompts.AskAsync("Subnet IDs [dim](comma-separated, required for Fargate)[/]:", string.Empty, ct);
         var securityGroups = await ConsolePrompts.AskAsync("Security group IDs [dim](comma-separated)[/]:", string.Empty, ct);
+        var assignPublicIp = await ConsolePrompts.ConfirmAsync(
+            "Give tasks a public IP? [dim](only for public subnets without a NAT gateway)[/]", defaultValue: false, ct);
         var executionRole = await ConsolePrompts.AskAsync("Execution role ARN [dim](blank = auto-detect)[/]:", string.Empty, ct);
-        return Config(region, cluster, profile, subnets, securityGroups, executionRole);
+        return Config(region, cluster, profile, subnets, securityGroups, executionRole, assignPublicIp);
     }
 
     private static Dictionary<string, object?> Config(
-        string? region, string? cluster, string? profile, string? subnets, string? securityGroups, string? executionRole)
+        string? region, string? cluster, string? profile, string? subnets, string? securityGroups, string? executionRole, bool assignPublicIp)
         => new()
         {
             ["ecs"] = new EcsTargetConfig
@@ -76,7 +84,8 @@ internal sealed class AwsEcsInitFlow : ITargetInitFlow
                 AwsProfile = OrNull(profile),
                 SubnetIds = SplitList(subnets),
                 SecurityGroupIds = SplitList(securityGroups),
-                ExecutionRoleArn = OrNull(executionRole)
+                ExecutionRoleArn = OrNull(executionRole),
+                AssignPublicIp = assignPublicIp
             }
         };
 }
