@@ -1018,6 +1018,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - With `kubernetes.namespace`, `deployify dashboard` listed the cluster-internal URLs of every service in the
   namespace on each one. A Deployment now has only those of the Services that lead to its pods, which also
   keeps a blue-green preview's URL off the running version.
+- AWS ECS: prune, destroy and run-once jobs no longer remove services of another environment or services Deployify didn't make
+  ([#134](https://github.com/lv3rmeulen/Deployify/issues/134)). A service tagged as Deployify's but without an environment tag (from
+  before environments were tagged) could be pruned by any environment on the cluster; it's now left alone with a warning until its
+  next deploy tags it. A run-once job deleted any active service of its name; it now only removes one Deployify made for this
+  environment, and runs next to any other.
 - Ctrl+C stops `deployify dashboard` right away while a dashboard is connected. It took 5 seconds: the
   resource server waited for the streams the dashboard keeps open, which don't end by themselves.
 - An Aspire dashboard you run yourself recovers when `deployify dashboard` is restarted. When the resource

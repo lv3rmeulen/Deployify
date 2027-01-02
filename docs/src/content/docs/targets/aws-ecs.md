@@ -76,6 +76,10 @@ Generates ECS task definition JSON files and registers/updates services via the 
   `"secrets": { "backend": "SecretsManager" }` they go to one Secrets Manager secret per service
   instead; `secretsKmsKeyId` picks the KMS key. See
   [secret backends](/Deployify/guides/parameters-and-secrets/#secret-backends-keeping-values-out-of-output-and-state).
+- Deployify tags the services it makes with `deployify-managed-by` and `deployify-env`. `prune` and `destroy` only
+  remove services with both tags, for their own environment; a service from before environments were tagged is left
+  alone, with a warning, until its next deploy tags it. A run-once job only removes a service of its name that
+  Deployify made for the same environment.
 - `diff`, `plan` and drift checks compare the task definition file Deployify would deploy now with the one each service
   was deployed from, whose hash apply puts on the service as its `deployify-spec` tag (this needs `ecs:TagResource`, and
   `ecs:UntagResource` for rollbacks, which take it off). The file holds the image, environment variables, the names of
