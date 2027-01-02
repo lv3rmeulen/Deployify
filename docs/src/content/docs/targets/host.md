@@ -76,7 +76,9 @@ The deploy user does three things:
 - **It owns the root folder.** Create it once and hand it over:
   `sudo install -d -o deploy -g deploy /opt/deployify`.
 - **It runs the services.** Each unit has `User=deploy`, so the services can read their own
-  release folders and secrets, and nothing else needs root.
+  release folders and secrets, and nothing else needs root. The units also set
+  `NoNewPrivileges=yes`, so a service can't use the deploy user's `sudo` rights, plus
+  `ProtectSystem=full` (`/usr`, `/boot` and `/etc` are read-only) and `PrivateTmp=yes`.
 - **It runs `systemctl` and `journalctl` through `sudo` without a password**, unless it is root:
 
   ```
@@ -98,6 +100,10 @@ Each host needs:
 - An administrator account for Deployify, which installing Windows services requires.
 - For WinRM: remoting enabled (`Enable-PSRemoting`). For SSH: the OpenSSH server with PowerShell 7
   registered as a subsystem.
+
+Each service's `releases` folder, which holds the executables the Windows service runs, is open to
+Administrators and SYSTEM only, and the service's account can read and run it. Deployify sets this on
+every deploy, because a folder created under `C:\` otherwise lets every signed-in user change it.
 
 Where Deployify runs, you need PowerShell 7 (`pwsh`), or Windows PowerShell on Windows. From a Linux
 runner, use the SSH transport.

@@ -180,6 +180,9 @@ public sealed class LinuxHostTests
         unit.ShouldContain("EnvironmentFile=/opt/deployify/prod-api/current/env\n");
         unit.ShouldContain("ExecStart=/opt/deployify/prod-api/current/run\n");
         unit.ShouldContain("Restart=on-failure\n");
+        unit.ShouldContain("NoNewPrivileges=yes\n"); // so the app can't use the deploy user's sudo rights
+        unit.ShouldContain("ProtectSystem=full\n");
+        unit.ShouldContain("PrivateTmp=yes\n");
         unit.ShouldContain("WantedBy=multi-user.target\n");
     }
 

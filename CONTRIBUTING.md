@@ -24,6 +24,10 @@ dotnet build Deployify.slnx
 dotnet test --solution Deployify.slnx
 ```
 
+The IIS target's PowerShell script has its own tests, which need a Windows machine with IIS;
+the [IIS workflow](.github/workflows/iis.yml) runs them on every pull request that changes the
+target. See [its README](test/Deployify.Target.Iis.ScriptTests/README.md) to run them yourself.
+
 The build treats warnings as errors; keep it at zero. Package versions live in
 [`Directory.Packages.props`](Directory.Packages.props) (Central Package Management), so add
 `<PackageReference>` items without a version.

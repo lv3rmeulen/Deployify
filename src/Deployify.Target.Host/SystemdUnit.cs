@@ -39,6 +39,14 @@ internal static partial class SystemdUnit
         sb.Append("RestartSec=5\n");
         sb.Append("TimeoutStopSec=30\n");
         sb.Append("SyslogIdentifier=").Append(service.Name).Append('\n');
+
+        // The deploy user may run systemctl through sudo, which is as good as root. The service runs as
+        // that user too, so it must never gain privileges: without this, code running in a compromised
+        // app could link a unit of its own and start it as root. The other two are cheap hardening that
+        // apps rarely notice: /usr, /boot and /etc are read-only, and /tmp is the service's own.
+        sb.Append("NoNewPrivileges=yes\n");
+        sb.Append("ProtectSystem=full\n");
+        sb.Append("PrivateTmp=yes\n");
         sb.Append('\n');
         sb.Append("[Install]\n");
         sb.Append("WantedBy=multi-user.target\n");

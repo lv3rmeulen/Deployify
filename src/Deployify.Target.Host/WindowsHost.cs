@@ -348,7 +348,9 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
         };
         request["root"] = config.EffectiveRoot;
 
-        var result = await processes.RunAsync(new ProcessSpec(shell, ShellArgs(ScriptPath ?? HostScripts.TempCopy(ScriptFileName, Script), action))
+        // A fresh private copy for every run: a shared file could have been put there by someone else.
+        using var script = ScriptPath is null ? PrivateScript.Write(ScriptFileName, Script) : null;
+        var result = await processes.RunAsync(new ProcessSpec(shell, ShellArgs(ScriptPath ?? script!.Path, action))
         {
             Stdin = request.ToJsonString(),
             Log = logger,

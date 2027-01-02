@@ -21,6 +21,10 @@ function Add-MockCall([string]$call) {
 function Test-Administrator { return $true }
 function Protect-ServiceKey([string]$key) { Add-MockCall "protect $($key.Split('\')[-1])" }
 function New-PrivateFolder([string]$dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+function Protect-Releases([string]$dir, [string]$account) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Add-MockCall "protect releases $account"
+}
 function Register-EventSource([string]$source) { Add-MockCall "event source $source" }
 
 function New-ItemProperty($Path, $Name, $PropertyType, $Value, [switch]$Force) {
