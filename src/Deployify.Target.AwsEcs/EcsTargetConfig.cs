@@ -29,6 +29,14 @@ public sealed class EcsTargetConfig
     public List<string> SecurityGroupIds { get; set; } = [];
 
     /// <summary>
+    /// Whether tasks get a public IP. Only needed in public subnets without a NAT gateway, where a task can't pull
+    /// its image otherwise. ECS only gives Fargate tasks one, so it can't be true with the Ec2 launch type.
+    /// Null keeps what earlier versions did: a public IP for every Fargate task, with a warning. <c>deployify init</c>
+    /// writes <c>false</c> unless asked.
+    /// </summary>
+    public bool? AssignPublicIp { get; set; }
+
+    /// <summary>
     /// IAM role ARN for task execution (pulling images, writing logs).
     /// If null, apply uses the account's role named ecsTaskExecutionRole, and stops when there is none.
     /// </summary>
@@ -42,6 +50,12 @@ public sealed class EcsTargetConfig
     /// Created automatically if it does not exist.
     /// </summary>
     public string? LogGroupName { get; set; }
+
+    /// <summary>
+    /// Prefix of the task definition families: a service's family is <c>{prefix}-{service}</c>. Families belong to
+    /// the whole AWS account and region, so environments must not share a prefix. Null = <c>{ClusterName}-{environment}</c>.
+    /// </summary>
+    public string? TaskDefinitionFamilyPrefix { get; set; }
 
     /// <summary>Default CPU units for tasks (256 = 0.25 vCPU).</summary>
     public int DefaultCpu { get; set; } = 256;

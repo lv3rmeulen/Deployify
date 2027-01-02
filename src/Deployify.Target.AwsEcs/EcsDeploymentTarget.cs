@@ -293,6 +293,7 @@ public sealed partial class EcsDeploymentTarget(
             if (waitForStable)
             {
                 await client.WaitForStableAsync(svc.Name, ct);
+                await EnsureRunsRevisionAsync(client, svc.Name, taskDefArn, ct);
             }
 
             return (new DeploymentResult
@@ -312,6 +313,27 @@ public sealed partial class EcsDeploymentTarget(
                 Error = ex.Message
             }, taskDefArn);
         }
+    }
+
+    /// <summary>
+    /// After <c>services-stable</c>: throws unless the service settled on <paramref name="taskDefArn"/>. A service the
+    /// circuit breaker rolled back (or that another deploy replaced) is stable too, on another revision.
+    /// </summary>
+    private static async Task EnsureRunsRevisionAsync(EcsCliClient client, string service, string taskDefArn, CancellationToken ct)
+    {
+        var status = await client.DescribeServiceAsync(service, ct);
+        var primary = status?.Deployments.FirstOrDefault(d => d.Status == "PRIMARY");
+        var running = primary?.TaskDefinition ?? status?.TaskDefinition;
+        if (running is null || running == taskDefArn)
+        {
+            return;
+        }
+
+        var ours = status!.Deployments.FirstOrDefault(d => d.TaskDefinition == taskDefArn);
+        var why = ours?.RolloutStateReason is { Length: > 0 } reason ? $": {reason}" : ".";
+        throw new InvalidOperationException(
+            $"ECS went back to {EcsRolloutHealth.Short(running)} instead of running {EcsRolloutHealth.Short(taskDefArn)}{why} " +
+            "Check the new tasks' logs (deployify logs) for why they failed.");
     }
 
     /// <summary>
@@ -628,7 +650,7 @@ public sealed partial class EcsDeploymentTarget(
             var runningArn = await client.GetRunningTaskDefinitionArnAsync(svc.Name, ct);
             var runningFamily = runningArn?.Split('/').LastOrDefault()?.Split(':').FirstOrDefault();
 
-            var kind = runningFamily != svc.Name ? DiffKind.Changed : DiffKind.Unchanged;
+            var kind = runningFamily != EcsTaskDefinitionGenerator.Family(cfg, svc.Name) ? DiffKind.Changed : DiffKind.Unchanged;
             entries.Add(new DiffEntry
             {
                 ServiceName = svc.Name,
@@ -683,8 +705,13 @@ public sealed partial class EcsDeploymentTarget(
         var cfg = GetConfig(config);
         var client = ClientFor(cfg);
         await client.DeleteServiceAsync(service, ct);
-        var revisions = await client.DeregisterTaskDefinitionsAsync(service, ct);
-        logger.LogInformation("Deleted ECS service {Service} and deregistered {Count} task definition revision(s).", service, revisions);
+        var family = EcsTaskDefinitionGenerator.Family(cfg, service);
+        var revisions = await client.DeregisterTaskDefinitionsAsync(family, ct);
+        logger.LogInformation(
+            "Deleted ECS service {Service} and deregistered {Count} revision(s) of task definition family {Family}.",
+            service, revisions, family);
+        // Before families were named per environment, a service's family was its bare name, shared by every
+        // environment in the account. Those revisions may still be another environment's, so they're left alone.
         if (!options.KeepSecrets)
         {
             var path = $"{EcsTaskDefinitionGenerator.SecretsPrefix(cfg)}/{service}";

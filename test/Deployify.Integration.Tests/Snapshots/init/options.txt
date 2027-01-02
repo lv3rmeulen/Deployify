@@ -120,6 +120,8 @@
     Comma-separated security group IDs.
 --ecs-execution-role : String
     ECS task execution role ARN. Default: the account's ecsTaskExecutionRole.
+--ecs-assign-public-ip : Boolean = False
+    Give tasks a public IP. Needed in public subnets without a NAT gateway; off by default.
 --aca-subscription : String
     Azure subscription ID.
 --aca-resource-group : String = deployify-rg

@@ -15,6 +15,7 @@ Generates ECS task definition JSON files and registers/updates services via the 
     "launchType": "Fargate",
     "subnetIds": ["subnet-abc123"],
     "securityGroupIds": ["sg-abc123"],
+    "assignPublicIp": false,
     "executionRoleArn": "arn:aws:iam::123456789:role/ecsTaskExecutionRole",
     "taskRoleArn": "arn:aws:iam::123456789:role/ecsTaskRole",
     "logGroupName": "/ecs/myapp",
@@ -32,10 +33,23 @@ Generates ECS task definition JSON files and registers/updates services via the 
   apply looks up the account's role named `ecsTaskExecutionRole` (the one the ECS console creates; this needs
   `iam:GetRole`), and stops when there is
   none. Give that role the `AmazonECSTaskExecutionRolePolicy` policy, plus access to the secrets (see below).
+- `assignPublicIp` gives tasks a public IP. Leave it `false` for tasks in private subnets, which reach the internet
+  (and pull their images) through a NAT gateway or VPC endpoints. Set it to `true` only in public subnets without a NAT
+  gateway, where a task couldn't pull its image otherwise; the security group is then all that keeps the tasks off the
+  internet. ECS only gives Fargate tasks a public IP, so `true` can't go with `"launchType": "Ec2"`. `deployify init`
+  writes `false`; an environment without the setting gets public IPs on Fargate, with a warning, as in earlier versions.
 - `serviceConnectNamespace` enables ECS Service Connect so services reach each other by name.
   Without it, inter-service URLs can't be resolved on ECS.
+- `taskDefinitionFamilyPrefix` names the task definition families: a service's family is `{prefix}-{service}`.
+  Families belong to the whole AWS account and region, so the default prefix is the cluster and the Deployify
+  environment (`{clusterName}-{environment}`), which keeps environments in one account apart. Environments must not
+  share a prefix: `destroy` and `prune` deregister every revision of a removed service's family. Older versions named a
+  family after the bare service name; a service moves to its new family on its next deploy, and the old shared
+  family's revisions are left alone. Task definitions carry the same `deployify-managed-by` and `deployify-env`
+  tags as their service.
 - `waitForStable` (default `true`) makes `apply` wait until each service reaches a steady
-  state, so a task that crash-loops is reported as a failure instead of a success.
+  state, so a task that crash-loops is reported as a failure instead of a success. It also fails when the service
+  settled on another revision than the new one, as it does when the circuit breaker rolled the deploy back.
 - `generateHealthChecks` (default `false`) writes a container health check for each service with a
   [health probe](/Deployify/guides/health-probes/) in the AppHost. ECS runs it inside the container, so the image needs a
   shell, and replaces a task whose check fails.
@@ -47,7 +61,7 @@ Generates ECS task definition JSON files and registers/updates services via the 
 - The CloudWatch log group is created automatically (`awslogs-create-group`); the execution
   role needs `logs:CreateLogGroup`.
 
-Init flags: `--ecs-region`, `--ecs-cluster`, `--ecs-profile`, `--ecs-subnets`, `--ecs-security-groups`, `--ecs-execution-role`
+Init flags: `--ecs-region`, `--ecs-cluster`, `--ecs-profile`, `--ecs-subnets`, `--ecs-security-groups`, `--ecs-execution-role`, `--ecs-assign-public-ip`
 
 Requires the [AWS CLI](https://aws.amazon.com/cli/) on `PATH`.
 

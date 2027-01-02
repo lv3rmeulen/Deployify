@@ -156,6 +156,52 @@ public sealed class EcsRolloutTests
         fake.Calls.ShouldNotContain(c => c.Args.Contains("wait"));
     }
 
+    private static FakeProcessRunner StableAfterDeploy(string describe)
+        => new FakeProcessRunner()
+            .When(["describe-clusters"], Ok("""{"clusters":[{"status":"ACTIVE"}]}"""))
+            .When(["get-role"], Ok("""{"Role":{"Arn":"arn:aws:iam::1:role/ecsTaskExecutionRole"}}"""))
+            .When(["register-task-definition"], Ok($$$"""{"taskDefinition":{"taskDefinitionArn":"{{{New}}}"}}"""))
+            .When(["list-services"], Ok("""{"serviceArns":["arn:aws:ecs:us-east-1:1:service/test-cluster/myapp"]}"""))
+            .When(["update-service"], Ok("""{"service":{"serviceArn":"arn:svc/myapp"}}"""))
+            .When(["describe-services"], Ok(describe));
+
+    [Fact]
+    public async Task Apply_Fails_WhenTheCircuitBreakerRolledTheServiceBack()
+    {
+        using var dir = new EcsFixtures.TempDir();
+        var config = EcsFixtures.EcsConfig();
+        var manifest = EcsFixtures.SingleService("myapp");
+        // services-stable succeeds: the service settled, but on the old revision.
+        var fake = StableAfterDeploy(Describe(Old, 1,
+            Deployment("PRIMARY", Old, "COMPLETED", 1, 1),
+            Deployment("ACTIVE", New, "FAILED", 1, 0, reason: "ECS deployment circuit breaker: tasks failed to start.")));
+        var target = Target(fake);
+        await target.PlanAsync(manifest, config, dir.Path, Ct);
+
+        var results = await target.ApplyAsync(manifest, config, dir.Path, Ct);
+
+        fake.Single("services-stable").ShouldNotBeNull();
+        results.Single().Success.ShouldBeFalse();
+        results.Single().Error.ShouldBe(
+            "ECS went back to api:6 instead of running api:7: ECS deployment circuit breaker: tasks failed to start. " +
+            "Check the new tasks' logs (deployify logs) for why they failed.");
+    }
+
+    [Fact]
+    public async Task Apply_Succeeds_WhenTheServiceSettledOnTheNewRevision()
+    {
+        using var dir = new EcsFixtures.TempDir();
+        var config = EcsFixtures.EcsConfig();
+        var manifest = EcsFixtures.SingleService("myapp");
+        var fake = StableAfterDeploy(Describe(New, 1, Deployment("PRIMARY", New, "COMPLETED", 1, 1)));
+        var target = Target(fake);
+        await target.PlanAsync(manifest, config, dir.Path, Ct);
+
+        var results = await target.ApplyAsync(manifest, config, dir.Path, Ct);
+
+        results.Single().Success.ShouldBeTrue();
+    }
+
     [Fact]
     public async Task Restore_PointsServiceBackAtPreviousTaskDefinition()
     {
