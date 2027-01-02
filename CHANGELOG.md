@@ -13,6 +13,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Docker Compose: `deployify generate --portable` writes a `compose.yml` that runs with `docker compose up` on a server without Deployify
+  ([#155](https://github.com/lv3rmeulen/Deployify/issues/155)). It has no secrets in it: an `.env.example` lists what to fill in, and the
+  secrets don't need a value to generate it. See
+  [run without Deployify](https://lv3rmeulen.github.io/Deployify/targets/compose/#run-without-deployify).
 - `deployify ping` checks that an environment's target can be reached with its settings and credentials, and says why when it can't
   ([#78](https://github.com/lv3rmeulen/Deployify/issues/78)). The docs already mentioned it, but the command didn't exist. See
   [ping](https://lv3rmeulen.github.io/Deployify/guides/deploying/#ping).

@@ -25,7 +25,10 @@ Writes artifacts (Nomad job files, Kubernetes YAML, Helm charts, `docker-compose
 deployify generate
 deployify generate --env prod --target Kubernetes
 deployify generate --env prod --target Helm   # one Helm chart per service, from the same settings
+deployify generate --env prod --portable      # compose files that run without Deployify
 ```
+
+`--portable` is for Docker Compose only; see [Run without Deployify](/Deployify/targets/compose/#run-without-deployify).
 
 ## `plan`
 

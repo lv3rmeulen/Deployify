@@ -53,6 +53,41 @@ public sealed class GenerateCommandTests
         Directory.GetFiles(outputDir, "*.nomad.json").Length.ShouldBeGreaterThan(0);
     }
 
+    /// <summary>A secret without a value stops generate, but not the files that leave its value out (#155).</summary>
+    [Fact]
+    public async Task Generate_Portable_NeedsNoSecrets_AndHasAFolderOfItsOwn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var dir = new TempDir();
+        await Harness.WriteComposeStateAsync(dir.Path, ct: ct);
+        var output = Path.Combine(dir.Path, "deployify-output");
+        Directory.CreateDirectory(output);
+        await File.WriteAllTextAsync(Path.Combine(output, "manifest.json"), """
+            { "resources": {
+              "pw-155": { "type": "parameter.v0", "value": "{pw-155.inputs.value}", "inputs": { "value": { "type": "string", "secret": true } } },
+              "db": { "type": "container.v0", "image": "postgres:17", "env": { "PW": "{pw-155.value}" } }
+            } }
+            """, ct);
+
+        (await Root().InvokeAsync(["generate", "--project-path", dir.Path], ct)).ShouldBe(1);
+        (await Root().InvokeAsync(["generate", "--project-path", dir.Path, "--portable"], ct)).ShouldBe(0);
+
+        File.Exists(Path.Combine(output + "-portable", "compose.yml")).ShouldBeTrue();
+        Directory.GetFileSystemEntries(output).Length.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Generate_Portable_OnAnotherTarget_Fails()
+    {
+        using var dir = new TempDir();
+        await Harness.WriteNomadStateAsync(dir.Path, ct: TestContext.Current.CancellationToken);
+        await Harness.WriteManifestAsync(dir.Path, ct: TestContext.Current.CancellationToken);
+
+        (await Root().InvokeAsync(["generate", "--project-path", dir.Path, "--portable"], TestContext.Current.CancellationToken)).ShouldBe(1);
+
+        Directory.Exists(Path.Combine(dir.Path, "deployify-output-portable")).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task Generate_TwoRunsAtOnce_BothSucceed()
     {

@@ -117,6 +117,16 @@ public sealed class GeneratedParameterSource(
     }
 }
 
+/// <summary>
+/// Keeps the values of secret parameters out of what is generated: each is empty, whether or not it has a value, and
+/// <paramref name="inner"/> isn't asked for it. For artifacts that refer to secrets by name only.
+/// </summary>
+public sealed class WithheldSecretsParameterSource(IParameterSource inner) : IParameterSource
+{
+    public ValueTask<string?> GetValueAsync(string parameter, ParameterInput input, CancellationToken ct = default)
+        => input.Secret ? ValueTask.FromResult<string?>("") : inner.GetValueAsync(parameter, input, ct);
+}
+
 /// <summary>Asks each source in turn and returns the first value supplied.</summary>
 public sealed class CompositeParameterSource(params IParameterSource[] sources) : IParameterSource
 {

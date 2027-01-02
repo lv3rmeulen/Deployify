@@ -242,6 +242,38 @@ or the most recent one when none runs. `destroy` removes the project's container
 `--volumes` the volumes Compose made for the project. Images stay in the local image store. `prune` removes the
 containers of services that are no longer in the AppHost.
 
+## Run without Deployify
+
+The files in the output folder are for Deployify: they hold the values of secrets, and need a network that Deployify creates. To start the
+app on a server without Deployify, or to give it to someone else, generate portable files:
+
+```bash
+deployify generate --env prod --portable
+```
+
+This writes two files to a folder next to the output folder (`deployify-output-portable` by default). Copy them to any machine with
+Docker Compose 2.24.4 or later, and fill in the values:
+
+```bash
+cp .env.example .env    # then edit .env
+docker compose up -d
+```
+
+- **Secrets.** No file has the value of a secret parameter, and the secrets don't need a value where you run `generate`. Each one is an
+  empty line in `.env.example`. Compose stops and names the ones you left empty. A secret in a connection URI has a second, percent-encoded
+  line. Parameters that aren't secret keep their value. Deployify warns about a variable whose name looks like a secret but that doesn't come
+  from a secret parameter: its value is in `compose.yml`.
+- **Your `.env`.** Deployify never writes or changes it, so you can generate again next to it.
+- **Images.** The server has to be able to pull them. Set `containerRegistry` and publish first, or carry the images over with `docker save` and
+  `docker load`.
+- **Bind mounts** from the AppHost are lines in `.env.example` too, for their path on the server. The folders themselves aren't copied. Paths in
+  `bindMounts` of the target config stay as they are.
+- **Run-once jobs** are services that the others wait for. They run again on each `docker compose up`. Compose doesn't wait until
+  a database is healthy, so a job that fails starts again, up to 10 times. Scheduled jobs are left out.
+- **Extra networks** in a service's settings, such as a reverse proxy's, must exist on the server.
+
+There is no health gate, rollback or history for an app you run this way.
+
 ## Podman
 
 With `containerRuntime` set to `Podman` on the environment, the target deploys with `podman compose` instead of Docker:
