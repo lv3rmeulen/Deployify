@@ -202,6 +202,11 @@ public sealed partial class CloudRunDeploymentTarget(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
         var (cfg, services) = await GenerateServicesAsync(manifest, config, ct);
+        if (CloudRunManifestGenerator.SecretCollisions(services, SecretPrefix(config)) is [var first, ..] collisions)
+        {
+            throw new InvalidOperationException(collisions.Count == 1 ? first : string.Join(" ", collisions));
+        }
+
         var paths = new List<string>();
         foreach (var svc in services)
         {
@@ -216,10 +221,12 @@ public sealed partial class CloudRunDeploymentTarget(
     {
         var (cfg, services) = await GenerateServicesAsync(manifest, config, ct);
         var unreachable = CloudRunManifestGenerator.Unreachable(services, cfg);
+        var collisions = CloudRunManifestGenerator.SecretCollisionsBy(services, SecretPrefix(config));
         var results = new List<ValidationResult>();
         foreach (var svc in services)
         {
-            var errors = unreachable.Where(u => u.Caller == svc.Name).Select(u => u.Message).ToList();
+            var errors = unreachable.Where(u => u.Caller == svc.Name).Select(u => u.Message)
+                .Concat(collisions.Where(c => c.Services.Contains(svc.Name)).Select(c => c.Message)).ToList();
             if (svc.Image is null)
             {
                 errors.Add("no image: set containerRegistry so the project can be published");

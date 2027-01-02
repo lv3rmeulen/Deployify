@@ -135,6 +135,7 @@ public sealed class WindowsScriptTests : IDisposable
         Marker()["processId"]!.GetValue<int>().ShouldBe(Environment.ProcessId);
         var calls = State()["calls"]!.AsArray().Select(c => c!.GetValue<string>()).ToList();
         calls.ShouldContain("protect deployify-prod-api");
+        calls.ShouldContain(@"protect releases NT AUTHORITY\LocalService"); // only Administrators and SYSTEM may change what the service runs
         calls.ShouldContain("event source Api");
         calls.ShouldContain(c => c.StartsWith("sc failure deployify-prod-api reset= 86400", StringComparison.Ordinal));
     }

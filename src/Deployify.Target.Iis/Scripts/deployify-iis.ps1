@@ -49,6 +49,41 @@ $server = {
         return $null
     }
 
+    # Splits IIS binding information ('ip:port:host', the ip possibly '[::1]') into its parts.
+    function Split-BindingInformation([string]$info) {
+        $hostAt = $info.LastIndexOf(':')
+        $rest = $info.Substring(0, $hostAt)
+        $portAt = $rest.LastIndexOf(':')
+        return [pscustomobject]@{ address = $rest.Substring(0, $portAt); port = $rest.Substring($portAt + 1); hostName = $info.Substring($hostAt + 1) }
+    }
+
+    # Throws when another site has a binding that one of $site's would clash with: the same
+    # address and port, and the same host name or another protocol. IIS saves such a binding
+    # without complaint and then can't start the site, so this runs before anything changes.
+    function Assert-NoBindingClash($sm, $site) {
+        $clashes = @()
+        foreach ($other in $sm.Sites) {
+            if ($other.Name -eq $site.siteName) { continue }
+            foreach ($theirs in $other.Bindings) {
+                if ($theirs.Protocol -ne 'http' -and $theirs.Protocol -ne 'https') { continue }
+                $t = Split-BindingInformation $theirs.BindingInformation
+                foreach ($b in @($site.bindings)) {
+                    $address = '*'
+                    if ($b.address) { $address = [string]$b.address }
+                    $sameHost = [string]$t.hostName -eq [string]$b.hostName
+                    if ($t.address -eq $address -and $t.port -eq [string]$b.port -and ($sameHost -or $theirs.Protocol -ne $b.protocol)) {
+                        $what = "$($b.protocol) port $($b.port)"
+                        if ($b.hostName) { $what += " for $($b.hostName)" }
+                        $clashes += "$what is taken by site '$($other.Name)' ($($theirs.Protocol) $($theirs.BindingInformation))"
+                    }
+                }
+            }
+        }
+        if ($clashes.Count -gt 0) {
+            throw "IIS site '$($site.siteName)' can't get its bindings on $($env:COMPUTERNAME): $($clashes -join '; '). Nothing was changed. If another environment on this server uses the port, give each environment its own iis.basePort."
+        }
+    }
+
     function Get-PhysicalPath($sm, [string]$siteName) {
         $site = $sm.Sites[$siteName]
         if ($null -eq $site) { return $null }
@@ -270,6 +305,21 @@ $server = {
         } | ConvertTo-Json | Set-Content -Path (Join-Path $serviceDir $markerName) -Encoding UTF8
     }
 
+    # Marks a new site as Deployify's before it is created. It runs no release yet, so the next
+    # apply changes it whatever the fingerprint, and a rollback of the rollout that created it removes it.
+    function Write-PendingMarker([string]$serviceDir, $site) {
+        [pscustomobject]@{
+            managedBy   = 'deployify'
+            service     = $site.service
+            environment = $site.environment
+            siteName    = $site.siteName
+            fingerprint = $null
+            release     = $null
+            previous    = $null
+            deployedAt  = $null
+        } | ConvertTo-Json | Set-Content -Path (Join-Path $serviceDir $markerName) -Encoding UTF8
+    }
+
     # Each release's settings (secrets included), so a rollback restores them with its files.
     # The folder is readable by Administrators and SYSTEM only, like applicationHost.config.
     function Save-Settings([string]$serviceDir, $site, $secrets) {
@@ -418,6 +468,10 @@ $server = {
                 return Out-Result ([pscustomobject]@{ siteName = $site.siteName; release = $site.release; changed = $false })
             }
 
+            Assert-NoBindingClash $sm $site
+            # A new site is ours before IIS hears of it: if it then fails to start, the next apply,
+            # destroy or rollback still knows it as a Deployify site.
+            if ($null -eq $existing) { Write-PendingMarker $serviceDir $site }
             Save-Settings $serviceDir $site $request.secrets
             Set-Site $sm $site $request.secrets $release
             Write-Marker $serviceDir $site
@@ -486,6 +540,7 @@ $server = {
                 return Out-Result ([pscustomobject]@{ siteName = $request.siteName; release = $request.release; changed = $false })
             }
 
+            Assert-NoBindingClash $sm $saved.site
             Set-Site $sm $saved.site $saved.secrets $release
             Write-Marker $serviceDir $saved.site
             return Out-Result ([pscustomobject]@{ siteName = $request.siteName; release = $request.release; changed = $true })
