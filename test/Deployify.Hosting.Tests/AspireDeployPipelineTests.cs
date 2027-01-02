@@ -263,6 +263,41 @@ public sealed class AspireDeployPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task ComposeSettings_ReachTheTarget_ThroughTheManifest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await WriteStateAsync(ct);
+        var target = FakeTarget();
+        var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
+        builder.AddDockerComposeEnvironment("dc"); // Aspire refuses PublishAsDockerComposeService without one
+        builder.AddContainer("web", "nginx", "1")
+            .PublishAsDockerComposeService((_, service) => service.User = "1")
+            .WithDeployifyCompose(compose => compose.Labels["traefik.enable"] = "true")
+            .WithDeployifyCompose(compose =>
+            {
+                compose.Memory = "512m";
+                compose.Service["cap_drop"] = new System.Text.Json.Nodes.JsonArray("ALL");
+            });
+        builder.AddContainer("plain", "nginx", "1");
+        builder.AddDeployify(configure: o =>
+        {
+            o.AutoApprove = true;
+            o.ImageTag = "build-42";
+        }).Resource.ConfigureServices = s => s.AddSingleton<IDeploymentTargetFactory>(new DeploymentTargetFactory([target]));
+
+        await RunAsync(builder, ct);
+
+        var manifest = (AspireManifest)target.ReceivedCalls().Single(c => c.GetMethodInfo().Name == "ApplyAsync").GetArguments()[0]!;
+        var settings = Deployify.Target.Compose.ComposeServiceSettings.FromManifest(manifest.Resources["web"])!;
+        settings.Labels.ShouldBe(new Dictionary<string, string> { ["traefik.enable"] = "true" });
+        settings.Memory.ShouldBe("512m");
+        settings.Service["cap_drop"]!.ToJsonString().ShouldBe("[\"ALL\"]");
+        AspireCustomizations.Has(manifest.Resources["web"], AspireCustomizations.Compose).ShouldBeTrue();
+        Deployify.Target.Compose.ComposeServiceSettings.FromManifest(manifest.Resources["plain"]).ShouldBeNull();
+        AspireCustomizations.Has(manifest.Resources["plain"], AspireCustomizations.Compose).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task SettingsPerTargetAndProbes_ReachTheTarget_ThroughTheManifest()
     {
         var ct = TestContext.Current.CancellationToken;

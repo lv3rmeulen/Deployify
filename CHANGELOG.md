@@ -13,6 +13,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Added
 
+- Docker Compose: a service gets labels, CPU and memory limits, a user, a pull policy, and any other Compose field Deployify doesn't manage
+  itself ([#54](https://github.com/lv3rmeulen/Deployify/issues/54)), with `WithDeployifyCompose` in the AppHost or `compose.services` in an
+  environment. It can join the network of a reverse proxy such as Traefik. A service with Aspire's own
+  `PublishAsDockerComposeService` gets a warning that Deployify leaves the customization out. See
+  [settings per service](https://lv3rmeulen.github.io/Deployify/targets/compose/#settings-per-service).
 - A control plane for several applications (`src/Deployify.MultiControlPlane`, Blazor with SignalR). Its main screen lists what
   needs attention in any application and the version each one runs in every environment, and each application has a page with
   its environments, requests, services and releases. Requests and approvals work as in the control plane. Viewers,

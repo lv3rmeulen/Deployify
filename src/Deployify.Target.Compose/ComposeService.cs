@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json.Nodes;
 using Deployify.Core.Expressions;
 using Deployify.Core.Models;
 
@@ -50,6 +51,18 @@ public sealed class ComposeService
     public List<string> BindMounts { get; set; } = [];
 
     public List<string> Profiles { get; set; } = [];
+
+    /// <summary>
+    /// The service's own settings as fields of a Compose service, the AppHost's first, then the environment's: see
+    /// <see cref="ComposeServiceSettings"/>. Their strings are as the compose file has them.
+    /// </summary>
+    internal List<JsonObject> Settings { get; } = [];
+
+    /// <summary>The values in <see cref="Settings"/> that hold a secret parameter, which the compose file refers to.</summary>
+    internal List<ResolvedValue> SecretSettings { get; } = [];
+
+    /// <summary>True for a run-once job's own compose file.</summary>
+    internal bool IsJob { get; set; }
 
     public string RestartPolicy { get; set; } = "unless-stopped";
 

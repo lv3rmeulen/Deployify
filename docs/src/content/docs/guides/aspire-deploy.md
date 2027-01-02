@@ -128,5 +128,7 @@ it off for one run on an environment that prunes.
   manifest entry; without it, publishing stops with an error.
 - `WithDeployifyKubernetes()` does the same for the targets that deploy to Kubernetes: a service's own
   [CPU, memory and pod settings](/Deployify/targets/kubernetes/#settings-per-service).
+- `WithDeployifyCompose()` does the same for Docker Compose: a service's own
+  [labels, limits and other fields](/Deployify/targets/compose/#settings-per-service).
 - Built on Aspire's experimental pipeline APIs (`ASPIREPIPELINES001`); pinned to Aspire.Hosting 17.0.2. Use
   the same Aspire version in your AppHost (`Aspire.Hosting.AppHost`).
