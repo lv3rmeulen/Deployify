@@ -59,6 +59,7 @@ public sealed class EcsServiceConnectTests
     {
         using var dir = new EcsFixtures.TempDir();
         var fake = new FakeProcessRunner()
+            .When(["describe-clusters"], Ok("""{"clusters":[{"status":"ACTIVE"}]}"""))
             .When(["register-task-definition"], Ok("""{"taskDefinition":{"taskDefinitionArn":"arn:td/x:1"}}"""))
             .When(["list-services"], Ok("""{"serviceArns":[]}"""))
             .When(["create-service"], Ok("""{"service":{"serviceArn":"arn:svc/x"}}"""));
