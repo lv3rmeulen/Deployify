@@ -43,6 +43,9 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   one (see [virtual networks](#virtual-networks)). For dedicated workload profiles or logs sent elsewhere, create the environment yourself; Deployify
   then uses it as it is and doesn't need `logAnalyticsWorkspaceName`.
 - `tenantId` isn't used: the tenant comes from `az login`.
+- **One environment**: all apps of a Deployify environment run in `environmentName`. An AppHost that places its services in
+  several with `WithComputeEnvironment` stops `plan` and `apply`, since services it keeps apart would reach each other. If one is fine,
+  list the AppHost's others in `ignoreResources`.
 - `appPrefix` puts a prefix before the Container App names: with `"appPrefix": "pr-42"`, the service `api`
   runs as the app `pr-42-api`, and other apps reach it at `http://pr-42-api`. A name longer than Container
   Apps' 32 characters is shortened, with a hash to keep it unique. Environments that share a resource group

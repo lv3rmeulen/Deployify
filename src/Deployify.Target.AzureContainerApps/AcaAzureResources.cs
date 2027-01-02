@@ -316,6 +316,7 @@ public sealed partial class AcaDeploymentTarget : IInfrastructureTarget
     public async Task ProvisionAsync(InfrastructureRequest request, CancellationToken ct = default)
     {
         var (manifest, config) = (request.Manifest, request.Config);
+        CheckEnvironments(manifest, config);
         var modules = AcaAzureModules.Read(manifest, config.IgnoreResources);
         if (modules.Count == 0)
         {
