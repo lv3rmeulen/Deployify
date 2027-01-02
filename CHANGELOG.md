@@ -630,9 +630,16 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+<<<<<<< HEAD
+- Google Cloud Run: a canary or blue-green rollout resumed by another process (the control plane after a restart, for example)
+  moves the traffic at each step ([#135](https://github.com/lv3rmeulen/Deployify/issues/135)). The revision the candidate shares
+  the traffic with was only kept in memory, so each step reported its share without changing the split, and the candidate went
+  from 0% to 100% at the promotion. It now comes from the live split when it isn't known, and a step that can't tell fails.
+=======
 - Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
   `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
   compared with `Production`, so every service looked like another environment's and nothing was deleted.
+>>>>>>> origin/main
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
