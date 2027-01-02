@@ -630,6 +630,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed
+  ([#136](https://github.com/lv3rmeulen/Deployify/issues/136)). A rollback only moves the traffic, so the spec label still matched,
+  and the environment looked up to date while it ran the old revision. Settings changed in the console or with `gcloud` now show
+  up too, as drift.
 <<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: `validate` and `ci` stop when a service calls one with internal ingress and has no way to reach it, and `plan` and
