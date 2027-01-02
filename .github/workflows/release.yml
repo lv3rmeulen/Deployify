@@ -1,12 +1,10 @@
 name: Release
 
+# On demand it only builds and packs; publishing needs a published release.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   release:
     types: [published]
+  workflow_dispatch:
 
 concurrency:
   group: nuget-${{ github.workflow }}-${{ github.ref }}

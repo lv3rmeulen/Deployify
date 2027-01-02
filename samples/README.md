@@ -6,5 +6,5 @@
 | [aspire-deploy](aspire-deploy/) | Running Deployify from `aspire deploy` with `Deployify.Hosting` | Docker Compose |
 | [Deployify.Plugin.Sample.Compose](Deployify.Plugin.Sample.Compose/) | A deployment target written as an out-of-process plugin | — |
 
-Every sample is built on each pull request and deployed nightly by
-[`.github/workflows/samples.yml`](../.github/workflows/samples.yml), so what you see here runs.
+Every sample can be built, and the Compose ones deployed, on demand by
+[`.github/workflows/samples.yml`](../.github/workflows/samples.yml), which also runs before each release.

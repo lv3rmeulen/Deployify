@@ -1,9 +1,7 @@
 name: Samples
 
+# Only on demand: gh workflow run samples.yml --ref <branch> [-f deploy=true]
 on:
-  push:
-    branches: [main]
-  pull_request:
   #schedule:
   #  - cron: '17 3 * * *' # nightly end-to-end deploys
   workflow_dispatch:
@@ -22,7 +20,7 @@ env:
   DOTNET_NOLOGO: '1'
 
 jobs:
-  # Every push and PR: each sample builds, and Deployify can read it and generate artifacts.
+  # Every run: each sample builds, and Deployify can read it and generate artifacts.
   generate:
     name: ${{ matrix.sample }} · build + generate
     runs-on: ubuntu-latest
@@ -66,7 +64,7 @@ jobs:
           path: ${{ matrix.apphost }}/deployify-output/
           if-no-files-found: error
 
-  # Every push and PR: publish hello-aspire's project (api) and Dockerfile build (web) to a real
+  # Every run: publish hello-aspire's project (api) and Dockerfile build (web) to a real
   # registry, then check that the digests Deployify recorded are what the registry serves and
   # that the generated artifacts pin them.
   publish-registry:
@@ -161,7 +159,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
 
-  # Every push and PR: build once, promote, deploy. hello-aspire is published to one path of the
+  # Every run: build once, promote, deploy. hello-aspire is published to one path of the
   # job's registry (staging), promoted to another path (prod) with crane, and prod deploys it with
   # --require-digest. The copy must keep each digest, and prod must run exactly those digests.
   promote-registry:
@@ -301,7 +299,7 @@ jobs:
         if: always()
         run: $DEPLOYIFY destroy --env prod --auto-approve --volumes
 
-  # Every push and PR: deploy hello-aspire to a kind cluster with `ci --auto-approve`, once with the
+  # Every run: deploy hello-aspire to a kind cluster with `ci --auto-approve`, once with the
   # Kubernetes target (kubectl) and once with the Helm target (one chart per service), call it,
   # then destroy it. Images go through a registry the cluster's nodes pull from, as in a real cluster.
   deploy-kind:
@@ -453,7 +451,7 @@ jobs:
             [ -z "$releases" ] || { echo "::error::Helm releases left after destroy: $releases"; exit 1; }
           fi
 
-  # Nightly (or on demand): really deploy to Docker Compose on the runner, call it, tear it down.
+  # With the deploy input: really deploy to Docker Compose on the runner, call it, tear it down.
   deploy-compose:
     name: hello-aspire · deploy to Docker Compose
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.deploy)

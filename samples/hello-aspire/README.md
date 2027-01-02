@@ -56,10 +56,10 @@ Aspire dashboard, or reads `Parameters:admin-key` from user secrets.
 Aspire creates `visitsdb` itself when it runs the app locally, but a deployed Postgres container
 doesn't. The AppHost sets `POSTGRES_DB` so the postgres image creates the database on first start.
 
-CI builds this sample and runs `deployify generate` on every pull request. It also publishes the
+Run on demand, CI builds this sample and runs `deployify generate` on it. It also publishes the
 `api` and `web` images to a throwaway registry and checks that the generated artifacts pin them by
 digest. It then promotes them with `crane` to a second path on that registry and deploys that
-copy with `--require-digest`, checking the digests didn't change. On every pull request it also
+copy with `--require-digest`, checking the digests didn't change. It also
 deploys the sample to a [kind](https://kind.sigs.k8s.io/) cluster with `deployify ci
 --auto-approve`, once with the Kubernetes target and once with the Helm target, calls it and
-destroys it. Nightly, it deploys the sample to Docker Compose (`.github/workflows/samples.yml`).
+destroys it. With `deploy` set, it deploys the sample to Docker Compose too (`.github/workflows/samples.yml`).

@@ -33,7 +33,10 @@ pull request or GitHub release notes, so the next release knows what was last ch
 
 ## Before you start
 
-- [ ] `main` is green in CI (Build, Samples, Aspire preview) at the commit you're releasing.
+- [ ] Start the workflows that only run on demand, on `main`: `gh workflow run samples.yml -f deploy=true`,
+  `gh workflow run action.yml`, `gh workflow run release.yml` (builds and packs, publishes nothing) and
+  `gh workflow run aspire-preview.yml`.
+- [ ] `main` is green in CI (Build, Samples, GitHub Action, Release, Aspire preview) at the commit you're releasing.
 - [ ] Install the release candidate as a tool from that commit, not from your working copy:
   ```bash
   git switch --detach <commit>

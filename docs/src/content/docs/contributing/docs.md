@@ -41,13 +41,14 @@ import appHost from '../../../../../samples/hello-aspire/HelloAspire.AppHost/App
 ## Samples
 
 Each sample under `samples/` is a self-contained solution (its own `Directory.Build.props` and
-`Directory.Packages.props`) with a README. `.github/workflows/samples.yml`:
+`Directory.Packages.props`) with a README. `.github/workflows/samples.yml` runs on demand only
+(`gh workflow run samples.yml --ref <branch>`):
 
-- on every pull request, builds each sample and runs `deployify generate` against it;
-- on every pull request, publishes `hello-aspire`'s project and Dockerfile images to a `registry:2`
+- it builds each sample and runs `deployify generate` against it;
+- it publishes `hello-aspire`'s project and Dockerfile images to a `registry:2`
   service container and checks that `images.json` records the digests the registry serves and that
   the generated artifacts reference them as `@sha256:`;
-- nightly (and on demand), publishes and deploys the Compose samples on the runner's Docker,
+- with `-f deploy=true`, it also publishes and deploys the Compose samples on the runner's Docker,
   checks that they answer, and destroys them.
 
 A new sample needs a row in `samples/README.md` and on the [Samples](/Deployify/samples/) page,

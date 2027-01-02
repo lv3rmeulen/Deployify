@@ -1,19 +1,7 @@
 name: GitHub Action
 
+# Only on demand: gh workflow run action.yml --ref <branch>
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'action.yml'
-      - 'action/**'
-      - 'src/**'
-      - '.github/workflows/action.yml'
-  pull_request:
-    paths:
-      - 'action.yml'
-      - 'action/**'
-      - 'src/**'
-      - '.github/workflows/action.yml'
   workflow_dispatch:
 
 concurrency:
