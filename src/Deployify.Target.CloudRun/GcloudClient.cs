@@ -33,10 +33,10 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
         return result.Ok ? (true, null) : (false, result.Stderr.Trim());
     }
 
-    /// <summary>The project's number, from <c>gcloud projects describe</c>; null when it can't be read.</summary>
-    public async Task<string?> GetProjectNumberAsync(CancellationToken ct = default)
+    /// <summary>The number of <paramref name="project"/> (by default the target's), from <c>gcloud projects describe</c>; null when it can't be read.</summary>
+    public async Task<string?> GetProjectNumberAsync(string? project = null, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, "projects", "describe", config.ProjectId, "--format", "value(projectNumber)");
+        var result = await RunAsync(ct, "projects", "describe", project ?? config.ProjectId, "--format", "value(projectNumber)");
         var number = result.Stdout.Trim();
         return result.Ok && number.Length > 0 && number.All(char.IsAsciiDigit) ? number : null;
     }
@@ -112,19 +112,37 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
         }
     }
 
-    /// <summary>Lets anyone who can reach the service call it (<c>allUsers</c> as Cloud Run Invoker).</summary>
-    public async Task<bool> AllowUnauthenticatedAsync(string service, CancellationToken ct = default)
+    /// <summary>
+    /// Lets anyone who can reach the service call it (<c>allUsers</c> as Cloud Run Invoker). Throws when the grant
+    /// fails, as it does when an organization policy forbids <c>allUsers</c>: the service would turn every plain call away.
+    /// </summary>
+    public async Task AllowUnauthenticatedAsync(string service, CancellationToken ct = default)
     {
         var result = await RunAsync(ct, ["run", "services", "add-iam-policy-binding", Name(service), .. Scope(),
             "--member", "allUsers", "--role", "roles/run.invoker", "--format", "none"]);
         if (!result.Ok)
         {
-            logger.LogWarning("Could not let unauthenticated callers reach {Service} ({Message}). An organization policy may forbid " +
-                              "allUsers; callers then need an identity token, or set cloudrun.allowUnauthenticated to false.",
-                service, result.Stderr.Trim());
+            throw new InvalidOperationException(
+                $"{service} is deployed, but unauthenticated callers can't reach it: gcloud could not grant allUsers the Cloud Run " +
+                $"Invoker role ({result.Stderr.Trim()}). An organization policy may forbid allUsers; then set " +
+                "cloudrun.allowUnauthenticated to false and have callers send identity tokens.");
         }
+    }
 
-        return result.Ok;
+    /// <summary>
+    /// Takes the Cloud Run Invoker role from <c>allUsers</c> again, so callers need an identity token. A binding that
+    /// isn't there is fine; any other failure throws, as the service would stay open.
+    /// </summary>
+    public async Task DisallowUnauthenticatedAsync(string service, CancellationToken ct = default)
+    {
+        var result = await RunAsync(ct, ["run", "services", "remove-iam-policy-binding", Name(service), .. Scope(),
+            "--member", "allUsers", "--role", "roles/run.invoker", "--format", "none"]);
+        if (!result.Ok && !IsNotFound(result.Stderr))
+        {
+            throw new InvalidOperationException(
+                $"{service} is deployed, but it may still let unauthenticated callers in: gcloud could not take the Cloud Run " +
+                $"Invoker role from allUsers ({result.Stderr.Trim()}).");
+        }
     }
 
     /// <summary>Services in the project and region that carry Deployify's label. Throws when Cloud Run can't be asked.</summary>

@@ -36,7 +36,7 @@ public sealed partial class CloudRunDeploymentTarget : IJobTarget
             return JobRunResult.Failed("gcloud not found on PATH.");
         }
 
-        var cfg = GetConfig(request.Config);
+        var cfg = await WithSecretProjectAsync(GetConfig(request.Config), request.Config, ct);
         var svc = (await _generator.GenerateAsync(request.Manifest, request.Config, cfg, await ProjectNumberAsync(cfg, ct), ct, job: request.Job))
             .FirstOrDefault(s => s.Name == request.Job);
         if (svc is null)
