@@ -31,6 +31,11 @@ public static class EcsConfigValidation
             errors.Add("ecs.subnetIds is empty: tasks use awsvpc networking, which needs at least one subnet.");
         }
 
+        if (cfg.LaunchType == EcsLaunchType.Ec2 && cfg.AssignPublicIp == true)
+        {
+            errors.Add("ecs.assignPublicIp can't be true with the Ec2 launch type: ECS only gives Fargate tasks a public IP.");
+        }
+
         if (cfg.LaunchType == EcsLaunchType.Fargate)
         {
             if (!FargateMemory.TryGetValue(cfg.DefaultCpu, out var memory))

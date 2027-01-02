@@ -1067,7 +1067,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   missing rights, as **Start** and **Stop** already did.
 - AWS ECS: `deployify validate` reports settings ECS would refuse on apply
   ([#144](https://github.com/lv3rmeulen/Deployify/issues/144)): no subnets, and a `defaultCpu` or `defaultMemory` Fargate doesn't
-  offer. It only checked that the task definition files had a family, containers and a network mode.
+  offer, and `assignPublicIp: true` with the `Ec2` launch type. It only checked that the task definition files had a family, containers
+  and a network mode.
 - On the Kubernetes, OpenShift, Helm, Argo CD and Flux targets, the warning that pods could not be restarted
   after their secrets changed or were restored gives kubectl's reason.
 - AWS ECS: Dapr component files reach the sidecar ([#146](https://github.com/lv3rmeulen/Deployify/issues/146)). `--resources-path`
