@@ -29,6 +29,13 @@ Generates ECS task definition JSON files and registers/updates services via the 
 
 - `serviceConnectNamespace` enables ECS Service Connect so services reach each other by name.
   Without it, inter-service URLs can't be resolved on ECS.
+- `taskDefinitionFamilyPrefix` names the task definition families: a service's family is `{prefix}-{service}`.
+  Families belong to the whole AWS account and region, so the default prefix is the cluster and the Deployify
+  environment (`{clusterName}-{environment}`), which keeps environments in one account apart. Environments must not
+  share a prefix: `destroy` and `prune` deregister every revision of a removed service's family. Older versions named a
+  family after the bare service name; a service moves to its new family on its next deploy, and the old shared
+  family's revisions are left alone. Task definitions carry the same `deployify-managed-by` and `deployify-env`
+  tags as their service.
 - `waitForStable` (default `true`) makes `apply` wait until each service reaches a steady
   state, so a task that crash-loops is reported as a failure instead of a success.
 - `generateHealthChecks` (default `false`) writes a container health check for each service with a

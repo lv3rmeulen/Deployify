@@ -763,7 +763,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         }
     }
 
-    /// <summary>Deregisters every active revision of the task definition family named after the service. Returns how many.</summary>
+    /// <summary>Deregisters every active revision of one task definition family (see <see cref="EcsTaskDefinitionGenerator.Family"/>). Returns how many.</summary>
     public async Task<int> DeregisterTaskDefinitionsAsync(string family, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(

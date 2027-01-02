@@ -616,7 +616,7 @@ public sealed partial class EcsDeploymentTarget(
             var runningArn = await client.GetRunningTaskDefinitionArnAsync(svc.Name, ct);
             var runningFamily = runningArn?.Split('/').LastOrDefault()?.Split(':').FirstOrDefault();
 
-            var kind = runningFamily != svc.Name ? DiffKind.Changed : DiffKind.Unchanged;
+            var kind = runningFamily != EcsTaskDefinitionGenerator.Family(cfg, svc.Name) ? DiffKind.Changed : DiffKind.Unchanged;
             entries.Add(new DiffEntry
             {
                 ServiceName = svc.Name,
@@ -671,8 +671,13 @@ public sealed partial class EcsDeploymentTarget(
         var cfg = GetConfig(config);
         var client = ClientFor(cfg);
         await client.DeleteServiceAsync(service, ct);
-        var revisions = await client.DeregisterTaskDefinitionsAsync(service, ct);
-        logger.LogInformation("Deleted ECS service {Service} and deregistered {Count} task definition revision(s).", service, revisions);
+        var family = EcsTaskDefinitionGenerator.Family(cfg, service);
+        var revisions = await client.DeregisterTaskDefinitionsAsync(family, ct);
+        logger.LogInformation(
+            "Deleted ECS service {Service} and deregistered {Count} revision(s) of task definition family {Family}.",
+            service, revisions, family);
+        // Before families were named per environment, a service's family was its bare name, shared by every
+        // environment in the account. Those revisions may still be another environment's, so they're left alone.
         if (!options.KeepSecrets)
         {
             var path = $"{EcsTaskDefinitionGenerator.SecretsPrefix(cfg)}/{service}";

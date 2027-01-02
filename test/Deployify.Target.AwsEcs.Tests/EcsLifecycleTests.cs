@@ -144,7 +144,7 @@ public sealed class EcsLifecycleTests
     public async Task Delete_RemovesTheService_ItsTaskDefinitions_AndItsSecrets()
     {
         var fake = new FakeProcessRunner()
-            .When(["list-task-definitions"], Ok("""{"taskDefinitionArns":["arn:aws:ecs:us-east-1:1:task-definition/api:6","arn:aws:ecs:us-east-1:1:task-definition/api:7","arn:aws:ecs:us-east-1:1:task-definition/api-gateway:2"]}"""))
+            .When(["list-task-definitions"], Ok("""{"taskDefinitionArns":["arn:aws:ecs:us-east-1:1:task-definition/test-cluster-prod-api:6","arn:aws:ecs:us-east-1:1:task-definition/test-cluster-prod-api:7","arn:aws:ecs:us-east-1:1:task-definition/test-cluster-prod-api-gateway:2"]}"""))
             .When(["get-parameters-by-path"], Ok("""["/deployify/test-cluster/api/DB_PASSWORD"]"""));
 
         await Target(fake).DeleteServiceAsync(Prod(), "api", new DeleteOptions(), Ct);
@@ -153,7 +153,7 @@ public sealed class EcsLifecycleTests
         delete.ShouldContain("--force");
         fake.Calls.Where(c => c.Args.Contains("deregister-task-definition"))
             .Select(c => c.Args[c.Args.ToList().IndexOf("--task-definition") + 1])
-            .ShouldBe(["arn:aws:ecs:us-east-1:1:task-definition/api:6", "arn:aws:ecs:us-east-1:1:task-definition/api:7"]);
+            .ShouldBe(["arn:aws:ecs:us-east-1:1:task-definition/test-cluster-prod-api:6", "arn:aws:ecs:us-east-1:1:task-definition/test-cluster-prod-api:7"]);
         var path = fake.Single("get-parameters-by-path").Args.ToList();
         path[path.IndexOf("--path") + 1].ShouldBe("/deployify/test-cluster/api");
         path.ShouldNotContain("--with-decryption");
