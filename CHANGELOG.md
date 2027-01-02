@@ -575,8 +575,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - Kubernetes manifests and Compose files are written from typed models. The objects are
   unchanged; a few values are quoted differently.
 
+### Deprecated
+
+- `compose.generateMergedFile`. It is ignored now: apply, health-gated rollouts and run-once jobs all need the merged
+  `compose.yml`, so it is always written, and setting the option to `false` logs a warning. It goes away in a later release.
+
 ### Fixed
 
+- Docker Compose: `generateMergedFile: false` no longer makes apply fail with "compose.yml not found"
+  ([#16](https://github.com/lv3rmeulen/Deployify/issues/16)). The merged file is always written; see **Deprecated**.
 - Docker Compose: `deployify validate` no longer fails for every service that has a dependency
   ([#15](https://github.com/lv3rmeulen/Deployify/issues/15)). A per-service compose file named the services it depends on,
   which are in other files, and Compose refuses a file that names a service it doesn't define. Per-service files now leave

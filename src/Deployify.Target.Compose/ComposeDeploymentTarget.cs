@@ -87,10 +87,7 @@ public sealed partial class ComposeDeploymentTarget(
             paths.Add(await _generator.WriteServiceFileAsync(svc, outputDirectory, cfg, ct));
         }
 
-        if (cfg.GenerateMergedFile)
-        {
-            paths.Add(await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct));
-        }
+        paths.Add(await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct));
 
         return paths;
     }
@@ -131,24 +128,21 @@ public sealed partial class ComposeDeploymentTarget(
             }
         }
 
-        // Also validate the merged file
-        if (cfg.GenerateMergedFile)
+        // Also validate the merged file, which apply uses
+        var mergedPath = await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct);
+        if (runner is not null)
         {
-            var mergedPath = await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct);
-            if (runner is not null)
+            var (ok, output) = await runner.ValidateAsync(mergedPath, ct);
+            results.Add(new ValidationResult
             {
-                var (ok, output) = await runner.ValidateAsync(mergedPath, ct);
-                results.Add(new ValidationResult
-                {
-                    ArtifactName = mergedPath,
-                    Errors = ok ? [] : [output]
-                });
-            }
-            else
-            {
-                results.Add(new ValidationResult { ArtifactName = mergedPath, Errors = [] });
-                logger.LogWarning("docker compose not found — skipping config validation.");
-            }
+                ArtifactName = mergedPath,
+                Errors = ok ? [] : [output]
+            });
+        }
+        else
+        {
+            results.Add(new ValidationResult { ArtifactName = mergedPath, Errors = [] });
+            logger.LogWarning("docker compose not found — skipping config validation.");
         }
 
         return results;
@@ -183,10 +177,7 @@ public sealed partial class ComposeDeploymentTarget(
             await _generator.WriteServiceFileAsync(svc, outputDirectory, cfg, ct);
         }
 
-        if (cfg.GenerateMergedFile)
-        {
-            await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct);
-        }
+        await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct);
 
         var desired = services.Select(s => s.Name).ToHashSet();
         var mergedPath = Path.Combine(outputDirectory, "compose.yml");
@@ -197,7 +188,7 @@ public sealed partial class ComposeDeploymentTarget(
 
         if (!File.Exists(mergedPath))
         {
-            return Unknown(desired, "there is no compose.yml to compare (generateMergedFile is off)");
+            return Unknown(desired, "there is no compose.yml to compare");
         }
 
         var runner = Runner(cfg);

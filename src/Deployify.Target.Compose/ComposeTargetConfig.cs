@@ -22,8 +22,8 @@ public sealed class ComposeTargetConfig
     public string OutputPath { get; set; } = "compose-output";
 
     /// <summary>
-    /// Whether to generate a merged compose.yml that includes all services.
-    /// Always written alongside the per-service files.
+    /// Deprecated and ignored: the merged <c>compose.yml</c>, which apply, rollouts and jobs need, is always
+    /// written. Setting it to false logs a warning. It goes away in a later release.
     /// </summary>
     public bool GenerateMergedFile { get; set; } = true;
 

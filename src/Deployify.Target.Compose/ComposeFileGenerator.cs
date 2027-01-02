@@ -35,6 +35,13 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         EnvironmentConfig config,
         ComposeTargetConfig composeConfig, CancellationToken ct = default)
     {
+        if (!composeConfig.GenerateMergedFile && _warned.Add("generateMergedFile"))
+        {
+            logger?.LogWarning(
+                "compose.generateMergedFile is deprecated and ignored: apply, rollouts and jobs all need the merged compose.yml, " +
+                "so it is always written. Remove the setting; it goes away in a later release.");
+        }
+
         var services = new List<ComposeService>();
         var ports = ServicePorts.Assign(manifest, composeConfig.BasePort);
 

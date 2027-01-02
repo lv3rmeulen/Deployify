@@ -1,3 +1,4 @@
+using System.IO;
 using System;
 using System.Linq;
 using System.Threading;
@@ -103,13 +104,22 @@ public sealed class ComposePlanTests : IDisposable
         plan.ToCreate.ShouldBe(["api"]);
     }
 
+    /// <summary>
+    /// generateMergedFile: false made apply impossible: apply, rollouts and jobs all need the merged file (#16).
+    /// It is deprecated and ignored now.
+    /// </summary>
     [Fact]
-    public async Task WithoutAMergedFile_IsUnknown()
+    public async Task GenerateMergedFileFalse_IsIgnored_SoPlanAndApplyWork()
     {
-        var plan = await Target(new FakeProcessRunner()).PlanAsync(
-            Fixtures.SingleService("api"), Fixtures.ComposeConfig(merged: false), _dir.Path, Ct);
+        var fake = Docker(new ProcessResult(0, "", ""));
+        var config = Fixtures.ComposeConfig(merged: false);
 
-        plan.Unknown.ShouldHaveSingleItem().Reason.ShouldContain("generateMergedFile is off");
+        var plan = await Target(fake).PlanAsync(Fixtures.SingleService("api"), config, _dir.Path, Ct);
+        var applied = await Target(fake).ApplyAsync(Fixtures.SingleService("api"), config, _dir.Path, Ct);
+
+        File.Exists(Path.Combine(_dir.Path, "compose.yml")).ShouldBeTrue();
+        plan.Unknown.ShouldBeEmpty();
+        applied.ShouldHaveSingleItem().Success.ShouldBeTrue();
     }
 
     [Fact]
