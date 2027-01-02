@@ -224,15 +224,8 @@ public sealed partial class EcsDeploymentTarget(
 
         var desired = services.Select(s => s.Name).ToHashSet();
         var client = ClientFor(cfg);
-        HashSet<string> running;
-        try
-        {
-            running = [.. await client.GetRunningServiceNamesAsync(ct)];
-        }
-        catch
-        {
-            running = [];
-        }
+        // An error stops the plan: taking it for an empty cluster would list every service as new.
+        HashSet<string> running = [.. await client.GetRunningServiceNamesAsync(ct)];
 
         return new PlanResult
         {
@@ -588,19 +581,8 @@ public sealed partial class EcsDeploymentTarget(
         var client = ClientFor(cfg);
         var entries = new List<DiffEntry>();
 
-        HashSet<string> running;
-        try
-        {
-            running = [.. await client.GetRunningServiceNamesAsync(ct)];
-        }
-        catch
-        {
-            return
-            [
-                .. services
-                    .Select(s => new DiffEntry { ServiceName = s.Name, Kind = DiffKind.Added })
-            ];
-        }
+        // An error stops the diff: taking it for an empty cluster would show every service as new.
+        HashSet<string> running = [.. await client.GetRunningServiceNamesAsync(ct)];
 
         var desired = services.Select(s => s.Name).ToHashSet();
 

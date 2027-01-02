@@ -62,18 +62,21 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
     // ── Running services ──────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The names of the cluster's services. Throws when ECS can't be asked (no credentials, no permission, a missing
+    /// cluster), so an error is never taken for an empty cluster.
+    /// </summary>
     public async Task<IReadOnlyList<string>> GetRunningServiceNamesAsync(CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs("ecs", "list-services", "--cluster", config.ClusterName, "--output", "json"), ct);
         if (exit != 0)
         {
-            logger.LogWarning("ecs list-services failed: {Output}", output);
-            return [];
+            throw new InvalidOperationException($"Failed to list the services of ECS cluster '{config.ClusterName}': {output.Trim()}");
         }
 
         try
         {
-            var doc = JsonDocument.Parse(output);
+            using var doc = JsonDocument.Parse(output);
             return
             [
                 .. doc.RootElement
@@ -83,9 +86,9 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
                     .Select(arn => arn.Split('/').Last()) // ARN → service name
             ];
         }
-        catch
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
-            return [];
+            throw new InvalidOperationException($"Unexpected answer from ecs list-services: {output.Trim()}", ex);
         }
     }
 
@@ -530,32 +533,10 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
     // ── Describe running service ──────────────────────────────────────────────
 
+    /// <summary>The task definition the service runs, or null when there's no such service. Throws when ECS can't be asked.</summary>
     public async Task<string?> GetRunningTaskDefinitionArnAsync(
         string serviceName, CancellationToken ct = default)
-    {
-        var (exit, output) = await RunAsync(BuildArgs(
-            "ecs", "describe-services", "--cluster", config.ClusterName, "--services", serviceName, "--output", "json"), ct);
-        if (exit != 0)
-        {
-            return null;
-        }
-
-        try
-        {
-            var doc = JsonDocument.Parse(output);
-            var services = doc.RootElement.GetProperty("services");
-            if (services.GetArrayLength() == 0)
-            {
-                return null;
-            }
-
-            return services[0].GetProperty("taskDefinition").GetString();
-        }
-        catch
-        {
-            return null;
-        }
-    }
+        => (await DescribeServiceAsync(serviceName, ct))?.TaskDefinition;
 
     // ── Rollout ───────────────────────────────────────────────────────────────
 
