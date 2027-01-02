@@ -58,7 +58,7 @@ deployify init [options]
 | `--gitops-repo` | Config repository the GitOps controller watches (https or ssh URL). |  |
 | `--gitops-branch` | Branch Deployify commits to. | `main` |
 | `--gitops-path` | Folder in the repository for this environment. Default: deployify/{env}. |  |
-| `--ovh-endpoint` | OVHcloud API endpoint: ovh-eu \| ovh-ca \| ovh-us. | `ovh-eu` |
+| `--ovh-endpoint` | OVHcloud API endpoint: ovh-eu \| ovh-ca \| ovh-us. Default: OVH_ENDPOINT at run time, else ovh-eu. |  |
 | `--ovh-project` | OVHcloud Public Cloud project ID. Default: OVH_CLOUD_PROJECT_SERVICE at run time. |  |
 | `--ovh-cluster` | OVHcloud Managed Kubernetes cluster ID. |  |
 | `--openshift-server` | OpenShift API server URL, to log in with a token. Default: the kubeconfig 'oc login' wrote. |  |

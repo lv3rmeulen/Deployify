@@ -840,7 +840,7 @@ public static class EnvCommand
             // context; set ovhcloud.projectId and clusterId.
             DeploymentTargetType.Names.OvhCloud => Sections(
                 ("kubernetes", KubernetesSettings(settings with { KubernetesContext = null })),
-                ("ovhcloud", new OvhCloudTargetConfig { Endpoint = "ovh-eu" })),
+                ("ovhcloud", new OvhCloudTargetConfig())),
             // Deploys to this machine until iis.host is set.
             DeploymentTargetType.Names.Iis => Sections(("iis", new IisTargetConfig())),
             // Set cloudrun.projectId before applying.

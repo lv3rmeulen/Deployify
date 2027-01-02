@@ -74,8 +74,8 @@
     Branch Deployify commits to.
 --gitops-path : String
     Folder in the repository for this environment. Default: deployify/{env}.
---ovh-endpoint : String = ovh-eu
-    OVHcloud API endpoint: ovh-eu | ovh-ca | ovh-us.
+--ovh-endpoint : String
+    OVHcloud API endpoint: ovh-eu | ovh-ca | ovh-us. Default: OVH_ENDPOINT at run time, else ovh-eu.
 --ovh-project : String
     OVHcloud Public Cloud project ID. Default: OVH_CLOUD_PROJECT_SERVICE at run time.
 --ovh-cluster : String
