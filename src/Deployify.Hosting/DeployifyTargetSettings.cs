@@ -24,12 +24,19 @@ internal sealed record DeployifyScheduleAnnotation(string Cron) : IResourceAnnot
 /// </summary>
 internal static class DeployifyTargetSettings
 {
+    /// <summary>
+    /// What Aspire's <c>PublishAsKubernetesService</c> puts on a resource: a callback Deployify can't apply, but warns
+    /// about. By name, so an AppHost without <c>Aspire.Hosting.Kubernetes</c> doesn't get that package from Deployify.
+    /// </summary>
+    private const string KubernetesCustomization = "Aspire.Hosting.Kubernetes.KubernetesServiceCustomizationAnnotation";
+
     public static void Write(ManifestPublishingContext context, IEnumerable<IResource> resources)
     {
         var probes = new JsonObject();
         var replicas = new JsonObject();
         var containerApps = new JsonObject();
         var schedules = new JsonObject();
+        var customizations = new JsonObject();
         foreach (var resource in resources.OrderBy(r => r.Name, StringComparer.Ordinal))
         {
             var own = resource.Annotations.OfType<EndpointProbeAnnotation>().Select(Probe).ToList();
@@ -59,6 +66,11 @@ internal static class DeployifyTargetSettings
 
                 containerApps[resource.Name] = settings.ToManifest();
             }
+
+            if (resource.Annotations.Any(a => a.GetType().FullName == KubernetesCustomization))
+            {
+                customizations[resource.Name] = new JsonArray(AspireCustomizations.Kubernetes);
+            }
         }
 
         var all = new JsonObject();
@@ -80,6 +92,11 @@ internal static class DeployifyTargetSettings
         if (containerApps.Count > 0)
         {
             all[AcaServiceSettings.ManifestKey] = containerApps;
+        }
+
+        if (customizations.Count > 0)
+        {
+            all[AspireCustomizations.ManifestKey] = customizations;
         }
 
         if (all.Count > 0)

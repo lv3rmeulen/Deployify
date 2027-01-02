@@ -604,6 +604,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - Docker Compose: a `compose.projectName` Compose refuses (capitals, dots, spaces) stops the run before Compose runs, with
   a valid name to use instead ([#18](https://github.com/lv3rmeulen/Deployify/issues/18)). `deployify init` suggests a valid
   name made from the environment's (`Staging` becomes `staging`), and fixes up one typed with other characters.
+- Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux: a service the AppHost customizes with Aspire's
+  `PublishAsKubernetesService` gets a warning that Deployify leaves the customization out
+  ([#38](https://github.com/lv3rmeulen/Deployify/issues/38)). Before, it was ignored silently. It needs `AddDeployify()`.
+- Helm, Argo CD and Flux show the warnings about the Kubernetes objects they generate, such as bind mounts that are left
+  out. Before, only the Kubernetes target did.
 - Docker Compose: plan and diff see every container of the project, not only running ones
   ([#17](https://github.com/lv3rmeulen/Deployify/issues/17)). A stopped or crashed service showed as new; it now shows as
   changed ("not running"), since apply starts it. A stopped service no longer in the AppHost now shows as removed. When
