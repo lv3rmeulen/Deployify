@@ -577,6 +577,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: `deployify validate` no longer fails for every service that has a dependency
+  ([#15](https://github.com/lv3rmeulen/Deployify/issues/15)). A per-service compose file named the services it depends on,
+  which are in other files, and Compose refuses a file that names a service it doesn't define. Per-service files now leave
+  `depends_on` out; the merged file, which apply uses, keeps it.
 - Docker Compose: a service's `count` runs that many containers (`deploy.replicas`)
   ([#14](https://github.com/lv3rmeulen/Deployify/issues/14)). Before, Compose always ran one, while `explain` showed the
   count. A count above 1 stops plan for a service that publishes a port on the Docker host, or has a Dapr sidecar: only one

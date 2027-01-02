@@ -204,7 +204,9 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
     private static string RenderServiceFile(ComposeService svc, ComposeTargetConfig cfg)
     {
         var services = new Dictionary<string, ComposeServiceDefinition>(StringComparer.Ordinal);
-        AddService(services, svc, cfg, envFileRef: "./.env");
+        // No depends_on: the services it names are in other files, and Compose refuses a file that names
+        // a service it doesn't define. The merged file, which apply uses, has them.
+        AddService(services, svc, cfg, envFileRef: "./.env", withDependencies: false);
 
         // Declare the named volumes this service uses.
         var volumes = ComposeVolumes.Declared([svc], cfg).ToDictionary(v => v.Key, v => Volume(v.Value), StringComparer.Ordinal);
@@ -286,7 +288,7 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
     private static ComposeVolumeDefinition? Volume(string? driver) => driver is null ? null : new ComposeVolumeDefinition { Driver = driver };
 
     private static void AddService(
-        Dictionary<string, ComposeServiceDefinition> services, ComposeService svc, ComposeTargetConfig cfg, string envFileRef)
+        Dictionary<string, ComposeServiceDefinition> services, ComposeService svc, ComposeTargetConfig cfg, string envFileRef, bool withDependencies = true)
     {
         Dictionary<string, Quoted>? environment = null;
         if (HasEnv(svc) && !cfg.GenerateEnvFile)
@@ -330,7 +332,7 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
             Networks = [cfg.ProjectName],
             // Wait for the container to start. (A service_healthy condition would need an
             // in-container healthcheck command, which most images can't run.)
-            DependsOn = svc.DependsOn.Count > 0
+            DependsOn = withDependencies && svc.DependsOn.Count > 0
                 ? svc.DependsOn.ToDictionary(d => d, _ => new ComposeDependency { Condition = "service_started" }, StringComparer.Ordinal)
                 : null
         };

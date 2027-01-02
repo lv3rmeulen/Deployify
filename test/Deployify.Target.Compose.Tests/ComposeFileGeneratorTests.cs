@@ -383,15 +383,21 @@ public sealed class ComposeFileGeneratorTests
         (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldNotContain("healthcheck:");
     }
 
+    /// <summary>
+    /// A per-service file can't name services it doesn't define: docker compose config refuses it, so validate
+    /// failed for every service with a dependency (#15). The merged file, which apply uses, keeps them.
+    /// </summary>
     [Fact]
-    public async Task WriteServiceFile_ContainsDependsOn_WhenDepsExist()
+    public async Task Dependencies_AreInTheMergedFile_NotInPerServiceFiles()
     {
         using var dir = new TempDir();
         var cfg = Cfg();
         var svcs = await _sut.GenerateAsync(Fixtures.SimpleManifest(), Fixtures.ComposeConfig(), cfg, TestContext.Current.CancellationToken);
         var worker = svcs.Single(s => s.Name == "worker");
         var path = await _sut.WriteServiceFileAsync(worker, dir.Path, cfg, TestContext.Current.CancellationToken);
-        (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldContain("depends_on:");
+        (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldNotContain("depends_on:");
+        var merged = await File.ReadAllTextAsync(await _sut.WriteMergedFileAsync(svcs, dir.Path, cfg, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+        merged.Split("\n  worker:")[1].ShouldContain("depends_on:\n      api:");
     }
 
     [Fact]

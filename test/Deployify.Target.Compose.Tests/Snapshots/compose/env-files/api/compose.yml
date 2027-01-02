@@ -15,9 +15,6 @@ services:
       - ./config:/app/config:ro
     networks:
       - shop
-    depends_on:
-      pg:
-        condition: service_started
 
   api-dapr:
     image: "daprio/daprd:latest"
