@@ -192,7 +192,8 @@ undo what Argo Rollouts changes. Argo Rollouts must be installed in the cluster.
 moves to a HorizontalPodAutoscaler pinned at that count, which Flagger copies for the primary.
 Canary steps become `stepWeights`; Flagger waits the same `interval` after every step, so all
 steps need the same pause. Canary weights need a provider that routes traffic: set
-`targetConfig.flux.flagger.provider` (`nginx`, `istio`, `linkerd`, `gatewayapi:v1`, …). The
+`targetConfig.flux.flagger.provider` (`nginx`, `istio`, `linkerd`, `gatewayapi:v1`, …; not `gatewayapi` together with
+`kubernetes.gateway`, as both would make the service's HTTPRoute). The
 default, `kubernetes`, only does blue-green, which runs `previewPause` worth of checks at
 `flagger.interval` (default `1m`) before promoting. Flagger has no scale-down delay. Flagger must
 be installed in the cluster. Switching an existing service to Flagger recreates its Service,

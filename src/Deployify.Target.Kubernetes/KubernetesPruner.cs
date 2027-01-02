@@ -43,6 +43,12 @@ public static class KubernetesPruner
     /// <summary>The API group of the Secrets Store CSI driver's SecretProviderClass, asked for only when the cluster serves it.</summary>
     internal const string SecretProviderClassApi = "secrets-store.csi.x-k8s.io/v1";
 
+    /// <summary>The Gateway API, which a cluster only serves with its CRDs installed.</summary>
+    internal const string GatewayApi = "gateway.networking.k8s.io/v1";
+
+    /// <summary>HTTPRoutes as kubectl names them, by their full name: another API can have a kind of the same name.</summary>
+    internal const string HttpRoutes = "httproutes.gateway.networking.k8s.io";
+
     /// <summary>
     /// The objects in <paramref name="svc"/>'s namespace that the generated <paramref name="files"/> no
     /// longer contain. Throws when the cluster can't be asked.
@@ -57,6 +63,11 @@ public static class KubernetesPruner
             kinds.Add("routes");
         }
 
+        if (config.Gateway is not null)
+        {
+            kinds.Add(HttpRoutes);
+        }
+
         // Asking a cluster without the CSI driver for SecretProviderClasses fails the whole get.
         if (await kubectl.ServesApiCachedAsync(SecretProviderClassApi, ct))
         {
@@ -64,7 +75,38 @@ public static class KubernetesPruner
         }
 
         var live = await kubectl.GetManagedObjectsInNamespaceJsonAsync(string.Join(",", kinds), svc.Namespace, ct);
-        return Stale(live, Expected(files), svc);
+        var stale = Stale(live, Expected(files), svc);
+        if (config.Gateway is not null || !await kubectl.ServesApiCachedAsync(GatewayApi, ct))
+        {
+            return stale;
+        }
+
+        // Left from when the environment had a Gateway. An account that may not list HTTPRoutes never made one,
+        // and shouldn't need the right to now.
+        try
+        {
+            return [.. stale, .. Stale(await kubectl.GetManagedObjectsInNamespaceJsonAsync(HttpRoutes, svc.Namespace, ct), Expected(files), svc)];
+        }
+        catch (InvalidOperationException)
+        {
+            return stale;
+        }
+    }
+
+    /// <summary>Deletes the HTTPRoutes <paramref name="selector"/> finds, where the cluster has them; as above, without needing the right to when there is no Gateway.</summary>
+    internal static async Task DeleteHttpRoutesAsync(
+        KubectlRunner kubectl, KubernetesTargetConfig config, string namespaceName, string selector, TimeSpan timeout, CancellationToken ct)
+    {
+        try
+        {
+            if (await kubectl.ServesApiCachedAsync(GatewayApi, ct))
+            {
+                await kubectl.DeleteBySelectorAsync(HttpRoutes, namespaceName, selector, timeout, ct);
+            }
+        }
+        catch (InvalidOperationException) when (config.Gateway is null)
+        {
+        }
     }
 
     /// <summary>Deletes the stale objects of <paramref name="svc"/> and returns them.</summary>
@@ -75,7 +117,7 @@ public static class KubernetesPruner
         var stale = await FindAsync(kubectl, svc, files, config, ct);
         foreach (var obj in stale)
         {
-            await kubectl.DeleteAsync(obj.Kind.ToLowerInvariant(), svc.Namespace, obj.Name, ct);
+            await kubectl.DeleteAsync(obj.Kind == "HTTPRoute" ? HttpRoutes : obj.Kind.ToLowerInvariant(), svc.Namespace, obj.Name, ct);
         }
 
         return stale;

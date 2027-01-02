@@ -319,6 +319,10 @@ internal sealed class IngressManifest
     public string Kind => "Ingress";
     public required ObjectMeta Metadata { get; init; }
     public required IngressSpec Spec { get; init; }
+
+    /// <summary>Whether its one host is the one Deployify makes up, which a Helm chart has in its values.</summary>
+    [YamlIgnore]
+    public bool HasGeneratedHost { get; init; }
 }
 
 internal sealed class IngressSpec
@@ -368,6 +372,52 @@ internal sealed class ServiceBackendPort
     public required string Name { get; init; }
 }
 
+/// <summary>A Gateway API HTTPRoute (gateway.networking.k8s.io/v1).</summary>
+internal sealed class HttpRouteManifest
+{
+    public string ApiVersion => "gateway.networking.k8s.io/v1";
+    public string Kind => "HTTPRoute";
+    public required ObjectMeta Metadata { get; init; }
+    public required HttpRouteSpec Spec { get; init; }
+}
+
+internal sealed class HttpRouteSpec
+{
+    public required List<HttpRouteParent> ParentRefs { get; init; }
+    public required List<Quoted> Hostnames { get; init; }
+    public required List<HttpRouteRule> Rules { get; init; }
+}
+
+internal sealed class HttpRouteParent
+{
+    public required Quoted Name { get; init; }
+    public Quoted? Namespace { get; init; }
+    public Quoted? SectionName { get; init; }
+}
+
+internal sealed class HttpRouteRule
+{
+    public required List<HttpRouteMatch> Matches { get; init; }
+    public required List<HttpRouteBackend> BackendRefs { get; init; }
+}
+
+internal sealed class HttpRouteMatch
+{
+    public required HttpRoutePath Path { get; init; }
+}
+
+internal sealed class HttpRoutePath
+{
+    public string Type => "PathPrefix";
+    public required Quoted Value { get; init; }
+}
+
+internal sealed class HttpRouteBackend
+{
+    public required string Name { get; init; }
+    public required int Port { get; init; }
+}
+
 /// <summary>An OpenShift Route (route.openshift.io/v1).</summary>
 internal sealed class RouteManifest
 {
@@ -381,6 +431,9 @@ internal sealed class RouteSpec
 {
     /// <summary>Null lets OpenShift assign the host.</summary>
     public Quoted? Host { get; init; }
+
+    /// <summary>Null for every path.</summary>
+    public Quoted? Path { get; init; }
     public required RouteTargetReference To { get; init; }
     public required RoutePort Port { get; init; }
     public RouteTls? Tls { get; init; }

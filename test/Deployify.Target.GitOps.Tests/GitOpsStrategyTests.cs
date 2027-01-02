@@ -164,4 +164,19 @@ public sealed class GitOpsStrategyTests
         ProgressiveDelivery.FlaggerUnsupportedReason(svc, RolloutStrategies.For(config, "api"), new FlaggerConfig { Provider = "istio" })!
             .ShouldContain("same pause");
     }
+
+    [Theory]
+    [InlineData("gatewayapi:v1", false)]
+    [InlineData("kubernetes", true)]
+    public void Flagger_CantMakeTheHttpRoute_KubernetesGatewayMakes(string provider, bool supported)
+    {
+        var config = new EnvironmentConfig { Rollout = new RolloutConfig { Strategy = RolloutStrategyKind.BlueGreen } };
+        var svc = new Deployify.Target.Kubernetes.KubernetesServiceManifest
+        {
+            ServiceName = "api", Ports = [new() { Name = "http", ContainerPort = 8080 }], Gateway = new() { Name = "public" }
+        };
+
+        (ProgressiveDelivery.FlaggerUnsupportedReason(svc, RolloutStrategies.For(config, "api"), new FlaggerConfig { Provider = provider }) is null)
+            .ShouldBe(supported);
+    }
 }

@@ -56,7 +56,8 @@ public sealed class KubernetesTargetConfig
     public string? IngressBaseDomain { get; set; }
 
     /// <summary>
-    /// Added to the service name in every Ingress and Route host: <c>{service}{suffix}.{domain}</c>.
+    /// Added to the service name in every Ingress, HTTPRoute and Route host: <c>{service}{suffix}.{domain}</c>, and to the
+    /// hosts a service has of its own (<see cref="KubernetesServiceSettings.Hosts"/>).
     /// An environment added with <c>env add --extends</c> gets <c>-{environment}</c> (<c>api-pr-42.example.com</c>),
     /// so it doesn't claim its base's hosts, and the base's <c>*.{domain}</c> wildcard DNS and
     /// certificate still cover it. Lowercase letters, digits and '-', starting with '-'.
@@ -76,6 +77,13 @@ public sealed class KubernetesTargetConfig
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, string>? IngressAnnotations { get; set; }
+
+    /// <summary>
+    /// Expose external HTTP bindings through the Gateway API: an HTTPRoute for each service, attached to a Gateway that
+    /// already exists, instead of an Ingress. Null (the default) generates Ingresses.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KubernetesGatewayConfig? Gateway { get; set; }
 
     /// <summary>Default CPU request for all containers.</summary>
     public string CpuRequest { get; set; } = "100m";
@@ -191,6 +199,31 @@ public sealed class KubernetesTargetConfig
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, KubernetesServiceSettings>? Services { get; set; }
+}
+
+/// <summary>The Gateway the services' HTTPRoutes attach to, under targetConfig["kubernetes"].gateway.</summary>
+public sealed class KubernetesGatewayConfig
+{
+    /// <summary>The Gateway's name. It must already exist; Deployify never creates or changes it.</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>
+    /// The Gateway's namespace. Its listeners must allow routes from the services' namespaces
+    /// (<c>allowedRoutes.namespaces</c>). Null: the namespace of each service.
+    /// </summary>
+    public string? Namespace { get; set; }
+
+    /// <summary>The listener to attach to, such as one for HTTPS only. Null: every listener that takes the host.</summary>
+    public string? SectionName { get; set; }
+
+    /// <summary>
+    /// Whether the Gateway serves HTTPS, which only it knows. It decides the addresses Deployify shows, nothing in the route.
+    /// </summary>
+    public bool Https { get; set; } = true;
+
+    /// <summary><c>{namespace}/{name}</c>, for a service in <paramref name="serviceNamespace"/>.</summary>
+    internal string In(string serviceNamespace)
+        => $"{(string.IsNullOrWhiteSpace(Namespace) ? serviceNamespace : Namespace.Trim())}/{Name.Trim()}";
 }
 
 /// <summary>HTTPS settings for the Ingresses, under targetConfig["kubernetes"].ingressTls.</summary>

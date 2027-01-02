@@ -309,6 +309,28 @@ public sealed class KubernetesResourceSourceTests
         kubectl.Single("logs", "-n", "shop-api", "-l", "app=api,deployify/track=canary");
     }
 
+    [Theory]
+    [InlineData("{}", "https")]
+    [InlineData("""{ "deployify/scheme": "http" }""", "http")]
+    public void Urls_ComeFromHttpRoutesToo(string annotations, string scheme)
+    {
+        var managed = $$"""
+            { "items": [
+              { "kind": "Deployment", "metadata": { "name": "api", "namespace": "team" },
+                "spec": { "replicas": 1, "selector": { "matchLabels": { "app": "api" } }, "template": { "metadata": { "labels": { "app": "api" } } } } },
+              { "kind": "HTTPRoute", "metadata": { "name": "api.2", "namespace": "team", "annotations": {{annotations}} },
+                "spec": { "hostnames": [ "example.com", "www.example.com" ],
+                          "rules": [ { "matches": [ { "path": { "type": "PathPrefix", "value": "/api" } } ], "backendRefs": [ { "name": "api", "port": 8080 } ] } ] } },
+              { "kind": "HTTPRoute", "metadata": { "name": "web", "namespace": "team" },
+                "spec": { "hostnames": [ "example.com" ], "rules": [ { "matches": [ { "path": { "value": "/" } } ], "backendRefs": [ { "name": "web" } ] } ] } } ] }
+            """;
+
+        var (resources, _) = KubernetesResourceMapper.Map(managed, """{ "items": [] }""",
+            new KubernetesTargetConfig { NamespacePrefix = "shop", Namespace = "team" }, Options);
+
+        resources.Single().Urls.Select(u => u.Url).ShouldBe([$"{scheme}://example.com/api", $"{scheme}://www.example.com/api"]);
+    }
+
     [Fact]
     public void Urls_OfADeployment_AreThoseOfTheServicesThatSelectItsPods()
     {

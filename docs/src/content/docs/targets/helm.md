@@ -39,7 +39,8 @@ Init flags: the Kubernetes ones (`--kubernetes-context`, `--kubernetes-namespace
 **Charts.** `generate`, `validate`, `plan` and `diff` write one chart per service to
 `deployify-output/helm/{service}/`. The templates are the same objects `kubectl apply` would get,
 except that the image, replica count, resources and ingress host and class come from `values.yaml`,
-so they can be overridden. `Chart.yaml`'s `version` is `chartVersion`, and with `chartVersionFromContent` that plus a hash of the
+so they can be overridden. The [hosts a service has of its own](/Deployify/targets/kubernetes/#hosts-and-paths-of-your-own),
+which can be several with paths, are in the template. `Chart.yaml`'s `version` is `chartVersion`, and with `chartVersionFromContent` that plus a hash of the
 chart's files as build metadata (`0.1.0+3f2a9c1d04be`), so it changes exactly when the chart does
 (the Secret is left out of the hash, as `helm list` shows the version to anyone who can list releases). Its `appVersion`, which
 `helm history` shows for each revision, is the image's tag, or for an image pinned by digest the

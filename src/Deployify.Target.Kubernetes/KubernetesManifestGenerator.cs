@@ -36,6 +36,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     {
         // Read up front, so a typo fails even for an app with no service to probe.
         var healthCheckType = HealthCheckTypes.Parse(kubernetesConfig.HealthCheckType);
+        CheckGateway(kubernetesConfig);
         foreach (var (name, path) in new[] { ("healthCheckPath", kubernetesConfig.HealthCheckPath), ("healthCheckLivenessPath", kubernetesConfig.HealthCheckLivenessPath) })
         {
             if (path is not null && !path.StartsWith('/'))
@@ -144,7 +145,9 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
 
             svc.Probes = KubernetesProbes.For(name, resource, portsByEndpoint);
 
-            // Ingress — only for an external HTTP binding when a base domain is configured
+            await ApplySettingsAsync(svc, resource, kubernetesConfig, resolver, ct);
+
+            // Ingress — only for an external HTTP binding when a base domain is configured, or the service has hosts of its own
             var externalHttp = resource.Bindings?.Any(b => b.Value.IsHttp && b.Value.IsExternal) == true;
             if (kubernetesConfig.Routes is { Enabled: true } routes)
             {
@@ -153,7 +156,8 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                 {
                     var domain = string.IsNullOrWhiteSpace(routes.BaseDomain) ? kubernetesConfig.IngressBaseDomain : routes.BaseDomain.Trim();
                     svc.HasRoute = true;
-                    svc.RouteHost = string.IsNullOrWhiteSpace(domain) ? null : $"{HostLabel(kubernetesConfig, name)}.{domain}";
+                    svc.Hosts = Hosts(svc, kubernetesConfig, domain);
+                    svc.RouteHost = svc.Hosts.FirstOrDefault()?.Host;
                     // routes.services.{name} wins over routes, setting by setting.
                     var own = routes.For(name);
                     var terminationSetting = own?.Termination is not null ? $"routes.services.{name}.termination" : "routes.termination";
@@ -172,13 +176,37 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                     }
 
                     ApplyRouteTls(svc, resource, terminationSetting);
+                    CheckRouteHosts(svc);
                 }
             }
-            else if (kubernetesConfig.GenerateIngress && externalHttp && kubernetesConfig.IngressBaseDomain is not null)
+            else if (externalHttp && (kubernetesConfig.GenerateIngress || kubernetesConfig.Gateway is not null))
             {
-                svc.HasIngress = true;
-                svc.IngressHost = $"{HostLabel(kubernetesConfig, name)}.{kubernetesConfig.IngressBaseDomain}";
-                ApplyIngressSettings(svc, kubernetesConfig);
+                svc.Hosts = Hosts(svc, kubernetesConfig, kubernetesConfig.IngressBaseDomain);
+                if (svc.Hosts.Count > 0 && kubernetesConfig.Gateway is { } gateway)
+                {
+                    svc.Gateway = gateway;
+                }
+                else if (svc.Hosts.Count > 0)
+                {
+                    svc.HasIngress = true;
+                    svc.IngressHost = OwnHosts(svc) is null ? svc.Hosts[0].Host : null;
+                    ApplyIngressSettings(svc, kubernetesConfig);
+                }
+            }
+
+            if (OwnHosts(svc) is not null && !externalHttp)
+            {
+                throw KubernetesServiceSettings.Invalid(name, "have hosts, but the service has no external HTTP endpoint. Mark one external in the " +
+                                                              "AppHost (WithExternalHttpEndpoints).");
+            }
+
+            if (OwnHosts(svc) is not null && svc.Hosts.Count == 0 && _warned.Add($"hosts:{name}"))
+            {
+                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                    "{Service} has hosts of its own, but isn't served at them: {Reason}", name,
+                    kubernetesConfig.GenerateIngress || kubernetesConfig.Gateway is not null
+                        ? "this environment has an ingressHostSuffix, and no ingressBaseDomain to put its own version of them under."
+                        : "kubernetes.generateIngress is false.");
             }
 
             svc.RestrictedPodSecurity = kubernetesConfig.RestrictedPodSecurity == true;
@@ -207,9 +235,10 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                 }
             }
 
-            await ApplySettingsAsync(svc, resource, kubernetesConfig, resolver, ct);
             results.Add(svc);
         }
+
+        KubernetesHosts.CheckConflicts(results);
 
         foreach (var listed in (kubernetesConfig.Services?.Keys ?? Enumerable.Empty<string>()).Where(s =>
                      !manifest.Resources.Keys.Contains(s, StringComparer.OrdinalIgnoreCase) && _warned.Add($"services:{s}")))
@@ -259,6 +288,58 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
         }
     }
 
+    private static void CheckGateway(KubernetesTargetConfig config)
+    {
+        if (config.Gateway is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(config.Gateway.Name))
+        {
+            throw new InvalidOperationException("kubernetes.gateway needs the name of the Gateway the services' HTTPRoutes attach to.");
+        }
+
+        if (config.Routes is { Enabled: true })
+        {
+            throw new InvalidOperationException(
+                "kubernetes.gateway and OpenShift Routes are both on, and a service is exposed through one of them. Remove kubernetes.gateway, " +
+                "or set routes.enabled to false.");
+        }
+    }
+
+    /// <summary>The hosts the service has of its own, the environment's before the AppHost's, or null when it has none.</summary>
+    private static List<KubernetesHost>? OwnHosts(KubernetesServiceManifest svc)
+        => svc.Settings.Select(s => s.Hosts).LastOrDefault(h => h is not null) is { Count: > 0 } own ? own : null;
+
+    /// <summary>Where the service is served: its own hosts, or the one made up from its name when there is a domain for it.</summary>
+    private static IReadOnlyList<KubernetesHost> Hosts(KubernetesServiceManifest svc, KubernetesTargetConfig config, string? domain)
+        => OwnHosts(svc) is { } own ? KubernetesHosts.Resolve(svc.ServiceName, own, config.IngressHostSuffix, domain)
+            : string.IsNullOrWhiteSpace(domain) ? []
+            : [new KubernetesHost { Host = $"{HostLabel(config, svc.ServiceName)}.{domain}" }];
+
+    /// <summary>What a Route can't do that an Ingress can: it has one host, and with passthrough no path, which the router can't see.</summary>
+    private static void CheckRouteHosts(KubernetesServiceManifest svc)
+    {
+        if (svc.Hosts.Count > 1)
+        {
+            throw KubernetesServiceSettings.Invalid(svc.ServiceName, $"have {svc.Hosts.Count} hosts or paths ({string.Join(", ", svc.Hosts)}), and an " +
+                "OpenShift Route has one. Give this environment one in kubernetes.services, or set routes.enabled to false to use an Ingress.");
+        }
+
+        if (svc.Hosts.Any(h => h.Host.StartsWith('*')))
+        {
+            throw KubernetesServiceSettings.Invalid(svc.ServiceName, $"have the host {svc.Hosts[0].Host}, and Deployify's OpenShift Routes don't take a " +
+                "wildcard.");
+        }
+
+        if (svc.RouteTermination == "passthrough" && svc.Hosts.Any(h => h.Path != "/"))
+        {
+            throw KubernetesServiceSettings.Invalid(svc.ServiceName, $"have the path {svc.Hosts[0].Path}, but its Route is passthrough: the router " +
+                "can't read the path of a request it doesn't decrypt.");
+        }
+    }
+
     /// <summary>
     /// The Ingress's annotations and TLS from ingressAnnotations and ingressTls. With a ClusterIssuer,
     /// cert-manager's annotation makes it get the host a certificate and keep it in the Secret.
@@ -266,6 +347,11 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     private static void ApplyIngressSettings(KubernetesServiceManifest svc, KubernetesTargetConfig config)
     {
         svc.IngressAnnotations = new Dictionary<string, string>(config.IngressAnnotations ?? [], StringComparer.Ordinal);
+        foreach (var (key, value) in svc.Settings.SelectMany(s => s.IngressAnnotations))
+        {
+            svc.IngressAnnotations[key] = value;
+        }
+
         if (config.IngressTls is not { } tls)
         {
             return;

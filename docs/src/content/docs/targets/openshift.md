@@ -80,6 +80,11 @@ than deploy as the pod.
   and the namespace is `{namespacePrefix}-{service}`, so a long service name and prefix can go
   over. OpenShift would then refuse the Route, so `plan` and `generate` stop first and say what to
   shorten.
+- A service's [own host and path](/Deployify/targets/kubernetes/#hosts-and-paths-of-your-own) go in its Route. A Route has one
+  host, so more than one stops `plan`: give the environment one in `kubernetes.services`, or turn Routes off. By default the
+  router refuses a host that a Route in another namespace has, even for another path; services that share a host need
+  `kubernetes.namespace`, or a router that allows it (`namespaceOwnership: InterNamespaceAllowed`). With `edge`, the router
+  serves its default certificate, which must cover the host.
 - `routes.termination`: where TLS ends.
   - `edge` (default): at the router, with its default certificate. The Route goes to the service's
     plain-HTTP endpoint.

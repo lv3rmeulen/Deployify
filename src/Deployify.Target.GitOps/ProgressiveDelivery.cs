@@ -144,6 +144,12 @@ public static class ProgressiveDelivery
             return "Flagger routes traffic through the service's Service, and this service has no port.";
         }
 
+        if (svc.Gateway is not null && flagger.Provider.StartsWith("gatewayapi", StringComparison.OrdinalIgnoreCase))
+        {
+            return "with the gatewayapi provider Flagger makes an HTTPRoute named after the service, which is the one kubernetes.gateway makes. " +
+                   "Use flux.flagger.provider kubernetes, which does blue-green, or a rolling update.";
+        }
+
         if (strategy.Kind == RolloutStrategyKind.BlueGreen)
         {
             return Durations.TryParse(flagger.Interval, out var interval) && interval > TimeSpan.Zero

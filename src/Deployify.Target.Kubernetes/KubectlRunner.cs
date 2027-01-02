@@ -638,6 +638,11 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
         var kinds = config.Routes is { Enabled: true }
             ? "deployments,services,ingresses,routes,configmaps"
             : "deployments,services,ingresses,configmaps";
+        if (config.Gateway is not null)
+        {
+            kinds += "," + KubernetesPruner.HttpRoutes;
+        }
+
         // In a shared namespace (kubernetes.namespace) only that one: listing every namespace, and the
         // Namespace objects, needs rights the account there doesn't have.
         var result = config.SharedNamespace
