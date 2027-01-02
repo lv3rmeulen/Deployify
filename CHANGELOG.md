@@ -635,9 +635,18 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   compared with `Production`, so every service looked like another environment's and nothing was deleted.
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
+- Google Cloud Run: secrets kept in another project (`secrets.gcpSecretManager.projectId`) work
+  ([#131](https://github.com/lv3rmeulen/Deployify/issues/131)). The spec named them by their bare name, which Cloud Run looks up in the
+  service's own project, so the deploy failed. A revision now reads them through an alias that its `run.googleapis.com/secrets`
+  annotation maps to the secret's full name, with the project's number looked up or taken from the new
+  `secrets.gcpSecretManager.projectNumber`. Run-once jobs do the same. See
+  [secrets](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/#secrets).
+=======
 - Google Cloud Run: `allowUnauthenticated: false` takes the Cloud Run Invoker role from `allUsers` again, so services that were open
   close ([#130](https://github.com/lv3rmeulen/Deployify/issues/130)). Before, the role was only ever granted. A grant or removal
   that fails now fails the service's deploy instead of logging a warning, since the service would turn every call away, or stay open.
+>>>>>>> origin/main
 =======
 <<<<<<< HEAD
 =======

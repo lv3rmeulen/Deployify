@@ -81,4 +81,18 @@ public sealed class CloudRunTargetConfig
     /// </summary>
     [JsonIgnore]
     public string? DeployifyEnvironment { get; set; }
+
+    /// <summary>
+    /// The project holding the secrets (<c>secrets.gcpSecretManager.projectId</c>, or <see cref="ProjectId"/>). Not part of the
+    /// config file: filled in from the environment's secret settings.
+    /// </summary>
+    [JsonIgnore]
+    public string? SecretProject { get; set; }
+
+    /// <summary>
+    /// The number of <see cref="SecretProject"/> when it isn't <see cref="ProjectId"/>: a revision names a secret in another
+    /// project by it. Not part of the config file: <c>secrets.gcpSecretManager.projectNumber</c>, or looked up with gcloud.
+    /// </summary>
+    [JsonIgnore]
+    public string? SecretProjectNumber { get; set; }
 }
