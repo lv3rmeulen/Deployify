@@ -376,11 +376,12 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
 
     /// <summary>
     /// Brings up one service from the given compose files without touching its dependencies
-    /// (<c>up -d --no-deps service</c>).
+    /// (<c>up -d --no-deps service</c>); with <paramref name="forceRecreate"/>, recreates it even when
+    /// its configuration is unchanged.
     /// </summary>
     public async Task<(bool Ok, string Output)> UpServiceAsync(
         IReadOnlyList<string> composeFiles, string service, IEnumerable<string>? profiles = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool forceRecreate = false)
     {
         var args = new List<string> { "-p", config.ProjectName };
         args.AddRange(ProfileArgs(profiles));
@@ -389,7 +390,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             args.AddRange(["-f", file]);
         }
 
-        args.AddRange(["up", "-d", "--no-deps", service]);
+        args.AddRange(forceRecreate ? ["up", "-d", "--no-deps", "--force-recreate", service] : ["up", "-d", "--no-deps", service]);
         var result = await RunAsync(args, ct);
         return (result.ExitCode == 0, result.ExitCode == 0 ? result.Stdout : result.Stderr);
     }

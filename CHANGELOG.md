@@ -577,6 +577,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: a Dapr sidecar is recreated with its app during a health-gated rollout and its rollback
+  ([#13](https://github.com/lv3rmeulen/Deployify/issues/13)). The sidecar shares the network of the container it started
+  with, so once the app was replaced on its own, the sidecar and the app couldn't reach each other. A sidecar is now also
+  in its app's Compose profiles: with the `dev` profile, a container started without its sidecar.
 - Docker Compose: a health-gated rollout that changed only a service's config or secrets, and failed, now rolls back its
   environment ([#12](https://github.com/lv3rmeulen/Deployify/issues/12)). The image stays the same in such a rollout, and
   the rollback stopped there, leaving the new environment live.

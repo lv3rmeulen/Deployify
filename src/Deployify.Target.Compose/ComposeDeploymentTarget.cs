@@ -484,6 +484,12 @@ public sealed partial class ComposeDeploymentTarget(
             return new AppliedRevision { ServiceName = service, Success = false, Error = output.Trim() };
         }
 
+        if (manifest.Resources.TryGetValue(service, out var resource) && resource.HasDaprSidecar &&
+            await RecreateSidecarAsync(runner, [mergedPath], service, cfg, ct) is { } sidecarError)
+        {
+            return new AppliedRevision { ServiceName = service, Success = false, Error = sidecarError };
+        }
+
         var containers = await runner.GetServiceContainersAsync(service, ct);
         var container = containers.FirstOrDefault(c => c.Status == "running") ?? containers.FirstOrDefault();
         return container is null
@@ -560,6 +566,12 @@ public sealed partial class ComposeDeploymentTarget(
                 $"Could not bring {service} back up on {ComposeRolloutHealth.Short(previous)}: {output.Trim()}");
         }
 
+        if ((await runner.GetServiceContainersAsync(SidecarName(service), ct)).Count > 0 &&
+            await RecreateSidecarAsync(runner, [.. files, overridePath], service, cfg, ct) is { } sidecarError)
+        {
+            throw new InvalidOperationException($"Brought {service} back up, but not its Dapr sidecar: {sidecarError}");
+        }
+
         logger.LogInformation("Brought {Name} back up on image {Image}.", service, previous);
         return previous; // image IDs are immutable: wait for this very one
     }
@@ -570,6 +582,21 @@ public sealed partial class ComposeDeploymentTarget(
     /// </summary>
     internal static bool SameEnvironment(IReadOnlyList<string>? current, IReadOnlyList<string>? saved)
         => saved is null || (current is not null && current.ToHashSet(StringComparer.Ordinal).SetEquals(saved));
+
+    private static string SidecarName(string service) => $"{service}-dapr";
+
+    /// <summary>
+    /// Recreates a service's Dapr sidecar after the service was brought up on its own. The sidecar shares
+    /// the service's network namespace (<c>network_mode: service:...</c>), which belongs to the container
+    /// it started with: once that container is replaced, the sidecar can't reach the new one. Its own
+    /// configuration is unchanged, so only <c>--force-recreate</c> replaces it. Returns the error, or null.
+    /// </summary>
+    private static async Task<string?> RecreateSidecarAsync(
+        ComposeRunner runner, IReadOnlyList<string> files, string service, ComposeTargetConfig cfg, CancellationToken ct)
+    {
+        var (ok, output) = await runner.UpServiceAsync(files, SidecarName(service), Profiles(cfg), ct, forceRecreate: true);
+        return ok ? null : output.Trim();
+    }
 
     public Task<bool> HasNativeRollbackAsync(EnvironmentConfig config, CancellationToken ct = default)
         => Task.FromResult(false);

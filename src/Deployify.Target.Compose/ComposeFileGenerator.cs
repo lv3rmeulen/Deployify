@@ -533,7 +533,8 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
             Image = $"{DaprConstants.SidecarImage}:{svc.DaprVersion}",
             Command = command,
             Restart = svc.RestartPolicy,
-            Profiles = cfg.GenerateProfiles ? ["prod"] : null,
+            // Wherever its app runs: a sidecar without its app can't start, and an app without its sidecar has no Dapr.
+            Profiles = svc.Profiles.Count > 0 ? [.. svc.Profiles] : null,
             NetworkMode = $"service:{svc.Name}",
             DependsOn = new List<string> { svc.Name }
         };

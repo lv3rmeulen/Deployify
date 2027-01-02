@@ -303,6 +303,20 @@ public sealed class ComposeFileGeneratorTests
         published["pg-public"].ShouldBe("5432:5432/tcp");
     }
 
+    /// <summary>With the dev profile, a container with a Dapr sidecar started without it (#13).</summary>
+    [Fact]
+    public async Task ADaprSidecar_IsInItsAppsProfiles()
+    {
+        var manifest = Containers(("cache", Tcp(6379)));
+        manifest.Resources["cache"].Annotations = new() { ["dapr/enabled"] = "true" };
+        using var dir = new TempDir();
+        var cfg = Cfg(profiles: true);
+        var svcs = await _sut.GenerateAsync(manifest, Fixtures.ComposeConfig(), cfg, TestContext.Current.CancellationToken);
+        var yaml = await File.ReadAllTextAsync(await _sut.WriteMergedFileAsync(svcs, dir.Path, cfg, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+
+        yaml.Split("cache-dapr:")[1].ShouldContain("profiles:\n      - dev\n      - prod");
+    }
+
     [Fact]
     public async Task Explain_SaysWhichPortsArePublished()
     {
