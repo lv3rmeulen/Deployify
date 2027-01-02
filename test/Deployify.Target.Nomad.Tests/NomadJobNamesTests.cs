@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -13,6 +12,7 @@ using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.ResourceSources;
 using Deployify.Core.ServiceLogs;
+using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -197,7 +197,7 @@ public sealed class NomadJobNamesTests
     /// <summary>A namespace with the base's api and pr-42's.</summary>
     private sealed class FakeNomad : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
 
         public List<string> Requests { get; } = [];
 
@@ -207,14 +207,8 @@ public sealed class NomadJobNamesTests
 
         public FakeNomad()
         {
-            using (var l = new TcpListener(IPAddress.Loopback, 0))
-            {
-                l.Start();
-                Address = $"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}";
-            }
-
-            _listener.Prefixes.Add(Address + "/");
-            _listener.Start();
+            _listener = FakeHttpServer.Start(out var address);
+            Address = address;
             _ = Task.Run(LoopAsync);
         }
 

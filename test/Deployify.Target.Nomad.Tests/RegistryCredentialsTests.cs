@@ -3,12 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Deployify.Core.Models;
+using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
@@ -168,20 +168,14 @@ public sealed class RegistryCredentialsTests
 
     private sealed class FakeNomad : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         private readonly string _version;
 
         public FakeNomad(string version)
         {
             _version = version;
-            using (var l = new TcpListener(IPAddress.Loopback, 0))
-            {
-                l.Start();
-                Address = $"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}";
-            }
-
-            _listener.Prefixes.Add(Address + "/");
-            _listener.Start();
+            _listener = FakeHttpServer.Start(out var address);
+            Address = address;
             _ = Task.Run(LoopAsync);
         }
 

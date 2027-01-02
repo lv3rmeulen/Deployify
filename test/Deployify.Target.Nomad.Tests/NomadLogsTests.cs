@@ -3,11 +3,11 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.ServiceLogs;
+using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
@@ -142,7 +142,7 @@ public sealed class NomadLogsTests : IDisposable
     /// <summary>Nomad's job, allocation and client fs/logs endpoints.</summary>
     private sealed class FakeNomadLogs : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
 
         public ConcurrentDictionary<string, string> Routes { get; } = new();
 
@@ -158,14 +158,8 @@ public sealed class NomadLogsTests : IDisposable
 
         public FakeNomadLogs()
         {
-            using (var l = new TcpListener(IPAddress.Loopback, 0))
-            {
-                l.Start();
-                Address = $"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}";
-            }
-
-            _listener.Prefixes.Add(Address + "/");
-            _listener.Start();
+            _listener = FakeHttpServer.Start(out var address);
+            Address = address;
             _ = Task.Run(LoopAsync);
         }
 

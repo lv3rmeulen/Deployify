@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -347,7 +346,7 @@ public sealed class NomadVolumeTests : IDisposable
     /// <summary>The slice of the Nomad API that host volumes and destroy use.</summary>
     private sealed class FakeNomad : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
 
         /// <summary>Host volumes by name, with their state.</summary>
         public Dictionary<string, string> Existing { get; } = new(StringComparer.Ordinal);
@@ -380,14 +379,8 @@ public sealed class NomadVolumeTests : IDisposable
 
         public FakeNomad()
         {
-            using (var l = new TcpListener(IPAddress.Loopback, 0))
-            {
-                l.Start();
-                Address = $"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}";
-            }
-
-            _listener.Prefixes.Add(Address + "/");
-            _listener.Start();
+            _listener = FakeHttpServer.Start(out var address);
+            Address = address;
             _ = Task.Run(LoopAsync);
         }
 

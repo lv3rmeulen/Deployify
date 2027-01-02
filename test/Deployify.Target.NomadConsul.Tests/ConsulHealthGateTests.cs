@@ -2,10 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
-using System.Net.Sockets;
 using System.Text;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
@@ -129,7 +129,7 @@ public sealed class ConsulHealthGateTests
     /// <summary>Answers every request with one status and body, except those in <see cref="Routes"/>, and remembers the last path and query.</summary>
     private sealed class FakeConsul : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
 
         public string Address { get; }
         public string? LastRequest { get; private set; }
@@ -137,14 +137,8 @@ public sealed class ConsulHealthGateTests
 
         public FakeConsul(int status, string body)
         {
-            using (var l = new TcpListener(IPAddress.Loopback, 0))
-            {
-                l.Start();
-                Address = $"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}";
-            }
-
-            _listener.Prefixes.Add(Address + "/");
-            _listener.Start();
+            _listener = FakeHttpServer.Start(out var address);
+            Address = address;
             _ = Task.Run(async () =>
             {
                 while (true)
