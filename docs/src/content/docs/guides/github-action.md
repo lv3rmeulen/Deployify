@@ -143,6 +143,8 @@ On Nomad and Nomad + Consul each PR environment gets a `jobPrefix` of its own, s
 On Azure Container Apps it gets an `appPrefix` of its own, so `pr-42` runs the apps `pr-42-{service}` in the
 base's resource group and Container Apps environment, next to the base's apps, with Key Vault secrets of
 its own.
+On Google Cloud Run it gets a `servicePrefix` of its own, so `pr-42` runs the services `pr-42-{service}` in the
+base's project and region, next to the base's services, with Secret Manager secrets of its own.
 
 `preview` runs `deployify ci` against it and comments where the preview is. `preview-cleanup` runs
 `deployify destroy --auto-approve --volumes`, which takes the environment's data with it.

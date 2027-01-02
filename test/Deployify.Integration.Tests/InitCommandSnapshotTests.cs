@@ -252,6 +252,7 @@ public sealed class InitCommandSnapshotTests : IDisposable
                 Text("prod");
                 Text("subnet-a, subnet-b");
                 Text("sg-1");
+                Text("y"); // public IP
                 Text("arn:aws:iam::1:role/exec");
                 break;
 
@@ -317,7 +318,7 @@ public sealed class InitCommandSnapshotTests : IDisposable
             "Host" => 2, // hosts (this machine), folder
             "OpenShift" => 4, // server (oc login's kubeconfig), context, namespace prefix, route domain
             "Compose" => 2,
-            "AwsEcs" => 6,
+            "AwsEcs" => 7,
             "AzureContainerApps" => 4,
             "CloudRun" => 3,
             "NomadConsul" => 7,
