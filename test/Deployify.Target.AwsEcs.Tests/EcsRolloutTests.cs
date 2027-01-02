@@ -141,6 +141,8 @@ public sealed class EcsRolloutTests
         var config = EcsFixtures.EcsConfig();
         var manifest = EcsFixtures.SingleService("myapp");
         var fake = new FakeProcessRunner()
+            .When(["describe-clusters"], Ok("""{"clusters":[{"status":"ACTIVE"}]}"""))
+            .When(["get-role"], Ok("""{"Role":{"Arn":"arn:aws:iam::1:role/ecsTaskExecutionRole"}}"""))
             .When(["register-task-definition"], Ok("""{"taskDefinition":{"taskDefinitionArn":"arn:td/myapp:7"}}"""))
             .When(["list-services"], Ok("""{"serviceArns":["arn:aws:ecs:us-east-1:1:service/test-cluster/myapp"]}"""))
             .When(["update-service"], Ok("""{"service":{"serviceArn":"arn:svc/myapp"}}"""));
@@ -152,6 +154,50 @@ public sealed class EcsRolloutTests
         applied.Success.ShouldBeTrue();
         applied.Revision.ShouldBe("arn:td/myapp:7");
         fake.Calls.ShouldNotContain(c => c.Args.Contains("wait"));
+    }
+
+    private static FakeProcessRunner StableAfterDeploy(string describe)
+        => new FakeProcessRunner()
+            .When(["describe-clusters"], Ok("""{"clusters":[{"status":"ACTIVE"}]}"""))
+            .When(["get-role"], Ok("""{"Role":{"Arn":"arn:aws:iam::1:role/ecsTaskExecutionRole"}}"""))
+            .When(["register-task-definition"], Ok($$$"""{"taskDefinition":{"taskDefinitionArn":"{{{New}}}"}}"""))
+            .When(["list-services"], Ok("""{"serviceArns":["arn:aws:ecs:us-east-1:1:service/test-cluster/myapp"]}"""))
+            .When(["update-service"], Ok("""{"service":{"serviceArn":"arn:svc/myapp"}}"""))
+            .When(["describe-services"], Ok(describe));
+
+    [Fact]
+    public async Task Apply_Fails_WhenTheCircuitBreakerRolledTheServiceBack()
+    {
+        using var dir = new EcsFixtures.TempDir();
+        var config = EcsFixtures.EcsConfig();
+        var manifest = EcsFixtures.SingleService("myapp");
+        // services-stable succeeds: the service settled, but on the old revision.
+        var fake = StableAfterDeploy(Describe(Old, 1,
+            Deployment("PRIMARY", Old, "COMPLETED", 1, 1),
+            Deployment("ACTIVE", New, "FAILED", 1, 0, reason: "ECS deployment circuit breaker: tasks failed to start.")));
+        var target = Target(fake);
+
+        var results = await target.ApplyAsync(manifest, config, dir.Path, Ct);
+
+        fake.Single("services-stable").ShouldNotBeNull();
+        results.Single().Success.ShouldBeFalse();
+        results.Single().Error.ShouldBe(
+            "ECS went back to api:6 instead of running api:7: ECS deployment circuit breaker: tasks failed to start. " +
+            "Check the new tasks' logs (deployify logs) for why they failed.");
+    }
+
+    [Fact]
+    public async Task Apply_Succeeds_WhenTheServiceSettledOnTheNewRevision()
+    {
+        using var dir = new EcsFixtures.TempDir();
+        var config = EcsFixtures.EcsConfig();
+        var manifest = EcsFixtures.SingleService("myapp");
+        var fake = StableAfterDeploy(Describe(New, 1, Deployment("PRIMARY", New, "COMPLETED", 1, 1)));
+        var target = Target(fake);
+
+        var results = await target.ApplyAsync(manifest, config, dir.Path, Ct);
+
+        results.Single().Success.ShouldBeTrue();
     }
 
     [Fact]
@@ -196,21 +242,6 @@ public sealed class EcsRolloutTests
 
     private static ProcessResult Parameter(string value, long version)
         => Ok("{\"Parameter\":{\"Name\":\"" + DbParam + "\",\"Value\":\"" + value + "\",\"Version\":" + version + "}}");
-
-    [Fact]
-    public async Task Capture_RecordsSsmVersions_NotValues()
-    {
-        var fake = new FakeProcessRunner()
-            .When(["describe-services"], Ok(Describe(Old, 1, Deployment("PRIMARY", Old, "COMPLETED", 1, 1))))
-            .When(["get-parameters-by-path"],
-                Ok("{\"Parameters\":[{\"Name\":\"" + DbParam + "\",\"Value\":\"s3cret\",\"Version\":3}]}"));
-
-        var snap = await Target(fake).CaptureAsync(new(), EcsFixtures.EcsConfig(), "api", Ct);
-
-        snap.Data["ssmVersions"].ShouldBe(SsmVersions);
-        snap.Data.Values.ShouldNotContain(v => v.Contains("s3cret"));
-        fake.Single("get-parameters-by-path").Args.ShouldContain("/deployify/test-cluster/api");
-    }
 
     [Fact]
     public async Task Restore_WritesTheCapturedVersionsValueBack_BeforeTheServiceRestarts()

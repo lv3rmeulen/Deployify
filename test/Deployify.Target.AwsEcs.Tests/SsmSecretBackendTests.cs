@@ -37,6 +37,19 @@ internal sealed class FakeSsm : ISsmParameterClient
         Parameters[name] = (value, version);
         return Task.FromResult(version);
     }
+
+    public List<string> Deletes { get; } = [];
+
+    public Task DeleteParametersAsync(IReadOnlyList<string> names, CancellationToken ct = default)
+    {
+        foreach (var name in names)
+        {
+            Deletes.Add(name);
+            Parameters.Remove(name);
+        }
+
+        return Task.CompletedTask;
+    }
 }
 
 public sealed class SsmSecretBackendTests
@@ -82,12 +95,12 @@ public sealed class SsmSecretBackendTests
         var config = Config();
         var ssm = new FakeSsm();
 
-        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(config), config, Cfg(), ssm, TestContext.Current.CancellationToken);
+        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(config), config, Cfg(), ssm, null, TestContext.Current.CancellationToken);
 
-        ssm.Parameters["/deployify/shop/api/DB_PASSWORD"].ShouldBe((Secret, 1L));
+        ssm.Parameters["/deployify/shop/api/r1/DB_PASSWORD"].ShouldBe((Secret, 1L));
         var reference = config.Secrets.References["api/DB_PASSWORD"];
         reference.Backend.ShouldBe(SecretBackendType.Ssm);
-        reference.Location.ShouldBe("/deployify/shop/api/DB_PASSWORD");
+        reference.Location.ShouldBe("/deployify/shop/api/r1/DB_PASSWORD");
         reference.Version.ShouldBe("1");
     }
 
@@ -96,26 +109,27 @@ public sealed class SsmSecretBackendTests
     {
         var ssm = new FakeSsm();
         var config = Config();
-        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(config), config, Cfg(), ssm, TestContext.Current.CancellationToken);
-        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(config), config, Cfg(), ssm, TestContext.Current.CancellationToken);
+        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(config), config, Cfg(), ssm, null, TestContext.Current.CancellationToken);
+        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(config), config, Cfg(), ssm, null, TestContext.Current.CancellationToken);
 
         ssm.Puts.Count.ShouldBe(1);
 
         var rotated = Config(secret: "R0tated-pw");
-        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(rotated), rotated, Cfg(), ssm, TestContext.Current.CancellationToken);
+        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(rotated), rotated, Cfg(), ssm, null, TestContext.Current.CancellationToken);
         ssm.Puts.Count.ShouldBe(2);
-        rotated.Secrets.References["api/DB_PASSWORD"].Version.ShouldBe("2");
+        rotated.Secrets.References["api/DB_PASSWORD"].Location.ShouldBe("/deployify/shop/api/r2/DB_PASSWORD");
+        rotated.Secrets.References["api/DB_PASSWORD"].Version.ShouldBe("1");
     }
 
     [Fact]
-    public async Task Sync_InlineBackend_KeepsOldBehaviour()
+    public async Task Sync_InlineBackend_WritesRevisions_ButRecordsNoReferences()
     {
         var ssm = new FakeSsm();
         var config = Config(SecretBackendType.Inline);
-        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(config), config, Cfg(), ssm, TestContext.Current.CancellationToken);
-        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(config), config, Cfg(), ssm, TestContext.Current.CancellationToken);
+        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(config), config, Cfg(), ssm, null, TestContext.Current.CancellationToken);
+        await EcsDeploymentTarget.SyncSecretsAsync(await ApiAsync(config), config, Cfg(), ssm, null, TestContext.Current.CancellationToken);
 
-        ssm.Puts.Count.ShouldBe(2);
+        ssm.Puts.Count.ShouldBe(1);
         config.Secrets.References.ShouldBeEmpty();
     }
 
@@ -131,7 +145,7 @@ public sealed class SsmSecretBackendTests
 
             var json = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
             json.ShouldNotContain(Secret);
-            json.ShouldContain("/deployify/shop/api/DB_PASSWORD");
+            json.ShouldContain("/deployify/shop/api/@@deployify-secrets-rev@@/DB_PASSWORD");
         }
         finally
         {

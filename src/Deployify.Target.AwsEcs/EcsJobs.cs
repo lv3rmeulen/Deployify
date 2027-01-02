@@ -42,13 +42,21 @@ public sealed partial class EcsDeploymentTarget : IJobTarget
         try
         {
             var path = await _generator.WriteTaskDefinitionAsync(svc, request.Config, cfg, Path.Combine(request.OutputDirectory, "jobs"), ct);
+            await client.EnsureClusterAsync(ct);
             var taskDefinition = await RegisterTaskDefinitionAsync(svc, request.Config, cfg, client, path, ct);
 
-            // A service of this name (from when the job ran as one) would keep running it.
-            if (await client.DescribeServiceAsync(svc.Name, ct) is { Status: "ACTIVE" })
+            // A service of this name (from when the job ran as one) would keep running it. Only one that Deployify made
+            // for this environment is removed: any other isn't this job's to delete.
+            var (active, managed) = await client.DescribeOwnershipAsync(svc.Name, ct);
+            if (active && managed is not null && (managed.Environment == cfg.DeployifyEnvironment || cfg.DeployifyEnvironment is null))
             {
                 await client.DeleteServiceAsync(svc.Name, ct);
                 request.OnProgress?.Invoke($"removed ECS service {svc.Name} from when it ran as a service");
+            }
+            else if (active)
+            {
+                request.OnProgress?.Invoke(
+                    $"note: ECS service {svc.Name} isn't Deployify's for this environment, so it's left running next to the job");
             }
 
             // ECS allows 36 characters in startedBy.
