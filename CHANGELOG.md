@@ -933,6 +933,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   and run-once jobs on Container Apps no longer always fail.
 - `deployify dashboard` nests pods and Nomad allocations under their service. The Aspire dashboard goes by
   the `resource.parentName` property, which Deployify didn't send, so each was a row of its own.
+- AWS ECS: with the `Ssm` secret backend, a task definition revision reads the secrets it was registered with
+  ([#150](https://github.com/lv3rmeulen/Deployify/issues/150)). Parameters were overwritten in place, and ECS can't pin a version, so
+  tasks ECS started later ran with the newest values: **when the circuit breaker rolled a deploy back, the old code started with the
+  new secrets**, and the rollback failed too if a secret was what broke it. Each set of values now gets a path of its own,
+  `{secretsPrefix}/{service}/r{n}/{VAR}`; the newest five are kept, plus any a running deployment reads. Parameters from earlier
+  versions are left as they are.
 - The page `deployify dashboard --launch` opens no longer now and then stays on a loading spinner. The
   resource server refused the dashboard's interactions call, which the dashboard could take for a lost
   connection, depending on timing; it now keeps that call open.

@@ -198,21 +198,6 @@ public sealed class EcsRolloutTests
         => Ok("{\"Parameter\":{\"Name\":\"" + DbParam + "\",\"Value\":\"" + value + "\",\"Version\":" + version + "}}");
 
     [Fact]
-    public async Task Capture_RecordsSsmVersions_NotValues()
-    {
-        var fake = new FakeProcessRunner()
-            .When(["describe-services"], Ok(Describe(Old, 1, Deployment("PRIMARY", Old, "COMPLETED", 1, 1))))
-            .When(["get-parameters-by-path"],
-                Ok("{\"Parameters\":[{\"Name\":\"" + DbParam + "\",\"Value\":\"s3cret\",\"Version\":3}]}"));
-
-        var snap = await Target(fake).CaptureAsync(new(), EcsFixtures.EcsConfig(), "api", Ct);
-
-        snap.Data["ssmVersions"].ShouldBe(SsmVersions);
-        snap.Data.Values.ShouldNotContain(v => v.Contains("s3cret"));
-        fake.Single("get-parameters-by-path").Args.ShouldContain("/deployify/test-cluster/api");
-    }
-
-    [Fact]
     public async Task Restore_WritesTheCapturedVersionsValueBack_BeforeTheServiceRestarts()
     {
         string? written = null;

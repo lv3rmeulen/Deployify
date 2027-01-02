@@ -804,16 +804,50 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         var names = string.IsNullOrWhiteSpace(output) || output.Trim() == "null"
             ? []
             : JsonSerializer.Deserialize<List<string>>(output) ?? [];
+        await DeleteParametersAsync(names, ct);
+        return names.Count;
+    }
+
+    /// <inheritdoc />
+    public async Task DeleteParametersAsync(IReadOnlyList<string> names, CancellationToken ct = default)
+    {
+        // delete-parameters takes at most 10 names per call.
         foreach (var batch in names.Chunk(10))
         {
-            var (dExit, dOutput) = await RunAsync(BuildArgs(["ssm", "delete-parameters", "--names", .. batch, "--output", "json"]), ct);
-            if (dExit != 0)
+            var (exit, output) = await RunAsync(BuildArgs(["ssm", "delete-parameters", "--names", .. batch, "--output", "json"]), ct);
+            if (exit != 0)
             {
-                throw new InvalidOperationException($"Failed to delete SSM parameters under {path}: {dOutput.Trim()}");
+                throw new InvalidOperationException($"Failed to delete SSM parameters {string.Join(", ", batch)}: {output.Trim()}");
             }
         }
+    }
 
-        return names.Count;
+    /// <summary>
+    /// The <c>valueFrom</c> of every secret in a task definition's containers (<c>ecs describe-task-definition</c>). Throws
+    /// when ECS can't be asked.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetTaskDefinitionSecretSourcesAsync(string taskDefinitionArn, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "ecs", "describe-task-definition", "--task-definition", taskDefinitionArn, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to describe task definition {taskDefinitionArn}: {output.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        var containers = doc.RootElement.GetProperty("taskDefinition").TryGetProperty("containerDefinitions", out var c) &&
+                         c.ValueKind == JsonValueKind.Array
+            ? c.EnumerateArray()
+            : default;
+        return
+        [
+            .. containers
+                .Where(x => x.TryGetProperty("secrets", out var s) && s.ValueKind == JsonValueKind.Array)
+                .SelectMany(x => x.GetProperty("secrets").EnumerateArray())
+                .Select(s => s.TryGetProperty("valueFrom", out var v) ? v.GetString() : null)
+                .OfType<string>()
+        ];
     }
 
     /// <summary>Port mappings (name → port) per service, used for Service Connect.</summary>

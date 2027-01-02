@@ -120,28 +120,67 @@ public sealed partial class EcsDeploymentTarget(
     }
 
     /// <summary>
-    /// Stores a service's secret env vars as SecureStrings. With the ssm backend, unchanged
-    /// values aren't rewritten and each parameter's version is recorded in the state file.
+    /// Stores a service's secret env vars as SecureStrings, in a revision of their own (see
+    /// <see cref="EcsSecretRevisions"/>), and returns the revision its task definition must read; null when it has no
+    /// secrets. With the ssm backend, each parameter's location and version is recorded in the state file.
     /// </summary>
-    internal static async Task SyncSecretsAsync(
-        EcsService svc, EnvironmentConfig config, EcsTargetConfig cfg, ISsmParameterClient client, CancellationToken ct)
+    internal static async Task<int?> SyncSecretsAsync(
+        EcsService svc, EnvironmentConfig config, EcsTargetConfig cfg, ISsmParameterClient client,
+        IReadOnlySet<int>? inUse, CancellationToken ct)
     {
-        foreach (var (key, value) in svc.SecretEnv)
+        if (svc.SecretEnv.Count == 0)
         {
-            var name = EcsTaskDefinitionGenerator.SecretParameterName(cfg, svc.Name, key);
-            if (!config.Secrets.IsExternal)
+            return null;
+        }
+
+        var secrets = svc.SecretEnv.ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.Ordinal);
+        var (revision, versions) = await EcsSecretRevisions.StageAsync(client, cfg, svc.Name, secrets, inUse, ct);
+        if (config.Secrets.IsExternal)
+        {
+            foreach (var (key, version) in versions)
             {
-                await client.PutSecureStringParameterAsync(name, value.ToString(), ct);
-                continue;
+                config.Secrets.References[$"{svc.Name}/{key}"] = new SecretReference
+                {
+                    Backend = SecretBackendType.Ssm,
+                    Location = EcsSecretRevisions.ParameterName(cfg, svc.Name, revision, key),
+                    Version = version.ToString(CultureInfo.InvariantCulture)
+                };
+            }
+        }
+
+        return revision;
+    }
+
+    /// <summary>
+    /// The secret revisions the service's current deployments read, so staging a new one never deletes them. Null when
+    /// they can't be read; then nothing is deleted.
+    /// </summary>
+    private async Task<IReadOnlySet<int>?> SecretRevisionsInUseAsync(EcsCliClient client, EcsTargetConfig cfg, string service, CancellationToken ct)
+    {
+        try
+        {
+            var status = await client.DescribeServiceAsync(service, ct);
+            var taskDefinitions = status is null
+                ? []
+                : status.Deployments.Select(d => d.TaskDefinition).Append(status.TaskDefinition).OfType<string>().Distinct().ToList();
+            var inUse = new HashSet<int>();
+            foreach (var arn in taskDefinitions)
+            {
+                foreach (var source in await client.GetTaskDefinitionSecretSourcesAsync(arn, ct))
+                {
+                    if (EcsSecretRevisions.RevisionOf(cfg, service, source) is { } revision)
+                    {
+                        inUse.Add(revision);
+                    }
+                }
             }
 
-            var (version, _) = await SsmSecrets.PutIfChangedAsync(client, name, new SensitiveValue(value.ToString()), ct);
-            config.Secrets.References[$"{svc.Name}/{key}"] = new SecretReference
-            {
-                Backend = SecretBackendType.Ssm,
-                Location = name,
-                Version = version.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            };
+            return inUse;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Could not read which secrets {Service} runs with ({Message}); old secret revisions are kept.", service, ex.Message);
+            return null;
         }
     }
 
@@ -336,9 +375,13 @@ public sealed partial class EcsDeploymentTarget(
                     registerPath = pinnedPath;
                 }
             }
-            else
+            else if (await SyncSecretsAsync(svc, config, cfg, client, await SecretRevisionsInUseAsync(client, cfg, svc.Name, ct), ct) is { } revision)
             {
-                await SyncSecretsAsync(svc, config, cfg, client, ct);
+                // The file names the secrets' revision with a placeholder: register a copy that names this one.
+                pinnedPath = Path.Combine(Path.GetTempPath(), $"deployify-taskdef-{svc.Name}-{Guid.NewGuid():N}.json");
+                var pinned = EcsSecretRevisions.Fill(await File.ReadAllTextAsync(taskDefPath, ct), revision);
+                await File.WriteAllTextAsync(pinnedPath, pinned, new System.Text.UTF8Encoding(false), ct);
+                registerPath = pinnedPath;
             }
 
             var arn = await client.RegisterTaskDefinitionAsync(registerPath, ct);
@@ -371,13 +414,8 @@ public sealed partial class EcsDeploymentTarget(
         {
             [DesiredCountKey] = status.DesiredCount.ToString(CultureInfo.InvariantCulture)
         };
-        // With Secrets Manager each task definition revision is pinned to its secret version,
-        // so going back to the previous revision is enough.
-        if (!UsesSecretsManager(config) && await CaptureSsmVersionsAsync(client, cfg, service, ct) is { } versions)
-        {
-            data[SsmVersionsKey] = versions;
-        }
-
+        // Each task definition revision reads its own secrets (a pinned Secrets Manager version, or an SSM revision that
+        // is never overwritten), so going back to the previous revision brings its secrets back too.
         return new ServiceSnapshot
         {
             ServiceName = service,
@@ -471,31 +509,9 @@ public sealed partial class EcsDeploymentTarget(
     private const string SsmVersionsKey = "ssmVersions";
 
     /// <summary>
-    /// The version of every SSM parameter under the service's secrets path, as JSON. Versions
-    /// only, never values, so it can go in the journal. Null when there are none or they can't be read.
-    /// </summary>
-    private async Task<string?> CaptureSsmVersionsAsync(
-        EcsCliClient client, EcsTargetConfig cfg, string service, CancellationToken ct)
-    {
-        try
-        {
-            var parameters = await client.GetParametersByPathAsync(
-                $"{EcsTaskDefinitionGenerator.SecretsPrefix(cfg)}/{service}", ct);
-            return parameters.Count == 0
-                ? null
-                : JsonSerializer.Serialize(parameters.ToDictionary(kv => kv.Key, kv => kv.Value.Version));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning("Could not read the SSM parameters of {Name} ({Message}); a rollback will not restore them.",
-                service, ex.Message);
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Writes each parameter's captured version back as its newest version. SSM keeps the last
-    /// 100 versions of a parameter, so this works from a later process too.
+    /// Snapshots from earlier versions, which overwrote SSM parameters in place, recorded each parameter's version:
+    /// writes each one's captured version back as its newest version. SSM keeps the last 100 versions of a parameter,
+    /// so this works from a later process too. New snapshots don't record them (see <see cref="EcsSecretRevisions"/>).
     /// </summary>
     private async Task RestoreSsmVersionsAsync(EcsCliClient client, ServiceSnapshot snapshot, CancellationToken ct)
     {

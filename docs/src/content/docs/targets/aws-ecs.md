@@ -38,6 +38,13 @@ Generates ECS task definition JSON files and registers/updates services via the 
   `"secrets": { "backend": "SecretsManager" }` they go to one Secrets Manager secret per service
   instead; `secretsKmsKeyId` picks the KMS key. See
   [secret backends](/Deployify/guides/parameters-and-secrets/#secret-backends-keeping-values-out-of-output-and-state).
+- Each task definition revision reads the secrets it was registered with, also when ECS starts its tasks later (the
+  circuit breaker going back to it, a task replaced after a host failure). ECS can't pin an SSM parameter to a version,
+  so each new set of values gets a path of its own, `{secretsPrefix}/{service}/r{n}/{VAR}`, and is never overwritten;
+  unchanged values reuse their revision. The newest five revisions are kept, plus any a running deployment reads.
+  Parameters under `{secretsPrefix}/{service}/{VAR}`, from earlier versions, are left as they are. Besides
+  `ssm:PutParameter`, whoever deploys needs `ssm:GetParametersByPath`, `ssm:DeleteParameters` and
+  `ecs:DescribeTaskDefinition`. With Secrets Manager each revision is pinned to its secret's version instead.
 - In CI, leave `awsProfile` empty and sign in with OIDC. See [signing in from CI](/Deployify/guides/ci-cloud-sign-in/).
 - The CloudWatch log group is created automatically (`awslogs-create-group`); the execution
   role needs `logs:CreateLogGroup`.
