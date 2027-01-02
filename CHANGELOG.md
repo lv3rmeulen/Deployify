@@ -634,6 +634,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   ([#143](https://github.com/lv3rmeulen/Deployify/issues/143)). Before, a long-running process such as the control plane kept the
   failure, and every later plan or apply in that project stopped until it restarted.
 <<<<<<< HEAD
+- Google Cloud Run: a run-once job canceled with Ctrl+C, a canceled CI job or a lost state lock cancels its execution
+  ([#138](https://github.com/lv3rmeulen/Deployify/issues/138)). Before, the migration went on running with nobody watching it.
+=======
+<<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed
   ([#136](https://github.com/lv3rmeulen/Deployify/issues/136)). A rollback only moves the traffic, so the spec label still matched,
@@ -646,6 +650,7 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   from 0% to 100% at the promotion. It now comes from the live split when it isn't known, and a step that can't tell fails.
 >>>>>>> origin/main
 =======
+>>>>>>> origin/main
 - Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
   `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
   compared with `Production`, so every service looked like another environment's and nothing was deleted.
