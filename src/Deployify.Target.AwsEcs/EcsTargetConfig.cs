@@ -29,6 +29,14 @@ public sealed class EcsTargetConfig
     public List<string> SecurityGroupIds { get; set; } = [];
 
     /// <summary>
+    /// Whether tasks get a public IP. Only needed in public subnets without a NAT gateway, where a task can't pull
+    /// its image otherwise. ECS only gives Fargate tasks one, so it can't be true with the Ec2 launch type.
+    /// Null keeps what earlier versions did: a public IP for every Fargate task, with a warning. <c>deployify init</c>
+    /// writes <c>false</c> unless asked.
+    /// </summary>
+    public bool? AssignPublicIp { get; set; }
+
+    /// <summary>
     /// IAM role ARN for task execution (pulling images, writing logs).
     /// If null, deployify will look for ecsTaskExecutionRole in the account.
     /// </summary>

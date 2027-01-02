@@ -15,6 +15,7 @@ Generates ECS task definition JSON files and registers/updates services via the 
     "launchType": "Fargate",
     "subnetIds": ["subnet-abc123"],
     "securityGroupIds": ["sg-abc123"],
+    "assignPublicIp": false,
     "executionRoleArn": "arn:aws:iam::123456789:role/ecsTaskExecutionRole",
     "taskRoleArn": "arn:aws:iam::123456789:role/ecsTaskRole",
     "logGroupName": "/ecs/myapp",
@@ -27,6 +28,11 @@ Generates ECS task definition JSON files and registers/updates services via the 
 }
 ```
 
+- `assignPublicIp` gives tasks a public IP. Leave it `false` for tasks in private subnets, which reach the internet
+  (and pull their images) through a NAT gateway or VPC endpoints. Set it to `true` only in public subnets without a NAT
+  gateway, where a task couldn't pull its image otherwise; the security group is then all that keeps the tasks off the
+  internet. ECS only gives Fargate tasks a public IP, so `true` can't go with `"launchType": "Ec2"`. `deployify init`
+  writes `false`; an environment without the setting gets public IPs on Fargate, with a warning, as in earlier versions.
 - `serviceConnectNamespace` enables ECS Service Connect so services reach each other by name.
   Without it, inter-service URLs can't be resolved on ECS.
 - `waitForStable` (default `true`) makes `apply` wait until each service reaches a steady
@@ -42,7 +48,7 @@ Generates ECS task definition JSON files and registers/updates services via the 
 - The CloudWatch log group is created automatically (`awslogs-create-group`); the execution
   role needs `logs:CreateLogGroup`.
 
-Init flags: `--ecs-region`, `--ecs-cluster`, `--ecs-profile`, `--ecs-subnets`, `--ecs-security-groups`, `--ecs-execution-role`
+Init flags: `--ecs-region`, `--ecs-cluster`, `--ecs-profile`, `--ecs-subnets`, `--ecs-security-groups`, `--ecs-execution-role`, `--ecs-assign-public-ip`
 
 Requires the [AWS CLI](https://aws.amazon.com/cli/) on `PATH`.
 
