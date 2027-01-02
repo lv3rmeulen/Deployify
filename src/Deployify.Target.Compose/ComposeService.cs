@@ -41,7 +41,14 @@ public sealed class ComposeService
 
     public List<ComposePort> Ports { get; set; } = [];
 
+    /// <summary>The services that start before this one, without circles: see <see cref="ComposeDependencies.Order"/>.</summary>
     public List<string> DependsOn { get; set; } = [];
+
+    /// <summary>Every service this one refers to or waits for.</summary>
+    public List<string> Uses { get; set; } = [];
+
+    /// <summary>The files the AppHost puts in the container (<c>WithContainerFiles</c>).</summary>
+    public List<ComposeFileEntry> Files { get; set; } = [];
 
     /// <summary>The volumes and bind mounts the AppHost gives the resource, see <see cref="ComposeVolumes"/>.</summary>
     public List<ComposeMount> Mounts { get; set; } = [];
@@ -77,6 +84,10 @@ public sealed class ComposeService
     public int DaprGrpcPort { get; set; } = 50001;
     public string DaprVersion { get; set; } = "latest";
 }
+
+/// <summary>A file in a service's container, written as a Compose config.</summary>
+/// <param name="Name">The config's name. It changes with the content: Compose only recreates a container when its own settings change.</param>
+public sealed record ComposeFileEntry(string Name, string Path, ResolvedValue Content, string Mode, int Uid, int Gid);
 
 public sealed class ComposePort
 {

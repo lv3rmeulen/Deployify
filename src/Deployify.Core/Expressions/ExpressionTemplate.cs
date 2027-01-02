@@ -112,6 +112,9 @@ public sealed class ExpressionTemplate
         return new ExpressionTemplate(source, MergeLiterals(segments));
     }
 
+    /// <summary>Text that <see cref="Parse"/> reads back as <paramref name="text"/>, whatever braces it holds.</summary>
+    public static string Escape(string text) => s_reference.Replace(text, m => $"{{{m.Value}}}");
+
     private static List<TemplateSegment> MergeLiterals(List<TemplateSegment> segments)
     {
         var merged = new List<TemplateSegment>(segments.Count);

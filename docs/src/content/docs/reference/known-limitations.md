@@ -83,6 +83,8 @@ Smaller limitations are described on the page they apply to:
   apply, not only when it changed. ([Run-once jobs](/Deployify/guides/jobs/))
 - Only Azure Container Apps creates the [Azure resources of an AppHost](/Deployify/targets/azure-container-apps/#azure-resources-from-the-apphost).
   On any other target, create them yourself and pass their connection details in as parameters.
+- Only Docker Compose puts the AppHost's [files](/Deployify/targets/compose/#container-files) (`WithContainerFiles`) in containers. On any
+  other target, Deployify warns that they are left out. Add them to the image instead.
 - Only Azure Container Apps runs [scheduled jobs](/Deployify/guides/jobs/#scheduled-jobs). On any other target, a deploy
   with one stops before anything changes.
 - Radius (plugin) runs databases as plain containers without persistent storage, doesn't use recipes

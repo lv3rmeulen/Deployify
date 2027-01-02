@@ -613,6 +613,17 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: files from `WithContainerFiles` reach the container, as Compose `configs`
+  ([#55](https://github.com/lv3rmeulen/Deployify/issues/55)). Before, they were left out without a warning. Secret parameters in them
+  are references, filled from an `.env` file. It needs `AddDeployify()`. Other targets now warn that they leave these files out. See
+  [files](https://lv3rmeulen.github.io/Deployify/targets/compose/#container-files).
+- Docker Compose: a service starts after the ones it waits for with `WaitFor`, also when it doesn't refer to them
+  ([#55](https://github.com/lv3rmeulen/Deployify/issues/55)). It needs `AddDeployify()`.
+- Docker Compose: an app in which two services refer to each other can be deployed
+  ([#73](https://github.com/lv3rmeulen/Deployify/issues/73)). Before, both got a `depends_on` for the other, and Compose stopped with
+  "dependency cycle detected".
+- Docker Compose and the Kubernetes targets: an environment value or file of several lines keeps the spaces at the end of a line and
+  Windows line endings. Before, they got lost in the YAML.
 - Azure Container Apps: a job from Aspire's own `PublishAsScheduledAzureContainerAppJob` was deployed as a service, which started
   over each time it ended ([#42](https://github.com/lv3rmeulen/Deployify/issues/42)). It is now a scheduled job with that schedule. **One that is
   started by hand (`PublishAsAzureContainerAppJob`) stops plan and apply** until the environment says when it runs, unless a

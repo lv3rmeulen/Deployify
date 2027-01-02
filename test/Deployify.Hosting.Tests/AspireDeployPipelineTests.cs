@@ -360,6 +360,50 @@ public sealed class AspireDeployPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task ContainerFiles_ReachTheTarget_WithSecretsAsPlaceholders()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await WriteStateAsync(ct, new() { ["password"] = "of this environment" });
+        var target = FakeTarget();
+        var onDisk = Path.Combine(_appHost, "realm.json");
+        await File.WriteAllTextAsync(onDisk, "{ \"realm\": \"shop\" }", ct);
+        var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
+        var password = builder.AddParameter("password", "Sup3rSecret", secret: true);
+        builder.AddContainer("web", "nginx", "1")
+            .WithEnvironment("PASSWORD", password)
+            .WithContainerFiles("/etc/web/",
+            [
+                new ContainerFile { Name = "web.conf", Contents = "password Sup3rSecret; {web.value}" },
+                new ContainerDirectory
+                {
+                    Name = "conf.d", Owner = 7,
+                    Entries = [new ContainerFile { Name = "a.conf", Contents = "a", Mode = UnixFileMode.UserRead }]
+                }
+            ], defaultOwner: 101, defaultGroup: 102)
+            .WithContainerFiles("/import", [new ContainerFile { Name = "realm.json", SourcePath = onDisk }])
+            .WithContainerFiles("/broken", (_, _) => throw new InvalidOperationException("no luck"));
+        builder.AddContainer("local", "nginx", "1").ExcludeFromManifest()
+            .WithContainerFiles("/x", (_, _) => throw new InvalidOperationException("not deployed, so never asked"));
+        builder.AddDeployify(configure: o =>
+        {
+            o.AutoApprove = true;
+            o.ImageTag = "build-42";
+        }).Resource.ConfigureServices = s => s.AddSingleton<IDeploymentTargetFactory>(new DeploymentTargetFactory([target]));
+
+        await RunAsync(builder, ct);
+
+        var manifest = (AspireManifest)target.ReceivedCalls().Single(c => c.GetMethodInfo().Name == "ApplyAsync").GetArguments()[0]!;
+        var set = ContainerFiles.Read(manifest.Resources["web"])!;
+        set.Files.Select(f => (f.Path, f.Content, f.Mode, f.Uid, f.Gid)).ShouldBe(
+        [
+            ("/etc/web/web.conf", "password {password.value}; {{web.value}}", "0644", 101, 102),
+            ("/etc/web/conf.d/a.conf", "a", "0400", 7, 102),
+            ("/import/realm.json", "{ \"realm\": \"shop\" }", "0644", 0, 0)
+        ]);
+        set.Problems.ShouldHaveSingleItem().ShouldBe("the files for /broken are left out: no luck.");
+    }
+
+    [Fact]
     public async Task AScheduledJob_ReachesTheTarget_AfterTheServices()
     {
         var ct = TestContext.Current.CancellationToken;

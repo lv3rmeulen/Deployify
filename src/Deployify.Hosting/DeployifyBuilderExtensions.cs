@@ -51,10 +51,11 @@ public static class DeployifyBuilderExtensions
         // out: Deployify reads them to run WaitForCompletion targets as run-once jobs. And it carries the settings
         // resources have for a target.
         return builder.AddResource(resource)
-            .WithManifestPublishingCallback(context =>
+            .WithManifestPublishingCallback(async context =>
             {
+                var files = await DeployifyContainerFiles.ReadAsync(context, [.. builder.Resources]);
                 DeployifyWaits.Write(context, builder.Resources);
-                DeployifyTargetSettings.Write(context, builder.Resources);
+                DeployifyTargetSettings.Write(context, builder.Resources, files);
             })
             .WithPipelineStepFactory(_ => new PipelineStep
             {

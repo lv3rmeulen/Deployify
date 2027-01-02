@@ -54,6 +54,7 @@ public sealed partial class ComposeDeploymentTarget(
 
     public DeploymentTargetType TargetType => DeploymentTargetType.Compose;
     public string DisplayName => "Docker Compose";
+    public bool SupportsContainerFiles => true;
 
     // ── Ping ─────────────────────────────────────────────────────────────────
 
@@ -718,7 +719,7 @@ public sealed partial class ComposeDeploymentTarget(
                 Ports = [.. svc.Ports.Select(p => ComposeFileGenerator.PortMapping(p, cfg) is { } published
                     ? published.Replace($":{p.ContainerPort}/", $"→{p.ContainerPort}/", StringComparison.Ordinal)
                     : $"{p.ContainerPort}/{p.Protocol} (internal, not published)")],
-                Dependencies = svc.DependsOn,
+                Dependencies = svc.Uses,
                 AdditionalInfo = new Dictionary<string, string>
                 {
                     ["restart"] = svc.RestartPolicy,
@@ -744,7 +745,7 @@ public sealed partial class ComposeDeploymentTarget(
 
         return [
             .. services
-                .SelectMany(svc => svc.DependsOn.Select(dep =>
+                .SelectMany(svc => svc.Uses.Select(dep =>
                     new ServiceDependency { From = dep, To = svc.Name }))
         ];
     }

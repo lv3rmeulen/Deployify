@@ -133,6 +133,38 @@ path somewhere else. A database deployed with a Deployify version before this on
 unnamed volume, for example. The message gives the commands that copy the data into the new volume, or that create it
 empty on purpose. Once the volume exists, plan goes on, and the next apply moves the service onto it.
 
+## Container files
+
+Files the AppHost puts in a container with `WithContainerFiles` become Compose `configs`, with their permissions and
+owner. It takes `AddDeployify()`, as Aspire's manifest leaves them out.
+
+```csharp
+builder.AddContainer("web", "nginx")
+    .WithContainerFiles("/etc/nginx/conf.d",
+    [
+        new ContainerFile { Name = "default.conf", Contents = "server { listen 80; }" }
+    ]);
+```
+
+- **Changes.** A change to a file recreates the container, and `plan` shows it. A file that comes from disk (`SourcePath`) is read on
+  every run.
+- **Secrets.** The value of a secret parameter in `Contents` is replaced by a reference to the parameter, so it stays out of the
+  manifest and `compose.yml`, and the container gets the environment's own value. That works for a value that is in the text as it
+  is and has at least 4 characters, not for one that is encoded first. Other parameters keep the value they have
+  when the AppHost writes the manifest.
+- **Text only.** Binary files and files over 1 MB are left out with a warning. So are files whose callback fails.
+- **Rollback.** A rollback restores a service's image and environment, not its files.
+
+`WithContainerFiles` with the path of a file or folder (`WithContainerFiles("/import", "./realms")`) is different: Aspire
+makes it a read-only bind mount when it publishes. See [Volumes](#volumes).
+
+## Start order
+
+A service starts after the services it waits for (`WaitFor`, with `AddDeployify()`) and the ones it refers to
+(`WithReference`). Compose refuses services that depend on each other in a circle, so when two services refer to each
+other, one of them starts first. `WaitFor` goes before a reference. Compose waits until the other container has started, not until it is
+healthy.
+
 ## Run-once jobs
 
 A [run-once job](/Deployify/guides/jobs/) runs with `docker compose run --rm` from its own compose file, on the

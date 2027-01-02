@@ -374,6 +374,7 @@ public sealed record DeploymentSession(
                     .WithProjectPathsRelativeTo(directory)
                     .WithBuildPathsRelativeTo(directory)
                     .WithBindMountsRelativeTo(directory)
+                    .WithContainerFilesRelativeTo(directory)
                     .WithAzureModules(directory);
             }
             else
@@ -387,6 +388,7 @@ public sealed record DeploymentSession(
                 manifest = (await reader.ReadAsync(path, ct))
                     .WithBuildPathsRelativeTo(Path.GetDirectoryName(Path.GetFullPath(path))!)
                     .WithBindMountsRelativeTo(Path.GetDirectoryName(Path.GetFullPath(path))!)
+                    .WithContainerFilesRelativeTo(Path.GetDirectoryName(Path.GetFullPath(path))!)
                     .WithAzureModules(Path.GetDirectoryName(Path.GetFullPath(path))!);
             }
 
@@ -404,6 +406,7 @@ public sealed record DeploymentSession(
                 ManifestAudit, manifest, ParameterResolution.For(Config), ct);
             ManifestAudit = Deployments.ManifestAudit.CheckJobs(ManifestAudit, Jobs, Target);
             Deployments.ManifestAudit.Report(ManifestAudit, Reporter);
+            ContainerFiles.Report(manifest, Target.SupportsContainerFiles, Target.DisplayName, Reporter);
             return manifest;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
