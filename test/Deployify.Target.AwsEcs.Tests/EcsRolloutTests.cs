@@ -141,6 +141,8 @@ public sealed class EcsRolloutTests
         var config = EcsFixtures.EcsConfig();
         var manifest = EcsFixtures.SingleService("myapp");
         var fake = new FakeProcessRunner()
+            .When(["describe-clusters"], Ok("""{"clusters":[{"status":"ACTIVE"}]}"""))
+            .When(["get-role"], Ok("""{"Role":{"Arn":"arn:aws:iam::1:role/ecsTaskExecutionRole"}}"""))
             .When(["register-task-definition"], Ok("""{"taskDefinition":{"taskDefinitionArn":"arn:td/myapp:7"}}"""))
             .When(["list-services"], Ok("""{"serviceArns":["arn:aws:ecs:us-east-1:1:service/test-cluster/myapp"]}"""))
             .When(["update-service"], Ok("""{"service":{"serviceArn":"arn:svc/myapp"}}"""));
@@ -156,6 +158,8 @@ public sealed class EcsRolloutTests
 
     private static FakeProcessRunner StableAfterDeploy(string describe)
         => new FakeProcessRunner()
+            .When(["describe-clusters"], Ok("""{"clusters":[{"status":"ACTIVE"}]}"""))
+            .When(["get-role"], Ok("""{"Role":{"Arn":"arn:aws:iam::1:role/ecsTaskExecutionRole"}}"""))
             .When(["register-task-definition"], Ok($$$"""{"taskDefinition":{"taskDefinitionArn":"{{{New}}}"}}"""))
             .When(["list-services"], Ok("""{"serviceArns":["arn:aws:ecs:us-east-1:1:service/test-cluster/myapp"]}"""))
             .When(["update-service"], Ok("""{"service":{"serviceArn":"arn:svc/myapp"}}"""))

@@ -955,6 +955,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `az account show`). `--subscription` came before the command, and `az` read the subscription ID
   as the command name; it now comes last. Plan no longer shows every app as new because of this,
   and run-once jobs on Container Apps no longer always fail.
+- AWS ECS: an environment without `ecs.executionRoleArn` can deploy
+  ([#122](https://github.com/lv3rmeulen/Deployify/issues/122)). `deployify init` said a blank role was auto-detected, but the task
+  definition just had none, which Fargate refuses with the `awslogs` log driver. Apply now uses the account's `ecsTaskExecutionRole`,
+  and stops with what to do when there is none. Apply also creates the cluster when it doesn't exist, tagged as Deployify's, as its
+  setting promised; `deployify ping` says so.
 - `deployify dashboard` nests pods and Nomad allocations under their service. The Aspire dashboard goes by
   the `resource.parentName` property, which Deployify didn't send, so each was a row of its own.
 - The page `deployify dashboard --launch` opens no longer now and then stays on a loading spinner. The

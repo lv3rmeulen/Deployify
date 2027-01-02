@@ -49,7 +49,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             var clusters = doc.RootElement.GetProperty("clusters");
             if (clusters.GetArrayLength() == 0)
             {
-                return (false, $"ECS cluster '{config.ClusterName}' not found in {config.Region}.");
+                return (false, $"ECS cluster '{config.ClusterName}' not found in {config.Region}; apply creates it.");
             }
 
             return (true, null);
@@ -58,6 +58,87 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         {
             return (false, $"Unexpected response from AWS CLI: {output.Trim()}");
         }
+    }
+
+    // ── Cluster and execution role ────────────────────────────────────────────
+
+    /// <summary>The role ECS tasks run with when <c>executionRoleArn</c> isn't set: AWS's usual name for it.</summary>
+    public const string DefaultExecutionRoleName = "ecsTaskExecutionRole";
+
+    private string? _executionRoleArn;
+    private bool _clusterChecked;
+
+    /// <summary>
+    /// <c>executionRoleArn</c>, or the ARN of the account's <c>ecsTaskExecutionRole</c>. Fargate needs an execution role to
+    /// write <c>awslogs</c> logs, pull from ECR and read secrets, so a missing one stops the deploy with what to do.
+    /// </summary>
+    public async Task<string> ResolveExecutionRoleArnAsync(CancellationToken ct = default)
+    {
+        if (!string.IsNullOrWhiteSpace(config.ExecutionRoleArn))
+        {
+            return config.ExecutionRoleArn;
+        }
+
+        if (_executionRoleArn is not null)
+        {
+            return _executionRoleArn;
+        }
+
+        var (exit, output) = await RunAsync(BuildArgs("iam", "get-role", "--role-name", DefaultExecutionRoleName, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            if (output.Contains("NoSuchEntity", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"ecs.executionRoleArn isn't set, and the account has no role named {DefaultExecutionRoleName}. Tasks need an " +
+                    "execution role to pull images, write logs and read secrets. Create one with the AmazonECSTaskExecutionRolePolicy " +
+                    "policy and set ecs.executionRoleArn (deployify init --ecs-execution-role).");
+            }
+
+            throw new InvalidOperationException(
+                $"ecs.executionRoleArn isn't set, and the role {DefaultExecutionRoleName} couldn't be looked up: {output.Trim()} " +
+                "Set ecs.executionRoleArn to skip the lookup.");
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        _executionRoleArn = doc.RootElement.GetProperty("Role").GetProperty("Arn").GetString()!;
+        logger.LogInformation("Using execution role {Arn}, as ecs.executionRoleArn isn't set.", _executionRoleArn);
+        return _executionRoleArn;
+    }
+
+    /// <summary>Creates the cluster, tagged as Deployify's, unless it exists and is active. Throws when ECS can't be asked.</summary>
+    public async Task EnsureClusterAsync(CancellationToken ct = default)
+    {
+        if (_clusterChecked)
+        {
+            return;
+        }
+
+        var (exit, output) = await RunAsync(BuildArgs("ecs", "describe-clusters", "--clusters", config.ClusterName, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to describe ECS cluster '{config.ClusterName}': {output.Trim()}");
+        }
+
+        using (var doc = JsonDocument.Parse(output))
+        {
+            if (doc.RootElement.GetProperty("clusters").EnumerateArray()
+                .Any(c => c.TryGetProperty("status", out var s) && s.GetString() == "ACTIVE"))
+            {
+                _clusterChecked = true;
+                return;
+            }
+        }
+
+        var (cExit, cOutput) = await RunAsync(BuildArgs(
+            ["ecs", "create-cluster", "--cluster-name", config.ClusterName, "--tags", .. OwnershipTagArgs(), "--output", "json"]), ct);
+        if (cExit != 0)
+        {
+            throw new InvalidOperationException($"ECS cluster '{config.ClusterName}' doesn't exist, and creating it failed: {cOutput.Trim()}");
+        }
+
+        logger.LogInformation("Created ECS cluster {Cluster} in {Region}.", config.ClusterName, config.Region);
+        _clusterChecked = true;
     }
 
     // ── Running services ──────────────────────────────────────────────────────

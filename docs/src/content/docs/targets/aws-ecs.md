@@ -28,6 +28,11 @@ Generates ECS task definition JSON files and registers/updates services via the 
 }
 ```
 
+- `clusterName` is created by apply, tagged as Deployify's, when it doesn't exist. `destroy` leaves it.
+- `executionRoleArn` is the role tasks start with: it pulls the image, writes the logs and reads the secrets. Without it,
+  apply looks up the account's role named `ecsTaskExecutionRole` (the one the ECS console creates; this needs
+  `iam:GetRole`), and stops when there is
+  none. Give that role the `AmazonECSTaskExecutionRolePolicy` policy, plus access to the secrets (see below).
 - `assignPublicIp` gives tasks a public IP. Leave it `false` for tasks in private subnets, which reach the internet
   (and pull their images) through a NAT gateway or VPC endpoints. Set it to `true` only in public subnets without a NAT
   gateway, where a task couldn't pull its image otherwise; the security group is then all that keeps the tasks off the
