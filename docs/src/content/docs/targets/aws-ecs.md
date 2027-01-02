@@ -28,7 +28,10 @@ Generates ECS task definition JSON files and registers/updates services via the 
 ```
 
 - `serviceConnectNamespace` enables ECS Service Connect so services reach each other by name.
-  Without it, inter-service URLs can't be resolved on ECS.
+  Without it, inter-service URLs can't be resolved on ECS. Each TCP port of a service is published at
+  `{service}:{port}`, where its placeholders point; the first port's discovery name is the service's, the others'
+  `{service}-{endpoint}`. A service without ports joins as a client, so it can still call the others. UDP ports
+  can't go through Service Connect.
 - `waitForStable` (default `true`) makes `apply` wait until each service reaches a steady
   state, so a task that crash-loops is reported as a failure instead of a success.
 - `generateHealthChecks` (default `false`) writes a container health check for each service with a
