@@ -42,6 +42,7 @@ public sealed partial class EcsDeploymentTarget : IJobTarget
         try
         {
             var path = await _generator.WriteTaskDefinitionAsync(svc, request.Config, cfg, Path.Combine(request.OutputDirectory, "jobs"), ct);
+            await client.EnsureClusterAsync(ct);
             var taskDefinition = await RegisterTaskDefinitionAsync(svc, request.Config, cfg, client, path, ct);
 
             // A service of this name (from when the job ran as one) would keep running it.

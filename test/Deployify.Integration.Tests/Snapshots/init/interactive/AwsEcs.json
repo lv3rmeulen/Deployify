@@ -58,6 +58,7 @@
           "SecurityGroupIds": [
             "sg-1"
           ],
+          "AssignPublicIp": true,
           "ExecutionRoleArn": "arn:aws:iam::1:role/exec",
           "DefaultCpu": 256,
           "DefaultMemory": 512,

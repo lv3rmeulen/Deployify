@@ -146,13 +146,16 @@ public sealed class EcsTaskDefinitionGeneratorTests
     {
         using var dir = new EcsFixtures.TempDir();
         var config = EcsFixtures.EcsConfig();
-        var ecsCfg = new EcsTargetConfig();
+        var ecsCfg = new EcsTargetConfig { ClusterName = "main", DeployifyEnvironment = "prod" };
         var services = await _sut.GenerateAsync(EcsFixtures.SingleService("myapi"), config, ecsCfg, TestContext.Current.CancellationToken);
 
         var path = await _sut.WriteTaskDefinitionAsync(services[0], config, ecsCfg, dir.Path, TestContext.Current.CancellationToken);
         var doc = JsonDocument.Parse(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
 
-        doc.RootElement.GetProperty("family").GetString().ShouldBe("myapi");
+        doc.RootElement.GetProperty("family").GetString().ShouldBe("main-prod-myapi");
+        doc.RootElement.GetProperty("tags").EnumerateArray()
+            .Select(t => (t.GetProperty("key").GetString(), t.GetProperty("value").GetString()))
+            .ShouldBe([("deployify-managed-by", "deployify"), ("deployify-env", "prod")]);
     }
 
     [Fact]
