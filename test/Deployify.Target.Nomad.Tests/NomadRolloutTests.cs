@@ -3,12 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
+using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -594,7 +594,7 @@ public sealed class NomadRolloutTests
     /// </summary>
     private sealed class FakeNomadApi : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         private readonly CancellationTokenSource _stop = new();
         private readonly object _gate = new();
 
@@ -640,10 +640,8 @@ public sealed class NomadRolloutTests
 
         public FakeNomadApi()
         {
-            var port = FreePort();
-            Address = $"http://127.0.0.1:{port}";
-            _listener.Prefixes.Add(Address + "/");
-            _listener.Start();
+            _listener = FakeHttpServer.Start(out var address);
+            Address = address;
             _ = Task.Run(LoopAsync);
         }
 
@@ -761,13 +759,6 @@ public sealed class NomadRolloutTests
         {
             _stop.Cancel();
             _listener.Close();
-        }
-
-        private static int FreePort()
-        {
-            using var l = new TcpListener(IPAddress.Loopback, 0);
-            l.Start();
-            return ((IPEndPoint)l.LocalEndpoint).Port;
         }
     }
 }

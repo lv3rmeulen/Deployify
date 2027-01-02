@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
+using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -138,17 +139,15 @@ public sealed class NomadPlanTests
     /// <summary>Just enough of the Nomad API for plan: list jobs and plan a job.</summary>
     private sealed class FakeNomad : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         private readonly CancellationTokenSource _stop = new();
 
         public FakeNomad(string runningJob = "api", int planStatus = 200, string planBody = "{\"Diff\":{\"Type\":\"None\"}}",
             string meta = "{\"deployify-managed\":\"true\"}", string jobStatus = "running",
             string? jobDetail = null, bool stop = false)
         {
-            var port = FreePort();
-            Address = $"http://127.0.0.1:{port}";
-            _listener.Prefixes.Add(Address + "/");
-            _listener.Start();
+            _listener = FakeHttpServer.Start(out var address);
+            Address = address;
             _ = Task.Run(async () =>
             {
                 while (!_stop.IsCancellationRequested)
@@ -196,13 +195,6 @@ public sealed class NomadPlanTests
         {
             _stop.Cancel();
             _listener.Close();
-        }
-
-        private static int FreePort()
-        {
-            using var l = new TcpListener(IPAddress.Loopback, 0);
-            l.Start();
-            return ((IPEndPoint)l.LocalEndpoint).Port;
         }
     }
 }

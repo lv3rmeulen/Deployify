@@ -35,6 +35,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\FakeHttpServer.cs" Link="Shared\FakeHttpServer.cs" />
     <Compile Include="..\Shared\FakeProcessRunner.cs" Link="Shared\FakeProcessRunner.cs" />
     <Compile Include="..\Shared\Snapshot.cs" Link="Shared\Snapshot.cs" />
     <Compile Include="..\Shared\NomadJobJson.cs" Link="Shared\NomadJobJson.cs" />

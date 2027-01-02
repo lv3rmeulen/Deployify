@@ -11,6 +11,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Tests.Shared;
 using Shouldly;
 using Xunit;
 
@@ -286,18 +287,12 @@ public sealed class ApiConnectionTests
     /// <summary>A plain HTTP endpoint that records each request's query and body and answers 200.</summary>
     private sealed class PlainServer : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
 
         public PlainServer()
         {
-            using (var l = new TcpListener(IPAddress.Loopback, 0))
-            {
-                l.Start();
-                Address = $"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}";
-            }
-
-            _listener.Prefixes.Add(Address + "/");
-            _listener.Start();
+            _listener = FakeHttpServer.Start(out var address);
+            Address = address;
             _ = Task.Run(LoopAsync);
         }
 

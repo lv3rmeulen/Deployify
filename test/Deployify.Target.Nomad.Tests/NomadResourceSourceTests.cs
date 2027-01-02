@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -12,6 +11,7 @@ using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
 using Deployify.Core.ResourceSources;
+using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -299,7 +299,7 @@ public sealed class NomadResourceSourceTests : IDisposable
     /// </summary>
     private sealed class FakeNomadApi : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
 
         public ConcurrentDictionary<string, string> Routes { get; } = new();
 
@@ -311,14 +311,8 @@ public sealed class NomadResourceSourceTests : IDisposable
 
         public FakeNomadApi()
         {
-            using (var l = new TcpListener(IPAddress.Loopback, 0))
-            {
-                l.Start();
-                Address = $"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}";
-            }
-
-            _listener.Prefixes.Add(Address + "/");
-            _listener.Start();
+            _listener = FakeHttpServer.Start(out var address);
+            Address = address;
             _ = Task.Run(LoopAsync);
         }
 

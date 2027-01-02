@@ -3,18 +3,18 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Deployify.Target.Nomad;
+using Deployify.Tests.Shared;
 
 namespace Deployify.Integration.Tests;
 
 /// <summary>The Nomad API calls plan, apply, adopt, prune and destroy make, in memory.</summary>
 internal sealed class FakeNomadServer : IDisposable
 {
-    private readonly HttpListener _listener = new();
+    private readonly HttpListener _listener;
 
     /// <summary>Jobs by name; the value says whether it carries Deployify's meta key.</summary>
     public Dictionary<string, bool> Jobs { get; } = [];
@@ -34,14 +34,8 @@ internal sealed class FakeNomadServer : IDisposable
 
     public FakeNomadServer()
     {
-        using (var l = new TcpListener(IPAddress.Loopback, 0))
-        {
-            l.Start();
-            Address = $"http://127.0.0.1:{((IPEndPoint)l.LocalEndpoint).Port}";
-        }
-
-        _listener.Prefixes.Add(Address + "/");
-        _listener.Start();
+        _listener = FakeHttpServer.Start(out var address);
+        Address = address;
         _ = Task.Run(LoopAsync);
     }
 

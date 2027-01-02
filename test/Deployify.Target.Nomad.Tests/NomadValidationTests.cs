@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
@@ -70,13 +71,12 @@ public sealed class NomadValidationTests
     /// <summary>Nomad's validation API: "bad" is turned down with a 400, "worker" has a validation error.</summary>
     private sealed class FakeNomad : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
 
         public FakeNomad()
         {
-            Address = $"http://127.0.0.1:{ClosedPort()}";
-            _listener.Prefixes.Add(Address + "/");
-            _listener.Start();
+            _listener = FakeHttpServer.Start(out var address);
+            Address = address;
             _ = Task.Run(LoopAsync);
         }
 
