@@ -362,6 +362,7 @@ public sealed partial class ComposeDeploymentTarget(
 
         logger.LogInformation("docker compose up succeeded:\n{Output}", output);
         await RemoveLegacyNetworkAsync(runner, ct);
+        await SaveServicesAsync(runner, [mergedPath], [.. services.Select(s => s.Name)], cfg, ct);
 
         HashSet<string> nowRunning;
         try
@@ -396,8 +397,10 @@ public sealed partial class ComposeDeploymentTarget(
         => await CliProblemAsync(config, ct);
 
     /// <summary>
-    /// Records the image ID the service's containers run, and the compose files they were
-    /// created from (Compose keeps those paths in a container label).
+    /// Records the image ID the service's containers run, the compose files they were created from (Compose
+    /// keeps those paths in a container label) and the service as it was saved when it was deployed
+    /// (<see cref="ComposeSavedService"/>). Without a saved one, which a service deployed by an earlier Deployify
+    /// doesn't have, it saves the container's environment: the compose files are the next version's by now.
     /// </summary>
     public async Task<ServiceSnapshot> CaptureAsync(
         AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct = default)
@@ -413,7 +416,13 @@ public sealed partial class ComposeDeploymentTarget(
         if (current.ConfigFiles is { } files)
         {
             data[ConfigFilesKey] = files;
-            if (current.Env is { } env && await BackUpEnvironmentAsync(files, service, current.ImageId, env, ct) is { } backup)
+            if (current.ConfigHash is { } hash &&
+                ComposeSavedService.PathOf(ComposeSavedService.OutputDirectory(files), service, hash) is var saved && File.Exists(saved))
+            {
+                data[SavedServiceKey] = saved;
+                data[ConfigHashKey] = hash;
+            }
+            else if (current.Env is { } env && await BackUpEnvironmentAsync(files, service, current.ImageId, env, ct) is { } backup)
             {
                 data[EnvBackupKey] = backup;
             }
@@ -422,6 +431,40 @@ public sealed partial class ComposeDeploymentTarget(
         return new ServiceSnapshot { ServiceName = service, Existed = true, Revision = current.ImageId, Data = data };
     }
 
+    /// <summary>
+    /// Saves services as they now run, for a later rollback: <paramref name="files"/> are the compose files they were just brought up
+    /// from. The deployment itself worked, so a service that can't be saved is only a warning.
+    /// </summary>
+    private async Task SaveServicesAsync(
+        ComposeRunner runner, IReadOnlyList<string> files, IReadOnlyList<string> services, ComposeTargetConfig cfg, CancellationToken ct)
+    {
+        try
+        {
+            string? project = null;
+            foreach (var service in services)
+            {
+                if ((await runner.GetServiceContainersAsync(service, ct)).FirstOrDefault()?.ConfigHash is not { } hash)
+                {
+                    continue; // scaled to 0
+                }
+
+                project ??= await runner.ResolveConfigAsync(files, Profiles(cfg), ct);
+                if (ComposeSavedService.Extract(project, service, SidecarName(service)) is { } content)
+                {
+                    var path = ComposeSavedService.PathOf(ComposeSavedService.OutputDirectory(files[0]), service, hash);
+                    await ComposeSavedService.WriteAsync(path, service, content, ct);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Could not save {Names} for a later rollback ({Message}); it will restore the image and environment only.",
+                string.Join(", ", services), ex.Message);
+        }
+    }
+
+    private const string SavedServiceKey = "savedService";
+    private const string ConfigHashKey = "configHash";
     private const string EnvBackupKey = "envBackup";
     private const int EnvBackupsKept = 5;
 
@@ -435,8 +478,7 @@ public sealed partial class ComposeDeploymentTarget(
     {
         try
         {
-            var first = configFiles.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[0];
-            var dir = Path.Combine(Path.GetDirectoryName(first)!, ".deployify-rollback");
+            var dir = Path.Combine(ComposeSavedService.OutputDirectory(configFiles), ComposeSavedService.FolderName);
             Directory.CreateDirectory(dir);
             var path = Path.Combine(dir, $"{service}.{ComposeRolloutHealth.ShortHex(imageId)}.json");
             await WriteOwnerOnlyAsync(path, JsonSerializer.Serialize(env), ct);
@@ -491,6 +533,7 @@ public sealed partial class ComposeDeploymentTarget(
             return new AppliedRevision { ServiceName = service, Success = false, Error = sidecarError };
         }
 
+        await SaveServicesAsync(runner, [mergedPath], [service], cfg, ct);
         var containers = await runner.GetServiceContainersAsync(service, ct);
         var container = containers.FirstOrDefault(c => c.Status == "running") ?? containers.FirstOrDefault();
         return container is null
@@ -503,9 +546,10 @@ public sealed partial class ComposeDeploymentTarget(
         => ComposeRolloutHealth.Evaluate(await Runner(config, GetConfig(config)).GetServiceContainersAsync(service, ct), revision);
 
     /// <summary>
-    /// Brings the service back up on its previous image ID, through a small override file next to
-    /// the compose file that pins the image and never pulls. A service this rollout created has its
-    /// containers removed. The old image must still be in the local image store.
+    /// Brings the service back up as it was saved when it was deployed, on its previous image ID: a small
+    /// override file pins the image and never pulls. A service without a saved file comes up from the
+    /// current compose files, with its old image and environment only. A service this rollout created has
+    /// its containers removed. The old image must still be in the local image store.
     /// </summary>
     public async Task<string?> RestoreAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct = default)
     {
@@ -525,6 +569,13 @@ public sealed partial class ComposeDeploymentTarget(
             return null;
         }
 
+        var savedPath = snapshot.Data.GetValueOrDefault(SavedServiceKey);
+        if (savedPath is not null && !File.Exists(savedPath))
+        {
+            logger.LogWarning("The saved configuration of {Name} ({Path}) is gone; restoring its image only.", service, savedPath);
+            savedPath = null;
+        }
+
         IReadOnlyList<string>? environment = null;
         if (snapshot.Data.TryGetValue(EnvBackupKey, out var envBackup))
         {
@@ -538,16 +589,16 @@ public sealed partial class ComposeDeploymentTarget(
             }
         }
 
-        // Nothing to undo only when neither the image nor the environment changed: a rollout that
-        // changed only config or secrets keeps the image, and must still get its old environment back.
-        if (containers.Count > 0 && containers.All(c => c.ImageId == previous && SameEnvironment(c.Env, environment)))
+        // Nothing to undo only when neither the image nor the configuration changed: a rollout that
+        // changed only config or secrets keeps the image, and must still get its old ones back.
+        if (containers.Count > 0 && containers.All(c => c.ImageId == previous &&
+                (savedPath is not null ? c.ConfigHash == snapshot.Data.GetValueOrDefault(ConfigHashKey) : SameEnvironment(c.Env, environment))))
         {
             return previous;
         }
 
-        var files = (snapshot.Data.TryGetValue(ConfigFilesKey, out var raw) ? raw : "")
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
+        var configFiles = snapshot.Data.GetValueOrDefault(ConfigFilesKey) ?? "";
+        var files = savedPath is not null ? [savedPath] : ComposeSavedService.Split(configFiles);
         if (files.Count == 0 || !files.All(File.Exists))
         {
             throw new InvalidOperationException(
@@ -555,9 +606,15 @@ public sealed partial class ComposeDeploymentTarget(
                 "so it can't be brought back up.");
         }
 
+        if (savedPath is null)
+        {
+            logger.LogWarning("There is no saved configuration of {Name}, so its arguments, mounts and other settings stay as they are in {Files}.",
+                service, string.Join(", ", files));
+        }
 
         // Owner-only: with the environment it holds the same secrets as the .env files.
-        var overridePath = Path.Combine(Path.GetDirectoryName(files[0])!, $"rollback.{service}.override.yml");
+        var overridePath = Path.Combine(ComposeSavedService.OutputDirectory(files[0]), $"rollback.{service}.override.yml");
+        files.Remove(overridePath); // in the label of a container that an earlier rollback brought back
         await WriteOwnerOnlyAsync(overridePath, ComposeRolloutHealth.PinImageOverride(service, previous, environment), ct);
 
         var (ok, output) = await runner.UpServiceAsync([.. files, overridePath], service, Profiles(cfg), ct);
@@ -567,10 +624,21 @@ public sealed partial class ComposeDeploymentTarget(
                 $"Could not bring {service} back up on {ComposeRolloutHealth.Short(previous)}: {output.Trim()}");
         }
 
-        if ((await runner.GetServiceContainersAsync(SidecarName(service), ct)).Count > 0 &&
-            await RecreateSidecarAsync(runner, [.. files, overridePath], service, cfg, ct) is { } sidecarError)
+        var sidecar = await runner.GetServiceContainersAsync(SidecarName(service), ct);
+        var hadSidecar = savedPath is null ? sidecar.Count > 0 : await ComposeSavedService.HasServiceAsync(savedPath, SidecarName(service), ct);
+        if (!hadSidecar)
+        {
+            await runner.RemoveContainersAsync(sidecar.Select(c => c.Id), ct); // the new version's
+        }
+        else if (await RecreateSidecarAsync(runner, [.. files, overridePath], service, cfg, ct) is { } sidecarError)
         {
             throw new InvalidOperationException($"Brought {service} back up, but not its Dapr sidecar: {sidecarError}");
+        }
+
+        if (savedPath is not null)
+        {
+            // The override changed its hash: the next rollout looks for it under the new one.
+            await SaveServicesAsync(runner, [.. files, overridePath], [service], cfg, ct);
         }
 
         logger.LogInformation("Brought {Name} back up on image {Image}.", service, previous);
@@ -620,6 +688,16 @@ public sealed partial class ComposeDeploymentTarget(
         }
 
         await RemoveLegacyNetworkAsync(runner, ct);
+
+        // Also the services that were up to date, which the rollout didn't bring up itself.
+        await SaveServicesAsync(runner, [Path.Combine(outputDirectory, "compose.yml")], await ComposeServicesAsync(runner, ct), cfg, ct);
+    }
+
+    /// <summary>The project's services that have containers, without the sidecars, which are saved with their service.</summary>
+    private static async Task<IReadOnlyList<string>> ComposeServicesAsync(ComposeRunner runner, CancellationToken ct)
+    {
+        var names = (await runner.GetProjectServicesAsync(ct, servicesOnly: true)).ToHashSet(StringComparer.Ordinal);
+        return [.. names.Where(n => !(n.EndsWith("-dapr", StringComparison.Ordinal) && names.Contains(n[..^5])))];
     }
 
     /// <summary>

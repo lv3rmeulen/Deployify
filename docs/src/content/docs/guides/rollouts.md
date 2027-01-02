@@ -96,13 +96,19 @@ rollback works even with a `latest` tag as long as the old image is still in the
 services no longer in the manifest, as a plain apply does. A service is healthy when its containers
 run the new image, aren't restarting, and pass their healthcheck if they have one
 (`generateHealthChecks`); a container that exits, restarts twice or turns unhealthy fails the
-rollout. Rolling back brings the service back up from the same compose files with a small
-`rollback.<service>.override.yml` next to them that pins the old image ID; a service the rollout
-created has its containers removed. The environment comes back too: before changing a service,
-the rollout saves its container's environment to `.deployify-rollback/<service>.<image>.json` next
-to the compose files (owner-readable only, like the generated `.env` files, since it holds the same
-secrets; the newest 5 per service are kept), and the override replaces the service's environment
-with it. That uses Compose's `!override` tag, which needs Docker Compose 2.24.4 or later.
+rollout. Rolling back removes the containers of a service the rollout created, and brings any other
+service back up as it was deployed before: its image, environment, arguments, mounts, ports, files and
+other settings.
+
+For that, each deploy saves every service as Compose resolved it, in `.deployify-rollback/<service>.<hash>.yml`
+next to the compose files. It's owner-readable only, like the generated `.env` files, since it holds the
+same secrets, and the newest 5 per service are kept. A small `rollback.<service>.override.yml` pins the old
+image ID. What is in the folder of a bind mount isn't saved, only the mount itself.
+
+Without a saved file, which is the case for a service deployed by a Deployify version that didn't
+save them yet, only the image and the environment come back, with a warning. The environment then comes from the
+container that ran before the rollout, and the override uses Compose's `!override` tag, which needs Docker
+Compose 2.24.4 or later.
 
 On IIS, a revision is a release folder on the server (`{tag}-{fingerprint}`), so rolling back
 switches the site back to the folder it ran from before. The site's settings come back with it:

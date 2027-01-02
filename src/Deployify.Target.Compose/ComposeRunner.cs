@@ -485,6 +485,27 @@ public sealed class ComposeRunner(
     }
 
     /// <summary>
+    /// The project in <paramref name="composeFiles"/> as Compose resolves it, as JSON (<c>config --format json</c>). It holds the
+    /// values of secrets, so it isn't logged.
+    /// </summary>
+    public async Task<string> ResolveConfigAsync(
+        IReadOnlyList<string> composeFiles, IEnumerable<string>? profiles = null, CancellationToken ct = default)
+    {
+        var args = new List<string> { "-p", config.ProjectName };
+        args.AddRange(ProfileArgs(profiles));
+        foreach (var file in composeFiles)
+        {
+            args.AddRange(["-f", file]);
+        }
+
+        args.AddRange(["config", "--format", "json"]);
+        var result = await RunAsync(args, ct, sensitive: true);
+        return result.Ok
+            ? result.Stdout
+            : throw new InvalidOperationException($"{_tool} compose config failed: {result.Stderr.Trim()}");
+    }
+
+    /// <summary>
     /// Runs one service of <paramref name="composeFile"/> once, in the foreground, and returns
     /// its exit code and output (<c>run --rm --no-deps -T --name containerName service</c>).
     /// Cancelling stops the CLI; remove the container by <paramref name="containerName"/> then.
@@ -609,12 +630,12 @@ public sealed class ComposeRunner(
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private async Task<ProcessResult> RunAsync(IEnumerable<string> args, CancellationToken ct)
+    private async Task<ProcessResult> RunAsync(IEnumerable<string> args, CancellationToken ct, bool sensitive = false)
     {
         await ResolveCliAsync(ct);
         return _usePlugin == true
-            ? await _runner.RunAsync(new ProcessSpec(_tool, ["compose", .. args]) { Log = logger, LogTag = "compose", Env = ComposeEnv }, ct)
-            : await _runner.RunAsync(new ProcessSpec("docker-compose", [.. args]) { Log = logger, LogTag = "compose" }, ct);
+            ? await _runner.RunAsync(new ProcessSpec(_tool, ["compose", .. args]) { Log = logger, LogTag = "compose", Env = ComposeEnv, Sensitive = sensitive }, ct)
+            : await _runner.RunAsync(new ProcessSpec("docker-compose", [.. args]) { Log = logger, LogTag = "compose", Sensitive = sensitive }, ct);
     }
 
     private Task<ProcessResult> RunDockerAsync(IReadOnlyList<string> args, CancellationToken ct)
