@@ -293,6 +293,47 @@ public sealed class NomadResourceSourceTests : IDisposable
         lines.Order().ShouldBe(["[aaaaaaaa] one", "[bbbbbbbb] two"]);
     }
 
+    [Fact]
+    public async Task Logs_ThatCantBeRead_SayWhy()
+    {
+        const string alloc = "GET /v1/client/fs/logs/aaaaaaaa-1111-2222-3333-444444444444";
+        _nomad.Forbidden[alloc] = true;
+        _nomad.Routes["GET /v1/client/fs/logs/bbbbbbbb-1111-2222-3333-444444444444?type=stdout"] = "two\n";
+        await using var source = Source(logTailLines: 0);
+        await FirstSetAsync(source);
+
+        var lines = new List<ResourceLogLine>();
+        await foreach (var line in source.WatchLogsAsync("api", follow: false, Ct))
+        {
+            lines.Add(line);
+        }
+
+        // Once, though stdout and stderr are both refused, and the other allocation's log still shows.
+        lines.Count.ShouldBe(2);
+        lines.ShouldContain(l => l.Text.EndsWith("two", StringComparison.Ordinal) && !l.IsStdErr);
+        lines.Single(l => l.IsStdErr).Text.ShouldBe(
+            "Could not read the log: Nomad read logs of allocation aaaaaaaa-1111-2222-3333-444444444444 failed (403 Forbidden): Permission denied");
+    }
+
+    [Fact]
+    public async Task Logs_WhoseConnectionDrops_SaySo()
+    {
+        const string stdout = "GET /v1/client/fs/logs/aaaaaaaa-1111-2222-3333-444444444444?type=stdout";
+        _nomad.Routes[stdout] = "one\n";
+        _nomad.Dropped[stdout] = true;
+        await using var source = Source(logTailLines: 0);
+        await FirstSetAsync(source);
+
+        var lines = new List<ResourceLogLine>();
+        await foreach (var line in source.WatchLogsAsync("api-aaaaaaaa", follow: false, Ct))
+        {
+            lines.Add(line);
+        }
+
+        lines.Last().IsStdErr.ShouldBeTrue();
+        lines.Last().Text.ShouldStartWith("Could not read the log: ");
+    }
+
     /// <summary>
     /// Answers "METHOD /path" routes (or "METHOD /path?type=…" for log streams) and records every
     /// request with its query, and the body of the last request per route.
@@ -302,6 +343,12 @@ public sealed class NomadResourceSourceTests : IDisposable
         private readonly HttpListener _listener;
 
         public ConcurrentDictionary<string, string> Routes { get; } = new();
+
+        /// <summary>Routes answered with 403, as for a token without the right.</summary>
+        public ConcurrentDictionary<string, bool> Forbidden { get; } = new();
+
+        /// <summary>Log streams whose connection drops before they end.</summary>
+        public ConcurrentDictionary<string, bool> Dropped { get; } = new();
 
         public ConcurrentQueue<string> Requests { get; } = new();
 
@@ -343,10 +390,25 @@ public sealed class NomadResourceSourceTests : IDisposable
                     : Routes.TryGetValue(route, out var found) ? found
                     : null;
                 ctx.Response.StatusCode = body is null ? 404 : 200;
+                if (Forbidden.ContainsKey(route))
+                {
+                    ctx.Response.StatusCode = 403;
+                    body = "Permission denied";
+                }
+
                 var bytes = Encoding.UTF8.GetBytes(body ?? "not found");
                 if (type is not null && body is not null && request.QueryString["origin"] == "end")
                 {
                     bytes = bytes[Math.Max(0, bytes.Length - int.Parse(request.QueryString["offset"]!))..];
+                }
+
+                if (Dropped.ContainsKey($"{route}?type={type}"))
+                {
+                    ctx.Response.ContentLength64 = bytes.Length + 100;
+                    await ctx.Response.OutputStream.WriteAsync(bytes);
+                    await ctx.Response.OutputStream.FlushAsync();
+                    ctx.Response.Abort();
+                    continue;
                 }
 
                 await ctx.Response.OutputStream.WriteAsync(bytes);

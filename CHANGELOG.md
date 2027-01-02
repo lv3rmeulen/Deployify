@@ -630,6 +630,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- In `deployify dashboard`, a Nomad log that can't be read says why ([#241](https://github.com/lv3rmeulen/Deployify/issues/241)).
+  Without the `read-logs` right, or when the connection dropped, it looked like the log of a service that wrote nothing.
 - IIS: a new site that fails to start (its port in use, for example) can be deployed again, destroyed and rolled back
   ([#90](https://github.com/lv3rmeulen/Deployify/issues/90)). Its `deployify.json` marker was only written after a successful start,
   so every later `apply`, `destroy` and rollback refused the site as not deployed by Deployify.

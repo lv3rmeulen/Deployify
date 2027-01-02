@@ -88,7 +88,7 @@ ConfigMaps and pods across namespaces (on OpenShift, Routes too), and read pod l
 `kubernetes.namespace`, all of this is only needed in that namespace, and no namespaces are listed.
 
 On Nomad, the token needs `list-jobs`, `read-job` and `read-logs` in the namespace, and `submit-job` and
-`alloc-lifecycle` for the commands.
+`alloc-lifecycle` for the commands. Without `read-logs`, a log shows Nomad's error.
 
 ## Options
 

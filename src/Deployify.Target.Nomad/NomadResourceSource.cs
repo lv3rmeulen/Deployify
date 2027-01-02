@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
@@ -91,11 +92,13 @@ public sealed class NomadResourceSource : PollingResourceSource
         }
     }
 
-    /// <summary>Interleaves several log streams as their lines arrive; a failing stream is logged and dropped.</summary>
+    /// <summary>Interleaves several log streams as their lines arrive. Why one failed is a line too, and the others go on.</summary>
     private async IAsyncEnumerable<ResourceLogLine> MergeAsync(
         IEnumerable<IAsyncEnumerable<ResourceLogLine>> streams, [EnumeratorCancellation] CancellationToken ct)
     {
         var merged = Channel.CreateUnbounded<ResourceLogLine>(new UnboundedChannelOptions { SingleReader = true });
+        // A refused token fails stdout and stderr alike: say so once.
+        var failures = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
         var pumps = streams.Select(async stream =>
         {
             try
@@ -109,9 +112,14 @@ public sealed class NomadResourceSource : PollingResourceSource
             {
                 // ignore
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex)
             {
-                Logger.LogDebug("Nomad log stream ended: {Error}", ex.Message);
+                // Refused or unreachable, or the connection dropped halfway. Without a line about it, the log
+                // looks like that of a service that wrote nothing.
+                if (failures.TryAdd(ex.Message, true))
+                {
+                    merged.Writer.TryWrite(new ResourceLogLine($"Could not read the log: {ex.Message}", IsStdErr: true));
+                }
             }
         }).ToList();
         _ = Task.WhenAll(pumps).ContinueWith(_ => merged.Writer.TryComplete(), TaskScheduler.Default);
