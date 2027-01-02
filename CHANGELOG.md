@@ -638,6 +638,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   ([#138](https://github.com/lv3rmeulen/Deployify/issues/138)). Before, the migration went on running with nobody watching it.
 =======
 <<<<<<< HEAD
+- Google Cloud Run: `deployify logs --follow` no longer drops lines that Cloud Logging takes in late, or that share a time with the
+  last line shown ([#140](https://github.com/lv3rmeulen/Deployify/issues/140)). Each look now starts a little before the newest line
+  shown, and lines already shown are left out by their `insertId`.
+=======
+<<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed
   ([#136](https://github.com/lv3rmeulen/Deployify/issues/136)). A rollback only moves the traffic, so the spec label still matched,
