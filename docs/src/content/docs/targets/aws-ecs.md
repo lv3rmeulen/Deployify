@@ -39,6 +39,10 @@ Generates ECS task definition JSON files and registers/updates services via the 
   internet. ECS only gives Fargate tasks a public IP, so `true` can't go with `"launchType": "Ec2"`. `deployify init`
   writes `false`; an environment without the setting gets public IPs on Fargate, with a warning, as in earlier versions.
 - `serviceConnectNamespace` enables ECS Service Connect so services reach each other by name.
+  Without it, inter-service URLs can't be resolved on ECS. Each TCP port of a service is published at
+  `{service}:{port}`, where its placeholders point; the first port's discovery name is the service's, the others'
+  `{service}-{endpoint}`. A service without ports joins as a client, so it can still call the others. UDP ports
+  can't go through Service Connect.
   Without it, inter-service URLs can't be resolved on ECS.
 - `defaultDesiredCount` (default `1`) is the number of tasks a new service starts with. A deploy leaves an existing
   service's count alone, so Application Auto Scaling or a count set by hand stays; a service's own `count` (in

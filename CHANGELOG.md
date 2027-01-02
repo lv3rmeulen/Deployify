@@ -994,6 +994,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   ([#83](https://github.com/lv3rmeulen/Deployify/issues/83)), so `OVH_ENDPOINT` decides at run time as the docs say. Before, a
   Canadian or US account that only set `OVH_ENDPOINT` called the EU API and got an authentication error. `init` asks with
   "OVH_ENDPOINT at run time" as the first choice. An environment that already has the setting keeps it.
+- AWS ECS: Service Connect covers every service and port ([#127](https://github.com/lv3rmeulen/Deployify/issues/127)). Only a
+  service's first port was published, so its other endpoints (a gRPC port, a second HTTP endpoint) couldn't be reached, and a
+  service without ports got no Service Connect at all, so it couldn't reach the others by name. Every TCP port is now published at
+  `{service}:{port}`, where its placeholders point, and a service without ports joins as a client. The temporary file the
+  configuration went through is gone.
 - In `deployify dashboard`, a pod Kubernetes keeps after evicting it no longer makes a Deployment with every
   replica ready look unhealthy, or a stopped one look as if it's still stopping. The pod itself is still
   shown.

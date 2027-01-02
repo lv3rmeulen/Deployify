@@ -739,7 +739,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--desired-count", desiredCount.ToString(CultureInfo.InvariantCulture),
             "--launch-type", launchType,
             "--network-configuration", networkConfig,
-            .. await ServiceConnectArgsAsync(serviceName, ct),
+            .. ServiceConnectArgs(serviceName),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: false, ct),
             "--tags", .. OwnershipTagArgs(),
             "--output", "json"
@@ -765,7 +765,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--service", serviceName,
             "--task-definition", taskDefinitionArn,
             .. (desiredCount is { } count ? ["--desired-count", count.ToString(CultureInfo.InvariantCulture)] : Array.Empty<string>()),
-            .. await ServiceConnectArgsAsync(serviceName, ct),
+            .. ServiceConnectArgs(serviceName),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: true, ct),
             "--output", "json"
         ]);
@@ -999,40 +999,46 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         ];
     }
 
-    /// <summary>Port mappings (name → port) per service, used for Service Connect.</summary>
+    /// <summary>
+    /// The TCP port mappings (name → port) of each service being deployed, used for Service Connect. A service that
+    /// isn't listed (a restore) keeps the Service Connect configuration it has.
+    /// </summary>
     public Dictionary<string, IReadOnlyList<(string Name, int Port)>> ServicePorts { get; } = [];
 
     /// <summary>
-    /// Builds the Service Connect argument when a namespace is configured: the service's
-    /// first port is published under the service name. The JSON goes through a temp file
-    /// to keep the command line short and readable in logs.
+    /// The Service Connect argument when a namespace is configured. Each port is published under the name its
+    /// placeholders resolve to, <c>{service}:{port}</c>: the first as discovery name <c>{service}</c>, the others as
+    /// <c>{service}-{port name}</c>. A service without ports is a client only, so it can still reach the others by name.
     /// </summary>
-    private async Task<string[]> ServiceConnectArgsAsync(string serviceName, CancellationToken ct)
+    internal string[] ServiceConnectArgs(string serviceName)
     {
-        if (config.ServiceConnectNamespace is null ||
-            !ServicePorts.TryGetValue(serviceName, out var ports) || ports.Count == 0)
+        if (config.ServiceConnectNamespace is null || !ServicePorts.TryGetValue(serviceName, out var ports))
         {
             return [];
         }
 
-        var (portName, port) = ports[0];
         var json = JsonSerializer.Serialize(new
         {
             enabled = true,
             @namespace = config.ServiceConnectNamespace,
-            services = new[]
+            services = ports.Select((p, i) => new
             {
-                new
-                {
-                    portName,
-                    discoveryName = serviceName,
-                    clientAliases = new[] { new { port, dnsName = serviceName } }
-                }
-            }
+                portName = p.Name,
+                discoveryName = i == 0 ? serviceName : DiscoveryName(serviceName, p.Name),
+                clientAliases = new[] { new { port = p.Port, dnsName = serviceName } }
+            }).ToArray()
         });
-        var path = Path.Combine(Path.GetTempPath(), $"deployify-sc-{serviceName}-{Guid.NewGuid():N}.json");
-        await File.WriteAllTextAsync(path, json, new System.Text.UTF8Encoding(false), ct);
-        return ["--service-connect-configuration", $"file://{path}"];
+        return ["--service-connect-configuration", json];
+    }
+
+    /// <summary>
+    /// <c>{service}-{port name}</c> in the characters Cloud Map allows, cut to its 64. ECS wants discovery names unique
+    /// in the namespace.
+    /// </summary>
+    private static string DiscoveryName(string service, string portName)
+    {
+        var name = new string([.. $"{service}-{portName}".ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) || c == '-' ? c : '-')]);
+        return name.Length > 64 ? name[..64] : name;
     }
 
     /// <summary>

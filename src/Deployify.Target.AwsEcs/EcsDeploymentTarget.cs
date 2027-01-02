@@ -62,7 +62,7 @@ public sealed partial class EcsDeploymentTarget(
         var client = new EcsCliClient(cfg, logger, Runner);
         foreach (var svc in services ?? Enumerable.Empty<EcsService>())
         {
-            client.ServicePorts[svc.Name] = [.. svc.PortMappings.Select(p => (p.Name, p.ContainerPort))];
+            client.ServicePorts[svc.Name] = [.. svc.PortMappings.Where(p => p.Protocol == "tcp").Select(p => (p.Name, p.ContainerPort))];
             client.ServiceStrategies[svc.Name] = svc.Rollout;
         }
 
