@@ -321,20 +321,12 @@ public sealed partial class EcsDeploymentTarget(
         EcsService svc, EnvironmentConfig config, EcsTargetConfig cfg, EcsCliClient client,
         string outputDirectory, bool waitForStable, CancellationToken ct)
     {
-        var taskDefPath = Path.Combine(outputDirectory, $"{svc.Name}.taskdef.json");
-        if (!File.Exists(taskDefPath))
-        {
-            return (new DeploymentResult
-            {
-                ServiceName = svc.Name,
-                Success = false,
-                Error = $"Task definition not found: {taskDefPath}. Run 'deployify plan' first."
-            }, null);
-        }
-
         string? taskDefArn = null;
         try
         {
+            // Written again from what this run generated, so the task definition and the secrets it refers to always
+            // match, also when the manifest or config changed since plan wrote the file.
+            var taskDefPath = await _generator.WriteTaskDefinitionAsync(svc, config, cfg, outputDirectory, ct);
             await client.EnsureClusterAsync(ct);
             taskDefArn = await RegisterTaskDefinitionAsync(svc, config, cfg, client, taskDefPath, ct);
 

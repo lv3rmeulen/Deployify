@@ -1032,6 +1032,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   environment, and runs next to any other.
 - Ctrl+C stops `deployify dashboard` right away while a dashboard is connected. It took 5 seconds: the
   resource server waited for the streams the dashboard keeps open, which don't end by themselves.
+- AWS ECS: `apply` registers the task definition it generates itself, no longer the file an earlier `plan` left in the output folder
+  ([#137](https://github.com/lv3rmeulen/Deployify/issues/137)). When the AppHost or the environment changed in between, it wrote the
+  new secrets but registered a task definition that didn't refer to them, or referred to secrets it no longer wrote. Running `apply`
+  without a `plan` first works now too.
 - An Aspire dashboard you run yourself recovers when `deployify dashboard` is restarted. When the resource
   server was away for more than a moment, the dashboard could stay on a loading spinner until it was
   restarted too: it waits for a message on its interactions call, which now gets one.
