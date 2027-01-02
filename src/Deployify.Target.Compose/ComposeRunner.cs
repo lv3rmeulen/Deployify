@@ -112,20 +112,6 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         return (result.ExitCode == 0, result.ExitCode == 0 ? result.Stdout : result.Stderr);
     }
 
-    /// <summary>Brings down the project, removing containers (but not volumes).</summary>
-    public async Task<(bool Ok, string Output)> DownAsync(
-        string composeFilePath, bool removeVolumes = false, CancellationToken ct = default)
-    {
-        var args = new List<string> { "-p", config.ProjectName, "-f", composeFilePath, "down" };
-        if (removeVolumes)
-        {
-            args.Add("-v");
-        }
-
-        var result = await RunAsync(args, ct);
-        return (result.ExitCode == 0, result.ExitCode == 0 ? result.Stdout : result.Stderr);
-    }
-
     /// <summary>Returns running service names under the project.</summary>
     public async Task<IReadOnlyList<string>> GetRunningServicesAsync(
         string composeFilePath, CancellationToken ct = default)

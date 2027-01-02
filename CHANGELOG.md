@@ -577,6 +577,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Deprecated
 
+- `compose.outputPath`, which was never used: the compose files go to the environment's `outputPath`. A value other than
+  the default logs a warning ([#22](https://github.com/lv3rmeulen/Deployify/issues/22)).
 - Docker Compose v1 (the standalone, Python `docker-compose`, end of life since 2023) on the Compose target. It still runs,
   with a warning, and support for it goes away in a later release: it has no `up --dry-run` and no `!override`, so plan
   can't tell what changes and a rollback fails. Install the Docker Compose plugin, 2.24.4 or later

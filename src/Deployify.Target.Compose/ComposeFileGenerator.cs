@@ -42,6 +42,13 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
                 "so it is always written. Remove the setting; it goes away in a later release.");
         }
 
+        if (composeConfig.OutputPath != ComposeTargetConfig.DefaultOutputPath && _warned.Add("outputPath"))
+        {
+            logger?.LogWarning(
+                "compose.outputPath is deprecated and not used: the compose files go to the environment's outputPath. " +
+                "Remove the setting, or set outputPath on the environment instead; it goes away in a later release.");
+        }
+
         var services = new List<ComposeService>();
         var ports = ServicePorts.Assign(manifest, composeConfig.BasePort);
 

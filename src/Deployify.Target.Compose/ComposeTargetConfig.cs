@@ -16,10 +16,12 @@ public sealed class ComposeTargetConfig
     public string ProjectName { get; set; } = "deployify";
 
     /// <summary>
-    /// Working directory where compose files are written and docker compose is run from.
-    /// Relative to the AppHost directory.
+    /// Deprecated and not used: the compose files go to the environment's <c>outputPath</c>. A value other
+    /// than the default logs a warning. It goes away in a later release.
     /// </summary>
-    public string OutputPath { get; set; } = "compose-output";
+    public string OutputPath { get; set; } = DefaultOutputPath;
+
+    internal const string DefaultOutputPath = "compose-output";
 
     /// <summary>
     /// Deprecated and ignored: the merged <c>compose.yml</c>, which apply, rollouts and jobs need, is always

@@ -55,7 +55,7 @@ Files of a service that's no longer in the AppHost are deleted. Don't commit any
 | `volumes` | none | More named volumes, with their driver; see [Volumes](#volumes). |
 | `bindMounts` | none | More mounts per service, in Compose's short syntax; see [Volumes](#volumes). |
 | `generateMergedFile` | `true` | Deprecated and ignored: `compose.yml` is always written. |
-| `outputPath` | | Not used: files go to the environment's `outputPath`. |
+| `outputPath` | | Deprecated and not used: files go to the environment's `outputPath`. |
 
 Init flags: `--compose-project`, `--compose-restart`
 
