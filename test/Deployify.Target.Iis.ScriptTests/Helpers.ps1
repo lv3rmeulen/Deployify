@@ -104,3 +104,17 @@ function Start-PortHolder([int]$Port) {
     }
     return $process
 }
+
+# The status code of asking the app on $Port to read $File, which it gets 403 for when the
+# file is closed to it.
+function Get-ReadStatus([int]$Port, [string]$File) {
+    $uri = "http://localhost:$Port/read?path=$([uri]::EscapeDataString($File))"
+    return (Invoke-WebRequest -UseBasicParsing -Uri $uri -TimeoutSec 30 -SkipHttpErrorCheck).StatusCode
+}
+
+# Each test file starts with this: the tests deploy the published test app.
+function Assert-TestPackage {
+    if (-not $script:Package -or -not (Test-Path (Join-Path $script:Package 'TestApp.dll'))) {
+        throw 'Set IIS_TEST_PACKAGE to the published TestApp (dotnet publish TestApp -r win-x64 -o <folder>).'
+    }
+}

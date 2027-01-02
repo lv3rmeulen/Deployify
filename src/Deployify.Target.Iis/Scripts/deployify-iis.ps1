@@ -129,6 +129,38 @@ $server = {
             Remove-Item -Force -ErrorAction SilentlyContinue
     }
 
+    # The account the site's app runs as, for its folders' permissions; null for LocalSystem,
+    # which SYSTEM's own access covers.
+    function Get-PoolAccount($site) {
+        switch ([string]$site.appPoolIdentity) {
+            'NetworkService' { return New-Object System.Security.Principal.SecurityIdentifier('S-1-5-20') }
+            'LocalService' { return New-Object System.Security.Principal.SecurityIdentifier('S-1-5-19') }
+            'LocalSystem' { return $null }
+            default { return New-Object System.Security.Principal.NTAccount("IIS AppPool\$($site.siteName)") }
+        }
+    }
+
+    # Gives $path to Administrators and SYSTEM, and $rights on it to the site's pool identity,
+    # without what it would inherit from the sites root (Users and IIS_IUSRS may read there,
+    # which takes in every other site's pool). Rebuilt each time, so a changed identity loses
+    # its access.
+    function Set-FolderAccess([string]$path, $site, [string]$rights) {
+        if (-not (Test-Path $path)) { New-Item -ItemType Directory -Force -Path $path | Out-Null }
+        $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+        $propagation = [System.Security.AccessControl.PropagationFlags]::None
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($sid in 'S-1-5-32-544', 'S-1-5-18') {
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+                (New-Object System.Security.Principal.SecurityIdentifier($sid)), 'FullControl', $inherit, $propagation, 'Allow')))
+        }
+        $account = Get-PoolAccount $site
+        if ($null -ne $account) {
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($account, $rights, $inherit, $propagation, 'Allow')))
+        }
+        Set-Acl -Path $path -AclObject $acl
+    }
+
     # Points the site at $releasePath with the given settings, creating the pool and site when
     # missing, then starts or recycles them so the app picks everything up.
     function Set-Site($sm, $site, $secrets, [string]$releasePath) {
@@ -188,6 +220,9 @@ $server = {
 
         $sm.CommitChanges()
 
+        # Only Administrators, SYSTEM and this site's pool can read its releases, now that the pool exists.
+        Set-FolderAccess (Split-Path -Parent $releasePath) $site 'ReadAndExecute'
+
         # With iis.captureStdout, the ASP.NET Core Module writes the app's console output to
         # {site}\logs\stdout_*.log, where 'deployify logs' reads it.
         if ($site.captureStdout) {
@@ -214,21 +249,7 @@ $server = {
     # newest files only: the module starts a new file per process and never rotates them.
     function Enable-StdoutLog($site, [string]$releasePath) {
         $logDir = Get-LogDir $site.siteName
-        if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
-
-        $account = switch ([string]$site.appPoolIdentity) {
-            'NetworkService' { 'NT AUTHORITY\NETWORK SERVICE' }
-            'LocalService' { 'NT AUTHORITY\LOCAL SERVICE' }
-            'LocalSystem' { $null }
-            default { "IIS AppPool\$($site.siteName)" }
-        }
-        if ($null -ne $account) {
-            $acl = Get-Acl -Path $logDir
-            $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-                $account, 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
-            $acl.AddAccessRule($rule)
-            Set-Acl -Path $logDir -AclObject $acl
-        }
+        Set-FolderAccess $logDir $site 'Modify'
 
         $webConfig = Join-Path $releasePath 'web.config'
         if (Test-Path $webConfig) {

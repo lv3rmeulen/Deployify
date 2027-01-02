@@ -10,7 +10,8 @@ PowerShell 7 and once with Windows PowerShell 5.1.
 
 To run them yourself you need an elevated PowerShell 7 session on a Windows machine with IIS
 (`Web-Server`, `Web-Scripting-Tools`, `Web-AppInit`), the ASP.NET Core Hosting Bundle and Pester 5.
-They create and remove sites named `test-*` and `other-*`, with ports from 18100 up, under
+Each `*.Tests.ps1` file covers one part of the script; they all dot-source `Helpers.ps1` and
+start with `Assert-TestPackage`. They create and remove sites named `test-*` and `other-*`, with ports from 18100 up, under
 `C:\inetpub\deployify-tests`, so use a machine whose IIS you don't mind them changing.
 
 ```powershell

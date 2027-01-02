@@ -7,9 +7,7 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
-    if (-not $script:Package -or -not (Test-Path (Join-Path $script:Package 'TestApp.dll'))) {
-        throw 'Set IIS_TEST_PACKAGE to the published TestApp (dotnet publish TestApp -r win-x64 -o <folder>).'
-    }
+    Assert-TestPackage
     Clear-TestSites
 }
 

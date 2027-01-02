@@ -183,6 +183,12 @@ SYSTEM like `applicationHost.config`.
 
 Don't also set the same variable in your project's `web.config`: IIS rejects the duplicate entry.
 
+Each site's `releases` and `logs` folders don't take their permissions from `sitesRoot`, where
+`Users` and `IIS_IUSRS` can usually read (and every application pool is in `IIS_IUSRS`). Only
+Administrators, SYSTEM and the site's own application pool have access: it can read its releases
+and write its logs, and no other site's app can read either. The `incoming` folder still takes its
+permissions from `sitesRoot`, so an upload account you gave access there keeps it.
+
 ## Logs
 
 [`deployify logs <service>`](/Deployify/guides/logs/) shows two things from the server:

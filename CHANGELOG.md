@@ -1773,6 +1773,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- IIS: an app can no longer read other sites' releases and console output on the same server
+  ([#97](https://github.com/lv3rmeulen/Deployify/issues/97)). Site folders took their permissions from `sitesRoot`, where `Users` and
+  `IIS_IUSRS` (every application pool) can read. Each site's `releases` and `logs` folders are now open to Administrators, SYSTEM
+  and the site's own pool only, from the next `apply`.
 - Aspire Dashboard: the port that takes telemetry is no longer an external endpoint
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). It has no authentication, and Docker Compose published it on every
   address of the Docker host. **Anything outside the deployment that sends telemetry to it stops working**; on Compose,
