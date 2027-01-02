@@ -73,7 +73,7 @@ internal sealed class OvhKubernetesCluster(OvhApiClient api, string projectId, s
     /// </summary>
     public async Task WriteKubeconfigAsync(string path, CancellationToken ct = default)
     {
-        var response = await api.PostAsync<KubeconfigResponse>($"{ClusterPath}/kubeconfig", body: null, ct);
+        var response = await api.PostAsync<KubeconfigResponse>($"{ClusterPath}/kubeconfig", body: null, ct, idempotent: true);
         if (string.IsNullOrWhiteSpace(response.Content))
         {
             throw new InvalidOperationException($"OVHcloud returned an empty kubeconfig for cluster {clusterId}.");

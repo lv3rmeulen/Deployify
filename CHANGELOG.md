@@ -757,6 +757,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   ran: Aspire's Redis, which sets its password in them, ran without one. An argument that holds a secret
   is kept as an app secret (or in Key Vault), not written into the args. Existing apps with an entrypoint
   or args show as changed once, and the next `apply` gives them their command.
+- OVHcloud: a call to the OVHcloud API that gets a 429, 502, 503 or 504 is tried again, up to three times in all
+  ([#84](https://github.com/lv3rmeulen/Deployify/issues/84)). Before, one such answer while connecting failed every service in
+  the apply. A request that changes something is only tried again after a 429.
 - Azure Container Apps: a run-once job that ends just as its time runs out is reported as it ended.
   The run's state was read, then the deadline checked, so an execution that finished in between
   was stopped and reported as "still running … it was stopped". Its state is now read again before

@@ -123,39 +123,49 @@ internal sealed class OvhApiClient : IDisposable
     // ── Calls ─────────────────────────────────────────────────────────────────
 
     public Task<T> GetAsync<T>(string path, CancellationToken ct = default)
-        => SendAsync<T>(HttpMethod.Get, path, body: null, ct);
+        => SendAsync<T>(HttpMethod.Get, path, body: null, idempotent: true, ct);
 
-    public Task<T> PostAsync<T>(string path, object? body, CancellationToken ct = default)
-        => SendAsync<T>(HttpMethod.Post, path, body, ct);
+    /// <summary>
+    /// A POST. Set <paramref name="idempotent"/> for one that is safe to send twice (it only reads),
+    /// so it is retried after a 502, 503 or 504 and a lost connection too, not only after a 429.
+    /// </summary>
+    public Task<T> PostAsync<T>(string path, object? body, CancellationToken ct = default, bool idempotent = false)
+        => SendAsync<T>(HttpMethod.Post, path, body, idempotent, ct);
 
-    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
+    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, bool idempotent, CancellationToken ct)
     {
         var url = new Uri(_baseUri, path.TrimStart('/'));
         var json = body is null ? string.Empty : JsonSerializer.Serialize(body, s_json);
 
-        using var request = new HttpRequestMessage(method, url);
-        if (body is not null)
+        // Built again for each attempt: a signature holds the time it was made.
+        async Task<HttpRequestMessage> BuildAsync()
         {
-            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            var request = new HttpRequestMessage(method, url);
+            if (body is not null)
+            {
+                request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            }
+
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            if (_credentials.IsServiceAccount)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await AccessTokenAsync(ct));
+            }
+            else
+            {
+                var timestamp = (_time.GetUtcNow().ToUnixTimeSeconds() + await ClockDeltaAsync(ct))
+                    .ToString(CultureInfo.InvariantCulture);
+                request.Headers.Add("X-Ovh-Application", _credentials.ApplicationKey);
+                request.Headers.Add("X-Ovh-Consumer", _credentials.ConsumerKey);
+                request.Headers.Add("X-Ovh-Timestamp", timestamp);
+                request.Headers.Add("X-Ovh-Signature", Sign(
+                    _credentials.ApplicationSecret!, _credentials.ConsumerKey!, method.Method, url.AbsoluteUri, json, timestamp));
+            }
+
+            return request;
         }
 
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        if (_credentials.IsServiceAccount)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await AccessTokenAsync(ct));
-        }
-        else
-        {
-            var timestamp = (_time.GetUtcNow().ToUnixTimeSeconds() + await ClockDeltaAsync(ct))
-                .ToString(CultureInfo.InvariantCulture);
-            request.Headers.Add("X-Ovh-Application", _credentials.ApplicationKey);
-            request.Headers.Add("X-Ovh-Consumer", _credentials.ConsumerKey);
-            request.Headers.Add("X-Ovh-Timestamp", timestamp);
-            request.Headers.Add("X-Ovh-Signature", Sign(
-                _credentials.ApplicationSecret!, _credentials.ConsumerKey!, method.Method, url.AbsoluteUri, json, timestamp));
-        }
-
-        using var response = await _http.SendAsync(request, ct);
+        using var response = await SendWithRetriesAsync(BuildAsync, idempotent, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
         {
@@ -183,7 +193,8 @@ internal sealed class OvhApiClient : IDisposable
             return delta;
         }
 
-        using var response = await _http.GetAsync(new Uri(_baseUri, "auth/time"), ct);
+        using var response = await SendWithRetriesAsync(
+            () => Task.FromResult(new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri, "auth/time"))), idempotent: true, ct);
         response.EnsureSuccessStatusCode();
         var serverTime = long.Parse((await response.Content.ReadAsStringAsync(ct)).Trim(), CultureInfo.InvariantCulture);
         _clockDelta = serverTime - _time.GetUtcNow().ToUnixTimeSeconds();
@@ -197,14 +208,17 @@ internal sealed class OvhApiClient : IDisposable
             return _accessToken;
         }
 
-        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        // A client-credentials grant only hands out a token, so it is safe to ask again.
+        using var response = await SendWithRetriesAsync(() => Task.FromResult(new HttpRequestMessage(HttpMethod.Post, _tokenUri)
         {
-            ["grant_type"] = "client_credentials",
-            ["client_id"] = _credentials.ClientId!,
-            ["client_secret"] = _credentials.ClientSecret!,
-            ["scope"] = "all"
-        });
-        using var response = await _http.PostAsync(_tokenUri, form, ct);
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "client_credentials",
+                ["client_id"] = _credentials.ClientId!,
+                ["client_secret"] = _credentials.ClientSecret!,
+                ["scope"] = "all"
+            })
+        }), idempotent: true, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
         {
@@ -219,6 +233,70 @@ internal sealed class OvhApiClient : IDisposable
         _accessTokenExpires = _time.GetUtcNow().AddSeconds(Math.Max(0, token.ExpiresIn - 60));
         return _accessToken;
     }
+
+    // ── Retries ───────────────────────────────────────────────────────────────
+
+    /// <summary>Tries a request this many times in all before its error is let through.</summary>
+    internal const int MaxAttempts = 3;
+
+    /// <summary>The wait before the first retry; it doubles for each one after, up to <see cref="s_maxRetryDelay"/>.</summary>
+    internal TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(1);
+
+    private static readonly TimeSpan s_maxRetryDelay = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Sends the request <paramref name="build"/> makes, and again after an answer that says to try
+    /// later: 429 always, since the API didn't take the request; 502, 503, 504 and a lost
+    /// connection or timeout only for an <paramref name="idempotent"/> request, which is safe to
+    /// send twice. Waits what Retry-After says, or <see cref="RetryDelay"/> doubled each time.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendWithRetriesAsync(
+        Func<Task<HttpRequestMessage>> build, bool idempotent, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            using var request = await build();
+            HttpResponseMessage response;
+            try
+            {
+                response = await _http.SendAsync(request, ct);
+            }
+            catch (Exception ex) when (
+                idempotent && attempt < MaxAttempts && !ct.IsCancellationRequested &&
+                ex is HttpRequestException or TaskCanceledException)
+            {
+                await Task.Delay(Backoff(attempt, retryAfter: null), _time, ct);
+                continue;
+            }
+
+            var transient = response.StatusCode == HttpStatusCode.TooManyRequests ||
+                            (idempotent && response.StatusCode is HttpStatusCode.BadGateway
+                                or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout);
+            if (!transient || attempt >= MaxAttempts)
+            {
+                return response;
+            }
+
+            var wait = Backoff(attempt, RetryAfter(response, _time.GetUtcNow()));
+            response.Dispose();
+            await Task.Delay(wait, _time, ct);
+        }
+    }
+
+    private TimeSpan Backoff(int attempt, TimeSpan? retryAfter)
+    {
+        var wait = retryAfter ?? RetryDelay * Math.Pow(2, attempt - 1);
+        return wait > s_maxRetryDelay ? s_maxRetryDelay : wait < TimeSpan.Zero ? TimeSpan.Zero : wait;
+    }
+
+    /// <summary>How long a Retry-After header asks to wait, in seconds or until a date; null without one.</summary>
+    internal static TimeSpan? RetryAfter(HttpResponseMessage response, DateTimeOffset now)
+        => response.Headers.RetryAfter switch
+        {
+            { Delta: { } delta } => delta,
+            { Date: { } date } => date - now,
+            _ => null
+        };
 
     private static string ErrorMessage(string body)
     {
