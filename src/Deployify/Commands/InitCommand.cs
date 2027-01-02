@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Deployify.Commands.Init;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
+using Deployify.Core.SecretBackends;
 using Deployify.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
@@ -212,6 +213,7 @@ public static class InitCommand
                     TargetConfig = flows.Find(target)?.FromOptions(target, pr, new InitContext(name, directory)) ?? []
                 };
                 config.ContainerRegistry ??= flows.Find(target)?.Registry(config.TargetConfig);
+                UseTargetSecrets(config);
 
                 // Add to (or replace) this one environment; keep any others already defined.
                 stateFile = stateManager.Exists(directory)
@@ -355,7 +357,7 @@ public static class InitCommand
             ? []
             : await flow.PromptAsync(target, new InitContext(envName, directory, string.IsNullOrWhiteSpace(registry) ? null : registry), ct);
 
-        return new EnvironmentConfig
+        var config = new EnvironmentConfig
         {
             Target = target,
             ContainerRegistry = string.IsNullOrWhiteSpace(registry) ? flow?.Registry(targetConfig) : registry,
@@ -371,6 +373,20 @@ public static class InitCommand
             Dashboard = dashboardConfig,
             TargetConfig = targetConfig
         };
+        UseTargetSecrets(config);
+        return config;
+    }
+
+    /// <summary>
+    /// Gives a new environment the secret backend its target needs, where it can't use the inline one: Cloud Run reads
+    /// secret values only from Secret Manager, so with <c>Inline</c> the first secret parameter would stop <c>plan</c>.
+    /// </summary>
+    internal static void UseTargetSecrets(EnvironmentConfig config)
+    {
+        if (config.Target == DeploymentTargetType.CloudRun && config.Secrets.Backend == SecretBackendType.Inline)
+        {
+            config.Secrets.Backend = SecretBackendType.GcpSecretManager;
+        }
     }
 
     internal static string ResolveDirectory(string p)

@@ -357,6 +357,22 @@ public sealed class EnvCommandTests
     }
 
     [Fact]
+    public async Task ACloudRunEnvironment_ReadsSecretsFromSecretManager()
+    {
+        // Cloud Run reads secret values only from Secret Manager: with the inline backend the first secret
+        // parameter would stop plan.
+        using var dir = new TempDir();
+        var ct = TestContext.Current.CancellationToken;
+        await Harness.WriteMultiEnvStateAsync(dir.Path, ct);
+        (await Root().InvokeAsync($"env add run --project-path {dir.Path} --target CloudRun --non-interactive", ct)).ShouldBe(0);
+        (await Root().InvokeAsync($"env add run-pr --project-path {dir.Path} --extends prod --target CloudRun", ct)).ShouldBe(0);
+
+        var state = await new StateManager().LoadFileAsync(dir.Path, ct);
+        state.Environments["run"].Secrets.Backend.ShouldBe(Deployify.Core.SecretBackends.SecretBackendType.GcpSecretManager);
+        state.Environments["run-pr"].Secrets.Backend.ShouldBe(Deployify.Core.SecretBackends.SecretBackendType.GcpSecretManager);
+    }
+
+    [Fact]
     public async Task APrEnvironmentOnCloudRun_GetsItsOwnServicePrefix_WhichEnvSetChanges()
     {
         // Services are named after their Aspire service in the base's project and region: without a prefix, a PR
