@@ -137,6 +137,12 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
             logger.LogWarning("{Name} is not deployed to the hosts: {Reason}.", name, reason);
         }
 
+        foreach (var service in services.Where(s => ResourceReplicas.Read(manifest.Resources[s.Service]) > 1))
+        {
+            logger.LogWarning("{Name} runs once on each host: the host target doesn't run the {Replicas} replicas of the AppHost.",
+                service.Service, ResourceReplicas.Read(manifest.Resources[service.Service]));
+        }
+
         foreach (var service in services)
         {
             _services[(config.Name, service.Service)] = service;

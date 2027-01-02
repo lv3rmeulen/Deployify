@@ -37,7 +37,7 @@ only has to send the traffic back to the revision that ran before.
 | `projectNumber` | looked up | Part of every service's address; looked up with `gcloud projects describe` when not set |
 | `region` | `us-central1` | |
 | `serviceAccount` | the default compute service account | What the services run as |
-| `minInstances`, `maxInstances` | `0`, `3` | A service's `count` override replaces `maxInstances` |
+| `minInstances`, `maxInstances` | `0`, `3` | A service's `count` override replaces `maxInstances`, and `WithReplicas` in the AppHost `minInstances` (see [replicas](/Deployify/reference/state-file/#replicas)) |
 | `cpu`, `memory` | `1`, `512Mi` | Limits per instance |
 | `concurrency` | Cloud Run's (80) | Requests per instance |
 | `internalIngress` | `internal` | Ingress of services whose endpoint isn't external: `internal`, `internal-and-cloud-load-balancing` or `all` |

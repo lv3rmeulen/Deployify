@@ -82,7 +82,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                 SharedNamespace = kubernetesConfig.SharedNamespace,
                 EnvironmentName = KubernetesSharedNamespace.EnvironmentOf(kubernetesConfig),
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
-                Replicas = Replicas(name, overrides?.Count, kubernetesConfig.DefaultReplicas, volumes),
+                Replicas = Replicas(name, overrides?.Count, ResourceReplicas.Read(resource), kubernetesConfig.DefaultReplicas, volumes),
                 Volumes = volumes,
                 CpuRequest = kubernetesConfig.CpuRequest,
                 CpuLimit = kubernetesConfig.CpuLimit,
@@ -355,15 +355,15 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     }
 
     /// <summary>
-    /// The service's replicas: its count, or the default, except that a service with a writable
-    /// volume gets one unless its count says otherwise, and its count can't be more than one.
+    /// The service's replicas: its count, or the AppHost's, or the default, except that a service with a
+    /// writable volume gets one unless its count says otherwise, and its count can't be more than one.
     /// </summary>
-    private static int Replicas(string service, int? count, int defaultReplicas, IReadOnlyList<KubernetesVolume> volumes)
+    private int Replicas(string service, int? count, int? appHost, int defaultReplicas, IReadOnlyList<KubernetesVolume> volumes)
     {
         var writable = volumes.Where(v => !v.ReadOnly).Select(v => v.Name).ToList();
         if (writable.Count == 0)
         {
-            return count ?? defaultReplicas;
+            return count ?? appHost ?? defaultReplicas;
         }
 
         if (count > 1)
@@ -374,7 +374,14 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
                 $"Set serviceOverrides.{service}.count to 1.");
         }
 
-        return count ?? 1;
+        if (count is null && appHost > 1)
+        {
+            Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                "{Service} runs one pod, not the {Replicas} replicas of the AppHost: it has a volume ({Volumes}), which only one pod can use.",
+                service, appHost, string.Join(", ", writable));
+        }
+
+        return count ?? Math.Min(appHost ?? 1, 1);
     }
 
     /// <summary>

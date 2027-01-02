@@ -32,6 +32,9 @@ to the Kubernetes API of the cluster it runs in. It refuses to when `context` or
 set, since those name a cluster only kubectl can reach. When kubectl is there and an apply fails,
 that is the result, with kubectl's error.
 
+`defaultReplicas` is for services without a number of their own, from `WithReplicas` in the AppHost or a
+`count` override; see [replicas](/Deployify/reference/state-file/#replicas).
+
 Probes default to `tcpSocket`; set `"healthCheckType": "http"` (with `"healthCheckPath"`) for an
 `httpGet` readiness probe, or `"none"` to omit them; any other value is an error. Liveness stays
 `tcpSocket` unless you also set `"healthCheckLivenessPath"`, such as `"/alive"` for Aspire's

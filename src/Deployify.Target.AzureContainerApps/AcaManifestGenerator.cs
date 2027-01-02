@@ -49,13 +49,16 @@ public sealed class AcaManifestGenerator
             }
 
             config.ServiceOverrides.TryGetValue(name, out var overrides);
+            // As in Aspire, WithReplicas is the least the app runs. Container Apps still scales it up from there.
+            var replicas = ResourceReplicas.Read(resource);
+            var maxReplicas = overrides?.Count ?? Math.Max(acaConfig.MaxReplicas, replicas ?? 0);
 
             var app = new AcaApp
             {
                 Name = name,
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
-                MinReplicas = acaConfig.MinReplicas,
-                MaxReplicas = overrides?.Count ?? acaConfig.MaxReplicas,
+                MinReplicas = replicas is { } least ? Math.Min(least, maxReplicas) : acaConfig.MinReplicas,
+                MaxReplicas = maxReplicas,
                 Cpu = acaConfig.DefaultCpu,
                 Memory = acaConfig.DefaultMemory,
                 IsProjectService = resource.IsProject,

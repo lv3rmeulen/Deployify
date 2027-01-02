@@ -73,7 +73,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
         var daprPorts = DaprSidecar.AssignPorts(manifest, config.Dapr, ports.Values);
         var daprFiles = daprPorts.Count > 0 ? DaprSidecar.Files(config.Dapr, config.StateDirectory) : DaprFiles.None;
 
-        var stopped = discoverable.Where(n => config.ServiceOverrides.GetValueOrDefault(n)?.Count == 0)
+        var stopped = discoverable.Where(n => (config.ServiceOverrides.GetValueOrDefault(n)?.Count ?? ResourceReplicas.Read(manifest.Resources[n])) == 0)
             .Select(names.JobId).ToHashSet(StringComparer.Ordinal);
         var jobs = new List<NomadJob>();
 
@@ -91,7 +91,7 @@ public sealed class JobGenerator(ILogger<JobGenerator> logger)
                 Name = name,
                 JobId = names.JobId(name),
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
-                Count = overrides?.Count ?? 1,
+                Count = overrides?.Count ?? ResourceReplicas.Read(resource) ?? 1,
                 Dependencies = resource.References?.Select(r => r.Name).ToList() ?? [],
                 IsProject = resource.IsProject,
                 DynamicPorts = UsesDynamicPorts(nc, resource),

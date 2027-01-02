@@ -70,7 +70,7 @@ export RENDER_API_KEY=rnd_...
 | `TokenVariable` | `RENDER_API_KEY` | The variable holding the API key. |
 | `Region` | `oregon` | `oregon`, `ohio`, `virginia`, `frankfurt` or `singapore`. Render can't move a service or database once it exists. |
 | `DefaultPlan` | `starter` | Instance type of every service, e.g. `starter`, `standard`, `pro`. |
-| `DefaultInstances` | `1` | Instance count. A `serviceOverrides` `Count` wins. |
+| `DefaultInstances` | `1` | Instance count. A `serviceOverrides` `Count`, `Services.<name>` and the AppHost's `WithReplicas` win, [in that order](/Deployify/reference/state-file/#replicas). |
 | `Services.<name>` | | See [Services](#services). |
 | `Databases.<name>` | | See [Databases](#databases). |
 | `DatabaseIpAllowList` | none | CIDR blocks allowed to reach the databases from outside Render. Empty means only services on Render's private network. |

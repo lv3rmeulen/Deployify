@@ -19,7 +19,7 @@ internal sealed record DeployifyScheduleAnnotation(string Cron) : IResourceAnnot
 
 /// <summary>
 /// Writes what Aspire's manifest leaves out about single resources into the Deployify resource's manifest entry:
-/// their health probes (<c>WithHttpProbe</c>), their schedule and their settings for a target. That way they also reach
+/// their health probes (<c>WithHttpProbe</c>), their replicas (<c>WithReplicas</c>), their schedule and their settings for a target. That way they also reach
 /// Deployify's own CLI, which only sees the manifest.
 /// </summary>
 internal static class DeployifyTargetSettings
@@ -27,6 +27,7 @@ internal static class DeployifyTargetSettings
     public static void Write(ManifestPublishingContext context, IEnumerable<IResource> resources)
     {
         var probes = new JsonObject();
+        var replicas = new JsonObject();
         var containerApps = new JsonObject();
         var schedules = new JsonObject();
         foreach (var resource in resources.OrderBy(r => r.Name, StringComparer.Ordinal))
@@ -35,6 +36,11 @@ internal static class DeployifyTargetSettings
             if (own.Count > 0)
             {
                 probes[resource.Name] = JsonSerializer.SerializeToNode(own, ResourceProbe.JsonOptions);
+            }
+
+            if (resource.Annotations.OfType<ReplicaAnnotation>().LastOrDefault() is { } count)
+            {
+                replicas[resource.Name] = count.Replicas;
             }
 
             if (resource.Annotations.OfType<DeployifyScheduleAnnotation>().LastOrDefault() is { } schedule)
@@ -59,6 +65,11 @@ internal static class DeployifyTargetSettings
         if (probes.Count > 0)
         {
             all[ResourceProbe.ManifestKey] = probes;
+        }
+
+        if (replicas.Count > 0)
+        {
+            all[ResourceReplicas.ManifestKey] = replicas;
         }
 
         if (schedules.Count > 0)

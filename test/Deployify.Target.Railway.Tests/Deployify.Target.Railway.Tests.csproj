@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\src\Deployify.Plugin.Testing\Deployify.Plugin.Testing.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\Replicas.cs" Link="Shared\Replicas.cs" />
     <Compile Include="..\Shared\Snapshot.cs" Link="Shared\Snapshot.cs" />
     <Compile Include="..\Shared\Probes.cs" Link="Shared\Probes.cs" />
   </ItemGroup>

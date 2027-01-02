@@ -153,6 +153,7 @@ public static class AspireManifestJobExtensions
         var copy = resource.Copy();
         copy.Annotations?.Remove(JobAnnotations.Job);
         copy.Annotations?.Remove(TargetSettings.Annotation(ResourceProbe.ManifestKey)); // a job serves nothing to probe
+        copy.Annotations?.Remove(TargetSettings.Annotation(ResourceReplicas.ManifestKey)); // one run at a time
         var resources = new Dictionary<string, AspireResource>(manifest.Resources) { [job] = copy };
         return new AspireManifest { Resources = resources, ExtensionData = manifest.ExtensionData };
     }

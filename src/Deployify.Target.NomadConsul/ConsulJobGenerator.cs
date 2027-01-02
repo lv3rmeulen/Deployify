@@ -74,7 +74,7 @@ public sealed class ConsulJobGenerator(ILogger<ConsulJobGenerator> logger)
                 Name = name,
                 JobId = names.JobId(name),
                 ImageTag = overrides?.ImageTag ?? config.ImageTag,
-                Count = overrides?.Count ?? 1,
+                Count = overrides?.Count ?? ResourceReplicas.Read(resource) ?? 1,
                 Dependencies = resource.References?.Select(r => r.Name)
                     .Where(d => manifest.Resources.TryGetValue(d, out var dep) && dep.IsDeployable)
                     .ToList() ?? [],

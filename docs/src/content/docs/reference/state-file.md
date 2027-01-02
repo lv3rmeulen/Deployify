@@ -230,6 +230,34 @@ expression, in UTC. `jobTimeoutSeconds` is how long a job may run (default 600, 
 }
 ```
 
+### Replicas
+
+How many replicas of a service run comes from the first of these that is set:
+
+1. `count` in the environment's `serviceOverrides`;
+2. the target's own setting for the service, where it has one (`aca.services`, `Services` of the plugin targets);
+3. Aspire's `WithReplicas` in the AppHost;
+4. the target's default for every service, such as `defaultReplicas` on Kubernetes.
+
+```csharp
+builder.AddDotnetProject("api", "../Api/Api.csproj")
+    .WithReplicas(3);
+
+builder.AddDeployify();
+```
+
+Aspire's manifest leaves replicas out, so the AppHost's number needs `AddDeployify()` from the
+[Deployify.Hosting](/Deployify/guides/aspire-deploy/) package, which writes it into the manifest. It is the same for every
+environment; give one that needs fewer a `count`. `deployify explain` shows what each service gets.
+
+- **Azure Container Apps and Cloud Run** scale by themselves. There, `WithReplicas` is the least that runs, so the service
+  no longer scales to zero, and raises the most when that is lower. A `count` is the most that runs.
+- **Docker Compose** runs one container of a service that publishes a port on the host or has a Dapr sidecar, and
+  **Kubernetes** one pod of a service with a writable volume. Each warns when the AppHost asks for more; a `count` above 1
+  stops the run.
+- **The host target and IIS** run a service once on each host, and warn when the AppHost asks for more.
+- Run-once and scheduled jobs ignore it.
+
 ## Rollout strategy
 
 How services are replaced: `Rolling` (the platform's rolling update, the default), `Canary` or

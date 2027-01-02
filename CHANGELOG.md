@@ -588,6 +588,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- `WithReplicas` in the AppHost counts on every target ([#36](https://github.com/lv3rmeulen/Deployify/issues/36)). Before, it was
+  ignored without a warning, and each service got the target's default. **An AppHost that already calls `WithReplicas` runs
+  that many on its next apply**; set `count` under `serviceOverrides` to keep an environment at fewer. On Azure Container Apps and
+  Cloud Run it is the least that runs, so such a service no longer scales to zero. Where a service can't run more than one
+  (a published port or Dapr sidecar on Compose, a writable volume on Kubernetes, the host target and IIS), Deployify warns
+  and runs one. It needs `AddDeployify()`. See [replicas](https://lv3rmeulen.github.io/Deployify/reference/state-file/#replicas).
 - Docker Compose: a container's arguments (`WithArgs`) and entrypoint (`WithEntrypoint`) from the AppHost are its
   `command` and `entrypoint` ([#23](https://github.com/lv3rmeulen/Deployify/issues/23)). Before, they were dropped, and the
   container started with the image's defaults. An argument with a secret parameter is a `${...}` reference, filled from

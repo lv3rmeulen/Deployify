@@ -81,7 +81,7 @@ export FLY_API_TOKEN="$(fly tokens create org -o acme)"
 | `DefaultCpuKind` | `shared` | `shared` or `performance`. |
 | `DefaultCpus` | `1` | CPUs per Machine. |
 | `DefaultMemoryMb` | `512` | Memory per Machine, a multiple of 256 (shared) or 1024 (performance). |
-| `DefaultInstances` | `1` | Machines per app. A `serviceOverrides` `Count` wins. |
+| `DefaultInstances` | `1` | Machines per app. A `serviceOverrides` `Count`, `Services.<name>` and the AppHost's `WithReplicas` win, [in that order](/Deployify/reference/state-file/#replicas). |
 | `Strategy` | `Rolling` | How `apply` replaces the Machines of an app that changed: `Rolling`, `Canary`, `BlueGreen` or `Immediate`. See [Strategies](#strategies). |
 | `Images` | `FlyRegistry` | Where Machines pull the images Deployify builds. See [Images](#images). |
 | `Services.<name>` | | See [Apps](#apps). |
