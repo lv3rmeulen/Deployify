@@ -198,6 +198,33 @@ public sealed class HostDeploymentTargetTests
         results.ShouldAllBe(r => !r.Success && r.Error == "ssh was not found");
     }
 
+    [Fact]
+    public async Task AHostThatTimesOut_FailsItsServices_InsteadOfEndingTheCommand()
+    {
+        var web01 = new FakeHost("web01") { Error = new TimeoutException("'ssh' did not finish within 00:10:00.") };
+        var hosts = new Dictionary<string, FakeHost> { ["web01"] = web01 };
+        var output = Fixtures.TempDir();
+        PublishAll(output);
+        var target = Fixtures.Target(hosts);
+
+        var results = await target.ApplyAsync(Fixtures.Manifest(), Fixtures.Config(), output, Ct);
+        var diff = await target.DiffAsync(Fixtures.Manifest(), Fixtures.Config(), output, Ct);
+
+        results.ShouldAllBe(r => !r.Success && r.Error == "web01: 'ssh' did not finish within 00:10:00.");
+        diff.ShouldAllBe(d => d.Kind == DiffKind.Unknown && d.Reason == "web01: 'ssh' did not finish within 00:10:00.");
+    }
+
+    [Fact]
+    public void HostFailures_AreTheErrorsTalkingToAHostCanRaise()
+    {
+        HostDeploymentTarget.IsHostFailure(new TimeoutException()).ShouldBeTrue();
+        HostDeploymentTarget.IsHostFailure(new FormatException()).ShouldBeTrue();
+        HostDeploymentTarget.IsHostFailure(new System.Text.Json.JsonException()).ShouldBeTrue();
+        HostDeploymentTarget.IsHostFailure(new UnauthorizedAccessException()).ShouldBeTrue();
+        HostDeploymentTarget.IsHostFailure(new OperationCanceledException()).ShouldBeFalse();
+        HostDeploymentTarget.IsHostFailure(new NullReferenceException()).ShouldBeFalse(); // a bug stays a bug
+    }
+
     // ── Rollouts ─────────────────────────────────────────────────────────────
 
     [Fact]

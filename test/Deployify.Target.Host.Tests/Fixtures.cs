@@ -145,6 +145,9 @@ internal sealed class FakeHost(string where) : IHostDriver
 
     public string? Unavailable { get; set; }
 
+    /// <summary>Thrown by apply and list when set, as a host that times out would.</summary>
+    public Exception? Error { get; set; }
+
     public List<string> Problems { get; } = [];
 
     public List<ServiceLogLine> Lines { get; } = [];
@@ -160,10 +163,15 @@ internal sealed class FakeHost(string where) : IHostDriver
     public Task<IReadOnlyList<string>> CheckAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>(Problems);
 
     public Task<IReadOnlyList<LiveService>> ListAsync(CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<LiveService>>([.. Services.Values]);
+        => Error is null ? Task.FromResult<IReadOnlyList<LiveService>>([.. Services.Values]) : throw Error;
 
     public Task<bool> ApplyAsync(HostRelease release, CancellationToken ct)
     {
+        if (Error is not null)
+        {
+            throw Error;
+        }
+
         var s = release.Service;
         Log.Add($"apply {s.Name} {release.Release}");
         Applied.Add(release);
