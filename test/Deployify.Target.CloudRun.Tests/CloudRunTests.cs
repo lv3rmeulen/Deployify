@@ -75,7 +75,11 @@ internal static class Fixtures
         params (string? Revision, bool Latest, int Percent, string? Tag)[] traffic)
         => new JsonObject
         {
-            ["metadata"] = new JsonObject { ["name"] = "api", ["generation"] = generation },
+            ["metadata"] = new JsonObject
+            {
+                ["name"] = "api", ["generation"] = generation,
+                ["labels"] = new JsonObject { ["deployify-managed-by"] = "deployify", ["deployify-env"] = "prod" }
+            },
             ["status"] = new JsonObject
             {
                 ["observedGeneration"] = observed,

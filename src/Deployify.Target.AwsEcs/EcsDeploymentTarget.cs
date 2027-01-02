@@ -323,6 +323,7 @@ public sealed partial class EcsDeploymentTarget(
         string? taskDefArn = null;
         try
         {
+            await client.EnsureClusterAsync(ct);
             taskDefArn = await RegisterTaskDefinitionAsync(svc, config, cfg, client, taskDefPath, ct);
 
             var serviceArn = await client.UpsertServiceAsync(
@@ -331,6 +332,7 @@ public sealed partial class EcsDeploymentTarget(
             if (waitForStable)
             {
                 await client.WaitForStableAsync(svc.Name, ct);
+                await EnsureRunsRevisionAsync(client, svc.Name, taskDefArn, ct);
             }
 
             return (new DeploymentResult
@@ -353,6 +355,27 @@ public sealed partial class EcsDeploymentTarget(
     }
 
     /// <summary>
+    /// After <c>services-stable</c>: throws unless the service settled on <paramref name="taskDefArn"/>. A service the
+    /// circuit breaker rolled back (or that another deploy replaced) is stable too, on another revision.
+    /// </summary>
+    private static async Task EnsureRunsRevisionAsync(EcsCliClient client, string service, string taskDefArn, CancellationToken ct)
+    {
+        var status = await client.DescribeServiceAsync(service, ct);
+        var primary = status?.Deployments.FirstOrDefault(d => d.Status == "PRIMARY");
+        var running = primary?.TaskDefinition ?? status?.TaskDefinition;
+        if (running is null || running == taskDefArn)
+        {
+            return;
+        }
+
+        var ours = status!.Deployments.FirstOrDefault(d => d.TaskDefinition == taskDefArn);
+        var why = ours?.RolloutStateReason is { Length: > 0 } reason ? $": {reason}" : ".";
+        throw new InvalidOperationException(
+            $"ECS went back to {EcsRolloutHealth.Short(running)} instead of running {EcsRolloutHealth.Short(taskDefArn)}{why} " +
+            "Check the new tasks' logs (deployify logs) for why they failed.");
+    }
+
+    /// <summary>
     /// Writes the service's secrets to their backend, then registers the task definition at
     /// <paramref name="taskDefPath"/> and returns its ARN. With Secrets Manager the file only
     /// names the secret, so a copy pinned to its full ARN and version is registered instead.
@@ -364,23 +387,31 @@ public sealed partial class EcsDeploymentTarget(
         try
         {
             var registerPath = taskDefPath;
+            var original = await File.ReadAllTextAsync(taskDefPath, ct);
+            var json = original;
             if (UsesSecretsManager(config))
             {
                 if (await SyncSecretsManagerAsync(svc, config, cfg, client, ct) is { } version)
                 {
-                    pinnedPath = Path.Combine(Path.GetTempPath(), $"deployify-taskdef-{svc.Name}-{Guid.NewGuid():N}.json");
-                    var pinned = EcsTaskDefinitionGenerator.PinSecretsManagerReferences(
-                        await File.ReadAllTextAsync(taskDefPath, ct), version.Arn, version.VersionId);
-                    await File.WriteAllTextAsync(pinnedPath, pinned, new System.Text.UTF8Encoding(false), ct);
-                    registerPath = pinnedPath;
+                    json = EcsTaskDefinitionGenerator.PinSecretsManagerReferences(json, version.Arn, version.VersionId);
                 }
             }
             else if (await SyncSecretsAsync(svc, config, cfg, client, await SecretRevisionsInUseAsync(client, cfg, svc.Name, ct), ct) is { } revision)
             {
                 // The file names the secrets' revision with a placeholder: register a copy that names this one.
+                json = EcsSecretRevisions.Fill(json, revision);
+            }
+
+            // Without executionRoleArn the file has none: fill in the account's ecsTaskExecutionRole.
+            if (!EcsTaskDefinitionGenerator.HasExecutionRole(json))
+            {
+                json = EcsTaskDefinitionGenerator.WithExecutionRole(json, await client.ResolveExecutionRoleArnAsync(ct));
+            }
+
+            if (!ReferenceEquals(json, original))
+            {
                 pinnedPath = Path.Combine(Path.GetTempPath(), $"deployify-taskdef-{svc.Name}-{Guid.NewGuid():N}.json");
-                var pinned = EcsSecretRevisions.Fill(await File.ReadAllTextAsync(taskDefPath, ct), revision);
-                await File.WriteAllTextAsync(pinnedPath, pinned, new System.Text.UTF8Encoding(false), ct);
+                await File.WriteAllTextAsync(pinnedPath, json, new System.Text.UTF8Encoding(false), ct);
                 registerPath = pinnedPath;
             }
 
@@ -632,7 +663,7 @@ public sealed partial class EcsDeploymentTarget(
             var runningArn = await client.GetRunningTaskDefinitionArnAsync(svc.Name, ct);
             var runningFamily = runningArn?.Split('/').LastOrDefault()?.Split(':').FirstOrDefault();
 
-            var kind = runningFamily != svc.Name ? DiffKind.Changed : DiffKind.Unchanged;
+            var kind = runningFamily != EcsTaskDefinitionGenerator.Family(cfg, svc.Name) ? DiffKind.Changed : DiffKind.Unchanged;
             entries.Add(new DiffEntry
             {
                 ServiceName = svc.Name,
@@ -687,8 +718,13 @@ public sealed partial class EcsDeploymentTarget(
         var cfg = GetConfig(config);
         var client = ClientFor(cfg);
         await client.DeleteServiceAsync(service, ct);
-        var revisions = await client.DeregisterTaskDefinitionsAsync(service, ct);
-        logger.LogInformation("Deleted ECS service {Service} and deregistered {Count} task definition revision(s).", service, revisions);
+        var family = EcsTaskDefinitionGenerator.Family(cfg, service);
+        var revisions = await client.DeregisterTaskDefinitionsAsync(family, ct);
+        logger.LogInformation(
+            "Deleted ECS service {Service} and deregistered {Count} revision(s) of task definition family {Family}.",
+            service, revisions, family);
+        // Before families were named per environment, a service's family was its bare name, shared by every
+        // environment in the account. Those revisions may still be another environment's, so they're left alone.
         if (!options.KeepSecrets)
         {
             var path = $"{EcsTaskDefinitionGenerator.SecretsPrefix(cfg)}/{service}";

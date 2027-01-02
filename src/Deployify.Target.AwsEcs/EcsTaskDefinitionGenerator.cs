@@ -163,6 +163,23 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
     }
 
     /// <summary>
+    /// The task definition family of a service: <c>{prefix}-{service}</c>. Families belong to the whole account and
+    /// region, so the prefix is <c>taskDefinitionFamilyPrefix</c>, or the cluster and the Deployify environment
+    /// (<c>{cluster}-{environment}</c>), which keeps environments in one account apart. Only letters, digits, hyphens
+    /// and underscores are kept, and the name is cut to ECS's 255 characters.
+    /// </summary>
+    public static string Family(EcsTargetConfig ecsConfig, string serviceName)
+    {
+        var prefix = !string.IsNullOrWhiteSpace(ecsConfig.TaskDefinitionFamilyPrefix)
+            ? ecsConfig.TaskDefinitionFamilyPrefix
+            : string.IsNullOrWhiteSpace(ecsConfig.DeployifyEnvironment)
+                ? ecsConfig.ClusterName
+                : $"{ecsConfig.ClusterName}-{ecsConfig.DeployifyEnvironment}";
+        var family = new string([.. $"{prefix}-{serviceName}".Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '-')]);
+        return family.Length > 255 ? family[..255] : family;
+    }
+
+    /// <summary>
     /// The SSM parameter that held secret env var <paramref name="key"/> of a service before secrets got revisions of
     /// their own (revision 0 of <see cref="EcsSecretRevisions"/>).
     /// </summary>
@@ -235,6 +252,18 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
             }
         }
 
+        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    /// <summary>Whether a task definition names an execution role.</summary>
+    public static bool HasExecutionRole(string taskDefinitionJson)
+        => System.Text.Json.Nodes.JsonNode.Parse(taskDefinitionJson)?["executionRoleArn"]?.GetValue<string>() is { Length: > 0 };
+
+    /// <summary>The task definition with <paramref name="roleArn"/> as its execution role.</summary>
+    public static string WithExecutionRole(string taskDefinitionJson, string roleArn)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(taskDefinitionJson)!;
+        root["executionRoleArn"] = roleArn;
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -369,7 +398,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
 
         var taskDef = new Dictionary<string, object?>
         {
-            ["family"] = service.Name,
+            ["family"] = Family(ecsConfig, service.Name),
             ["containerDefinitions"] = containerDefs,
             ["cpu"] = service.Cpu.ToString(),
             ["memory"] = service.Memory.ToString(),
@@ -387,6 +416,17 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
             taskDef["taskRoleArn"] = ecsConfig.TaskRoleArn;
         }
 
+        // The service's tags, so a revision can be traced to its environment.
+        var tags = new List<Dictionary<string, string>>
+        {
+            new() { ["key"] = EcsOwnership.ManagedByTag, ["value"] = EcsOwnership.ManagedByValue }
+        };
+        if (!string.IsNullOrWhiteSpace(ecsConfig.DeployifyEnvironment))
+        {
+            tags.Add(new() { ["key"] = EcsOwnership.EnvironmentTag, ["value"] = ecsConfig.DeployifyEnvironment });
+        }
+
+        taskDef["tags"] = tags;
         return taskDef;
     }
 }
