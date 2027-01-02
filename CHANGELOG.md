@@ -825,6 +825,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `properties.dapr` instead of `properties.configuration.dapr`, where Container Apps reads them.
   Services with Dapr show as changed once. Enabling Dapr on the next `apply` restarts an app's
   running revisions.
+- AWS ECS: the canary error and the rollout strategies guide name the setting `ecs.serviceConnectNamespace`
+  ([#149](https://github.com/lv3rmeulen/Deployify/issues/149)). They said `aws.serviceConnectNamespace`, which doesn't exist.
 - Azure Container Apps: a plain environment variable value with `$(NAME)` or `$$` in it reaches the app as
   written. Container Apps replaced `$(NAME)` with the value of that variable and `$$` with `$`. Secret
   values were never affected. A value that relied on this, in the AppHost or a service override, now
