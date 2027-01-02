@@ -99,6 +99,10 @@ Each host needs:
 - For WinRM: remoting enabled (`Enable-PSRemoting`). For SSH: the OpenSSH server with PowerShell 7
   registered as a subsystem.
 
+Each service's `releases` folder, which holds the executables the Windows service runs, is open to
+Administrators and SYSTEM only, and the service's account can read and run it. Deployify sets this on
+every deploy, because a folder created under `C:\` otherwise lets every signed-in user change it.
+
 Where Deployify runs, you need PowerShell 7 (`pwsh`), or Windows PowerShell on Windows. From a Linux
 runner, use the SSH transport.
 

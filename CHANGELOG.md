@@ -1773,6 +1773,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- Host: on Windows, the releases folder of each service is closed to everyone but Administrators and SYSTEM, and the service's account
+  can only read and run it ([#151](https://github.com/lv3rmeulen/Deployify/issues/151)). It used to inherit the root's permissions, and
+  `C:\` lets every signed-in user modify what is created below it, so anyone who could sign in could replace the executable a
+  service runs. Services deployed before are fixed at their next deploy.
 - Aspire Dashboard: the port that takes telemetry is no longer an external endpoint
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). It has no authentication, and Docker Compose published it on every
   address of the Docker host. **Anything outside the deployment that sends telemetry to it stops working**; on Compose,
