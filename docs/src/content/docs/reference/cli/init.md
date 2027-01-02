@@ -80,7 +80,8 @@ deployify init [options]
 | `--ecs-profile` | AWS CLI profile name. |  |
 | `--ecs-subnets` | Comma-separated subnet IDs for Fargate tasks. |  |
 | `--ecs-security-groups` | Comma-separated security group IDs. |  |
-| `--ecs-execution-role` | ECS task execution role ARN. |  |
+| `--ecs-execution-role` | ECS task execution role ARN. Default: the account's ecsTaskExecutionRole. |  |
+| `--ecs-assign-public-ip` | Give tasks a public IP. Needed in public subnets without a NAT gateway; off by default. | `false` |
 | `--aca-subscription` | Azure subscription ID. |  |
 | `--aca-resource-group` | Azure resource group. | `deployify-rg` |
 | `--aca-location` | Azure region. | `eastus` |

@@ -152,8 +152,8 @@ public sealed partial class CloudRunDeploymentTarget(
         {
             var name = CloudRunManifestGenerator.SecretName(prefix, svc.Name, key);
             var desired = value.ToString();
-            var version = await client.AccessLatestAsync(project, name, ct) == desired
-                ? await client.LatestVersionAsync(project, name, ct)
+            var version = await client.AccessLatestVersionAsync(project, name, ct) is { } latest && latest.Value == desired
+                ? latest.Version
                 : await client.WriteAsync(project, name, desired, labels, ct);
             versions[name] = version;
             config.Secrets.References[$"{svc.Name}/{key}"] = new SecretReference
@@ -191,10 +191,11 @@ public sealed partial class CloudRunDeploymentTarget(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
         var (cfg, services) = await GenerateServicesAsync(manifest, config, ct);
+        var unreachable = CloudRunManifestGenerator.Unreachable(services, cfg);
         var results = new List<ValidationResult>();
         foreach (var svc in services)
         {
-            var errors = new List<string>();
+            var errors = unreachable.Where(u => u.Caller == svc.Name).Select(u => u.Message).ToList();
             if (svc.Image is null)
             {
                 errors.Add("no image: set containerRegistry so the project can be published");
@@ -205,7 +206,8 @@ public sealed partial class CloudRunDeploymentTarget(
                 errors.Add("cloudrun.projectId is not set");
             }
 
-            if (svc.Name.Length > 49 || !svc.Name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'))
+            var name = CloudRunNames.Resource(cfg.ServicePrefix, svc.Name);
+            if (name.Length > 49 || !name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'))
             {
                 errors.Add("Cloud Run service names are lowercase letters, digits and '-', at most 49 characters");
             }
@@ -353,6 +355,17 @@ public sealed partial class CloudRunDeploymentTarget(
             throw new InvalidOperationException($"Service spec not found: {specPath}. Run 'deployify plan' first.");
         }
 
+        // Before anything changes: a service of this name must be this environment's, if there is one.
+        var client = Client(cfg);
+        if (await client.DescribeAsync(svc.Name, ct) is { } existing && !IsOurs(existing, cfg))
+        {
+            throw new InvalidOperationException(
+                $"a Cloud Run service named {client.Name(svc.Name)} is in {cfg.ProjectId} ({cfg.Region}), and it isn't one this " +
+                $"environment deployed ({Owner(existing)}). Deploying would replace it. Set cloudrun.servicePrefix " +
+                "(deployify env set <name> --cloudrun-service-prefix) so this environment's names differ, or remove it yourself " +
+                "if it is no longer needed.");
+        }
+
         await RemoveFormerJobAsync(svc, cfg, ct);
         var versions = await SyncSecretsAsync(svc, config, cfg, ct);
         var spec = JsonNode.Parse(await File.ReadAllTextAsync(specPath, ct))!.AsObject();
@@ -363,7 +376,7 @@ public sealed partial class CloudRunDeploymentTarget(
         CloudRunServiceStatus status;
         try
         {
-            status = await Client(cfg).ReplaceAsync(svc.Name, temp, wait, ct);
+            status = await client.ReplaceAsync(svc.Name, temp, wait, ct);
         }
         finally
         {
@@ -372,7 +385,7 @@ public sealed partial class CloudRunDeploymentTarget(
 
         if (cfg.AllowUnauthenticated)
         {
-            await Client(cfg).AllowUnauthenticatedAsync(svc.Name, ct);
+            await client.AllowUnauthenticatedAsync(svc.Name, ct);
         }
 
         logger.LogInformation("Deployed Cloud Run service {Name} (generation {Generation}).", svc.Name, status.Generation);
@@ -404,7 +417,7 @@ public sealed partial class CloudRunDeploymentTarget(
                 {
                     ["project"] = cfg.ProjectId,
                     ["region"] = cfg.Region,
-                    ["url"] = number is null ? "(set cloudrun.projectNumber)" : $"https://{CloudRunManifestGenerator.Host(svc.Name, number, cfg.Region)}",
+                    ["url"] = number is null ? "(set cloudrun.projectNumber)" : $"https://{CloudRunManifestGenerator.Host(CloudRunNames.Resource(cfg.ServicePrefix, svc.Name), number, cfg.Region)}",
                     ["ingress"] = svc.External ? "all" : cfg.InternalIngress,
                     ["minInstances"] = svc.MinInstances.ToString(CultureInfo.InvariantCulture),
                     ["maxInstances"] = svc.MaxInstances.ToString(CultureInfo.InvariantCulture),

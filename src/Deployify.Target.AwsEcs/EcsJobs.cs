@@ -42,13 +42,21 @@ public sealed partial class EcsDeploymentTarget : IJobTarget
         try
         {
             var path = await _generator.WriteTaskDefinitionAsync(svc, request.Config, cfg, Path.Combine(request.OutputDirectory, "jobs"), ct);
+            await client.EnsureClusterAsync(ct);
             var taskDefinition = await RegisterTaskDefinitionAsync(svc, request.Config, cfg, client, path, ct);
 
-            // A service of this name (from when the job ran as one) would keep running it.
-            if (await client.DescribeServiceAsync(svc.Name, ct) is { Status: "ACTIVE" })
+            // A service of this name (from when the job ran as one) would keep running it. Only one that Deployify made
+            // for this environment is removed: any other isn't this job's to delete.
+            var (active, managed) = await client.DescribeOwnershipAsync(svc.Name, ct);
+            if (active && managed is not null && (managed.Environment == cfg.DeployifyEnvironment || cfg.DeployifyEnvironment is null))
             {
                 await client.DeleteServiceAsync(svc.Name, ct);
                 request.OnProgress?.Invoke($"removed ECS service {svc.Name} from when it ran as a service");
+            }
+            else if (active)
+            {
+                request.OnProgress?.Invoke(
+                    $"note: ECS service {svc.Name} isn't Deployify's for this environment, so it's left running next to the job");
             }
 
             // ECS allows 36 characters in startedBy.
@@ -75,36 +83,55 @@ public sealed partial class EcsDeploymentTarget : IJobTarget
                     taskId, await LogsAsync(client, svc.Name, taskId));
 
         var lookedAgain = false;
-        while (true)
+        try
         {
-            var status = await Look();
-            if (status is { Stopped: true })
+            while (true)
             {
-                return await EndedAsync(status);
-            }
-
-            if (watch.Lost || DateTimeOffset.UtcNow >= deadline)
-            {
-                // The task may have ended since that look, while the deadline passed: look again before stopping it.
-                if (!watch.Lost && !lookedAgain)
+                var status = await Look();
+                if (status is { Stopped: true })
                 {
-                    lookedAgain = true;
-                    continue;
+                    return await EndedAsync(status);
                 }
 
-                var reason = await watch.GiveUpAsync("ECS no longer knows the task", $"still {status?.LastStatus.ToLowerInvariant()}",
-                    () => client.StopTaskAsync(taskArn, "Deployify: run-once job timed out", CancellationToken.None));
-
-                // And after: one that stopped on its own before stop-task reached it is reported as it ended.
-                if (!watch.Lost && await Look() is { Stopped: true, StoppedByUser: false, StopCode: not null } endedFirst)
+                if (watch.Lost || DateTimeOffset.UtcNow >= deadline)
                 {
-                    return await EndedAsync(endedFirst);
+                    // The task may have ended since that look, while the deadline passed: look again before stopping it.
+                    if (!watch.Lost && !lookedAgain)
+                    {
+                        lookedAgain = true;
+                        continue;
+                    }
+
+                    var reason = await watch.GiveUpAsync("ECS no longer knows the task", $"still {status?.LastStatus.ToLowerInvariant()}",
+                        () => client.StopTaskAsync(taskArn, "Deployify: run-once job timed out", CancellationToken.None));
+
+                    // And after: one that stopped on its own before stop-task reached it is reported as it ended.
+                    if (!watch.Lost && await Look() is { Stopped: true, StoppedByUser: false, StopCode: not null } endedFirst)
+                    {
+                        return await EndedAsync(endedFirst);
+                    }
+
+                    return JobRunResult.Failed(reason, taskId, await LogsAsync(client, svc.Name, taskId));
                 }
 
-                return JobRunResult.Failed(reason, taskId, await LogsAsync(client, svc.Name, taskId));
+                await JobPollDelay(JobPollInterval, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Ctrl+C or a canceled CI job: the task would go on in the cluster with nobody watching it, and the next
+            // apply could start a second one next to it.
+            try
+            {
+                await client.StopTaskAsync(taskArn, "Deployify: run-once job canceled", CancellationToken.None);
+                request.OnProgress?.Invoke($"stopped task {taskId}: the run was canceled");
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("Could not stop task {Task} of the canceled job {Job}: {Message}", taskId, svc.Name, ex.Message);
             }
 
-            await JobPollDelay(JobPollInterval, ct);
+            throw;
         }
     }
 

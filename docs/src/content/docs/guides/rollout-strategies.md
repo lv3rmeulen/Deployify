@@ -161,8 +161,8 @@ were deployed with, so a rollback only moves traffic. See [Google Cloud Run](/De
 
 ### Strategies the platform runs
 
-**AWS ECS.** Deployify sets the service's deployment strategy, and ECS shifts the traffic and
-rolls back on its own:
+**AWS ECS.** Deployify sets the service's deployment strategy, and ECS shifts the traffic and,
+with the deployment circuit breaker (`deploymentCircuitBreaker`, on by default), rolls back on its own:
 
 - blue-green → `BLUE_GREEN`, with `bakeTimeInMinutes` from `scaleDownDelay`
 - one canary step → `CANARY`, with `canaryPercent` and `canaryBakeTimeInMinutes` from the step
@@ -171,8 +171,9 @@ rolls back on its own:
 Bake times are whole minutes. ECS shifts canary traffic through Service Connect
 (`ecs.serviceConnectNamespace`), the way Deployify connects ECS services. Blue-green also works
 without Service Connect, but then ECS doesn't move any traffic itself. `previewPause` isn't
-supported (ECS only waits before the switch through lifecycle hooks). The circuit breaker only
-works with rolling updates, so it isn't sent for these strategies, and a service that goes back to
+supported (ECS only waits before the switch through lifecycle hooks). The circuit breaker goes with
+every strategy: ECS rolls back a deployment whose tasks keep failing. With
+`"deploymentCircuitBreaker": false`, Deployify's health gate rolls back instead. A service that goes back to
 `Rolling` gets `strategy=ROLLING` explicitly. The health gate waits for ECS to finish, with the
 strategy's pauses added to `--health-timeout`.
 

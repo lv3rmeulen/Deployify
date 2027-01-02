@@ -6,6 +6,7 @@ using Deployify.Core.Models;
 using Deployify.Core.Processes;
 using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Shouldly;
 using Xunit;
 
@@ -83,7 +84,7 @@ public sealed class EcsStrategyTests
     }
 
     [Fact]
-    public async Task UpdateService_WithCanary_SendsTheStrategy_WithoutTheCircuitBreaker()
+    public async Task UpdateService_WithCanary_SendsTheStrategy_WithTheCircuitBreaker()
     {
         var fake = new FakeProcessRunner()
             .When(["list-services"], Ok("""{"serviceArns":["arn:x/api"]}"""))
@@ -94,8 +95,42 @@ public sealed class EcsStrategyTests
         await client.UpsertServiceAsync("api", "arn:td:2", 1, Ct);
 
         var args = fake.Single("update-service").Args.ToList();
-        args[args.IndexOf("--deployment-configuration") + 1].ShouldStartWith("strategy=CANARY,");
-        args.ShouldNotContain(a => a.Contains("deploymentCircuitBreaker"));
+        args[args.IndexOf("--deployment-configuration") + 1].ShouldBe(
+            "strategy=CANARY,bakeTimeInMinutes=0,canaryConfiguration={canaryPercent=10.0,canaryBakeTimeInMinutes=5}," +
+            "deploymentCircuitBreaker={enable=true,rollback=true}");
+    }
+
+    [Fact]
+    public async Task BlueGreen_WithTheCircuitBreakerOff_SendsOnlyTheStrategy()
+    {
+        var fake = new FakeProcessRunner()
+            .When(["list-services"], Ok("""{"serviceArns":["arn:x/api"]}"""))
+            .When(["update-service"], Ok("""{"service":{"serviceArn":"arn:x"}}"""));
+        var client = new EcsCliClient(new EcsTargetConfig { DeploymentCircuitBreaker = false }, NullLogger.Instance, fake);
+        client.ServiceStrategies["api"] = BlueGreen();
+
+        await client.UpsertServiceAsync("api", "arn:td:2", 1, Ct);
+
+        var args = fake.Single("update-service").Args.ToList();
+        args[args.IndexOf("--deployment-configuration") + 1].ShouldBe("strategy=BLUE_GREEN,bakeTimeInMinutes=5");
+    }
+
+    [Fact]
+    public async Task AFailingCanary_WithTheCircuitBreakerOff_IsLeftToDeployifysRollback()
+    {
+        var fake = new FakeProcessRunner().When(["describe-services"], Ok("""
+            {"services":[{"status":"ACTIVE","taskDefinition":"arn:td/api:6","deploymentConfiguration":{"strategy":"CANARY"},
+              "deployments":[{"status":"PRIMARY","taskDefinition":"arn:td/api:6","rolloutState":"COMPLETED","desiredCount":1,"runningCount":1},
+                             {"status":"ACTIVE","taskDefinition":"arn:td/api:7","rolloutState":"FAILED","desiredCount":1,"runningCount":0}]}]}
+            """));
+        var config = EcsFixtures.EcsConfig();
+        var ecs = System.Text.Json.JsonSerializer.Deserialize<EcsTargetConfig>(((System.Text.Json.JsonElement)config.TargetConfig["ecs"]!).GetRawText())!;
+        ecs.DeploymentCircuitBreaker = false;
+        config.TargetConfig["ecs"] = System.Text.Json.JsonSerializer.SerializeToElement(ecs);
+        var target = new EcsDeploymentTarget(Substitute.For<Deployify.Core.Interfaces.IPublisher>(), NullLogger<EcsDeploymentTarget>.Instance) { Runner = fake };
+
+        (await target.HasNativeRollbackAsync(config, Ct)).ShouldBeFalse();
+        (await target.ObserveAsync(config, "api", "arn:td/api:7", Ct)).State.ShouldBe(Deployify.Core.Interfaces.HealthState.Failed);
     }
 
     [Fact]
