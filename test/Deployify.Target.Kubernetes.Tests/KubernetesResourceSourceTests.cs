@@ -455,7 +455,7 @@ public sealed class KubernetesResourceSourceTests
         await FirstSetAsync(source);
 
         var lines = new List<ResourceLogLine>();
-        await foreach (var line in source.WatchLogsAsync("api", follow: true, Ct))
+        await foreach (var line in source.WatchLogsAsync("api", follow: false, Ct))
         {
             lines.Add(line);
         }
@@ -475,7 +475,7 @@ public sealed class KubernetesResourceSourceTests
         ]);
         podLines.ShouldBe([new ResourceLogLine("2026-11-01T10:00:00Z hello")]);
         var all = kubectl.Single("logs", "-n", "shop-api", "-l", "app=api,deployify/track!=canary", "--prefix");
-        all.Args.ShouldContain("--follow");
+        all.Args.ShouldNotContain("--follow");
         all.Args.ShouldContain("--timestamps");
         all.Args.ShouldContain("--tail=1000");
         // One pod without logs yet must not end the others'.
@@ -485,6 +485,69 @@ public sealed class KubernetesResourceSourceTests
         var one = kubectl.Single("logs", "-n", "shop-api", "api-5d8f-aaaaa");
         one.Args.ShouldNotContain("--follow");
         one.Args.ShouldContain("--ignore-errors");
+    }
+
+    [Fact]
+    public async Task FollowedLogs_GoOnWithContainersStartedLater()
+    {
+        static string Pod(string name, string status) => $$"""
+            { "metadata": { "name": "{{name}}", "namespace": "shop-api", "labels": { "app": "api" } },
+              "spec": { "containers": [ { "name": "api" } ] },
+              "status": { "phase": "Running", "containerStatuses": [ { "name": "api", {{status}} } ] } }
+            """;
+        const string waiting = """ "state": { "waiting": { "reason": "ContainerCreating" } } """;
+        static string Running(string id) => $$""" "containerID": "{{id}}", "state": { "running": {} } """;
+        static string Crashed(string id) => $$""" "state": { "waiting": { "reason": "CrashLoopBackOff" } }, "lastState": { "terminated": { "containerID": "{{id}}" } } """;
+        static string Items(params string[] pods) => $$"""{ "items": [ {{string.Join(",", pods)}} ] }""";
+
+        var pods = Items(Pod("api-old", Running("c1")));
+        var logs = 0;
+        var kubectl = Cluster()
+            .When(s => s.Args.Contains("pods"), _ => new ProcessResult(0, Volatile.Read(ref pods), ""))
+            .When(s => s.Args.Contains("logs"), s => new ProcessResult(0, $"2026-11-01T10:00:00Z line {Interlocked.Increment(ref logs)} of {s.Args[s.Args.ToList().IndexOf("-n") + 2]}\n", ""));
+        await using var source = Source(kubectl);
+        await using var sets = source.WatchAsync(Ct).GetAsyncEnumerator(Ct);
+        await sets.MoveNextAsync();
+
+        async Task PollAsync(string next)
+        {
+            Volatile.Write(ref pods, next);
+            await sets.MoveNextAsync();
+            await Task.Delay(Options.PollInterval * 10, Ct);
+        }
+
+        await using var lines = source.WatchLogsAsync("api", follow: true, Ct).GetAsyncEnumerator(Ct);
+        async Task<string> NextAsync()
+        {
+            (await lines.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct)).ShouldBeTrue();
+            return lines.Current.Text;
+        }
+
+        (await NextAsync()).ShouldBe("2026-11-01T10:00:00Z line 1 of api-old");
+
+        // The log of the old pod has ended, and the new one has none until its container starts.
+        await PollAsync(Items(Pod("api-new", waiting)));
+        logs.ShouldBe(1);
+        await PollAsync(Items(Pod("api-new", Running("c2"))));
+        (await NextAsync()).ShouldBe("2026-11-01T10:00:00Z line 2 of api-new");
+
+        // A container that crashed is the same one, and the one started after it is another.
+        await PollAsync(Items(Pod("api-new", Crashed("c2"))));
+        logs.ShouldBe(2);
+        await PollAsync(Items(Pod("api-new", Running("c3"))));
+        (await NextAsync()).ShouldBe("2026-11-01T10:00:00Z line 3 of api-new");
+
+        var call = kubectl.Calls.First(c => c.Args.Contains("logs"));
+        call.Args.ShouldContain("--prefix");
+        call.Args.ShouldContain("--follow");
+        call.Args.ShouldContain("--timestamps");
+        call.Args.ShouldContain("--tail=1000");
+        call.Sensitive.ShouldBeTrue();
+
+        // Once the service is gone, so is its log.
+        kubectl.When(["get", "namespaces,deployments,services,ingresses,configmaps"], new ProcessResult(0, """{ "items": [] }""", ""));
+        await PollAsync(Items());
+        (await lines.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct)).ShouldBeFalse();
     }
 
     [Fact]

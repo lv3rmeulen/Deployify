@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- In `deployify dashboard`, a service's open log goes on after a deploy or a restart
+  ([#239](https://github.com/lv3rmeulen/Deployify/issues/239)). It went silent when its pods or Nomad allocations were replaced, or when
+  a container restarted, until you opened it again.
 - IIS: a new site that fails to start (its port in use, for example) can be deployed again, destroyed and rolled back
   ([#90](https://github.com/lv3rmeulen/Deployify/issues/90)). Its `deployify.json` marker was only written after a successful start,
   so every later `apply`, `destroy` and rollback refused the site as not deployed by Deployify.

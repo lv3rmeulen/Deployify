@@ -15,7 +15,8 @@ internal sealed record NomadJobListing(string Id, string Service, string Status,
 /// <param name="AllocId">The allocation, for an allocation resource; null for the job itself.</param>
 /// <param name="Task">The task whose logs are shown (the job's main task, named like the service).</param>
 /// <param name="ActiveAllocs">The job's allocations that should be running, for job-wide logs and restart.</param>
-internal sealed record NomadResourceLocation(string JobId, string? AllocId, string Task, IReadOnlyList<string> ActiveAllocs);
+/// <param name="StartedAllocs">Those of them whose task has started, so that it has a log.</param>
+internal sealed record NomadResourceLocation(string JobId, string? AllocId, string Task, IReadOnlyList<string> ActiveAllocs, IReadOnlyList<string> StartedAllocs);
 
 /// <summary>
 /// Turns Nomad's job and allocation JSON into dashboard resources: a "NomadJob" per Deployify
@@ -87,20 +88,25 @@ internal static class NomadResourceMapper
             var activeIds = active.Select(a => Str(a, "ID")!).ToList();
             var task = MainTask(detail, job.Service) is { } t ? Str(t, "Name") ?? job.Service : job.Service;
 
-            locations[job.Service] = new NomadResourceLocation(job.Id, null, task, activeIds);
+            locations[job.Service] = new NomadResourceLocation(job.Id, null, task, activeIds,
+                [.. active.Where(a => HasStarted(a, task)).Select(a => Str(a, "ID")!)]);
             resources.Add(MapJob(job, detail, active, @namespace, options));
 
             foreach (var alloc in active)
             {
                 var id = Str(alloc, "ID")!;
                 var name = AllocationName(job.Service, id);
-                locations[name] = new NomadResourceLocation(job.Id, id, task, [id]);
+                locations[name] = new NomadResourceLocation(job.Id, id, task, [id], HasStarted(alloc, task) ? [id] : []);
                 resources.Add(MapAllocation(name, job.Service, alloc));
             }
         }
 
         return (resources, locations);
     }
+
+    /// <summary>Whether an allocation's task has started; Nomad has no log of it before that.</summary>
+    private static bool HasStarted(JsonElement alloc, string task)
+        => (Str(alloc, "TaskStates", task, "State") ?? Str(alloc, "ClientStatus")) != "pending";
 
     /// <summary>"api-1a2b3c4d": the service and the start of the allocation id, like the Nomad UI shows it.</summary>
     public static string AllocationName(string service, string allocId) => $"{service}-{allocId[..Math.Min(8, allocId.Length)]}";

@@ -64,19 +64,36 @@ public sealed class NomadResourceSource : PollingResourceSource
 
     public override IAsyncEnumerable<ResourceLogLine> WatchLogsAsync(string resourceName, bool follow, CancellationToken ct)
     {
-        if (!_locations.TryGetValue(resourceName, out var location) || location.ActiveAllocs.Count == 0)
+        if (!_locations.TryGetValue(resourceName, out var location))
         {
             return AsyncEnumerable.Empty<ResourceLogLine>();
         }
 
-        // A job's logs are those of all its allocations, each line prefixed with the allocation.
-        var prefix = location.AllocId is null && location.ActiveAllocs.Count > 1;
-        var streams = location.ActiveAllocs.SelectMany(alloc => new[]
-        {
+        // The dashboard doesn't ask again for a log that ended, so one that is followed also follows the
+        // allocations that replace these.
+        return follow
+            ? FollowInstancesAsync(() => StartedAllocations(resourceName), ct)
+            : MergeAsync(location.ActiveAllocs.SelectMany(alloc => OutputsAsync(location, alloc, follow: false, ct)), ct);
+    }
+
+    /// <summary>The log of each allocation of a resource whose task has started, by allocation id; null when the resource is gone.</summary>
+    private Dictionary<string, Func<CancellationToken, IAsyncEnumerable<ResourceLogLine>>>? StartedAllocations(string resourceName)
+        => _locations.TryGetValue(resourceName, out var location)
+            ? location.StartedAllocs.ToDictionary(
+                alloc => alloc,
+                alloc => (Func<CancellationToken, IAsyncEnumerable<ResourceLogLine>>)(ct => MergeAsync(OutputsAsync(location, alloc, follow: true, ct), ct)),
+                StringComparer.Ordinal)
+            : null;
+
+    /// <summary>An allocation's stdout and stderr. In a job's log, which has those of all its allocations, each line says which.</summary>
+    private IAsyncEnumerable<ResourceLogLine>[] OutputsAsync(NomadResourceLocation location, string alloc, bool follow, CancellationToken ct)
+    {
+        var prefix = location.AllocId is null;
+        return
+        [
             AllocationLogsAsync(alloc, location.Task, stderr: false, follow, prefix, ct),
             AllocationLogsAsync(alloc, location.Task, stderr: true, follow, prefix, ct)
-        });
-        return MergeAsync(streams, ct);
+        ];
     }
 
     private async IAsyncEnumerable<ResourceLogLine> AllocationLogsAsync(

@@ -293,6 +293,41 @@ public sealed class NomadResourceSourceTests : IDisposable
         lines.Order().ShouldBe(["[aaaaaaaa] one", "[bbbbbbbb] two"]);
     }
 
+    [Fact]
+    public async Task FollowedLogs_GoOnWithTheAllocationsThatReplaceTheFirst()
+    {
+        static string Alloc(string id, string state) => $$"""
+            [ { "ID": "{{id}}", "JobID": "api", "ClientStatus": "{{state}}", "DesiredStatus": "run", "TaskStates": { "api": { "State": "{{state}}" } } } ]
+            """;
+        _nomad.Routes["GET /v1/client/fs/logs/aaaaaaaa-1?type=stdout"] = "one\n";
+        _nomad.Routes["GET /v1/client/fs/logs/bbbbbbbb-2?type=stdout"] = "two\n";
+        _nomad.Routes["GET /v1/allocations"] = Alloc("aaaaaaaa-1", "running");
+        await using var source = Source(logTailLines: 0);
+        await using var sets = source.WatchAsync(Ct).GetAsyncEnumerator(Ct);
+        await NextSetAsync(sets);
+
+        await using var lines = source.WatchLogsAsync("api", follow: true, Ct).GetAsyncEnumerator(Ct);
+        async Task<string> NextAsync()
+        {
+            (await lines.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct)).ShouldBeTrue();
+            return lines.Current.Text;
+        }
+
+        // Prefixed from the start: another allocation can follow.
+        (await NextAsync()).ShouldBe("[aaaaaaaa] one");
+
+        // Nomad has no log of a task that hasn't started, so it isn't asked for one.
+        _nomad.Routes["GET /v1/allocations"] = Alloc("bbbbbbbb-2", "pending");
+        await NextSetAsync(sets);
+        await Task.Delay(200, Ct);
+        _nomad.Requests.ShouldNotContain(r => r.Contains("logs/bbbbbbbb-2"));
+
+        _nomad.Routes["GET /v1/allocations"] = Alloc("bbbbbbbb-2", "running");
+        await NextSetAsync(sets);
+        (await NextAsync()).ShouldBe("[bbbbbbbb] two");
+        _nomad.Requests.Count(r => r.Contains("logs/aaaaaaaa-1") && r.Contains("type=stdout")).ShouldBe(1);
+    }
+
     /// <summary>
     /// Answers "METHOD /path" routes (or "METHOD /path?type=…" for log streams) and records every
     /// request with its query, and the body of the last request per route.

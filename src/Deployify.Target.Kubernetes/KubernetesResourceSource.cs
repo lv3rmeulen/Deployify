@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.Processes;
 using Deployify.Core.ResourceSources;
 using Microsoft.Extensions.Logging;
 
@@ -59,13 +60,43 @@ public sealed class KubernetesResourceSource : PollingResourceSource
         return resources;
     }
 
-    public override async IAsyncEnumerable<ResourceLogLine> WatchLogsAsync(
-        string resourceName, bool follow, [EnumeratorCancellation] CancellationToken ct)
+    public override IAsyncEnumerable<ResourceLogLine> WatchLogsAsync(string resourceName, bool follow, CancellationToken ct)
     {
+        // kubectl looks up the pods once and stops at the end of a container, and the dashboard doesn't ask
+        // again. So a log that is followed follows each container by itself, also those started later.
+        if (follow && _locations.ContainsKey(resourceName))
+        {
+            return FollowInstancesAsync(() => StartedContainers(resourceName), ct);
+        }
+
         var location = Locate(resourceName);
-        await foreach (var line in _kubectl.StreamLogsAsync(
-                           location.Namespace, location.Pod, location.Pod is null ? location.PodSelector : null,
-                           follow, Options.LogTailLines, ct))
+        return LinesAsync(_kubectl.StreamLogsAsync(
+            location.Namespace, location.Pod, location.Pod is null ? location.PodSelector : null,
+            follow, Options.LogTailLines, ct), ct);
+    }
+
+    /// <summary>The log of each container a resource has now, by the container's id; null when the resource is gone.</summary>
+    private Dictionary<string, Func<CancellationToken, IAsyncEnumerable<ResourceLogLine>>>? StartedContainers(string resourceName)
+    {
+        if (!_locations.TryGetValue(resourceName, out var location))
+        {
+            return null;
+        }
+
+        var logs = new Dictionary<string, Func<CancellationToken, IAsyncEnumerable<ResourceLogLine>>>(StringComparer.Ordinal);
+        foreach (var container in location.Containers)
+        {
+            logs[$"{container.Pod}/{container.Name}/{container.Id}"] = ct => LinesAsync(_kubectl.FollowContainerLogsAsync(
+                location.Namespace, container.Pod, container.Name, prefix: location.Pod is null, Options.LogTailLines, ct), ct);
+        }
+
+        return logs;
+    }
+
+    private static async IAsyncEnumerable<ResourceLogLine> LinesAsync(
+        IAsyncEnumerable<ProcessOutputLine> lines, [EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (var line in lines.WithCancellation(ct))
         {
             yield return new ResourceLogLine(KubernetesLogs.TimestampFirst(line.Text), line.IsStdErr);
         }
@@ -132,5 +163,5 @@ public sealed class KubernetesResourceSource : PollingResourceSource
             ? location
             : new KubernetesResourceLocation(
                 KubernetesManifestGenerator.NamespaceFor(_config, resourceName), resourceName, null,
-                _config.DefaultReplicas, null, $"app={resourceName}");
+                _config.DefaultReplicas, null, $"app={resourceName}", []);
 }

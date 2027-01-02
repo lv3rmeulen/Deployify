@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
@@ -71,6 +73,101 @@ public abstract class PollingResourceSource(ResourceSourceOptions options, ILogg
             catch (OperationCanceledException)
             {
                 yield break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// One log of everything a resource runs in, now and later: follows each of <paramref name="instances"/>,
+    /// asks again every poll interval, and follows the ones that came along since (after a deploy or a restart).
+    /// Ends when the resource is gone (null) and its instances' logs have ended. The first log to fail stops
+    /// the others, and its exception is thrown.
+    /// </summary>
+    /// <param name="instances">What can be followed right now, by a key that no later instance has.</param>
+    protected async IAsyncEnumerable<ResourceLogLine> FollowInstancesAsync(
+        Func<IReadOnlyDictionary<string, Func<CancellationToken, IAsyncEnumerable<ResourceLogLine>>>?> instances,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var merged = Channel.CreateBounded<ResourceLogLine>(new BoundedChannelOptions(1000) { SingleReader = true });
+        var following = FollowAsync();
+        try
+        {
+            await foreach (var line in merged.Reader.ReadAllAsync(ct))
+            {
+                yield return line;
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await following;
+        }
+
+        async Task FollowAsync()
+        {
+            var followed = new Dictionary<string, Task>(StringComparer.Ordinal);
+            Exception? failure = null;
+            try
+            {
+                while (true)
+                {
+                    var current = instances();
+                    foreach (var (key, open) in current ?? new Dictionary<string, Func<CancellationToken, IAsyncEnumerable<ResourceLogLine>>>())
+                    {
+                        if (!followed.ContainsKey(key))
+                        {
+                            followed[key] = PumpAsync(open);
+                        }
+                    }
+
+                    if (current is null && followed.Values.All(t => t.IsCompleted))
+                    {
+                        break;
+                    }
+
+                    await Task.Delay(Options.PollInterval, stop.Token);
+                }
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                // The reader went away, or a log failed.
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                await stop.CancelAsync();
+            }
+
+            try
+            {
+                await Task.WhenAll(followed.Values);
+            }
+            catch (Exception ex)
+            {
+                failure ??= ex;
+            }
+
+            merged.Writer.TryComplete(failure);
+        }
+
+        async Task PumpAsync(Func<CancellationToken, IAsyncEnumerable<ResourceLogLine>> open)
+        {
+            try
+            {
+                await foreach (var line in open(stop.Token))
+                {
+                    await merged.Writer.WriteAsync(line, stop.Token);
+                }
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                // Stopped.
+            }
+            catch
+            {
+                await stop.CancelAsync();
+                throw;
             }
         }
     }

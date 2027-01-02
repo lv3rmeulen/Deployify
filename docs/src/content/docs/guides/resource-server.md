@@ -43,6 +43,9 @@ Dashboard__ResourceServiceClient__ApiKey=…
 | Kubernetes | A **Deployment** per service, with its **Pods** nested under it | `kubectl logs` (all containers, with timestamps; a Deployment shows all its pods, prefixed) | Deployment: **Start** / **Stop** (scale to the remembered count / to 0), **Restart** (`rollout restart`). Pod: **Restart** (delete the pod) |
 | Nomad | A **NomadJob** per service, with its active **NomadAllocations** nested under it | The main task's stdout and stderr from the client fs API (a job shows all its allocations, prefixed) | Job: **Start** (register again), **Stop**, **Restart** (every allocation in place). Allocation: **Restart**, **Reschedule** |
 
+A log you have open goes on with the pods or allocations that replace the first ones, so you can follow a service
+through a deploy or a restart. The lines of a new one appear once its container or task has started.
+
 For each resource the dashboard shows:
 
 - **State and health.** Kubernetes: ready replicas, `CrashLoopBackOff` and similar, a missed progress deadline. Nomad: running and healthy allocations.

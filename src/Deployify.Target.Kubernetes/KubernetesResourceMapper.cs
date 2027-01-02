@@ -10,13 +10,19 @@ namespace Deployify.Target.Kubernetes;
 
 /// <summary>Where a dashboard resource lives in the cluster, for its logs and commands.</summary>
 /// <param name="PodSelector">The label selector for the pods of the Deployment, for its logs.</param>
+/// <param name="Containers">Its containers that have a log: the pod's, or those of all the Deployment's pods.</param>
 internal sealed record KubernetesResourceLocation(
     string Namespace,
     string Service,
     string? Pod,
     int DesiredReplicas,
     int? StoppedReplicas,
-    string PodSelector);
+    string PodSelector,
+    IReadOnlyList<KubernetesContainer> Containers);
+
+/// <summary>A container of a pod that has started.</summary>
+/// <param name="Id">The container's id. A container that is restarted gets a new one.</param>
+internal sealed record KubernetesContainer(string Pod, string Name, string Id);
 
 /// <summary>
 /// Turns <c>kubectl get … -o json</c> output into dashboard resources: a "Deployment" per
@@ -85,18 +91,55 @@ internal static class KubernetesResourceMapper
             // The dashboard keys resources by name across everything it shows: the service name
             // is unique within the environment, pod names are unique within their namespace.
             var name = service;
-            locations[name] = new KubernetesResourceLocation(ns, service, null, desired, stopped, selector);
+            locations[name] = new KubernetesResourceLocation(ns, service, null, desired, stopped, selector,
+                [.. ownPods.SelectMany(StartedContainers)]);
             resources.Add(MapDeployment(name, ns, service, deployment, ownPods, inScope, configMaps, options));
 
             foreach (var pod in ownPods)
             {
                 var podName = Str(pod, "metadata", "name")!;
-                locations[podName] = new KubernetesResourceLocation(ns, service, podName, desired, stopped, selector);
+                locations[podName] = new KubernetesResourceLocation(ns, service, podName, desired, stopped, selector,
+                    [.. StartedContainers(pod)]);
                 resources.Add(MapPod(podName, name, ns, pod));
             }
         }
 
         return (resources, locations);
+    }
+
+    /// <summary>
+    /// The containers of a pod whose log can be read, init containers first. kubectl gives the log of the
+    /// container that runs or ended last, so one that waits to be restarted still has that of its last run.
+    /// </summary>
+    private static IEnumerable<KubernetesContainer> StartedContainers(JsonElement pod)
+    {
+        var podName = Str(pod, "metadata", "name")!;
+        foreach (var list in new[] { "initContainerStatuses", "containerStatuses" })
+        {
+            if (!pod.TryGetProperty("status", out var status) || !status.TryGetProperty(list, out var containers) ||
+                containers.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var container in containers.EnumerateArray())
+            {
+                if (Str(container, "name") is not { } name)
+                {
+                    continue;
+                }
+
+                if (TryGet(container, ["state", "running"], out _))
+                {
+                    yield return new KubernetesContainer(podName, name, Str(container, "containerID") ?? "");
+                }
+                else if ((Str(container, "state", "terminated", "containerID") ??
+                          Str(container, "lastState", "terminated", "containerID")) is { Length: > 0 } ended)
+                {
+                    yield return new KubernetesContainer(podName, name, ended);
+                }
+            }
+        }
     }
 
     /// <summary>

@@ -705,6 +705,28 @@ public sealed class KubectlRunner(KubernetesTargetConfig config, ILogger logger,
     }
 
     /// <summary>
+    /// <c>kubectl logs --follow</c> of one container of a pod, with timestamps, from the last
+    /// <paramref name="tail"/> lines until the container ends, and with <paramref name="prefix"/> each line
+    /// prefixed with its pod and container.
+    /// </summary>
+    public IAsyncEnumerable<ProcessOutputLine> FollowContainerLogsAsync(
+        string namespaceName, string pod, string container, bool prefix, int tail, CancellationToken ct = default)
+    {
+        var args = new List<string>(_contextArgs)
+        {
+            "logs", "-n", namespaceName, pod, "-c", container, "--timestamps",
+            $"--tail={tail.ToString(System.Globalization.CultureInfo.InvariantCulture)}", "--follow"
+        };
+        if (prefix)
+        {
+            args.Add("--prefix");
+        }
+
+        // Logs can hold anything an app prints: never copy them into Deployify's own log.
+        return _runner.StreamAsync(new ProcessSpec("kubectl", args) { Sensitive = true }, ct);
+    }
+
+    /// <summary>
     /// <c>kubectl logs</c> of every pod of a service (<c>-l app={service}</c>), all containers,
     /// each line prefixed with its pod and container and with its timestamp; the last
     /// <paramref name="tail"/> lines per container (all when null), only lines since
