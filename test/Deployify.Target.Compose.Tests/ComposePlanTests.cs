@@ -182,16 +182,28 @@ public sealed class ComposePlanTests : IDisposable
         result.Error.ShouldStartWith("docker compose up succeeded, but whether it started couldn't be checked");
     }
 
+    /// <summary>Compose refuses a project name with a space; Deployify now stops before running it (#18).</summary>
     [Fact]
-    public async Task ProjectNameWithSpace_IsOneArgument()
+    public async Task ProjectNameWithSpace_IsRefused_BeforeComposeRuns()
     {
         var fake = Docker(new ProcessResult(0, "", ""));
 
-        await Target(fake).PlanAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(project: "my shop"), _dir.Path, Ct);
+        await Should.ThrowAsync<InvalidOperationException>(
+            () => Target(fake).PlanAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(project: "my shop"), _dir.Path, Ct));
+
+        fake.Calls.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task TheProjectName_IsPassedToCompose()
+    {
+        var fake = Docker(new ProcessResult(0, "", ""));
+
+        await Target(fake).PlanAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(project: "my-shop"), _dir.Path, Ct);
 
         var ps = fake.Single("ps", "--services");
         ps.FileName.ShouldBe("docker");
-        ps.Args.Take(3).ShouldBe(["compose", "-p", "my shop"]);
+        ps.Args.Take(3).ShouldBe(["compose", "-p", "my-shop"]);
     }
 
     [Fact]

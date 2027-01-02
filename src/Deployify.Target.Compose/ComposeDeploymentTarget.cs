@@ -767,11 +767,12 @@ public sealed partial class ComposeDeploymentTarget(
 
     private static ComposeTargetConfig GetConfig(EnvironmentConfig config)
     {
-        if (config.TargetConfig.TryGetValue("compose", out var raw) && raw is JsonElement el)
-        {
-            return el.Deserialize<ComposeTargetConfig>(TargetConfigJsonOptions.Default) ?? new ComposeTargetConfig();
-        }
+        var cfg = config.TargetConfig.TryGetValue("compose", out var raw) && raw is JsonElement el
+            ? el.Deserialize<ComposeTargetConfig>(TargetConfigJsonOptions.Default) ?? new ComposeTargetConfig()
+            : new ComposeTargetConfig();
 
-        return new ComposeTargetConfig();
+        // Before anything runs Compose, which would refuse it with a less helpful message.
+        ComposeProjectName.EnsureValid(cfg.ProjectName);
+        return cfg;
     }
 }
