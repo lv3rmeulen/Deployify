@@ -140,9 +140,12 @@ image:
 
 ingress:
   className: {Q(svc.IngressClassName)}
-  host: {Q(svc.IngressHost)}
 
 """);
+            if (svc.IngressHost is not null)
+            {
+                sb.Append($"  host: {Q(svc.IngressHost)}\n");
+            }
         }
 
         return sb.ToString();
@@ -261,6 +264,12 @@ ingress:
             // nindent puts the values one level below the resources key.
             ("spec.template.spec.containers[0].resources",
                 column => $"\n{new string(' ', column + 2)}{{{{- toYaml .Values.resources | nindent {column + 2} }}}}")
+        ],
+        // Hosts of the service's own can be several, each with paths: they stay in the template.
+        IngressManifest { HasGeneratedHost: false } =>
+        [
+            ReleaseNamespace,
+            ("spec.ingressClassName", _ => "{{ .Values.ingress.className | quote }}")
         ],
         IngressManifest =>
         [

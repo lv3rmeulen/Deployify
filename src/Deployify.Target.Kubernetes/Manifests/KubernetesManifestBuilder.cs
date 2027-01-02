@@ -70,6 +70,11 @@ internal static class KubernetesManifestBuilder
             files.Add(("ingress.yaml", Ingress(svc)));
         }
 
+        foreach (var (name, hosts) in HttpRoutes(svc))
+        {
+            files.Add(($"{HttpRouteFilePrefix}{name[svc.ServiceName.Length..].Replace('.', '-')}.yaml", HttpRoute(svc, name, hosts)));
+        }
+
         foreach (var volume in svc.Volumes)
         {
             files.Add((VolumeFileName(volume), Claim(svc, volume)));
@@ -89,7 +94,8 @@ internal static class KubernetesManifestBuilder
     {
         svc.HealthCheckType = HealthCheckTypes.None;
         var files = Build(svc)
-            .Where(f => f.FileName is not ("deployment.yaml" or "service.yaml" or "route.yaml" or "ingress.yaml" or "pvc.yaml"))
+            .Where(f => f.FileName is not ("deployment.yaml" or "service.yaml" or "route.yaml" or "ingress.yaml" or "pvc.yaml") &&
+                        !f.FileName.StartsWith(HttpRouteFilePrefix, StringComparison.Ordinal))
             .ToList();
         var labels = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -634,15 +640,59 @@ internal static class KubernetesManifestBuilder
             .ThenBy(p => string.Equals(p.Scheme, "https", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
             .First();
 
+    /// <summary>What the files of a service's HTTPRoutes start with: <c>httproute.yaml</c>, <c>httproute-2.yaml</c>, …</summary>
+    private const string HttpRouteFilePrefix = "httproute";
+
+    /// <summary>The names of the service's HTTPRoutes; none without a Gateway.</summary>
+    internal static IEnumerable<string> HttpRouteNames(KubernetesServiceManifest svc) => HttpRoutes(svc).Select(r => r.Name);
+
     /// <summary>
-    /// Every path of the host to the service, unchanged: no rewrite, which on ingress-nginx sent every
-    /// request to <c>/</c>. With TLS, the host's certificate is in <see cref="KubernetesServiceManifest.IngressTlsSecretName"/>.
+    /// A route for each path, since all of an HTTPRoute's hostnames share its rules: the first is named after the service,
+    /// any other <c>{service}.2</c> and on, which no service can be named.
+    /// </summary>
+    private static IEnumerable<(string Name, IReadOnlyList<KubernetesHost> Hosts)> HttpRoutes(KubernetesServiceManifest svc)
+        => svc.Gateway is null ? [] : svc.Hosts.GroupBy(h => h.Path, StringComparer.Ordinal).Select((hosts, i) =>
+            (i == 0 ? svc.ServiceName : $"{svc.ServiceName}.{(i + 1).ToString(CultureInfo.InvariantCulture)}", (IReadOnlyList<KubernetesHost>)[.. hosts]));
+
+    /// <summary>The annotation that says an HTTPRoute's addresses are plain HTTP; the route itself doesn't.</summary>
+    internal const string SchemeAnnotation = "deployify/scheme";
+
+    private static HttpRouteManifest HttpRoute(KubernetesServiceManifest svc, string name, IReadOnlyList<KubernetesHost> hosts) => new()
+    {
+        Metadata = Meta(svc, name, svc.Gateway!.Https ? null : new Dictionary<string, Quoted>(StringComparer.Ordinal) { [SchemeAnnotation] = "http" }),
+        Spec = new HttpRouteSpec
+        {
+            ParentRefs =
+            [
+                new HttpRouteParent
+                {
+                    Name = svc.Gateway.Name.Trim(),
+                    Namespace = string.IsNullOrWhiteSpace(svc.Gateway.Namespace) ? null : new Quoted(svc.Gateway.Namespace.Trim()),
+                    SectionName = string.IsNullOrWhiteSpace(svc.Gateway.SectionName) ? null : new Quoted(svc.Gateway.SectionName.Trim())
+                }
+            ],
+            Hostnames = [.. hosts.Select(h => new Quoted(h.Host))],
+            Rules =
+            [
+                new HttpRouteRule
+                {
+                    Matches = [new HttpRouteMatch { Path = new HttpRoutePath { Value = hosts[0].Path } }],
+                    BackendRefs = [new HttpRouteBackend { Name = svc.ServiceName, Port = PublicHttpPort(svc).ContainerPort }]
+                }
+            ]
+        }
+    };
+
+    /// <summary>
+    /// Each host's paths to the service, unchanged: no rewrite, which on ingress-nginx sent every
+    /// request to <c>/</c>. With TLS, the hosts' certificate is in <see cref="KubernetesServiceManifest.IngressTlsSecretName"/>.
     /// </summary>
     private static IngressManifest Ingress(KubernetesServiceManifest svc)
     {
         var httpPort = PublicHttpPort(svc);
         return new IngressManifest
         {
+            HasGeneratedHost = svc.IngressHost is not null,
             Metadata = Meta(svc, annotations: svc.IngressAnnotations.Count == 0
                 ? null
                 : svc.IngressAnnotations.ToDictionary(a => a.Key, a => new Quoted(a.Value), StringComparer.Ordinal)),
@@ -650,20 +700,20 @@ internal static class KubernetesManifestBuilder
             {
                 IngressClassName = svc.IngressClassName,
                 Tls = svc.IngressTlsSecretName is { } secret
-                    ? [new IngressTls { Hosts = [svc.IngressHost!], SecretName = secret }]
+                    ? [new IngressTls { Hosts = [.. svc.Hosts.Select(h => h.Host).Distinct(StringComparer.Ordinal)], SecretName = secret }]
                     : null,
                 Rules =
                 [
-                    new IngressRule
+                    .. svc.Hosts.GroupBy(h => h.Host, StringComparer.Ordinal).Select(host => new IngressRule
                     {
-                        Host = svc.IngressHost!,
+                        Host = host.Key,
                         Http = new HttpIngressRuleValue
                         {
                             Paths =
                             [
-                                new HttpIngressPath
+                                .. host.Select(h => new HttpIngressPath
                                 {
-                                    Path = "/",
+                                    Path = h.Path,
                                     PathType = "Prefix",
                                     Backend = new IngressBackend
                                     {
@@ -673,10 +723,10 @@ internal static class KubernetesManifestBuilder
                                             Port = new ServiceBackendPort { Name = httpPort.Name }
                                         }
                                     }
-                                }
+                                })
                             ]
                         }
-                    }
+                    })
                 ]
             }
         };
@@ -696,6 +746,7 @@ internal static class KubernetesManifestBuilder
             Spec = new RouteSpec
             {
                 Host = svc.RouteHost is null ? null : new Quoted(svc.RouteHost),
+                Path = svc.Hosts.FirstOrDefault() is { Path: not "/" } host ? new Quoted(host.Path) : null,
                 To = new RouteTargetReference { Name = svc.ServiceName },
                 Port = new RoutePort { TargetPort = svc.RouteTargetPort ?? httpPort.Name },
                 Tls = termination == "none"

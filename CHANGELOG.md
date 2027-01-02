@@ -62,6 +62,16 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   requests on the host target and IIS. On Compose and ECS, `generateHealthChecks` writes a check that runs inside the
   container, for images with a shell. See the new health probes guide. **An AppHost that already uses `WithHttpProbe`
   gets these checks on the next deploy** (not on Compose and ECS, where it's off by default).
+- Hosts and paths of your own on Kubernetes, Helm, OVHcloud, Argo CD and Flux, and one host and path on OpenShift
+  ([#39](https://github.com/lv3rmeulen/Deployify/issues/39)): `k8s.AddHost("example.com")` and
+  `k8s.AddHost("example.com", "/api")` in `WithDeployifyKubernetes`, or `hosts` in `kubernetes.services.{service}`.
+  Services can share a host, each on its own path. Environments with an `ingressHostSuffix`, PR environments among them,
+  get their own version of each host, so they never claim the base's. `IngressAnnotations` sets annotations for one
+  service's Ingress. Until now the host was always made up from the service's name, and the path was `/`. See
+  [hosts and paths](https://lv3rmeulen.github.io/Deployify/targets/kubernetes/#hosts-and-paths-of-your-own).
+- The Gateway API on the same targets, OpenShift with Routes off included: `kubernetes.gateway` attaches an HTTPRoute for each
+  service to a Gateway you already have, instead of an Ingress. A route the Gateway refuses fails the service, with the
+  Gateway's reason. See [Gateway API](https://lv3rmeulen.github.io/Deployify/targets/kubernetes/#gateway-api).
 - CPU, memory and any other pod setting of a single service on Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux
   ([#37](https://github.com/lv3rmeulen/Deployify/issues/37)). In the AppHost,
   `WithDeployifyKubernetes(k8s => { k8s.MemoryLimit = "2Gi"; k8s.Pod["nodeSelector"] = …; })` (Deployify.Hosting) lays

@@ -393,7 +393,7 @@ public sealed partial class KubernetesDeploymentTarget(
 
                         await PruneStaleAsync(kubectl, svc, files, kubernetesConfig, ct);
 
-                        if (await KubernetesRouteAdmission.CheckAsync(kubectl, svc, logger, RoutePollDelay, ct) is { } refused)
+                        if (await CheckAdmissionAsync(kubectl, svc, ct) is { } refused)
                         {
                             results.Add(new DeploymentResult { ServiceName = svc.ServiceName, Success = false, Error = refused });
                             continue;
@@ -448,7 +448,9 @@ public sealed partial class KubernetesDeploymentTarget(
             AdditionalInfo = new Dictionary<string, string>
             {
                 ["namespace"] = svc.Namespace,
-                ["ingress"] = svc.HasIngress ? $"{(svc.IngressTlsSecretName is null ? "http" : "https")}://{svc.IngressHost}" : "no",
+                ["ingress"] = svc.HasIngress
+                    ? string.Join(", ", svc.Hosts.Select(h => $"{(svc.IngressTlsSecretName is null ? "http" : "https")}://{h}"))
+                    : "no",
                 ["cpu"] = $"req:{OrNone(svc.CpuRequest)} limit:{OrNone(svc.CpuLimit)}",
                 ["memory"] = $"req:{OrNone(svc.MemoryRequest)} limit:{OrNone(svc.MemoryLimit)}",
                 ["configmap"] = svc.HasConfigMap ? "yes" : "no",
@@ -468,11 +470,17 @@ public sealed partial class KubernetesDeploymentTarget(
             explanation.AdditionalInfo["probes"] = string.Join(", ", svc.Probes);
         }
 
+        if (svc.Gateway is { } gateway)
+        {
+            explanation.AdditionalInfo["gateway"] =
+                $"{string.Join(", ", svc.Hosts.Select(h => $"{(gateway.Https ? "https" : "http")}://{h}"))} through {gateway.In(svc.Namespace)}";
+        }
+
         // Only with Routes or restricted pods turned on (the OpenShift target), so plain
         // Kubernetes explanations stay as they were.
         if (svc.HasRoute)
         {
-            explanation.AdditionalInfo["route"] = svc.RouteHost ?? "host assigned by OpenShift";
+            explanation.AdditionalInfo["route"] = svc.Hosts.FirstOrDefault()?.ToString() ?? "host assigned by OpenShift";
             explanation.AdditionalInfo["route tls"] = svc.RouteTermination;
         }
 
@@ -737,6 +745,7 @@ public sealed partial class KubernetesDeploymentTarget(
             var kinds = "deployments,services,jobs,configmaps,secrets,serviceaccounts,ingresses" +
                         (cfg.Routes is { Enabled: true } ? ",routes" : "");
             await kubectl.DeleteBySelectorAsync(kinds, ns, KubectlRunner.ManagedBySelector, s_namespaceDeleteTimeout, ct);
+            await KubernetesPruner.DeleteHttpRoutesAsync(kubectl, cfg, ns, KubectlRunner.ManagedBySelector, s_namespaceDeleteTimeout, ct);
             var labels = KubernetesNamespaces.Labels(service);
             labels[KubernetesNamespaces.DataOnlyLabel] = "true";
             await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(ns, labels), ct);
@@ -805,6 +814,7 @@ public sealed partial class KubernetesDeploymentTarget(
                     (cfg.Routes is { Enabled: true } ? ",routes" : "") +
                     (await kubectl.ServesApiCachedAsync(KubernetesPruner.SecretProviderClassApi, ct) ? ",secretproviderclasses" : "");
         await kubectl.DeleteBySelectorAsync(kinds, ns, own, s_namespaceDeleteTimeout, ct);
+        await KubernetesPruner.DeleteHttpRoutesAsync(kubectl, cfg, ns, own, s_namespaceDeleteTimeout, ct);
         await kubectl.DeleteBySelectorAsync("configmaps,secrets", ns, $"{KubectlRunner.ManagedBySelector},app={service}",
             s_namespaceDeleteTimeout, ct);
         await kubectl.DeleteBySelectorAsync("configmaps,secrets", ns, $"{KubectlRunner.ManagedBySelector},{RollbackOfLabel}={service}",
@@ -1069,7 +1079,7 @@ public sealed partial class KubernetesDeploymentTarget(
 
             await PruneStaleAsync(kubectl, svc, Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
 
-            if (await KubernetesRouteAdmission.CheckAsync(kubectl, svc, logger, RoutePollDelay, ct) is { } refused)
+            if (await CheckAdmissionAsync(kubectl, svc, ct) is { } refused)
             {
                 return new AppliedRevision { ServiceName = service, Success = false, Error = refused };
             }
@@ -1557,7 +1567,7 @@ public sealed partial class KubernetesDeploymentTarget(
         // Against every generated file, the held-back Service included; candidates keep their own label.
         await PruneStaleAsync(kubectl, svc, Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
 
-        if (await KubernetesRouteAdmission.CheckAsync(kubectl, svc, logger, RoutePollDelay, ct) is { } refused)
+        if (await CheckAdmissionAsync(kubectl, svc, ct) is { } refused)
         {
             throw new InvalidOperationException(refused);
         }
@@ -1676,6 +1686,11 @@ public sealed partial class KubernetesDeploymentTarget(
 
     private static (string Kind, string ApiVersion, string Name, string? Ns) ExtractMeta(string yaml)
         => Manifests.KubernetesYaml.ReadMetadata(yaml);
+
+    /// <summary>Why the service isn't reachable from outside although it was applied: OpenShift or the Gateway refused its route. Null when it is.</summary>
+    internal async Task<string?> CheckAdmissionAsync(KubectlRunner kubectl, KubernetesServiceManifest svc, CancellationToken ct)
+        => await KubernetesRouteAdmission.CheckAsync(kubectl, svc, logger, RoutePollDelay, ct)
+           ?? await KubernetesHttpRouteAdmission.CheckAsync(kubectl, svc, logger, RoutePollDelay, ct);
 
     private static string OrNone(string quantity) => quantity.Length == 0 ? "none" : quantity;
 

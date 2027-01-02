@@ -33,6 +33,28 @@ public sealed class KubernetesServiceSettings
     /// <summary>The most memory the container gets, e.g. "2Gi". An empty string sets no limit.</summary>
     public string? MemoryLimit { get; set; }
 
+    /// <summary>
+    /// Hosts of your own (see <see cref="AddHost"/>), instead of the one Deployify makes up from the service's name and
+    /// <c>ingressBaseDomain</c>. Null: none asked for. An environment's list replaces the AppHost's; an empty one takes them away.
+    /// </summary>
+    public List<KubernetesHost>? Hosts { get; set; }
+
+    /// <summary>
+    /// Serves the service at <paramref name="host"/>, through its Ingress, HTTPRoute or OpenShift Route. Services can share a
+    /// host, each with a path of its own; the longest path that fits a request wins.
+    /// </summary>
+    /// <param name="host">The host, e.g. "www.example.com".</param>
+    /// <param name="path">The path that leads to the service, with everything below it. The service gets it unchanged.</param>
+    public KubernetesServiceSettings AddHost(string host, string path = "/")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+        (Hosts ??= []).Add(new KubernetesHost { Host = host, Path = path });
+        return this;
+    }
+
+    /// <summary>Annotations of the service's Ingress, over those of <c>kubernetes.ingressAnnotations</c>.</summary>
+    public Dictionary<string, string> IngressAnnotations { get; set; } = [];
+
     /// <summary>Labels of the pods, besides Deployify's own.</summary>
     public Dictionary<string, string> PodLabels { get; set; } = [];
 
@@ -76,6 +98,8 @@ public sealed class KubernetesServiceSettings
         var copy = new KubernetesServiceSettings
         {
             CpuRequest = CpuRequest, CpuLimit = CpuLimit, MemoryRequest = MemoryRequest, MemoryLimit = MemoryLimit,
+            Hosts = Hosts?.Where(h => h is not null).Select(h => new KubernetesHost { Host = h.Host, Path = h.Path }).ToList(),
+            IngressAnnotations = new(IngressAnnotations ?? [], StringComparer.Ordinal),
             PodLabels = new(PodLabels ?? [], StringComparer.Ordinal), PodAnnotations = new(PodAnnotations ?? [], StringComparer.Ordinal),
             Container = Copy(Container), Pod = Copy(Pod), Deployment = Copy(Deployment)
         };
@@ -121,7 +145,12 @@ public sealed class KubernetesServiceSettings
     /// <summary>Resolves the placeholders (<c>{param.value}</c>) in every string, in place.</summary>
     internal async Task ResolveAsync(Func<string, Task<string>> resolve)
     {
-        foreach (var texts in new[] { PodLabels, PodAnnotations })
+        foreach (var host in Hosts ?? [])
+        {
+            host.Host = host.Host?.Contains('{') == true ? await resolve(host.Host) : host.Host ?? "";
+        }
+
+        foreach (var texts in new[] { IngressAnnotations, PodLabels, PodAnnotations })
         {
             foreach (var key in texts.Where(t => t.Value?.Contains('{') == true).Select(t => t.Key).ToList())
             {

@@ -125,6 +125,29 @@ public static class DeployifyBuilderExtensions
     }
 
     /// <summary>
+    /// Serves the service at a host from a parameter, so each environment has its own host. An environment without one sets the
+    /// service's <c>hosts</c> to <c>[]</c> under <c>kubernetes.services</c>.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// var host = builder.AddParameter("host");
+    /// builder.AddDotnetProject("web", "../Web/Web.csproj")
+    ///     .WithExternalHttpEndpoints()
+    ///     .WithDeployifyKubernetes(k8s => k8s.AddHost(host));
+    /// </code>
+    /// </example>
+    /// <param name="settings">The settings in the callback of <c>WithDeployifyKubernetes</c>.</param>
+    /// <param name="host">Holds the host, e.g. "www.example.com".</param>
+    /// <param name="path">The path that leads to the service, with everything below it. The service gets it unchanged.</param>
+    public static KubernetesServiceSettings AddHost(
+        this KubernetesServiceSettings settings, IResourceBuilder<ParameterResource> host, string path = "/")
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(host);
+        return settings.AddHost(host.Resource.ValueExpression, path);
+    }
+
+    /// <summary>
     /// Serves the Container App at a domain of your own, from a parameter, so each environment has its own domain. An
     /// environment without one sets the service's <c>customDomains</c> to <c>[]</c> under <c>aca.services</c>.
     /// </summary>

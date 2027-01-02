@@ -176,7 +176,14 @@ public sealed class KubernetesServiceManifest
     public Dictionary<string, string> VaultAgentAnnotations { get; set; } = [];
     public bool HasService => Ports.Count > 0;
     public bool HasIngress { get; set; }
+    /// <summary>The host Deployify makes up from the service's name; null when the service has hosts of its own.</summary>
     public string? IngressHost { get; set; }
+
+    /// <summary>Every host, and the path on it, that leads to the service from outside. Empty for a Route whose host OpenShift assigns.</summary>
+    public IReadOnlyList<KubernetesHost> Hosts { get; set; } = [];
+
+    /// <summary>The Gateway the service's HTTPRoutes attach to, or null when it has none (an Ingress, a Route, or not exposed).</summary>
+    public KubernetesGatewayConfig? Gateway { get; set; }
     public string IngressClassName { get; set; } = "nginx";
 
     /// <summary>The Ingress's annotations: ingressAnnotations, plus cert-manager's with ingressTls.clusterIssuer.</summary>

@@ -46,7 +46,7 @@ Dashboard__ResourceServiceClient__ApiKey=…
 For each resource the dashboard shows:
 
 - **State and health.** Kubernetes: ready replicas, `CrashLoopBackOff` and similar, a missed progress deadline. Nomad: running and healthy allocations.
-- **URLs.** Kubernetes: Ingress hosts (Route hosts on OpenShift), plus the cluster-internal Service addresses marked internal. Nomad: each allocation's host IP and port.
+- **URLs.** Kubernetes: the hosts of Ingresses and HTTPRoutes (Route hosts on OpenShift), plus the cluster-internal Service addresses marked internal. Nomad: each allocation's host IP and port.
 - **Environment variables.** Kubernetes: the container's `env` and `envFrom` ConfigMaps. Nomad: the task's `env`.
 - **Properties.** Image, namespace, node, revision or job version, and restarts.
 

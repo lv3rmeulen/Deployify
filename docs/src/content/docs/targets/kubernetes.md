@@ -5,7 +5,7 @@ description: "Deploying an Aspire app to Kubernetes with Deployify."
 
 Target ID: `Kubernetes`
 
-Generates `Deployment`, `Service`, and optionally `Ingress` manifests. Applies via `kubectl`.
+Generates `Deployment`, `Service`, and optionally `Ingress` or Gateway API `HTTPRoute` manifests. Applies via `kubectl`.
 
 ```json
 "targetConfig": {
@@ -141,7 +141,8 @@ when it's added:
   is covered by the base's `*.example.com` wildcard DNS record, and by a wildcard certificate if
   you use one (with `clusterIssuer`, cert-manager gets each host its own). A suffix the base
   already has follows (`-pr-42-eu`). Change it with
-  `deployify env set <name> --kubernetes-ingress-host-suffix` (an empty value removes it).
+  `deployify env set <name> --kubernetes-ingress-host-suffix` (an empty value removes it). The
+  [hosts a service has of its own](#hosts-and-paths-of-your-own) get it too.
 - **An explicit Key Vault `secretPrefix`** (or GCP Secret Manager's) becomes `{environment}-{prefix}`,
   so the environment doesn't write the base's secrets. The defaults already follow the environment.
 
@@ -178,6 +179,76 @@ for PR environments). Set `ingressClassName` to your controller's class (`nginx`
   Ingress can only use a Secret in its own namespace, so it must exist in every service namespace.
 
 `ingressAnnotations` are added to every Ingress, for whatever your controller reads there.
+
+### Hosts and paths of your own
+
+A service with an external HTTP endpoint is served at `{service}{ingressHostSuffix}.{ingressBaseDomain}`. Give it hosts of
+its own instead in the AppHost, with the [Deployify.Hosting](/Deployify/guides/aspire-deploy/) package:
+
+```csharp
+builder.AddDotnetProject("web", "../Web/Web.csproj")
+    .WithExternalHttpEndpoints()
+    .WithDeployifyKubernetes(k8s => k8s
+        .AddHost("example.com")
+        .AddHost("www.example.com"));
+
+builder.AddDotnetProject("api", "../Api/Api.csproj")
+    .WithExternalHttpEndpoints()
+    .WithDeployifyKubernetes(k8s => k8s.AddHost("example.com", "/api"));
+```
+
+or in an environment, whose list replaces the AppHost's. An empty list goes back to the host made up from the name:
+
+```json
+"kubernetes": {
+  "services": {
+    "web": { "hosts": [ { "host": "staging.example.com" } ] },
+    "api": { "hosts": [ { "host": "staging.example.com", "path": "/api" } ] }
+  }
+}
+```
+
+- **Every environment gets the AppHost's hosts**, so give each its own in `services`, or take the host from a parameter:
+  `k8s.AddHost(host)` for `var host = builder.AddParameter("host")`.
+- **Paths.** Services can share a host, each on its own path; the longest path that fits a request wins. The service gets
+  the path unchanged, so `api` above is asked for `/api/orders`: in ASP.NET Core, `app.UsePathBase("/api")` takes care of
+  it. Two services with the same host and path stop `plan`.
+- **PR environments** and any other environment with an `ingressHostSuffix` get their own version of every host, under
+  `ingressBaseDomain`. With `example.com` as the domain, `pr-42` serves `www.example.com` at `www-pr-42.example.com`,
+  `example.com` itself at `pr-42.example.com`, and `www.shop.com` at `www-shop-com-pr-42.example.com`. Services that share
+  a host still do. Without an `ingressBaseDomain` these hosts are left out, with a warning.
+- **HTTPS.** `ingressTls` covers these hosts too. With a `clusterIssuer`, cert-manager gets each service one certificate for
+  all its hosts, so every host's DNS must already lead to the cluster. Services on one host in different namespaces each have
+  an Ingress and a certificate for it; controllers such as ingress-nginx merge those Ingresses, and serve one of the
+  certificates. With `secretName`, the Secret must cover the host.
+- `k8s.IngressAnnotations` (`ingressAnnotations` in `services`) adds annotations to one service's Ingress, over those of
+  `kubernetes.ingressAnnotations`.
+- `generateIngress` must not be `false`, which `init` and `env add` write when you give them no domain; a warning says so.
+
+### Gateway API
+
+Deployify can attach the services to a Gateway you already have, with an `HTTPRoute` for each instead of an `Ingress`:
+
+```json
+"kubernetes": {
+  "ingressBaseDomain": "example.com",
+  "gateway": { "name": "public", "namespace": "gateways", "sectionName": "https" }
+}
+```
+
+- `name` and `namespace`: the Gateway. Without a namespace it is looked for in each service's own. Its listeners must allow
+  routes from the services' namespaces (`allowedRoutes.namespaces`, such as `from: All`).
+- `sectionName`: one listener of it. Without it, a route attaches to every listener that takes its host, a plain-HTTP one
+  included.
+- `https`: `true` by default. Only changes the addresses `explain` and the dashboard show, since the route doesn't say.
+- Hosts and paths are the same as with an Ingress. A service with several paths gets a route for each (`api`, `api.2`).
+- TLS, redirects and the Gateway itself are yours: `ingressTls`, `ingressAnnotations`, `ingressClassName` and
+  `generateIngress` aren't used.
+- After an apply, Deployify waits up to 30 seconds for the Gateway to accept the routes. A refused one fails the service, with
+  the Gateway's reason. On Argo CD and Flux, the controller's own health check has to tell.
+- The cluster needs the Gateway API's CRDs (`gateway.networking.k8s.io/v1`), and the account Deployify uses the right to
+  manage HTTPRoutes, which the `admin` and `edit` roles don't always include.
+- Switching between an Ingress and a Gateway removes the other's objects on the next apply, after the new ones are there.
 
 ## Health probes
 
@@ -298,6 +369,7 @@ production can be larger than staging:
 | In the AppHost | In `services` | |
 |---|---|---|
 | `CpuRequest`, `CpuLimit`, `MemoryRequest`, `MemoryLimit` | `cpuRequest`, `cpuLimit`, `memoryRequest`, `memoryLimit` | An empty string leaves the request or limit out |
+| `AddHost`, `Hosts`, `IngressAnnotations` | `hosts`, `ingressAnnotations` | [Hosts and paths](#hosts-and-paths-of-your-own) |
 | `PodLabels`, `PodAnnotations` | `podLabels`, `podAnnotations` | |
 | `Container` | `container` | The service's own container: `securityContext`, `lifecycle`, `volumeMounts`, other `resources` such as GPUs, … |
 | `Pod` | `pod` | The pod's spec: `nodeSelector`, `tolerations`, `affinity`, `initContainers`, `volumes`, sidecars in `containers`, … |

@@ -550,7 +550,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
                 _logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted: {Reason}", svc.ServiceName, reason);
             }
 
-            return null;
+            return await Kubernetes.CheckAdmissionAsync(kubectl, svc, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
