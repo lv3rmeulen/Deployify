@@ -630,6 +630,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: secrets kept in another project (`secrets.gcpSecretManager.projectId`) work
+  ([#131](https://github.com/lv3rmeulen/Deployify/issues/131)). The spec named them by their bare name, which Cloud Run looks up in the
+  service's own project, so the deploy failed. A revision now reads them through an alias that its `run.googleapis.com/secrets`
+  annotation maps to the secret's full name, with the project's number looked up or taken from the new
+  `secrets.gcpSecretManager.projectNumber`. Run-once jobs do the same. See
+  [secrets](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/#secrets).
 - Google Cloud Run: a PR environment no longer deploys over its base, and destroying it no longer deletes the base's services
   ([#125](https://github.com/lv3rmeulen/Deployify/issues/125)). Services and jobs are named `{servicePrefix}-{service}` with the new
   `cloudrun.servicePrefix`, which an environment added with `env add --extends` gets for itself, and `env set --cloudrun-service-prefix`

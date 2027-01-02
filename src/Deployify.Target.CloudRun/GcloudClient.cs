@@ -32,10 +32,10 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
         return result.Ok ? (true, null) : (false, result.Stderr.Trim());
     }
 
-    /// <summary>The project's number, from <c>gcloud projects describe</c>; null when it can't be read.</summary>
-    public async Task<string?> GetProjectNumberAsync(CancellationToken ct = default)
+    /// <summary>The number of <paramref name="project"/> (by default the target's), from <c>gcloud projects describe</c>; null when it can't be read.</summary>
+    public async Task<string?> GetProjectNumberAsync(string? project = null, CancellationToken ct = default)
     {
-        var result = await RunAsync(ct, "projects", "describe", config.ProjectId, "--format", "value(projectNumber)");
+        var result = await RunAsync(ct, "projects", "describe", project ?? config.ProjectId, "--format", "value(projectNumber)");
         var number = result.Stdout.Trim();
         return result.Ok && number.Length > 0 && number.All(char.IsAsciiDigit) ? number : null;
     }
