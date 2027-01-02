@@ -380,12 +380,18 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         Dictionary<string, ComposeServiceDefinition> services,
         Dictionary<string, ComposeVolumeDefinition?> volumes,
         Dictionary<string, ComposeConfigDefinition> configs,
-        ComposeTargetConfig cfg)
+        ComposeTargetConfig cfg,
+        bool portable = false)
     {
         var sb = new StringBuilder();
         foreach (var line in header)
         {
             sb.Append("# ").Append(line).Append('\n');
+        }
+
+        if (portable)
+        {
+            sb.Append("\nname: ").Append(cfg.ProjectName).Append('\n'); // no -p on the command line, as Deployify gives
         }
 
         // A blank line between services, as people write Compose files by hand.
@@ -407,7 +413,9 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         sb.Append('\n').Append(YamlWriter.SnakeCase.Serialize(new ComposeFileNetworks
         {
             Networks = ComposeSettingsOverlay.ExtraNetworks(services.Values).Prepend(cfg.ProjectName).Distinct(StringComparer.Ordinal)
-                .ToDictionary(n => n, _ => new ComposeNetworkDefinition { External = true }, StringComparer.Ordinal)
+                .ToDictionary(n => n, n => portable && n == cfg.ProjectName
+                    ? new ComposeNetworkDefinition { Driver = "bridge" } // nobody has created it, so Compose does
+                    : new ComposeNetworkDefinition { External = true }, StringComparer.Ordinal)
         }));
         return sb.ToString();
     }
@@ -477,8 +485,10 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
             Networks = [cfg.ProjectName],
             // Wait for the container to start. (A service_healthy condition would need an
             // in-container healthcheck command, which most images can't run.)
-            DependsOn = withDependencies && svc.DependsOn.Count > 0
-                ? svc.DependsOn.ToDictionary(d => d, _ => new ComposeDependency { Condition = "service_started" }, StringComparer.Ordinal)
+            DependsOn = withDependencies && svc.DependsOn.Count + svc.AfterJobs.Count > 0
+                ? svc.DependsOn.Select(d => (Name: d, Condition: "service_started"))
+                    .Concat(svc.AfterJobs.Select(j => (Name: j, Condition: "service_completed_successfully")))
+                    .ToDictionary(d => d.Name, d => new ComposeDependency { Condition = d.Condition }, StringComparer.Ordinal)
                 : null
         };
 

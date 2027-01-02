@@ -45,6 +45,9 @@ public sealed class ComposeService
     /// <summary>The services that start before this one, without circles: see <see cref="ComposeDependencies.Order"/>.</summary>
     public List<string> DependsOn { get; set; } = [];
 
+    /// <summary>The run-once jobs that must have completed before this one starts. Only in portable files: apply runs the jobs itself.</summary>
+    internal List<string> AfterJobs { get; } = [];
+
     /// <summary>Every service this one refers to or waits for.</summary>
     public List<string> Uses { get; set; } = [];
 
