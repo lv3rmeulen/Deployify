@@ -65,6 +65,13 @@ public sealed class CloudRunTargetConfig
     /// </summary>
     public string VpcEgress { get; set; } = "private-ranges-only";
 
+    /// <summary>
+    /// What goes before the Cloud Run service and job names: <c>{servicePrefix}-{service}</c>. Null names them after
+    /// their Aspire service. Environments that share a project and region need different prefixes; an environment
+    /// that extends another gets its own.
+    /// </summary>
+    public string? ServicePrefix { get; set; }
+
     /// <summary>Base port for services whose Aspire bindings carry no port.</summary>
     public int BasePort { get; set; } = 8080;
 

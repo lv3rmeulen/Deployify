@@ -50,6 +50,7 @@
           "LaunchType": "Fargate",
           "SubnetIds": [],
           "SecurityGroupIds": [],
+          "AssignPublicIp": false,
           "DefaultCpu": 256,
           "DefaultMemory": 512,
           "DefaultDesiredCount": 1,
