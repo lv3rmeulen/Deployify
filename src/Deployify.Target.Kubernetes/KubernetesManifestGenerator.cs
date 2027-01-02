@@ -145,7 +145,7 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
 
             svc.Probes = KubernetesProbes.For(name, resource, portsByEndpoint);
 
-            await ApplySettingsAsync(svc, resource, kubernetesConfig, resolver, ct);
+            await ApplySettingsAsync(svc, resource, kubernetesConfig, overrides?.Count, resolver, ct);
 
             // Ingress — only for an external HTTP binding when a base domain is configured, or the service has hosts of its own
             var externalHttp = resource.Bindings?.Any(b => b.Value.IsHttp && b.Value.IsExternal) == true;
@@ -267,11 +267,12 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
     /// (<c>kubernetes.services</c>), each over what is there already.
     /// </summary>
     private static async Task ApplySettingsAsync(
-        KubernetesServiceManifest svc, AspireResource resource, KubernetesTargetConfig config, PlaceholderResolver resolver,
+        KubernetesServiceManifest svc, AspireResource resource, KubernetesTargetConfig config, int? count, PlaceholderResolver resolver,
         CancellationToken ct)
     {
+        var appHost = KubernetesServiceSettings.FromManifest(resource);
         var environment = config.Services?.FirstOrDefault(s => string.Equals(s.Key, svc.ServiceName, StringComparison.OrdinalIgnoreCase)).Value;
-        foreach (var given in new[] { KubernetesServiceSettings.FromManifest(resource), environment }.OfType<KubernetesServiceSettings>())
+        foreach (var given in new[] { appHost, environment }.OfType<KubernetesServiceSettings>())
         {
             var settings = given.Normalized();
             settings.Check(svc);
@@ -286,6 +287,9 @@ public sealed class KubernetesManifestGenerator(Microsoft.Extensions.Logging.ILo
             settings.ApplyResources(svc);
             svc.Settings.Add(settings);
         }
+
+        svc.Autoscaler = KubernetesAutoscaling.Resolve(svc, appHost?.Autoscaling, environment?.Autoscaling, count);
+        svc.Replicas = svc.Autoscaler?.MinReplicas ?? svc.Replicas;
     }
 
     private static void CheckGateway(KubernetesTargetConfig config)

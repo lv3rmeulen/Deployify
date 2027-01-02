@@ -58,7 +58,8 @@ On Kubernetes, rollouts need `kubectl` (without it, `apply` uses the API fallbac
 health gate). A service is healthy when its Deployment has caught up with the change and every pod
 is updated and available, the same test `kubectl rollout status` uses; a Deployment that exceeds its
 progress deadline fails. Rolling back puts the service's ConfigMap and Secret back first, then runs
-`kubectl rollout undo` to the captured revision and restores the replica count; a Deployment that
+`kubectl rollout undo` to the captured revision and restores the replica count (an
+[autoscaled](/Deployify/targets/kubernetes/#autoscaling) service keeps pods the autoscaler added); a Deployment that
 the rollout created is scaled to zero. So that a later `deployify rollback` can restore them too,
 the rollout keeps copies of the ConfigMap and Secret in the service's namespace
 (`<service>-config-rollback-g<generation>`, `<service>-secrets-rollback-g<generation>`, labeled

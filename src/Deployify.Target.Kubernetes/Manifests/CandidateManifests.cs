@@ -172,6 +172,16 @@ internal static class CandidateManifests
         return Save(stream);
     }
 
+    /// <summary>An autoscaler that scales the object of <paramref name="apiVersion"/> and <paramref name="kind"/> with the service's name.</summary>
+    public static string ScaleTarget(string autoscalerYaml, string apiVersion, string kind)
+    {
+        var (stream, root) = Load(autoscalerYaml);
+        var target = Map(Map(root, "spec"), "scaleTargetRef");
+        target.Children[new YamlScalarNode("apiVersion")] = new YamlScalarNode(apiVersion);
+        target.Children[new YamlScalarNode("kind")] = new YamlScalarNode(kind);
+        return Save(stream);
+    }
+
     private static void Labels(YamlMappingNode metadata, string service)
         => Map(metadata, "labels").Children[new YamlScalarNode(CandidateOfLabel)] = new YamlScalarNode(service);
 

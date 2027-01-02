@@ -369,6 +369,7 @@ production can be larger than staging:
 | In the AppHost | In `services` | |
 |---|---|---|
 | `CpuRequest`, `CpuLimit`, `MemoryRequest`, `MemoryLimit` | `cpuRequest`, `cpuLimit`, `memoryRequest`, `memoryLimit` | An empty string leaves the request or limit out |
+| `Autoscaling` | `autoscaling` | [Autoscaling](#autoscaling) |
 | `AddHost`, `Hosts`, `IngressAnnotations` | `hosts`, `ingressAnnotations` | [Hosts and paths](#hosts-and-paths-of-your-own) |
 | `PodLabels`, `PodAnnotations` | `podLabels`, `podAnnotations` | |
 | `Container` | `container` | The service's own container: `securityContext`, `lifecycle`, `volumeMounts`, other `resources` such as GPUs, … |
@@ -390,6 +391,62 @@ production can be larger than staging:
   and annotations, and the number of replicas, which has [settings of its own](/Deployify/reference/state-file/#replicas).
   Setting one of those stops `plan` and `generate`.
 - A [run-once job](/Deployify/guides/jobs/) gets the settings of its pod and container, without probes.
+
+## Autoscaling
+
+A service can run more pods when it is busy and fewer when it isn't. Give it the most pods it may run, and the least:
+
+```csharp
+builder.AddDotnetProject("api", "../Api/Api.csproj")
+    .WithDeployifyKubernetes(k8s => k8s.Autoscaling = new()
+    {
+        MinReplicas = 2,
+        MaxReplicas = 10,
+        CpuUtilization = 70
+    });
+```
+
+An environment sets or changes it in `services`, property by property:
+
+```json
+"kubernetes": {
+  "services": {
+    "api": { "autoscaling": { "maxReplicas": 20 } },
+    "worker": { "autoscaling": { "enabled": false } }
+  }
+}
+```
+
+| Setting | Default | |
+|---|---|---|
+| `maxReplicas` | none, required | The most pods |
+| `minReplicas` | `WithReplicas`, or `defaultReplicas` | The least pods, at least 1 |
+| `cpuUtilization` | 80, unless `memoryUtilization` is set | The average CPU to aim for, in percent of `cpuRequest`. 0 leaves CPU out |
+| `memoryUtilization` | none | The average memory to aim for, in percent of `memoryRequest`. 0 leaves memory out |
+| `enabled` | `true` | `false` turns off what the AppHost asks for |
+
+Deployify generates a HorizontalPodAutoscaler (`hpa.yaml`) and leaves `spec.replicas` out of the Deployment. So an
+`apply` keeps the number of pods the autoscaler chose, and `plan`, `diff` and drift checks don't report it. The cluster
+needs the [metrics server](https://github.com/kubernetes-sigs/metrics-server), which many managed clusters come with.
+
+- A `count` in `serviceOverrides` is a fixed number, so it turns off autoscaling from the AppHost for that environment. An
+  environment that sets both stops `plan` and `generate`.
+- When an environment sets only one of the two limits and the AppHost's other one no longer fits, that one follows.
+- A service with a writable volume can't be autoscaled, since only one pod can use the volume. Neither can one without the
+  `cpuRequest` or `memoryRequest` its target is a share of.
+- `apply` starts a service that was scaled to 0 again, with the least pods, as the autoscaler leaves such a service alone.
+- Scaling during a rollout doesn't fail the health gate, and a rollback never takes pods away that the autoscaler added. A
+  canary or preview is sized after the pods that run when it starts, and blue-green gives the service at least as many pods
+  as the preview before traffic goes back to it.
+- When the pod has more containers, from a sidecar, Dapr or the Vault agent, only the service's own container counts. That
+  needs Kubernetes 1.27 or later.
+- Turning it on keeps the pods that run with `kubectl`. Helm, Argo CD and Flux take the old number away on that first
+  deploy, which leaves one pod for a moment: Deployify puts the pods back right after `helm upgrade`, and with Argo CD and
+  Flux the autoscaler goes back to the least, usually within a minute. Do it at a quiet time there.
+- With [Argo Rollouts](/Deployify/guides/rollout-strategies/) the autoscaler scales the `Rollout`, and Flagger uses this
+  autoscaler instead of one with a fixed number.
+- An account that deploys with narrower rights than `edit` needs to manage `horizontalpodautoscalers` in the `autoscaling`
+  API group.
 
 ## Customizations for Aspire's own publisher
 

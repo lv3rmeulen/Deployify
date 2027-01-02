@@ -20,7 +20,7 @@ public static class ProgressiveDelivery
     public const string ArgoRolloutsFile = "rollout.yaml";
     public const string PreviewServiceFile = "service-preview.yaml";
     public const string FlaggerCanaryFile = "canary.yaml";
-    public const string FlaggerHpaFile = "hpa.yaml";
+    public const string FlaggerHpaFile = KubernetesAutoscaler.FileName;
 
     // ── Argo Rollouts ─────────────────────────────────────────────────────────
 
@@ -38,7 +38,12 @@ public static class ProgressiveDelivery
     public static IReadOnlyList<(string FileName, string Content)> ArgoRollouts(
         KubernetesServiceManifest svc, RolloutStrategy strategy, IReadOnlyList<(string FileName, string Content)> files)
     {
-        var result = files.ToList();
+        // An autoscaled service's Rollout has the number of pods, so that is what its autoscaler scales.
+        List<(string FileName, string Content)> result = files
+            .Select(f => f.FileName == KubernetesAutoscaler.FileName
+                ? (f.FileName, Content: CandidateManifests.ScaleTarget(f.Content, "argoproj.io/v1alpha1", "Rollout"))
+                : f)
+            .ToList();
         var sb = new StringBuilder();
         sb.Append($"""
             apiVersion: argoproj.io/v1alpha1
@@ -50,8 +55,7 @@ public static class ProgressiveDelivery
                 app: {svc.ServiceName}
                 app.kubernetes.io/managed-by: deployify
             spec:
-              replicas: {N(svc.Replicas)}
-              selector:
+            {(svc.Autoscaler is null ? $"  replicas: {N(svc.Replicas)}\n" : "")}  selector:
                 matchLabels:
                   app: {svc.ServiceName}
               workloadRef:
@@ -172,8 +176,8 @@ public static class ProgressiveDelivery
     /// <summary>
     /// The service's files for Flagger: its Service is left out (Flagger creates <c>{service}</c>,
     /// <c>{service}-primary</c> and <c>{service}-canary</c> itself), the Deployment loses its replica
-    /// count to a HorizontalPodAutoscaler pinned at that count (which Flagger copies for the primary),
-    /// and a Flagger <c>Canary</c> is added.
+    /// count to a HorizontalPodAutoscaler pinned at that count (which Flagger copies for the primary; an
+    /// autoscaled service already has one of its own), and a Flagger <c>Canary</c> is added.
     /// </summary>
     public static IReadOnlyList<(string FileName, string Content)> Flagger(
         KubernetesServiceManifest svc, RolloutStrategy strategy, FlaggerConfig flagger,
@@ -189,23 +193,26 @@ public static class ProgressiveDelivery
             ? strategy.Steps[0].Pause
             : Durations.TryParse(flagger.Interval, out var i) ? i : TimeSpan.FromMinutes(1);
 
-        result.Add((FlaggerHpaFile, $"""
-            apiVersion: autoscaling/v2
-            kind: HorizontalPodAutoscaler
-            metadata:
-              name: {svc.ServiceName}
-              namespace: {svc.Namespace}
-              labels:
-                app.kubernetes.io/managed-by: deployify
-            spec:
-              scaleTargetRef:
-                apiVersion: apps/v1
-                kind: Deployment
-                name: {svc.ServiceName}
-              minReplicas: {N(svc.Replicas)}
-              maxReplicas: {N(svc.Replicas)}
+        if (svc.Autoscaler is null)
+        {
+            result.Add((FlaggerHpaFile, $"""
+                apiVersion: autoscaling/v2
+                kind: HorizontalPodAutoscaler
+                metadata:
+                  name: {svc.ServiceName}
+                  namespace: {svc.Namespace}
+                  labels:
+                    app.kubernetes.io/managed-by: deployify
+                spec:
+                  scaleTargetRef:
+                    apiVersion: apps/v1
+                    kind: Deployment
+                    name: {svc.ServiceName}
+                  minReplicas: {N(svc.Replicas)}
+                  maxReplicas: {N(svc.Replicas)}
 
-            """));
+                """));
+        }
 
         var sb = new StringBuilder();
         sb.Append($"""

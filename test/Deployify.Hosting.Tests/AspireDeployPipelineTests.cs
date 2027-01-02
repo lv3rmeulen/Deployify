@@ -284,6 +284,7 @@ public sealed class AspireDeployPipelineTests : IDisposable
             .WithDeployifyContainerApp(app => app.MaxReplicas = 10)
             .WithDeployifyKubernetes(k8s => k8s.MemoryLimit = "1Gi")
             .WithDeployifyKubernetes(k8s => k8s.AddHost(domain, "/api"))
+            .WithDeployifyKubernetes(k8s => k8s.Autoscaling = new() { MaxReplicas = 10 })
             .WithDeployifyKubernetes(k8s => k8s.Pod["priorityClassName"] = "high");
         builder.AddDeployify(configure: o =>
         {
@@ -302,6 +303,7 @@ public sealed class AspireDeployPipelineTests : IDisposable
         var kubernetes = Deployify.Target.Kubernetes.KubernetesServiceSettings.FromManifest(manifest.Resources["api"])!;
         kubernetes.MemoryLimit.ShouldBe("1Gi");
         kubernetes.Hosts!.ShouldHaveSingleItem().ToString().ShouldBe("{domain.value}/api");
+        kubernetes.Autoscaling!.MaxReplicas.ShouldBe(10);
         kubernetes.Pod["priorityClassName"]!.ToString().ShouldBe("high");
 
         var probe = ResourceProbe.Read(manifest.Resources["api"]).ShouldHaveSingleItem();

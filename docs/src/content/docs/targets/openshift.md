@@ -196,7 +196,8 @@ oc create token deployify -n deployify-ci --duration=8760h   # store as OPENSHIF
 
 Binding `admin` cluster-wide is broad: it applies in every namespace, not just Deployify's. Pick a
 narrower role if your cluster's policy needs one; it must cover Deployments, ReplicaSets, Pods and
-their logs, Services, ConfigMaps, Secrets, ServiceAccounts, PersistentVolumeClaims and Routes.
+their logs, Services, ConfigMaps, Secrets, ServiceAccounts, PersistentVolumeClaims and Routes, and
+HorizontalPodAutoscalers when a service is autoscaled.
 
 ## Images
 

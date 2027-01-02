@@ -33,6 +33,9 @@ public sealed class KubernetesServiceSettings
     /// <summary>The most memory the container gets, e.g. "2Gi". An empty string sets no limit.</summary>
     public string? MemoryLimit { get; set; }
 
+    /// <summary>Scales the service by its load: how many pods it runs at least and at most, and the CPU or memory to aim for.</summary>
+    public KubernetesAutoscaling? Autoscaling { get; set; }
+
     /// <summary>
     /// Hosts of your own (see <see cref="AddHost"/>), instead of the one Deployify makes up from the service's name and
     /// <c>ingressBaseDomain</c>. Null: none asked for. An environment's list replaces the AppHost's; an empty one takes them away.
@@ -98,6 +101,7 @@ public sealed class KubernetesServiceSettings
         var copy = new KubernetesServiceSettings
         {
             CpuRequest = CpuRequest, CpuLimit = CpuLimit, MemoryRequest = MemoryRequest, MemoryLimit = MemoryLimit,
+            Autoscaling = Autoscaling?.Copy(),
             Hosts = Hosts?.Where(h => h is not null).Select(h => new KubernetesHost { Host = h.Host, Path = h.Path }).ToList(),
             IngressAnnotations = new(IngressAnnotations ?? [], StringComparer.Ordinal),
             PodLabels = new(PodLabels ?? [], StringComparer.Ordinal), PodAnnotations = new(PodAnnotations ?? [], StringComparer.Ordinal),
@@ -316,7 +320,7 @@ public sealed class KubernetesServiceSettings
         ("Deployment", "kind", "It is always an apps/v1 Deployment."),
         ("Deployment", "metadata.name", "It is the service's name."),
         ("Deployment", "metadata.namespace", "It comes from namespacePrefix or namespace."),
-        ("Deployment", "spec.replicas", "Use WithReplicas in the AppHost, or count in serviceOverrides."),
+        ("Deployment", "spec.replicas", "Use WithReplicas in the AppHost, count in serviceOverrides, or the autoscaling setting."),
         ("Deployment", "spec.selector", "It is how the Deployment and its rollouts find the pods."),
         ("Deployment", "spec.template", "Use the settings for the pod, its labels and annotations, and the container.")
     ];

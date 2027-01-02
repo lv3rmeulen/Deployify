@@ -76,6 +76,20 @@ public static class KubernetesPruner
 
         var live = await kubectl.GetManagedObjectsInNamespaceJsonAsync(string.Join(",", kinds), svc.Namespace, ct);
         var stale = Stale(live, Expected(files), svc);
+        if (svc.Autoscaler is null)
+        {
+            // Left from when the service was autoscaled. It would go on changing the number of pods. An account that may not
+            // list autoscalers never made one, and shouldn't need the right to now.
+            try
+            {
+                stale = [.. stale, .. Stale(
+                    await kubectl.GetManagedObjectsInNamespaceJsonAsync(KubernetesAutoscaler.Resource, svc.Namespace, ct), Expected(files), svc)];
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
         if (config.Gateway is not null || !await kubectl.ServesApiCachedAsync(GatewayApi, ct))
         {
             return stale;
@@ -124,6 +138,22 @@ public static class KubernetesPruner
     }
 
     /// <summary>The (kind, name) of every manifest among <paramref name="files"/>; other files are skipped.</summary>
+    /// <summary>
+    /// Deletes the autoscalers with <paramref name="selector"/>. An account that may not touch autoscalers never made one, so it
+    /// needs no right to them here either.
+    /// </summary>
+    internal static async Task DeleteAutoscalersAsync(
+        KubectlRunner kubectl, string namespaceName, string selector, TimeSpan timeout, CancellationToken ct)
+    {
+        try
+        {
+            await kubectl.DeleteBySelectorAsync(KubernetesAutoscaler.Resource, namespaceName, selector, timeout, ct);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("forbidden", StringComparison.OrdinalIgnoreCase))
+        {
+        }
+    }
+
     internal static HashSet<(string Kind, string Name)> Expected(IEnumerable<string> files)
     {
         var expected = new HashSet<(string, string)>();
