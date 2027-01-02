@@ -34,6 +34,31 @@ public sealed class CloudRunLifecycleTests
         fake.Single("jobs", "list").Args.ShouldContain("metadata.labels.deployify-managed-by=deployify");
     }
 
+    [Theory]
+    [InlineData("Production", "production")]
+    [InlineData("prod.eu", "prod-eu")]
+    [InlineData("PR_42", "pr_42")]
+    public async Task ListManaged_GivesThisEnvironmentsServices_ItsRealName(string environment, string label)
+    {
+        // Destroy and prune compare the environment with its real name: with the label's, every service
+        // looked like another environment's, and nothing was deleted.
+        var labels = $"{{\"deployify-managed-by\":\"deployify\",\"deployify-env\":\"{label}\"}}";
+        var other = """{"deployify-managed-by":"deployify","deployify-env":"staging"}""";
+        var fake = new FakeProcessRunner()
+            .When(["services", "list"], Fixtures.Ok($"[{Resource("api", labels)},{Resource("web", other)}]"))
+            .When(["jobs", "list"], Fixtures.Ok($"[{Resource("migrate", labels)}]"));
+        var config = Fixtures.Config();
+        config.Name = environment;
+
+        var managed = await Fixtures.Target(fake).ListManagedAsync(config, Ct);
+
+        managed.Select(m => (m.Name, m.Environment)).ShouldBe([("api", environment), ("web", "staging"), ("migrate", environment)]);
+        var plan = Core.Lifecycle.RemovalPlanner.Build(["api", "migrate"],
+            new Core.State.EnvironmentInventory { Resources = [new() { Name = "api" }, new() { Name = "migrate" }] }, managed, environment);
+        plan.ToDelete.ShouldBe(["api", "migrate"], ignoreOrder: true);
+        plan.OtherEnvironment.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task ListManaged_Throws_WhenJobsCantBeListed()
     {

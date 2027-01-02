@@ -30,7 +30,7 @@ public static class EcsStrategies
                 if (!serviceConnect)
                 {
                     return "ECS shifts canary traffic through Service Connect or a load balancer, and this service uses neither. " +
-                           "Set aws.serviceConnectNamespace (the service needs a port), or use BlueGreen.";
+                           "Set ecs.serviceConnectNamespace (the service needs a port), or use BlueGreen.";
                 }
 
                 if (strategy.Steps.Select(s => Minutes(s.Pause, "canary.steps[].pause")).FirstOrDefault(r => r is not null) is { } bad)

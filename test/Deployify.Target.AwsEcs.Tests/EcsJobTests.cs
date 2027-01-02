@@ -42,6 +42,26 @@ public sealed class EcsJobTests
             .When(["get-log-events"], new ProcessResult(0, """{"events":[{"timestamp":1,"message":"applying 42"},{"timestamp":2,"message":"error: boom"}]}""", ""));
 
     [Fact]
+    public async Task ACanceledRun_StopsTheTask_AndStillCancels()
+    {
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Aws("""{"tasks":[{"lastStatus":"RUNNING","containers":[{"name":"worker"}]}]}""");
+        using var cts = new CancellationTokenSource();
+        var target = new EcsDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<EcsDeploymentTarget>.Instance)
+        {
+            Runner = fake,
+            // Canceled while it waits between looks, as Ctrl+C would.
+            JobPollDelay = async (_, ct) => { await cts.CancelAsync(); ct.ThrowIfCancellationRequested(); }
+        };
+
+        await Should.ThrowAsync<OperationCanceledException>(() => target.RunJobAsync(Request(dir), cts.Token));
+
+        var stop = fake.Single("stop-task").Args.ToList();
+        stop[stop.IndexOf("--task") + 1].ShouldBe(TaskArn);
+        stop[stop.IndexOf("--reason") + 1].ShouldBe("Deployify: run-once job canceled");
+    }
+
+    [Fact]
     public async Task AJob_RunsAsAStandaloneTask_OnTheServicesNetwork()
     {
         var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;

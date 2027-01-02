@@ -169,7 +169,7 @@ with the deployment circuit breaker (`deploymentCircuitBreaker`, on by default),
 - equal steps that go all the way up (20%, 40%, 60%, 80%, all with the same pause) → `LINEAR`
 
 Bake times are whole minutes. ECS shifts canary traffic through Service Connect
-(`aws.serviceConnectNamespace`), the way Deployify connects ECS services. Blue-green also works
+(`ecs.serviceConnectNamespace`), the way Deployify connects ECS services. Blue-green also works
 without Service Connect, but then ECS doesn't move any traffic itself. `previewPause` isn't
 supported (ECS only waits before the switch through lifecycle hooks). The circuit breaker goes with
 every strategy: ECS rolls back a deployment whose tasks keep failing. With
