@@ -123,6 +123,7 @@ deployify env set <name> [options]
 | `--nomad-service-provider` | Service provider: nomad \| consul. |  |
 | `--nomad-health-check-path` | HTTP path for service health checks. |  |
 | `--aca-app-prefix` | Update what goes before the Container App names, on Azure Container Apps: services run as {prefix}-{service}. Lowercase letters, digits and '-' (empty string to remove). |  |
+| `--cloudrun-service-prefix` | Update what goes before the Cloud Run service and job names: services run as {prefix}-{service}. Lowercase letters, digits and '-' (empty string to remove). |  |
 | `--kubernetes-namespace-prefix` | Update the Kubernetes namespace prefix: services go in {prefix}-{service}. Lowercase letters, digits and '-'. |  |
 | `--kubernetes-ingress-host-suffix` | Update what follows the service name in Ingress and Route hosts ({service}{suffix}.{domain}), such as -pr-42 (empty string to remove). |  |
 | `--deploy-dashboard` | Enable (true) or disable (false) the Aspire Dashboard. |  |

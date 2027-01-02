@@ -347,7 +347,8 @@ public static class EnvCommand
                      {
                          KubernetesNamespacePrefix = EnvironmentScopedSettings.NamespaceLabel(name),
                          NomadJobPrefix = EnvironmentScopedSettings.NamespaceLabel(name),
-                         AcaAppPrefix = EnvironmentScopedSettings.NamespaceLabel(name)
+                         AcaAppPrefix = EnvironmentScopedSettings.NamespaceLabel(name),
+                         CloudRunServicePrefix = EnvironmentScopedSettings.NamespaceLabel(name)
                      }))
         {
             config.TargetConfig.TryAdd(key, section);
@@ -412,6 +413,13 @@ public static class EnvCommand
                 $"  Container Apps: [cyan]{appPrefix}-<service>[/] (its own; change with [cyan]deployify env set {name} --aca-app-prefix[/])");
         }
 
+        if (config.Extends is not null && ServicePrefix(config) is { } servicePrefix)
+        {
+            // Not the base's: see EnvironmentScopedSettings.
+            AnsiConsole.MarkupLineInterpolated(
+                $"  Cloud Run services: [cyan]{servicePrefix}-<service>[/] (its own; change with [cyan]deployify env set {name} --cloudrun-service-prefix[/])");
+        }
+
         if (activated)
         {
             AnsiConsole.MarkupLineInterpolated($"  Now active: [bold cyan]{name}[/]");
@@ -452,6 +460,12 @@ public static class EnvCommand
             Description = "Update what goes before the Container App names, on Azure Container Apps: services run as {prefix}-{service}. Lowercase letters, digits and '-' (empty string to remove)."
         };
 
+        // Google Cloud Run
+        public readonly Option<string?> CloudRunServicePrefix = new("--cloudrun-service-prefix")
+        {
+            Description = "Update what goes before the Cloud Run service and job names: services run as {prefix}-{service}. Lowercase letters, digits and '-' (empty string to remove)."
+        };
+
         // Kubernetes (and the targets that deploy its manifests)
         public readonly Option<string?> KubernetesPrefix = new("--kubernetes-namespace-prefix")
         {
@@ -485,6 +499,7 @@ public static class EnvCommand
             NomadRegistryUser, NomadRegistryPassword,
             NomadRegisterServices, NomadServiceProvider, NomadHealthCheckPath,
             AcaAppPrefix,
+            CloudRunServicePrefix,
             KubernetesPrefix,
             KubernetesHostSuffix,
             DeployDashboard, DashboardTag, DashboardPort, DashboardOtlpPort, DashboardToken,
@@ -586,6 +601,13 @@ public static class EnvCommand
             return 1;
         }
 
+        if (pr.GetValue(o.CloudRunServicePrefix) is { Length: > 0 } servicePrefix && EnvironmentScopedSettings.NamespaceLabel(servicePrefix) != servicePrefix)
+        {
+            AnsiConsole.MarkupLineInterpolated(
+                $"[red]✗[/] --cloudrun-service-prefix '{servicePrefix}' can't start a Cloud Run service name: use lowercase letters, digits and single '-', such as '{EnvironmentScopedSettings.NamespaceLabel(servicePrefix)}'.");
+            return 1;
+        }
+
         var changes = new Changes(pr);
         SetImageSettings(changes, o, config);
         SetDapr(changes, o, config);
@@ -593,6 +615,7 @@ public static class EnvCommand
         SetNomad(changes, o, config);
         SetNomadConsul(changes, o, config);
         SetAca(changes, o, config);
+        SetCloudRun(changes, o, config);
         SetKubernetes(changes, o, config);
 
         if (changes.Names.Count == 0)
@@ -697,6 +720,30 @@ public static class EnvCommand
             config.TargetConfig["aca"] = JsonSerializer.SerializeToElement(aca, TargetConfigJsonOptions.Default);
         }
     }
+
+    /// <summary>Applies the service prefix to a Cloud Run environment's <c>targetConfig.cloudrun</c>; other targets ignore it.</summary>
+    private static void SetCloudRun(Changes changes, SetOptions o, EnvironmentConfig config)
+    {
+        if (config.Target != DeploymentTargetType.CloudRun ||
+            !config.TargetConfig.TryGetValue("cloudrun", out var raw) || raw is not JsonElement element)
+        {
+            return;
+        }
+
+        var cloudRun = element.Deserialize<CloudRunTargetConfig>(TargetConfigJsonOptions.Default)!;
+        var before = changes.Names.Count;
+        changes.SetOrClear(o.CloudRunServicePrefix, v => cloudRun.ServicePrefix = v);
+        if (changes.Names.Count > before)
+        {
+            config.TargetConfig["cloudrun"] = JsonSerializer.SerializeToElement(cloudRun, TargetConfigJsonOptions.Default);
+        }
+    }
+
+    /// <summary>The service prefix of an environment on Cloud Run; null for none, or on another target.</summary>
+    private static string? ServicePrefix(EnvironmentConfig config)
+        => config.Target == DeploymentTargetType.CloudRun && config.TargetConfig.TryGetValue("cloudrun", out var c) && c is JsonElement cloudRun
+            ? cloudRun.Deserialize<CloudRunTargetConfig>(TargetConfigJsonOptions.Default)?.ServicePrefix
+            : null;
 
     /// <summary>The app prefix of an environment on Azure Container Apps; null for none, or on another target.</summary>
     private static string? AppPrefix(EnvironmentConfig config)
@@ -810,6 +857,7 @@ public static class EnvCommand
         string? NomadDatacenter = null,
         string? NomadJobPrefix = null,
         string? AcaAppPrefix = null,
+        string? CloudRunServicePrefix = null,
         string? KubernetesContext = null,
         string? KubernetesNamespacePrefix = null,
         string? KubernetesIngressDomain = null,
@@ -844,7 +892,7 @@ public static class EnvCommand
             // Deploys to this machine until iis.host is set.
             DeploymentTargetType.Names.Iis => Sections(("iis", new IisTargetConfig())),
             // Set cloudrun.projectId before applying.
-            DeploymentTargetType.Names.CloudRun => Sections(("cloudrun", new CloudRunTargetConfig())),
+            DeploymentTargetType.Names.CloudRun => Sections(("cloudrun", new CloudRunTargetConfig { ServicePrefix = settings.CloudRunServicePrefix })),
             // Deploys to this machine until host.hosts is set.
             DeploymentTargetType.Names.Host => Sections(("host", new HostTargetConfig())),
             // OpenShift deploys the Kubernetes target's manifests with Routes instead of Ingresses,

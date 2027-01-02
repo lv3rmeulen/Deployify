@@ -3,6 +3,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using Deployify.Core.Interfaces;
 using Deployify.Core.Models;
+using Deployify.Core.Processes;
+using Deployify.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -106,29 +108,57 @@ public sealed class EcsDeploymentTargetTests
     // ── ApplyAsync ────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task ApplyAsync_ReturnsFailure_WhenTaskDefFilesMissing()
+    public async Task ApplyAsync_WritesTheTaskDefinitions_ItRegisters_WithoutAPlanFirst()
     {
         using var dir = new EcsFixtures.TempDir();
-        var config = EcsFixtures.EcsConfig();
+        var fake = new FakeProcessRunner()
+            .When(["describe-clusters"], new ProcessResult(0, """{"clusters":[{"status":"ACTIVE"}]}""", ""))
+            .When(["register-task-definition"], new ProcessResult(0, """{"taskDefinition":{"taskDefinitionArn":"arn:td/x:1"}}""", ""))
+            .When(["list-services"], new ProcessResult(0, """{"serviceArns":[]}""", ""))
+            .When(["create-service"], new ProcessResult(0, """{"service":{"serviceArn":"arn:svc/x"}}""", ""));
+        var config = EcsFixtures.EcsConfigWithSubnets();
+        var target = new EcsDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<EcsDeploymentTarget>.Instance) { Runner = fake };
 
-        var results = await Target().ApplyAsync(EcsFixtures.SimpleManifest(), config, dir.Path, TestContext.Current.CancellationToken);
+        var results = await target.ApplyAsync(EcsFixtures.SimpleManifest(), NoWait(config), dir.Path, TestContext.Current.CancellationToken);
 
-        foreach (var r in results)
-        {
-            r.Success.ShouldBeFalse();
-            r.Error?.ShouldContain("plan");
-        }
+        results.Count.ShouldBe(3);
+        results.ShouldAllBe(r => r.Success);
+        Directory.GetFiles(dir.Path, "*.taskdef.json").Length.ShouldBe(3);
     }
 
     [Fact]
-    public async Task ApplyAsync_ReturnsOneResultPerService_WhenFilesAreMissing()
+    public async Task ApplyAsync_RegistersWhatThisRunGenerated_NotAStaleFileFromAnEarlierPlan()
     {
         using var dir = new EcsFixtures.TempDir();
-        var config = EcsFixtures.EcsConfig();
+        var fake = new FakeProcessRunner()
+            .When(["describe-services"], new ProcessResult(0, """{"services":[],"failures":[]}""", ""))
+            .When(["describe-clusters"], new ProcessResult(0, """{"clusters":[{"status":"ACTIVE"}]}""", ""))
+            .When(spec => spec.Args.Contains("register-task-definition"), spec =>
+            {
+                var file = spec.Args[spec.Args.ToList().IndexOf("--cli-input-json") + 1]["file://".Length..];
+                File.ReadAllText(file).ShouldContain("NEW_SETTING");
+                return new ProcessResult(0, """{"taskDefinition":{"taskDefinitionArn":"arn:td/myapp:2"}}""", "");
+            })
+            .When(["list-services"], new ProcessResult(0, """{"serviceArns":[]}""", ""))
+            .When(["create-service"], new ProcessResult(0, """{"service":{"serviceArn":"arn:svc/myapp"}}""", ""));
+        var target = new EcsDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<EcsDeploymentTarget>.Instance) { Runner = fake };
+        var manifest = EcsFixtures.SingleService("myapp");
+        await target.PlanAsync(manifest, NoWait(EcsFixtures.EcsConfigWithSubnets()), dir.Path, TestContext.Current.CancellationToken);
 
-        var results = await Target().ApplyAsync(EcsFixtures.SimpleManifest(), config, dir.Path, TestContext.Current.CancellationToken);
+        var changed = NoWait(EcsFixtures.EcsConfigWithSubnets());
+        changed.ServiceOverrides["myapp"] = new ServiceOverride { Env = new() { ["NEW_SETTING"] = "1" } };
+        var results = await target.ApplyAsync(manifest, changed, dir.Path, TestContext.Current.CancellationToken);
 
-        results.Count.ShouldBe(3);
+        results.Single().Success.ShouldBeTrue(results.Single().Error);
+        fake.Single("register-task-definition").ShouldNotBeNull();
+    }
+
+    private static EnvironmentConfig NoWait(EnvironmentConfig config)
+    {
+        var ecs = System.Text.Json.JsonSerializer.Deserialize<EcsTargetConfig>(((System.Text.Json.JsonElement)config.TargetConfig["ecs"]!).GetRawText())!;
+        ecs.WaitForStable = false;
+        config.TargetConfig["ecs"] = System.Text.Json.JsonSerializer.SerializeToElement(ecs);
+        return config;
     }
 
     // ── Explain ───────────────────────────────────────────────────────────────

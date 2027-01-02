@@ -49,7 +49,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             var clusters = doc.RootElement.GetProperty("clusters");
             if (clusters.GetArrayLength() == 0)
             {
-                return (false, $"ECS cluster '{config.ClusterName}' not found in {config.Region}.");
+                return (false, $"ECS cluster '{config.ClusterName}' not found in {config.Region}; apply creates it.");
             }
 
             return (true, null);
@@ -58,6 +58,87 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         {
             return (false, $"Unexpected response from AWS CLI: {output.Trim()}");
         }
+    }
+
+    // ── Cluster and execution role ────────────────────────────────────────────
+
+    /// <summary>The role ECS tasks run with when <c>executionRoleArn</c> isn't set: AWS's usual name for it.</summary>
+    public const string DefaultExecutionRoleName = "ecsTaskExecutionRole";
+
+    private string? _executionRoleArn;
+    private bool _clusterChecked;
+
+    /// <summary>
+    /// <c>executionRoleArn</c>, or the ARN of the account's <c>ecsTaskExecutionRole</c>. Fargate needs an execution role to
+    /// write <c>awslogs</c> logs, pull from ECR and read secrets, so a missing one stops the deploy with what to do.
+    /// </summary>
+    public async Task<string> ResolveExecutionRoleArnAsync(CancellationToken ct = default)
+    {
+        if (!string.IsNullOrWhiteSpace(config.ExecutionRoleArn))
+        {
+            return config.ExecutionRoleArn;
+        }
+
+        if (_executionRoleArn is not null)
+        {
+            return _executionRoleArn;
+        }
+
+        var (exit, output) = await RunAsync(BuildArgs("iam", "get-role", "--role-name", DefaultExecutionRoleName, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            if (output.Contains("NoSuchEntity", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"ecs.executionRoleArn isn't set, and the account has no role named {DefaultExecutionRoleName}. Tasks need an " +
+                    "execution role to pull images, write logs and read secrets. Create one with the AmazonECSTaskExecutionRolePolicy " +
+                    "policy and set ecs.executionRoleArn (deployify init --ecs-execution-role).");
+            }
+
+            throw new InvalidOperationException(
+                $"ecs.executionRoleArn isn't set, and the role {DefaultExecutionRoleName} couldn't be looked up: {output.Trim()} " +
+                "Set ecs.executionRoleArn to skip the lookup.");
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        _executionRoleArn = doc.RootElement.GetProperty("Role").GetProperty("Arn").GetString()!;
+        logger.LogInformation("Using execution role {Arn}, as ecs.executionRoleArn isn't set.", _executionRoleArn);
+        return _executionRoleArn;
+    }
+
+    /// <summary>Creates the cluster, tagged as Deployify's, unless it exists and is active. Throws when ECS can't be asked.</summary>
+    public async Task EnsureClusterAsync(CancellationToken ct = default)
+    {
+        if (_clusterChecked)
+        {
+            return;
+        }
+
+        var (exit, output) = await RunAsync(BuildArgs("ecs", "describe-clusters", "--clusters", config.ClusterName, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to describe ECS cluster '{config.ClusterName}': {output.Trim()}");
+        }
+
+        using (var doc = JsonDocument.Parse(output))
+        {
+            if (doc.RootElement.GetProperty("clusters").EnumerateArray()
+                .Any(c => c.TryGetProperty("status", out var s) && s.GetString() == "ACTIVE"))
+            {
+                _clusterChecked = true;
+                return;
+            }
+        }
+
+        var (cExit, cOutput) = await RunAsync(BuildArgs(
+            ["ecs", "create-cluster", "--cluster-name", config.ClusterName, "--tags", .. OwnershipTagArgs(), "--output", "json"]), ct);
+        if (cExit != 0)
+        {
+            throw new InvalidOperationException($"ECS cluster '{config.ClusterName}' doesn't exist, and creating it failed: {cOutput.Trim()}");
+        }
+
+        logger.LogInformation("Created ECS cluster {Cluster} in {Region}.", config.ClusterName, config.Region);
+        _clusterChecked = true;
     }
 
     // ── Running services ──────────────────────────────────────────────────────
@@ -358,16 +439,21 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
     // ── Create or update service ──────────────────────────────────────────────
 
+    /// <summary>
+    /// Creates the service with <paramref name="desiredCount"/> tasks, or points an existing one at the task definition.
+    /// An existing service keeps its task count (set by autoscaling or by hand) unless <paramref name="setCountOnUpdate"/>.
+    /// </summary>
     public async Task<string> UpsertServiceAsync(
         string serviceName,
         string taskDefinitionArn,
         int desiredCount,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool setCountOnUpdate = true)
     {
         var running = await GetRunningServiceNamesAsync(ct);
         if (running.Contains(serviceName))
         {
-            return await UpdateServiceAsync(serviceName, taskDefinitionArn, desiredCount, ct);
+            return await UpdateServiceAsync(serviceName, taskDefinitionArn, setCountOnUpdate ? desiredCount : null, ct);
         }
 
         return await CreateServiceAsync(serviceName, taskDefinitionArn, desiredCount, ct);
@@ -580,7 +666,8 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
     /// <summary>
     /// <c>--deployment-configuration</c> for a service: ECS's own canary, linear or blue-green
-    /// strategy, or a rolling update with the circuit breaker (which ECS only allows for rolling).
+    /// strategy, or a rolling update, each with the circuit breaker unless it's turned off, so
+    /// ECS rolls back a deployment whose tasks keep failing whatever the strategy.
     /// A service going back to rolling gets <c>strategy=ROLLING</c>. A service whose strategy
     /// isn't known (a restore) keeps the strategy it has.
     /// </summary>
@@ -607,7 +694,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
         if (desired.IsProgressive)
         {
-            return ["--deployment-configuration", EcsStrategies.Shorthand(desired)];
+            return CircuitBreakerArgs([EcsStrategies.Shorthand(desired)]);
         }
 
         return CircuitBreakerArgs(liveIsRolling ? [] : ["strategy=ROLLING"]);
@@ -634,7 +721,8 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--desired-count", desiredCount.ToString(CultureInfo.InvariantCulture),
             "--launch-type", launchType,
             "--network-configuration", networkConfig,
-            .. await ServiceConnectArgsAsync(serviceName, ct),
+            .. ServiceConnectArgs(serviceName),
+            .. LoadBalancerArgs(serviceName),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: false, ct),
             "--tags", .. OwnershipTagArgs(),
             "--output", "json"
@@ -651,7 +739,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
     }
 
     private async Task<string> UpdateServiceAsync(
-        string serviceName, string taskDefinitionArn, int desiredCount, CancellationToken ct)
+        string serviceName, string taskDefinitionArn, int? desiredCount, CancellationToken ct)
     {
         var args = BuildArgs(
         [
@@ -659,8 +747,9 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--cluster", config.ClusterName,
             "--service", serviceName,
             "--task-definition", taskDefinitionArn,
-            "--desired-count", desiredCount.ToString(CultureInfo.InvariantCulture),
-            .. await ServiceConnectArgsAsync(serviceName, ct),
+            .. (desiredCount is { } count ? ["--desired-count", count.ToString(CultureInfo.InvariantCulture)] : Array.Empty<string>()),
+            .. ServiceConnectArgs(serviceName),
+            .. LoadBalancerArgs(serviceName),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: true, ct),
             "--output", "json"
         ]);
@@ -690,6 +779,69 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             logger.LogWarning("Could not tag ECS service {Service} as Deployify's ({Output}); destroy and prune will leave it alone.",
                 serviceName, output.Trim());
         }
+    }
+
+    /// <summary>
+    /// Puts the hash of the task definition file a service was deployed from on it, for diff. A failure is only a
+    /// warning: the deploy itself worked, and diff then shows the service as changed.
+    /// </summary>
+    public async Task TagSpecAsync(string serviceName, string serviceArn, string specHash, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "ecs", "tag-resource", "--resource-arn", serviceArn, "--tags", $"key={EcsOwnership.SpecTag},value={specHash}"), ct);
+        if (exit != 0)
+        {
+            logger.LogWarning("Could not tag ECS service {Service} with what was deployed ({Output}); diff will show it as changed.",
+                serviceName, output.Trim());
+        }
+    }
+
+    /// <summary>Takes the <c>deployify-spec</c> tag off a service, e.g. after it was rolled back. A failure is only a warning.</summary>
+    public async Task UntagSpecAsync(string serviceName, CancellationToken ct = default)
+    {
+        try
+        {
+            if ((await DescribeServicesAsync([serviceName], ct)).TryGetValue(serviceName, out var svc))
+            {
+                var (exit, output) = await RunAsync(BuildArgs(
+                    "ecs", "untag-resource", "--resource-arn", svc.Arn, "--tag-keys", EcsOwnership.SpecTag), ct);
+                if (exit != 0)
+                {
+                    throw new InvalidOperationException(output.Trim());
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Could not take the {Tag} tag off ECS service {Service} ({Message}); diff may show it as unchanged.",
+                EcsOwnership.SpecTag, serviceName, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// The task definition and tags of each of <paramref name="serviceNames"/> that exists and isn't deleted. Throws when
+    /// ECS can't be asked.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, EcsDescribedService>> DescribeServicesAsync(
+        IEnumerable<string> serviceNames, CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, EcsDescribedService>(StringComparer.Ordinal);
+        foreach (var batch in serviceNames.Distinct().Chunk(10))
+        {
+            var (exit, output) = await RunAsync(BuildArgs(
+                ["ecs", "describe-services", "--cluster", config.ClusterName, "--services", .. batch, "--include", "TAGS", "--output", "json"]), ct);
+            if (exit != 0)
+            {
+                throw new InvalidOperationException($"Failed to describe ECS services in {config.ClusterName}: {output.Trim()}");
+            }
+
+            foreach (var svc in EcsDescribedService.Parse(output))
+            {
+                result[svc.Name] = svc;
+            }
+        }
+
+        return result;
     }
 
     /// <summary><c>key=…,value=…</c> items for <c>--tags</c>: the ownership marker and the environment.</summary>
@@ -732,6 +884,22 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         return result;
     }
 
+    /// <summary>
+    /// Whether a service of this name is active, and Deployify's tags when it carries them. Throws when ECS can't be asked.
+    /// </summary>
+    public async Task<(bool Active, EcsManagedService? Managed)> DescribeOwnershipAsync(string serviceName, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "ecs", "describe-services", "--cluster", config.ClusterName, "--services", serviceName, "--include", "TAGS", "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to describe ECS service '{serviceName}': {output.Trim()}");
+        }
+
+        var active = EcsServiceStatus.Parse(output) is { Status: "ACTIVE" };
+        return (active, EcsOwnership.ParseManaged(output).FirstOrDefault(m => m.Name == serviceName));
+    }
+
     /// <summary>Deletes the service (draining its tasks first: --force scales it down). An already deleted service is fine.</summary>
     public async Task DeleteServiceAsync(string serviceName, CancellationToken ct = default)
     {
@@ -744,7 +912,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         }
     }
 
-    /// <summary>Deregisters every active revision of the task definition family named after the service. Returns how many.</summary>
+    /// <summary>Deregisters every active revision of one task definition family (see <see cref="EcsTaskDefinitionGenerator.Family"/>). Returns how many.</summary>
     public async Task<int> DeregisterTaskDefinitionsAsync(string family, CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs(
@@ -785,52 +953,99 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         var names = string.IsNullOrWhiteSpace(output) || output.Trim() == "null"
             ? []
             : JsonSerializer.Deserialize<List<string>>(output) ?? [];
-        foreach (var batch in names.Chunk(10))
-        {
-            var (dExit, dOutput) = await RunAsync(BuildArgs(["ssm", "delete-parameters", "--names", .. batch, "--output", "json"]), ct);
-            if (dExit != 0)
-            {
-                throw new InvalidOperationException($"Failed to delete SSM parameters under {path}: {dOutput.Trim()}");
-            }
-        }
-
+        await DeleteParametersAsync(names, ct);
         return names.Count;
     }
 
-    /// <summary>Port mappings (name → port) per service, used for Service Connect.</summary>
+    /// <summary>The existing target group of each service being deployed that has one (see <see cref="EcsLoadBalancing"/>).</summary>
+    public Dictionary<string, EcsLoadBalancer> ServiceLoadBalancers { get; } = [];
+
+    /// <summary><c>--load-balancers</c> for a service with a target group; nothing for the rest, which keep what they have.</summary>
+    private string[] LoadBalancerArgs(string serviceName)
+        => ServiceLoadBalancers.TryGetValue(serviceName, out var lb) ? ["--load-balancers", lb.Shorthand] : [];
+
+    /// <inheritdoc />
+    public async Task DeleteParametersAsync(IReadOnlyList<string> names, CancellationToken ct = default)
+    {
+        // delete-parameters takes at most 10 names per call.
+        foreach (var batch in names.Chunk(10))
+        {
+            var (exit, output) = await RunAsync(BuildArgs(["ssm", "delete-parameters", "--names", .. batch, "--output", "json"]), ct);
+            if (exit != 0)
+            {
+                throw new InvalidOperationException($"Failed to delete SSM parameters {string.Join(", ", batch)}: {output.Trim()}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The <c>valueFrom</c> of every secret in a task definition's containers (<c>ecs describe-task-definition</c>). Throws
+    /// when ECS can't be asked.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetTaskDefinitionSecretSourcesAsync(string taskDefinitionArn, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "ecs", "describe-task-definition", "--task-definition", taskDefinitionArn, "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to describe task definition {taskDefinitionArn}: {output.Trim()}");
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        var containers = doc.RootElement.GetProperty("taskDefinition").TryGetProperty("containerDefinitions", out var c) &&
+                         c.ValueKind == JsonValueKind.Array
+            ? c.EnumerateArray()
+            : default;
+        return
+        [
+            .. containers
+                .Where(x => x.TryGetProperty("secrets", out var s) && s.ValueKind == JsonValueKind.Array)
+                .SelectMany(x => x.GetProperty("secrets").EnumerateArray())
+                .Select(s => s.TryGetProperty("valueFrom", out var v) ? v.GetString() : null)
+                .OfType<string>()
+        ];
+    }
+
+    /// <summary>
+    /// The TCP port mappings (name → port) of each service being deployed, used for Service Connect. A service that
+    /// isn't listed (a restore) keeps the Service Connect configuration it has.
+    /// </summary>
     public Dictionary<string, IReadOnlyList<(string Name, int Port)>> ServicePorts { get; } = [];
 
     /// <summary>
-    /// Builds the Service Connect argument when a namespace is configured: the service's
-    /// first port is published under the service name. The JSON goes through a temp file
-    /// to keep the command line short and readable in logs.
+    /// The Service Connect argument when a namespace is configured. Each port is published under the name its
+    /// placeholders resolve to, <c>{service}:{port}</c>: the first as discovery name <c>{service}</c>, the others as
+    /// <c>{service}-{port name}</c>. A service without ports is a client only, so it can still reach the others by name.
     /// </summary>
-    private async Task<string[]> ServiceConnectArgsAsync(string serviceName, CancellationToken ct)
+    internal string[] ServiceConnectArgs(string serviceName)
     {
-        if (config.ServiceConnectNamespace is null ||
-            !ServicePorts.TryGetValue(serviceName, out var ports) || ports.Count == 0)
+        if (config.ServiceConnectNamespace is null || !ServicePorts.TryGetValue(serviceName, out var ports))
         {
             return [];
         }
 
-        var (portName, port) = ports[0];
         var json = JsonSerializer.Serialize(new
         {
             enabled = true,
             @namespace = config.ServiceConnectNamespace,
-            services = new[]
+            services = ports.Select((p, i) => new
             {
-                new
-                {
-                    portName,
-                    discoveryName = serviceName,
-                    clientAliases = new[] { new { port, dnsName = serviceName } }
-                }
-            }
+                portName = p.Name,
+                discoveryName = i == 0 ? serviceName : DiscoveryName(serviceName, p.Name),
+                clientAliases = new[] { new { port = p.Port, dnsName = serviceName } }
+            }).ToArray()
         });
-        var path = Path.Combine(Path.GetTempPath(), $"deployify-sc-{serviceName}-{Guid.NewGuid():N}.json");
-        await File.WriteAllTextAsync(path, json, new System.Text.UTF8Encoding(false), ct);
-        return ["--service-connect-configuration", $"file://{path}"];
+        return ["--service-connect-configuration", json];
+    }
+
+    /// <summary>
+    /// <c>{service}-{port name}</c> in the characters Cloud Map allows, cut to its 64. ECS wants discovery names unique
+    /// in the namespace.
+    /// </summary>
+    private static string DiscoveryName(string service, string portName)
+    {
+        var name = new string([.. $"{service}-{portName}".ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) || c == '-' ? c : '-')]);
+        return name.Length > 64 ? name[..64] : name;
     }
 
     /// <summary>
@@ -913,11 +1128,40 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
     private static string? Str(JsonElement e, string name)
         => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    private string BuildNetworkConfig()
+    private static int s_warnedPublicIp;
+
+    internal string BuildNetworkConfig()
     {
         var subnets = string.Join(",", config.SubnetIds);
         var sgs = string.Join(",", config.SecurityGroupIds);
-        return $"awsvpcConfiguration={{subnets=[{subnets}],securityGroups=[{sgs}],assignPublicIp=ENABLED}}";
+        return $"awsvpcConfiguration={{subnets=[{subnets}],securityGroups=[{sgs}],assignPublicIp={(AssignsPublicIp() ? "ENABLED" : "DISABLED")}}}";
+    }
+
+    /// <summary>Whether tasks get a public IP: <c>assignPublicIp</c>, or (unset, on Fargate) yes, with a warning once per run.</summary>
+    private bool AssignsPublicIp()
+    {
+        if (config.LaunchType == EcsLaunchType.Ec2)
+        {
+            return config.AssignPublicIp == true
+                ? throw new InvalidOperationException(
+                    "ecs.assignPublicIp can't be true with the Ec2 launch type: ECS only gives Fargate tasks a public IP. " +
+                    "Set it to false, and reach the internet through a NAT gateway.")
+                : false;
+        }
+
+        if (config.AssignPublicIp is { } assign)
+        {
+            return assign;
+        }
+
+        if (Interlocked.Exchange(ref s_warnedPublicIp, 1) == 0)
+        {
+            logger.LogWarning(
+                "Every ECS task gets a public IP, because ecs.assignPublicIp isn't set. Set it to false for tasks in private " +
+                "subnets, or to true to keep public IPs (public subnets without a NAT gateway) and drop this warning.");
+        }
+
+        return true;
     }
 
     internal IReadOnlyList<string> BuildArgs(params string[] command)

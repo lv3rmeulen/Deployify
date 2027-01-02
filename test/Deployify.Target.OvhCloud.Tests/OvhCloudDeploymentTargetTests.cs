@@ -74,6 +74,26 @@ public sealed class OvhCloudDeploymentTargetTests
     }
 
     [Fact]
+    public async Task TwoEnvironmentsOnOneCluster_EachGetTheKubeconfigTheyAskFor()
+    {
+        using var dir = new TempDir();
+        var api = FakeOvhApi.Cluster("READY");
+        var kubectl = new FakeProcessRunner();
+        var target = Target(kubectl, api);
+        var first = Fixtures.Config(dir.File("first.kubeconfig"));
+        var second = Fixtures.Config(dir.File("second.kubeconfig"));
+
+        await target.ListManagedAsync(first, Ct);
+        await target.ListManagedAsync(second, Ct);
+        await target.ListManagedAsync(first, Ct);
+
+        File.ReadAllText(dir.File("first.kubeconfig")).ShouldBe(FakeOvhApi.Kubeconfig);
+        File.ReadAllText(dir.File("second.kubeconfig")).ShouldBe(FakeOvhApi.Kubeconfig);
+        kubectl.Calls.ShouldContain(c => PassesKubeconfig(c, dir.File("second.kubeconfig")));
+        api.To("/1.0/cloud/project/proj1/kube/kube1/kubeconfig").Count().ShouldBe(2);
+    }
+
+    [Fact]
     public async Task TheStateConfig_IsLeftAlone_ButSecretReferencesAreShared()
     {
         using var dir = new TempDir();
