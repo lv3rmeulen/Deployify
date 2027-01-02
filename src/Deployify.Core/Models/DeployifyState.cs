@@ -412,8 +412,8 @@ public enum ContainerRuntime
 
     /// <summary>
     /// Use Podman. Passes <c>-p:LocalRegistry=podman</c> to dotnet publish,
-    /// and uses <c>podman</c> for any direct container CLI calls (network, volume).
-    /// Requires .NET 8+ SDK and Podman 4+ on PATH.
+    /// builds Dockerfiles with <c>podman build</c>, and deploys with <c>podman compose</c> on the Compose target.
+    /// Requires .NET 8+ SDK and Podman 4+ on PATH; Compose needs Podman 5.4+ and Docker Compose.
     /// </summary>
     Podman
 }

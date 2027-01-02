@@ -532,6 +532,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- Docker Compose: an environment with `containerRuntime` set to `Podman` is deployed with `podman compose`
+  ([#56](https://github.com/lv3rmeulen/Deployify/issues/56)). Before, its images were built with Podman and then deployed with Docker. It
+  needs Podman 5.4.0 or later and Docker Compose. **An environment with that setting that runs on Docker today moves to Podman on the next
+  apply**: destroy it first, or set `containerRuntime` to `Docker`. See
+  [Podman](https://lv3rmeulen.github.io/Deployify/targets/compose/#podman).
 - Azure Container Apps: publishing images without a `containerRegistry` stops with an error that says what to set. Before,
   the images stayed on the machine that built them, and Azure failed to pull them.
 - `init` and the docs say which target to pick when Consul is there only for service discovery: `Nomad`
