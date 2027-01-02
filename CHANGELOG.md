@@ -631,9 +631,15 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 ### Fixed
 
 <<<<<<< HEAD
+<<<<<<< HEAD
+- Google Cloud Run: two env vars that would share a Secret Manager secret stop `plan`, and `validate` reports them
+  ([#147](https://github.com/lv3rmeulen/Deployify/issues/147)). Secret names turn characters they can't hold into `-`, so service
+  `a-b`'s `C` and service `a`'s `b-C` were both `{prefix}-a-b-C`, and each deploy overwrote the other's value.
+=======
 - Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
   ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret
   parameter stopped `plan`. An environment that `env add --extends` switches to Cloud Run gets it too, unless it has another backend.
+>>>>>>> origin/main
 =======
 - Google Cloud Run: a project number that couldn't be looked up is tried again next time
   ([#143](https://github.com/lv3rmeulen/Deployify/issues/143)). Before, a long-running process such as the control plane kept the
@@ -654,6 +660,7 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   limit under one CPU without `concurrency: 1`, an unknown `internalIngress` or `vpcEgress`, and a minimum number of instances above
   the maximum, or a maximum of 0.
 =======
+>>>>>>> origin/main
 <<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed

@@ -259,6 +259,28 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
     public static string SecretAlias(string secret)
         => "secret-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret)))[..12];
 
+    /// <summary>
+    /// Env vars that would share a Secret Manager secret, each as a message: <see cref="SecretName"/> turns characters a
+    /// secret name can't hold into '-' and cuts long names, so <c>a-b</c>'s <c>C</c> and <c>a</c>'s <c>b-C</c> both
+    /// become <c>{prefix}-a-b-C</c>. Each apply would overwrite the other's value.
+    /// </summary>
+    public static IReadOnlyList<string> SecretCollisions(IReadOnlyList<CloudRunService> services, string prefix)
+        => [.. SecretCollisionsBy(services, prefix).Select(c => c.Message)];
+
+    /// <summary><see cref="SecretCollisions"/>, with the services each one involves.</summary>
+    public static IReadOnlyList<(IReadOnlyList<string> Services, string Message)> SecretCollisionsBy(
+        IReadOnlyList<CloudRunService> services, string prefix)
+        =>
+        [
+            .. services.SelectMany(s => s.SecretEnv.Keys.Select(key => (Service: s.Name, Key: key, Secret: SecretName(prefix, s.Name, key))))
+                .GroupBy(v => v.Secret, StringComparer.Ordinal)
+                .Where(g => g.Count() > 1)
+                .OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => ((IReadOnlyList<string>)[.. g.Select(v => v.Service).Distinct(StringComparer.Ordinal)],
+                    $"{string.Join(" and ", g.Select(v => $"{v.Key} of {v.Service}"))} would share the Secret Manager secret {g.Key}, " +
+                    "and each deploy would overwrite the other's value. Rename one of the env vars or services."))
+        ];
+
     /// <summary>Label values: lowercase letters, digits, '-' and '_', at most 63 characters.</summary>
     public static string LabelValue(string value)
     {
