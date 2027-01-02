@@ -342,6 +342,7 @@ public static class EnvCommand
         }
 
         config.Target = target;
+        InitCommand.UseTargetSecrets(config);
         foreach (var (key, section) in BuildTargetConfig(target,
                      TargetSettings.Defaults with
                      {
@@ -363,13 +364,15 @@ public static class EnvCommand
         }
 
         var target = pr.GetValue(o.Target);
-        return new EnvironmentConfig
+        var config = new EnvironmentConfig
         {
             Target = target,
             ContainerRegistry = pr.GetValue(o.Registry),
             ImageTag = pr.GetValue(o.ImageTag) ?? "latest",
             TargetConfig = BuildTargetConfig(target, o.ReadTargetSettings(pr))
         };
+        InitCommand.UseTargetSecrets(config);
+        return config;
     }
 
     private static void PrintAdded(string name, EnvironmentConfig config, bool activated)

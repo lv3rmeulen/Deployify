@@ -83,7 +83,8 @@ deploys new services next to the old ones. Destroy it first, or delete the old s
 ## Secrets
 
 Cloud Run reads secret values from Google Secret Manager, so a service with secret parameters
-needs `"secrets": { "backend": "GcpSecretManager" }`. `apply` writes each secret env var to its
+needs `"secrets": { "backend": "GcpSecretManager" }`. `init` and `env add` set it for a Cloud Run
+environment. `apply` writes each secret env var to its
 own secret, `<prefix>-<service>-<VAR>` (the prefix defaults to `deployify-<environment>`; set
 `secrets.gcpSecretManager.secretPrefix` and `projectId` to change it or the project). An
 environment added with `env add --extends` turns an explicit prefix into `{environment}-{prefix}`. A new

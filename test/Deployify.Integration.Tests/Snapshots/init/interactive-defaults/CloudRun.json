@@ -29,7 +29,7 @@
         "LogLevel": "info"
       },
       "Secrets": {
-        "Backend": "Inline",
+        "Backend": "GcpSecretManager",
         "Vault": {
           "Mount": "secret",
           "PathPrefix": "deployify",
