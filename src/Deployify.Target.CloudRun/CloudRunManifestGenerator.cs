@@ -63,6 +63,12 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
     public const string SpecLabel = "deployify-spec";
     public const string ServiceLabel = "deployify-service";
 
+    /// <summary>
+    /// Revision annotation that maps an alias to a secret in another project: <c>{alias}:projects/{number}/secrets/{name}</c>,
+    /// comma-separated. A <c>secretKeyRef</c> names the alias.
+    /// </summary>
+    public const string SecretsAnnotation = "run.googleapis.com/secrets";
+
     /// <summary>Tag that makes a canary or blue-green candidate reachable at <c>https://candidate---{host}</c>.</summary>
     public const string CandidateTag = "candidate";
 
@@ -249,6 +255,10 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
         return clean.Length > 255 ? clean[..255] : clean;
     }
 
+    /// <summary>The alias a revision reads <paramref name="secret"/> in another project by: lowercase, from a hash of its name.</summary>
+    public static string SecretAlias(string secret)
+        => "secret-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret)))[..12];
+
     /// <summary>Label values: lowercase letters, digits, '-' and '_', at most 63 characters.</summary>
     public static string LabelValue(string value)
     {
@@ -271,14 +281,28 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
             env.Add(new JsonObject { ["name"] = key, ["value"] = value });
         }
 
+        // Secrets in another project are reached through an alias the revision maps to their full name.
+        var elsewhere = cfg.SecretProject is { Length: > 0 } secretProject && secretProject != cfg.ProjectId && svc.SecretEnv.Count > 0;
+        var aliases = new List<string>();
         foreach (var key in svc.SecretEnv.Keys.Order(StringComparer.Ordinal))
         {
+            var secret = SecretName(secretPrefix, svc.Name, key);
+            var reference = secret;
+            if (elsewhere)
+            {
+                var number = cfg.SecretProjectNumber ?? throw new InvalidOperationException(
+                    $"{svc.Name} reads secrets from project {cfg.SecretProject}, and Cloud Run needs its number: set " +
+                    "secrets.gcpSecretManager.projectNumber, or make sure 'gcloud projects describe' works so Deployify can look it up.");
+                reference = SecretAlias(secret);
+                aliases.Add($"{reference}:projects/{number}/secrets/{secret}");
+            }
+
             env.Add(new JsonObject
             {
                 ["name"] = key,
                 ["valueFrom"] = new JsonObject
                 {
-                    ["secretKeyRef"] = new JsonObject { ["name"] = SecretName(secretPrefix, svc.Name, key), ["key"] = "latest" }
+                    ["secretKeyRef"] = new JsonObject { ["name"] = reference, ["key"] = "latest" }
                 }
             });
         }
@@ -304,6 +328,10 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
             ["autoscaling.knative.dev/minScale"] = svc.MinInstances.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["autoscaling.knative.dev/maxScale"] = svc.MaxInstances.ToString(System.Globalization.CultureInfo.InvariantCulture)
         };
+        if (aliases.Count > 0)
+        {
+            templateAnnotations[SecretsAnnotation] = string.Join(',', aliases);
+        }
         if (cfg.VpcConnector is { Length: > 0 } connector)
         {
             templateAnnotations["run.googleapis.com/vpc-access-connector"] = connector;
@@ -548,13 +576,20 @@ public sealed class CloudRunManifestGenerator(ILogger? logger = null)
     public static JsonObject ForDeploy(JsonObject spec, IReadOnlyDictionary<string, string> secretVersions, string? stableRevision)
     {
         var copy = spec.DeepClone().AsObject();
+        // A secret in another project is referenced by its alias: pin it by the name the alias stands for.
+        var aliases = ((string?)copy["spec"]?["template"]?["metadata"]?["annotations"]?[SecretsAnnotation] ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(a => a.Split(':', 2))
+            .Where(p => p.Length == 2)
+            .ToDictionary(p => p[0], p => p[1][(p[1].LastIndexOf('/') + 1)..], StringComparer.Ordinal);
         var containers = copy["spec"]?["template"]?["spec"]?["containers"]?.AsArray() ?? [];
         foreach (var container in containers)
         {
             foreach (var env in container?["env"]?.AsArray() ?? [])
             {
                 if (env?["valueFrom"]?["secretKeyRef"] is JsonObject reference &&
-                    (string?)reference["name"] is { } name && secretVersions.TryGetValue(name, out var version))
+                    (string?)reference["name"] is { } name &&
+                    secretVersions.TryGetValue(aliases.GetValueOrDefault(name, name), out var version))
                 {
                     reference["key"] = version;
                 }

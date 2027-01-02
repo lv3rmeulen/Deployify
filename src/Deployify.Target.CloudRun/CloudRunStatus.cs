@@ -41,6 +41,19 @@ public sealed record CloudRunServiceStatus(
         => Traffic.Where(t => t.RevisionName == revision || (t.LatestRevision && t.RevisionName is null && LatestReadyRevision == revision))
             .Sum(t => t.Percent);
 
+    /// <summary>
+    /// The revision a candidate shares the traffic with: the one other than <paramref name="candidate"/> that has traffic
+    /// without the candidate tag. Null when there is none, or more than one.
+    /// </summary>
+    public string? StableBeside(string candidate)
+        => Traffic.Where(t => t.Percent > 0 && t.Tag != CloudRunManifestGenerator.CandidateTag)
+                .Select(t => t.RevisionName ?? (t.LatestRevision ? LatestReadyRevision : null))
+                .Where(r => r is not null && r != candidate)
+                .Distinct(StringComparer.Ordinal)
+                .ToList() is [var only]
+            ? only
+            : null;
+
     /// <summary>The revision that has all the traffic, or null when it is split.</summary>
     public string? Serving
         => Traffic.Where(t => t.Percent > 0).ToList() is [var only] && only.Percent == 100

@@ -88,7 +88,11 @@ own secret, `<prefix>-<service>-<VAR>` (the prefix defaults to `deployify-<envir
 `secrets.gcpSecretManager.secretPrefix` and `projectId` to change it or the project). An
 environment added with `env add --extends` turns an explicit prefix into `{environment}-{prefix}`. A new
 version is only added when the value changed. The spec in the output folder references
-`latest`, and the deployed revision is pinned to the version just written. So each revision keeps
+`latest`, and the deployed revision is pinned to the version just written. Secrets in another project are
+read through an alias that the revision's `run.googleapis.com/secrets` annotation maps to
+`projects/<number>/secrets/<name>`: Deployify looks the number up with `gcloud projects describe`, or takes
+it from `secrets.gcpSecretManager.projectNumber`. The services' service account needs the Secret Accessor
+role in that project. So each revision keeps
 the secrets it was deployed with, and a rollback to an older revision brings back the older
 values too. Generated values (`default.generate`) live in one secret,
 `<prefix>-generated`. The services' service account needs the Secret Manager Secret Accessor

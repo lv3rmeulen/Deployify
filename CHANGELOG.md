@@ -631,10 +631,17 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 ### Fixed
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 - Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed
   ([#136](https://github.com/lv3rmeulen/Deployify/issues/136)). A rollback only moves the traffic, so the spec label still matched,
   and the environment looked up to date while it ran the old revision. Settings changed in the console or with `gcloud` now show
   up too, as drift.
+=======
+- Google Cloud Run: a canary or blue-green rollout resumed by another process (the control plane after a restart, for example)
+  moves the traffic at each step ([#135](https://github.com/lv3rmeulen/Deployify/issues/135)). The revision the candidate shares
+  the traffic with was only kept in memory, so each step reported its share without changing the split, and the candidate went
+  from 0% to 100% at the promotion. It now comes from the live split when it isn't known, and a step that can't tell fails.
+>>>>>>> origin/main
 =======
 - Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
   `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
@@ -642,9 +649,18 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 >>>>>>> origin/main
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
+- Google Cloud Run: secrets kept in another project (`secrets.gcpSecretManager.projectId`) work
+  ([#131](https://github.com/lv3rmeulen/Deployify/issues/131)). The spec named them by their bare name, which Cloud Run looks up in the
+  service's own project, so the deploy failed. A revision now reads them through an alias that its `run.googleapis.com/secrets`
+  annotation maps to the secret's full name, with the project's number looked up or taken from the new
+  `secrets.gcpSecretManager.projectNumber`. Run-once jobs do the same. See
+  [secrets](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/#secrets).
+=======
 - Google Cloud Run: `allowUnauthenticated: false` takes the Cloud Run Invoker role from `allUsers` again, so services that were open
   close ([#130](https://github.com/lv3rmeulen/Deployify/issues/130)). Before, the role was only ever granted. A grant or removal
   that fails now fails the service's deploy instead of logging a warning, since the service would turn every call away, or stay open.
+>>>>>>> origin/main
 =======
 <<<<<<< HEAD
 =======
@@ -1074,7 +1090,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   missing rights, as **Start** and **Stop** already did.
 - AWS ECS: `deployify validate` reports settings ECS would refuse on apply
   ([#144](https://github.com/lv3rmeulen/Deployify/issues/144)): no subnets, and a `defaultCpu` or `defaultMemory` Fargate doesn't
-  offer. It only checked that the task definition files had a family, containers and a network mode.
+  offer, and `assignPublicIp: true` with the `Ec2` launch type. It only checked that the task definition files had a family, containers
+  and a network mode.
 - On the Kubernetes, OpenShift, Helm, Argo CD and Flux targets, the warning that pods could not be restarted
   after their secrets changed or were restored gives kubectl's reason.
 - AWS ECS: Dapr component files reach the sidecar ([#146](https://github.com/lv3rmeulen/Deployify/issues/146)). `--resources-path`

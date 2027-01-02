@@ -58,6 +58,7 @@ public sealed partial class CloudRunDeploymentTarget(
             ? el.Deserialize<CloudRunTargetConfig>(TargetConfigJsonOptions.Default) ?? new CloudRunTargetConfig()
             : new CloudRunTargetConfig();
         cfg.DeployifyEnvironment = config.Name;
+        cfg.SecretProject = SecretProject(config, cfg);
         return cfg;
     }
 
@@ -70,19 +71,36 @@ public sealed partial class CloudRunDeploymentTarget(
         => config.Secrets.GcpSecretManager?.ProjectId is { Length: > 0 } project ? project : cfg.ProjectId;
 
     /// <summary>The configured project number, else the one gcloud reports (once per project), else null.</summary>
-    private async Task<string?> ProjectNumberAsync(CloudRunTargetConfig cfg, CancellationToken ct)
+    private Task<string?> ProjectNumberAsync(CloudRunTargetConfig cfg, CancellationToken ct)
+        => ProjectNumberAsync(cfg, cfg.ProjectId, cfg.ProjectNumber, ct);
+
+    /// <summary>
+    /// Fills in <see cref="CloudRunTargetConfig.SecretProjectNumber"/> when the secrets are in another project: the
+    /// configured <c>secrets.gcpSecretManager.projectNumber</c>, else the one gcloud reports.
+    /// </summary>
+    private async Task<CloudRunTargetConfig> WithSecretProjectAsync(CloudRunTargetConfig cfg, EnvironmentConfig config, CancellationToken ct)
     {
-        if (cfg.ProjectNumber is { Length: > 0 } configured)
+        if (cfg.SecretProject is { Length: > 0 } project && project != cfg.ProjectId)
+        {
+            cfg.SecretProjectNumber = await ProjectNumberAsync(cfg, project, config.Secrets.GcpSecretManager?.ProjectNumber, ct);
+        }
+
+        return cfg;
+    }
+
+    private async Task<string?> ProjectNumberAsync(CloudRunTargetConfig cfg, string projectId, string? configured, CancellationToken ct)
+    {
+        if (configured is { Length: > 0 })
         {
             return configured;
         }
 
-        if (string.IsNullOrWhiteSpace(cfg.ProjectId))
+        if (string.IsNullOrWhiteSpace(projectId))
         {
             return null;
         }
 
-        if (_projectNumbers.TryGetValue(cfg.ProjectId, out var known))
+        if (_projectNumbers.TryGetValue(projectId, out var known))
         {
             return known;
         }
@@ -92,22 +110,22 @@ public sealed partial class CloudRunDeploymentTarget(
         {
             if (await GcloudClient.IsAvailableAsync(Processes, ct))
             {
-                number = await Client(cfg).GetProjectNumberAsync(ct);
+                number = await Client(cfg).GetProjectNumberAsync(projectId, ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogDebug("Could not look up the number of project {Project}: {Message}", cfg.ProjectId, ex.Message);
+            logger.LogDebug("Could not look up the number of project {Project}: {Message}", projectId, ex.Message);
         }
 
-        _projectNumbers[cfg.ProjectId] = number;
+        _projectNumbers[projectId] = number;
         return number;
     }
 
     private async Task<(CloudRunTargetConfig Cfg, IReadOnlyList<CloudRunService> Services)> GenerateServicesAsync(
         AspireManifest manifest, EnvironmentConfig config, CancellationToken ct)
     {
-        var cfg = GetConfig(config);
+        var cfg = await WithSecretProjectAsync(GetConfig(config), config, ct);
         return (cfg, await _generator.GenerateAsync(manifest, config, cfg, await ProjectNumberAsync(cfg, ct), ct));
     }
 
@@ -614,8 +632,8 @@ public sealed partial class CloudRunDeploymentTarget(
     {
         var client = Client(GetConfig(config));
         var status = await client.DescribeAsync(service, ct);
-        _stableRevision.TryGetValue(service, out var stable);
         var generation = long.Parse(candidate, CultureInfo.InvariantCulture);
+        var stable = Stable(service, status);
         var revision = status is { LatestCreatedRevision: { } name } && status.ObservedGeneration >= generation && name != stable
             ? await client.DescribeRevisionAsync(name, ct)
             : null;
@@ -633,9 +651,19 @@ public sealed partial class CloudRunDeploymentTarget(
             throw new InvalidOperationException("Cloud Run hasn't created the candidate revision yet.");
         }
 
-        if (!_stableRevision.TryGetValue(service, out var stable) || stable == name)
+        if (status.Serving == name && (!_stableRevision.TryGetValue(service, out var known) || known == name))
         {
-            return percent; // no new revision: nothing to split
+            return percent; // no new revision: the one revision already has all the traffic
+        }
+
+        // Known from the candidate's start, or, in a process that didn't start it, from the live split.
+        var stable = Stable(service, status)
+                     ?? throw new InvalidOperationException(
+                         $"Can't tell which revision of {service} the candidate {name} shares the traffic with: no other revision has traffic " +
+                         "without the candidate tag. Set the traffic yourself, or roll back.");
+        if (stable == name)
+        {
+            return percent;
         }
 
         var split = percent >= 100
@@ -644,6 +672,15 @@ public sealed partial class CloudRunDeploymentTarget(
         await client.SetTrafficAsync(service, split, ct);
         return Math.Min(percent, 100);
     }
+
+    /// <summary>
+    /// The revision the candidate shares the traffic with: from the candidate's start in this process, else from the live
+    /// split (a rollout resumed by another process). Null when neither tells.
+    /// </summary>
+    private string? Stable(string service, CloudRunServiceStatus? status)
+        => _stableRevision.TryGetValue(service, out var known) ? known
+            : status is { LatestCreatedRevision: { } candidate } ? status.StableBeside(candidate)
+            : null;
 
     /// <summary>Applies the generated spec, whose traffic all goes to the latest revision (the candidate) without a tag.</summary>
     public async Task<string?> PromoteAsync(
