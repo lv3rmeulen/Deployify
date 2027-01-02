@@ -187,6 +187,46 @@ public sealed class ComposeRolloutTests
         fake.Calls.ShouldNotContain(c => c.Args.Contains("up"));
     }
 
+    /// <summary>A rollout that changed only config or secrets keeps the image: the environment must still come back (#12).</summary>
+    [Fact]
+    public async Task Restore_SameImage_NewEnvironment_BringsTheOldEnvironmentBack()
+    {
+        using var dir = new TempDir();
+        var composeFile = Path.Combine(dir.Path, "compose.yml");
+        await File.WriteAllTextAsync(composeFile, "services: {}", Ct);
+        var fake = new FakeProcessRunner()
+            .When(["ps", "-a", "-q"], Ok("c1\n"))
+            .When(["inspect", "c1"], Ok(Inspect(Old, composeFile, env: ["DB=good"])));
+        var target = Target(fake);
+
+        var snap = await target.CaptureAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(), "api", Ct);
+        fake.When(["inspect", "c1"], Ok(Inspect(Old, composeFile, env: ["DB=broken"])));
+        var waitFor = await target.RestoreAsync(Fixtures.ComposeConfig(), snap, Ct);
+
+        waitFor.ShouldBe(Old);
+        fake.Single("up", "-d", "--no-deps", "api").ShouldNotBeNull();
+        var pinned = await File.ReadAllTextAsync(Path.Combine(dir.Path, "rollback.api.override.yml"), Ct);
+        pinned.ShouldContain("\"DB\": \"good\"");
+    }
+
+    [Fact]
+    public async Task Restore_SameImage_SameEnvironment_DoesNothing()
+    {
+        using var dir = new TempDir();
+        var composeFile = Path.Combine(dir.Path, "compose.yml");
+        await File.WriteAllTextAsync(composeFile, "services: {}", Ct);
+        var fake = new FakeProcessRunner()
+            .When(["ps", "-a", "-q"], Ok("c1\n"))
+            .When(["inspect", "c1"], Ok(Inspect(Old, composeFile, env: ["A=1", "B=2"])));
+        var target = Target(fake);
+
+        var snap = await target.CaptureAsync(Fixtures.SingleService("api"), Fixtures.ComposeConfig(), "api", Ct);
+        fake.When(["inspect", "c1"], Ok(Inspect(Old, composeFile, env: ["B=2", "A=1"])));
+        await target.RestoreAsync(Fixtures.ComposeConfig(), snap, Ct);
+
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("up"));
+    }
+
     [Fact]
     public async Task Restore_NewService_RemovesItsContainers()
     {

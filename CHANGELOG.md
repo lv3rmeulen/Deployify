@@ -577,6 +577,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: a health-gated rollout that changed only a service's config or secrets, and failed, now rolls back its
+  environment ([#12](https://github.com/lv3rmeulen/Deployify/issues/12)). The image stays the same in such a rollout, and
+  the rollback stopped there, leaving the new environment live.
 - Docker Compose: volumes and bind mounts from the AppHost (`WithDataVolume`, `WithVolume`, `WithBindMount`) are mounted
   where it says ([#11](https://github.com/lv3rmeulen/Deployify/issues/11)). Before, they were left out, so a database kept
   its data in the image's unnamed volume, and every volume in `compose.volumes` was mounted into every service at

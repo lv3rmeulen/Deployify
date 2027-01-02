@@ -518,21 +518,6 @@ public sealed partial class ComposeDeploymentTarget(
             return null;
         }
 
-        if (containers.Count > 0 && containers.All(c => c.ImageId == previous))
-        {
-            return previous; // the rollout never changed the image
-        }
-
-        var files = (snapshot.Data.TryGetValue(ConfigFilesKey, out var raw) ? raw : "")
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
-        if (files.Count == 0 || !files.All(File.Exists))
-        {
-            throw new InvalidOperationException(
-                $"The compose files {service} was created from are gone ({(files.Count == 0 ? "not recorded" : string.Join(", ", files))}), " +
-                "so it can't be brought back up.");
-        }
-
         IReadOnlyList<string>? environment = null;
         if (snapshot.Data.TryGetValue(EnvBackupKey, out var envBackup))
         {
@@ -545,6 +530,24 @@ public sealed partial class ComposeDeploymentTarget(
                 logger.LogWarning("The saved environment of {Name} ({Path}) is gone; restoring its image only.", service, envBackup);
             }
         }
+
+        // Nothing to undo only when neither the image nor the environment changed: a rollout that
+        // changed only config or secrets keeps the image, and must still get its old environment back.
+        if (containers.Count > 0 && containers.All(c => c.ImageId == previous && SameEnvironment(c.Env, environment)))
+        {
+            return previous;
+        }
+
+        var files = (snapshot.Data.TryGetValue(ConfigFilesKey, out var raw) ? raw : "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+        if (files.Count == 0 || !files.All(File.Exists))
+        {
+            throw new InvalidOperationException(
+                $"The compose files {service} was created from are gone ({(files.Count == 0 ? "not recorded" : string.Join(", ", files))}), " +
+                "so it can't be brought back up.");
+        }
+
 
         // Owner-only: with the environment it holds the same secrets as the .env files.
         var overridePath = Path.Combine(Path.GetDirectoryName(files[0])!, $"rollback.{service}.override.yml");
@@ -560,6 +563,13 @@ public sealed partial class ComposeDeploymentTarget(
         logger.LogInformation("Brought {Name} back up on image {Image}.", service, previous);
         return previous; // image IDs are immutable: wait for this very one
     }
+
+    /// <summary>
+    /// True when a container runs with <paramref name="saved"/> (in any order), or when there is no
+    /// saved environment to compare with.
+    /// </summary>
+    internal static bool SameEnvironment(IReadOnlyList<string>? current, IReadOnlyList<string>? saved)
+        => saved is null || (current is not null && current.ToHashSet(StringComparer.Ordinal).SetEquals(saved));
 
     public Task<bool> HasNativeRollbackAsync(EnvironmentConfig config, CancellationToken ct = default)
         => Task.FromResult(false);
