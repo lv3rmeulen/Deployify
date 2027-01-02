@@ -29,7 +29,7 @@ internal static class CloudRunLogs
             throw new ServiceLogsException($"{query.Service} isn't deployed to Cloud Run in {cfg.ProjectId}/{cfg.Region}.");
         }
 
-        var filter = Filter(query.Service, cfg.Region, query.Since);
+        var filter = Filter(client.Name(query.Service), cfg.Region, query.Since);
         DateTimeOffset? last = null;
         if (query.Tail != 0)
         {
@@ -46,7 +46,7 @@ internal static class CloudRunLogs
         while (query.Follow)
         {
             await Task.Delay(pollInterval, ct);
-            var json = await client.ReadLogsAsync(Filter(query.Service, cfg.Region, last, exclusive: true), MaxEntries, true, ct);
+            var json = await client.ReadLogsAsync(Filter(client.Name(query.Service), cfg.Region, last, exclusive: true), MaxEntries, true, ct);
             foreach (var line in Parse(json).OrderBy(l => l.Timestamp))
             {
                 last = line.Timestamp ?? last;
