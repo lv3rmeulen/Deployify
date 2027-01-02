@@ -75,6 +75,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      pages-artifact: ${{ steps.pages-artifact.outputs.name }}
     defaults:
       run:
         working-directory: docs
@@ -99,10 +101,16 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+      # A re-run keeps what earlier attempts uploaded, and publishing fails when two artifacts have the same name.
+      - name: Name the artifact after this attempt
+        id: pages-artifact
+        run: echo "name=github-pages-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+
       - name: Upload for GitHub Pages
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v5
         with:
+          name: ${{ steps.pages-artifact.outputs.name }}
           path: docs/dist
 
   deploy:
@@ -119,3 +127,5 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build.outputs.pages-artifact }}
