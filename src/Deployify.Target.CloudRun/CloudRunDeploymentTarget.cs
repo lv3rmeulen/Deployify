@@ -152,8 +152,8 @@ public sealed partial class CloudRunDeploymentTarget(
         {
             var name = CloudRunManifestGenerator.SecretName(prefix, svc.Name, key);
             var desired = value.ToString();
-            var version = await client.AccessLatestAsync(project, name, ct) == desired
-                ? await client.LatestVersionAsync(project, name, ct)
+            var version = await client.AccessLatestVersionAsync(project, name, ct) is { } latest && latest.Value == desired
+                ? latest.Version
                 : await client.WriteAsync(project, name, desired, labels, ct);
             versions[name] = version;
             config.Secrets.References[$"{svc.Name}/{key}"] = new SecretReference
