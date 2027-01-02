@@ -106,7 +106,8 @@ public sealed class HostTargetConfig
 
     /// <summary>
     /// Path the health gate requests on each service with an http endpoint, from the host itself.
-    /// Any response below 500 counts as healthy. A service without an http endpoint is healthy
+    /// A response below 400 counts as healthy, or below 500 for the default "/", where a 404 only
+    /// means the app has no root page. A service without an http endpoint is healthy
     /// once it has kept running for <see cref="StartupSeconds"/>.
     /// </summary>
     public string HealthPath { get; set; } = "/";

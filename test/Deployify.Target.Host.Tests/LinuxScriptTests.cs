@@ -74,6 +74,12 @@ public sealed class LinuxScriptTests : IDisposable
         exec "$@"
         """;
 
+    private const string Curl = """
+        #!/usr/bin/env bash
+        echo "curl $*" >> "$STUB_STATE/calls"
+        cat "$STUB_STATE/http-code" 2>/dev/null || printf 000
+        """;
+
     private const string Journalctl = """
         #!/usr/bin/env bash
         echo "journalctl $*" >> "$STUB_STATE/calls"
@@ -92,7 +98,7 @@ public sealed class LinuxScriptTests : IDisposable
         Directory.CreateDirectory(State);
         var bin = Path.Combine(_dir, "bin");
         Directory.CreateDirectory(bin);
-        foreach (var (name, content) in new[] { ("systemctl", Systemctl), ("sudo", Sudo), ("journalctl", Journalctl) })
+        foreach (var (name, content) in new[] { ("systemctl", Systemctl), ("sudo", Sudo), ("journalctl", Journalctl), ("curl", Curl) })
         {
             var path = Path.Combine(bin, name);
             File.WriteAllText(path, content.ReplaceLineEndings("\n") + "\n");
@@ -122,8 +128,8 @@ public sealed class LinuxScriptTests : IDisposable
 
     private static void RequireLinux() => Assert.SkipUnless(OperatingSystem.IsLinux(), "deployify-host.sh runs on Linux.");
 
-    private LinuxHost Host(int keep = 3)
-        => new(new HostTargetConfig { Os = HostOs.Linux, Root = Root, KeepReleases = keep, StartupSeconds = 0 }, null,
+    private LinuxHost Host(int keep = 3, string healthPath = "/")
+        => new(new HostTargetConfig { Os = HostOs.Linux, Root = Root, KeepReleases = keep, StartupSeconds = 0, HealthPath = healthPath }, null,
             NullLogger.Instance, _runner);
 
     private static readonly HostService Api = new()
@@ -223,6 +229,25 @@ public sealed class LinuxScriptTests : IDisposable
 
         health.State.ShouldBe(HealthState.Failed);
         health.Detail!.ShouldContain("keeps exiting");
+    }
+
+    [Theory]
+    [InlineData("/", "404", HealthState.Healthy)] // the default path: a 404 only means there is no root page
+    [InlineData("/health", "404", HealthState.Progressing)] // a path that was set must exist
+    [InlineData("/health", "200", HealthState.Healthy)]
+    [InlineData("/health", "503", HealthState.Progressing)]
+    public async Task Health_AsksTheHealthPath_AndAnExplicitOneMustAnswerBelow400(string path, string code, HealthState expected)
+    {
+        RequireLinux();
+        var release = Release("aaaa");
+        await Host().ApplyAsync(release, Ct);
+        File.WriteAllText(Path.Combine(State, "http-code"), code);
+        var web = new HostService { Service = "api", Name = "prod-api", UnitName = "deployify-prod-api", Environment = "prod", Ports = [5100] };
+
+        var health = await Host(healthPath: path).HealthAsync(web, release.Release, Ct);
+
+        health.State.ShouldBe(expected);
+        health.Detail!.ShouldContain($"HTTP {code} from http://127.0.0.1:5100{path}");
     }
 
     [Fact]

@@ -214,7 +214,7 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
 
     public async Task<HealthObservation> HealthAsync(HostService service, string release, CancellationToken ct)
     {
-        var path = service.HealthPath ?? (string.IsNullOrWhiteSpace(config.HealthPath) ? "/" : config.HealthPath.Trim());
+        var (path, strict) = LinuxHost.HealthPath(service.HealthPath ?? config.HealthPath);
         var request = new JsonObject
         {
             ["name"] = service.Name,
@@ -222,7 +222,8 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
             ["release"] = release,
             ["port"] = service.Ports.Count > 0 ? service.HealthPort ?? service.Ports[0] : null,
             ["healthHost"] = LinuxHost.HealthHost(config.ListenAddress),
-            ["path"] = path.StartsWith('/') ? path : "/" + path,
+            ["path"] = path,
+            ["strict"] = strict,
             ["startup"] = Math.Max(0, config.StartupSeconds)
         };
 

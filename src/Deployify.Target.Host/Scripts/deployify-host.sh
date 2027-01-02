@@ -236,7 +236,10 @@ health)
         case "$code" in
             ''|000) health progressing "no response from $url on $HOSTNAME_ yet" ;;
         esac
-        [ "$code" -lt 500 ] && health healthy "HTTP $code from $url on $HOSTNAME_"
+        # Any answer below 500 from the default path "/" (a 404 only means there is no root page);
+        # an explicit healthPath must answer below 400, or a missing endpoint would always pass.
+        limit=500; [ "${arg_strict:-no}" = yes ] && limit=400
+        [ "$code" -lt "$limit" ] && health healthy "HTTP $code from $url on $HOSTNAME_"
         health progressing "HTTP $code from $url on $HOSTNAME_"
     fi
 

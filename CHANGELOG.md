@@ -630,6 +630,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: the health gate only counts an answer below 400 from a `healthPath` that was set, or from the AppHost's health probe
+  ([#91](https://github.com/lv3rmeulen/Deployify/issues/91)). Any answer below 500 used to count, so with `healthPath: /health` and
+  Aspire's service defaults, which only map `/health` in Development, a 404 passed every deploy. The default path `/` still takes
+  anything below 500.
 <<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: two env vars that would share a Secret Manager secret stop `plan`, and `validate` reports them
