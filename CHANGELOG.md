@@ -727,6 +727,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   warning. Deployify names the ones it can't take over, such as custom domains. **An AppHost that already uses it gets those
   settings on its next apply.** `WithDeployifyContainerApp` and `aca.services` go before them. It works without `AddDeployify()`. See
   [settings per service](https://lv3rmeulen.github.io/Deployify/targets/azure-container-apps/#settings-from-aspires-own-callback).
+- Railway: changing `Databases.<name>.Mode` on a deployed database no longer breaks it
+  ([#278](https://github.com/lv3rmeulen/Deployify/issues/278)). Switching to `Container` replaced the database's image and deleted its
+  variables, `PGDATA` among them, so Postgres no longer found its data. `plan` now shows the service as unknown with the reason, and `apply`
+  refuses, in both directions.
 - `WithReplicas` in the AppHost counts on every target ([#36](https://github.com/lv3rmeulen/Deployify/issues/36)). Before, it was
   ignored without a warning, and each service got the target's default. **An AppHost that already calls `WithReplicas` runs
   that many on its next apply**; set `count` under `serviceOverrides` to keep an environment at fewer. On Azure Container Apps and

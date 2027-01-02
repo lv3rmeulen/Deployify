@@ -133,6 +133,10 @@ refused. MongoDB keeps each database's own name.
 | `Mode` | `Railway` (the default) for a Railway database, or `Container` to run the container as a service, with a volume when the AppHost gives it one. |
 | `Image` | The image Railway runs. The defaults are `ghcr.io/railwayapp-templates/postgres-ssl` at the container's major version (13 to 18, otherwise 17), `railwayapp/redis:8.2`, and the container's own image for MySQL and MongoDB. |
 
+`Mode` is a choice for the first deploy. Changing it on a deployed database would leave its data and credentials behind,
+so `plan` shows that service as unknown and `apply` refuses. To switch, move the data away, delete the service in
+Railway and deploy again.
+
 Deployify never changes the image of a database that exists, so a major version upgrade can't
 happen by accident. If the manifest asks for a different image, `plan` says so, and you upgrade
 the database in Railway.
