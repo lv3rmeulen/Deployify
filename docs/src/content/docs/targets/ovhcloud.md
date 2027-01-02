@@ -75,6 +75,9 @@ The application or service account needs these rights:
 `kubernetes.kubeConfigPath` to a kubeconfig downloaded from the Control Panel. The target then
 behaves like the Kubernetes target.
 
+A call to the OVHcloud API that gets a 429, or a 502, 503 or 504 where it is safe to send again, is
+tried up to three times, waiting what `Retry-After` says or 1 and then 2 seconds.
+
 ## Images and ingress
 
 Set `containerRegistry` to your registry, for example a Managed Private Registry (Harbor) project:

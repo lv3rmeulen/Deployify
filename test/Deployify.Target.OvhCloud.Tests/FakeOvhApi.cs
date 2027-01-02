@@ -30,6 +30,17 @@ internal sealed class FakeOvhApi : HttpMessageHandler
         return this;
     }
 
+    /// <summary>Answers with each status in turn, then keeps answering with the last; the body only goes with a success.</summary>
+    public FakeOvhApi OnStatuses(HttpMethod method, string path, string body, params HttpStatusCode[] statuses)
+    {
+        var queue = new Queue<HttpStatusCode>(statuses);
+        var current = statuses[^1];
+        _routes.Add((method, path,
+            () => current = queue.Count > 0 ? queue.Dequeue() : statuses[^1],
+            () => (int)current < 400 ? body : """{"message":"Try again later"}"""));
+        return this;
+    }
+
     /// <summary>A cluster with the given status, and the endpoints an API application uses.</summary>
     public static FakeOvhApi Cluster(params string[] statuses)
     {
