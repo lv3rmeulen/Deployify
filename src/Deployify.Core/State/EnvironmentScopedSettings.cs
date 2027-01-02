@@ -14,7 +14,8 @@ namespace Deployify.Core.State;
 /// (<c>{namespacePrefix}-{service}</c>, and destroying one would delete the others'), their Ingress and
 /// Route hosts, the jobs of the Nomad targets (named after their service in one Nomad namespace, and in
 /// Consul's catalog), the Container Apps of the Azure Container Apps target (named after their service in one
-/// resource group), secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, and the
+/// resource group), the services and jobs of the Cloud Run target (named after their service in one project
+/// and region), secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, and the
 /// folder an explicit <c>gitops.path</c> gives the Argo CD and Flux targets in their config repository.
 /// </summary>
 /// <remarks>
@@ -39,6 +40,7 @@ public static class EnvironmentScopedSettings
         ScopeNamePrefix(inherited, "nomad", DeploymentTargetType.Names.Nomad, "jobPrefix", NamespaceLabel(environment));
         ScopeNamePrefix(inherited, "nomadconsul", DeploymentTargetType.Names.NomadConsul, "jobPrefix", NamespaceLabel(environment));
         ScopeNamePrefix(inherited, "aca", DeploymentTargetType.Names.AzureContainerApps, "appPrefix", NamespaceLabel(environment));
+        ScopeNamePrefix(inherited, "cloudrun", DeploymentTargetType.Names.CloudRun, "servicePrefix", NamespaceLabel(environment));
         if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig)) is not { } targetKey ||
             inherited[targetKey] is not JsonObject targetConfig ||
             EnvironmentInheritance.FindKey(targetConfig, "kubernetes") is not { } kubernetesKey ||
@@ -106,6 +108,8 @@ public static class EnvironmentScopedSettings
     /// prefix and not a Nomad namespace, because creating a namespace takes a management token, and Consul's
     /// catalog isn't divided by it. Azure Container Apps' <c>appPrefix</c>: a prefix and not a resource group and
     /// Container Apps environment of its own, which take minutes to create and count against a quota.
+    /// Cloud Run's <c>servicePrefix</c>: a prefix and not a project or region of its own, which would need their own
+    /// VPC, service accounts and IAM bindings.
     /// An environment on <paramref name="target"/> without a <paramref name="section"/> gets one for it.
     /// </summary>
     private static void ScopeNamePrefix(JsonObject inherited, string section, string target, string key, string label)
