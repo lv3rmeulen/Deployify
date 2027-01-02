@@ -623,6 +623,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `AddDeployify()` so does any resource with `WithOtlpExporter()`. **The next apply changes the environment of those services, so
   they restart.** A service with its own `OTEL_EXPORTER_OTLP_ENDPOINT` keeps it. See
   [telemetry](https://lv3rmeulen.github.io/Deployify/guides/dashboard/#telemetry-from-your-services).
+- Aspire Dashboard: on Azure Container Apps it always runs one replica ([#57](https://github.com/lv3rmeulen/Deployify/issues/57)).
+  Before, it followed `minReplicas` and could scale to zero, which lost the telemetry it had, and more than one replica each
+  got a part of it. `aca.services` still changes it.
 - Aspire Dashboard: `dashboard.port` and `dashboard.otlpPort` work with other values than the defaults
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). Before, the dashboard kept listening on 18888 and 18889.
 - Azure Container Apps: settings from Aspire's own `PublishAsAzureContainerApp`, such as CPU, replicas, scale rules and sticky
