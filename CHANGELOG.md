@@ -833,6 +833,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   a changed secret makes a new revision that rolls out like any other, the running revision keeps its
   values, and a rollback brings the old values back. Secrets that active and recent revisions use are
   kept on the app.
+- OVHcloud: a service account with `ovhcloud.endpoint` set to a URL on another host than OVHcloud's own API hosts no longer
+  sends its secret to a token endpoint guessed from the host name ([#86](https://github.com/lv3rmeulen/Deployify/issues/86)).
+  Set the new `ovhcloud.tokenUrl`; without it, such a run stops and says so. URLs on `eu.api.ovh.com`, `ca.api.ovh.com` and
+  `api.us.ovhcloud.com` get their region's token endpoint as before, and API applications are unchanged.
 - Azure Container Apps: volumes are no longer dropped without a word. A Container App keeps nothing on
   its own disk, so a container's volume data (a database's, for one) was lost with every new revision
   or restart. `plan`, `generate` and `apply` now stop when a container has volumes, until the new
