@@ -105,36 +105,55 @@ public sealed partial class CloudRunDeploymentTarget : IJobTarget
                 : JobRunResult.Failed(status.Message ?? "the execution failed", execution, await LogsAsync(client, cfg, svc.Name, execution));
 
         var lookedAgain = false;
-        while (true)
+        try
         {
-            var status = await Look();
-            if (status is { Done: true })
+            while (true)
             {
-                return await EndedAsync(status);
-            }
-
-            if (watch.Lost || DateTimeOffset.UtcNow >= deadline)
-            {
-                // The run may have ended since that look, while the deadline passed: look again before cancelling it.
-                if (!watch.Lost && !lookedAgain)
+                var status = await Look();
+                if (status is { Done: true })
                 {
-                    lookedAgain = true;
-                    continue;
+                    return await EndedAsync(status);
                 }
 
-                var reason = await watch.GiveUpAsync("Cloud Run no longer knows the execution", "still running",
-                    () => client.CancelExecutionAsync(execution, CancellationToken.None));
-
-                // And after: one that ended on its own before the cancel reached it is reported as it ended.
-                if (!watch.Lost && await Look() is { Done: true, Cancelled: false } endedFirst)
+                if (watch.Lost || DateTimeOffset.UtcNow >= deadline)
                 {
-                    return await EndedAsync(endedFirst);
+                    // The run may have ended since that look, while the deadline passed: look again before cancelling it.
+                    if (!watch.Lost && !lookedAgain)
+                    {
+                        lookedAgain = true;
+                        continue;
+                    }
+
+                    var reason = await watch.GiveUpAsync("Cloud Run no longer knows the execution", "still running",
+                        () => client.CancelExecutionAsync(execution, CancellationToken.None));
+
+                    // And after: one that ended on its own before the cancel reached it is reported as it ended.
+                    if (!watch.Lost && await Look() is { Done: true, Cancelled: false } endedFirst)
+                    {
+                        return await EndedAsync(endedFirst);
+                    }
+
+                    return JobRunResult.Failed(reason, execution, await LogsAsync(client, cfg, svc.Name, execution));
                 }
 
-                return JobRunResult.Failed(reason, execution, await LogsAsync(client, cfg, svc.Name, execution));
+                await JobPollDelay(JobPollInterval, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Ctrl+C, a canceled CI job or a lost state lock: the execution would go on with nobody watching it, and the
+            // next apply could start a second one next to it.
+            try
+            {
+                await client.CancelExecutionAsync(execution, CancellationToken.None);
+                request.OnProgress?.Invoke($"canceled execution {execution}: the run was canceled");
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("Could not cancel execution {Execution} of the canceled job {Job}: {Message}", execution, svc.Name, ex.Message);
             }
 
-            await JobPollDelay(JobPollInterval, ct);
+            throw;
         }
     }
 

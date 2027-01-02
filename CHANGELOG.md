@@ -630,6 +630,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Google Cloud Run: a run-once job canceled with Ctrl+C, a canceled CI job or a lost state lock cancels its execution
+  ([#138](https://github.com/lv3rmeulen/Deployify/issues/138)). Before, the migration went on running with nobody watching it.
 - Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
   `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
   compared with `Production`, so every service looked like another environment's and nothing was deleted.

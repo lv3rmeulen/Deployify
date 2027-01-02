@@ -120,6 +120,37 @@ public sealed class CloudRunJobTests
         fake.Calls.ShouldNotContain(c => c.Args.Contains("cancel"));
     }
 
+    [Fact]
+    public async Task ACanceledRun_CancelsTheExecution_BeforeGivingUp()
+    {
+        // Ctrl+C while a migration runs: without a cancel it goes on with nobody watching it.
+        var dir = System.IO.Directory.CreateTempSubdirectory("deployify-jobs-").FullName;
+        var fake = Gcloud("""{"status":{"runningCount":1}}""");
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var target = new CloudRunDeploymentTarget(NSubstitute.Substitute.For<IPublisher>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CloudRunDeploymentTarget>.Instance)
+        {
+            Runner = fake,
+            JobPollDelay = (_, token) =>
+            {
+                cts.Cancel();
+                return Task.Delay(Timeout.Infinite, token);
+            }
+        };
+        var progress = new List<string>();
+        var request = Request(dir, Fixtures.Config());
+        request = new JobRunRequest
+        {
+            Manifest = request.Manifest, Config = request.Config, OutputDirectory = dir, Job = "migrate", Timeout = request.Timeout,
+            OnProgress = progress.Add
+        };
+
+        await Should.ThrowAsync<OperationCanceledException>(() => target.RunJobAsync(request, cts.Token));
+
+        fake.Calls.Single(c => c.Args.Contains("executions") && c.Args.Contains("cancel")).Args.ShouldContain("migrate-x7k2p");
+        progress.ShouldContain(p => p.Contains("canceled execution migrate-x7k2p"));
+    }
+
     // ── A service or job of the job's name ──────────────────────────────────
 
     private static string Resource(string labels) => "{\"metadata\":{\"name\":\"migrate\",\"labels\":" + labels + "}}";
