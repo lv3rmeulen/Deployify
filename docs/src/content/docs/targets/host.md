@@ -76,7 +76,9 @@ The deploy user does three things:
 - **It owns the root folder.** Create it once and hand it over:
   `sudo install -d -o deploy -g deploy /opt/deployify`.
 - **It runs the services.** Each unit has `User=deploy`, so the services can read their own
-  release folders and secrets, and nothing else needs root.
+  release folders and secrets, and nothing else needs root. The units also set
+  `NoNewPrivileges=yes`, so a service can't use the deploy user's `sudo` rights, plus
+  `ProtectSystem=full` (`/usr`, `/boot` and `/etc` are read-only) and `PrivateTmp=yes`.
 - **It runs `systemctl` and `journalctl` through `sudo` without a password**, unless it is root:
 
   ```

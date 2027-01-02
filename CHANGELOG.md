@@ -1773,6 +1773,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- Host: on Linux, units set `NoNewPrivileges=yes`, so code running in a service can no longer use the deploy user's `sudo` rights
+  to start a unit as root ([#152](https://github.com/lv3rmeulen/Deployify/issues/152)). They also set `ProtectSystem=full` and
+  `PrivateTmp=yes`. **An app that writes to `/usr`, `/boot` or `/etc`, or shares files with other programs through `/tmp`, stops
+  working.** Every service restarts once at its next deploy, because its unit changes.
 - Host: on Windows, the releases folder of each service is closed to everyone but Administrators and SYSTEM, and the service's account
   can only read and run it ([#151](https://github.com/lv3rmeulen/Deployify/issues/151)). It used to inherit the root's permissions, and
   `C:\` lets every signed-in user modify what is created below it, so anyone who could sign in could replace the executable a
