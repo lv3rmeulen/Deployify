@@ -212,11 +212,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
                 ["Type"] = "SecureString",
                 ["Overwrite"] = true
             });
-            await File.WriteAllTextAsync(inputPath, json, ct);
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(inputPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
+            await WriteOwnerOnlyAsync(inputPath, json, ct);
 
             var (exit, output) = await RunAsync(BuildArgs(
                 "ssm", "put-parameter", "--cli-input-json", $"file://{inputPath}", "--output", "json"), ct);
@@ -423,11 +419,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         var inputPath = Path.Combine(Path.GetTempPath(), $"deployify-sm-{Guid.NewGuid():N}.json");
         try
         {
-            await File.WriteAllTextAsync(inputPath, JsonSerializer.Serialize(input), ct);
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(inputPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
+            await WriteOwnerOnlyAsync(inputPath, JsonSerializer.Serialize(input), ct);
 
             return await RunAsync(BuildArgs([.. command, "--cli-input-json", $"file://{inputPath}", "--output", "json"]), ct);
         }
@@ -435,6 +427,23 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         {
             File.Delete(inputPath);
         }
+    }
+
+    /// <summary>
+    /// Writes a file that holds a secret, readable by its owner only from the moment it exists: it is created with that
+    /// mode (on Unix), never created first and restricted afterwards. It must not exist yet.
+    /// </summary>
+    internal static async Task WriteOwnerOnlyAsync(string path, string content, CancellationToken ct)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        await using var stream = new FileStream(path, options);
+        await using var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false));
+        await writer.WriteAsync(content.AsMemory(), ct);
     }
 
     // ── Create or update service ──────────────────────────────────────────────
