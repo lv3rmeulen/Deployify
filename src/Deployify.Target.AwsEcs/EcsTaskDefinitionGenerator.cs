@@ -179,7 +179,10 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
         return family.Length > 255 ? family[..255] : family;
     }
 
-    /// <summary>The SSM parameter that holds secret env var <paramref name="key"/> of a service.</summary>
+    /// <summary>
+    /// The SSM parameter that held secret env var <paramref name="key"/> of a service before secrets got revisions of
+    /// their own (revision 0 of <see cref="EcsSecretRevisions"/>).
+    /// </summary>
     public static string SecretParameterName(EcsTargetConfig ecsConfig, string serviceName, string key)
         => $"{SecretsPrefix(ecsConfig)}/{serviceName}/{key}";
 
@@ -326,7 +329,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                     ["name"] = key,
                     ["valueFrom"] = secretsManager
                         ? SecretsManagerValueFrom(ecsConfig, service.Name, key)
-                        : SecretParameterName(ecsConfig, service.Name, key)
+                        : EcsSecretRevisions.TemplateName(ecsConfig, service.Name, key)
                 }).ToList();
         }
 
