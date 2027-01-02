@@ -92,6 +92,27 @@ public sealed class SpecDiffTests
     }
 
     [Fact]
+    public void EncryptedRegistryCredentials_AreNotAChange()
+    {
+        var (desired, live) = (Desired(), Live());
+        desired["services"]![0]!["image"]!["registry_credentials"] = "bot:ghp_token";
+        live["services"]![0]!["image"]!["registry_credentials"] = "EV[1:abc:def]";
+
+        SpecDiff.Compare(desired, live, s_resources).ShouldAllBe(e => e.Kind == DiffKind.Unchanged);
+    }
+
+    [Fact]
+    public void AddedRegistryCredentials_AreAChange_ButNeverShown()
+    {
+        var desired = Desired();
+        desired["services"]![0]!["image"]!["registry_credentials"] = "bot:ghp_token";
+
+        var change = SpecDiff.Compare(desired, Live(), s_resources).Single(e => e.Kind == DiffKind.Changed);
+
+        (change.Field, change.OldValue, change.NewValue).ShouldBe(("image.registry_credentials", (string?)null, "(secret)"));
+    }
+
+    [Fact]
     public void ComponentsOnlyTheLiveAppHas_AreRemoved()
     {
         var live = Live();

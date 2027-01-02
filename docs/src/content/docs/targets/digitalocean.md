@@ -159,8 +159,8 @@ A spec App Platform rejects fails the plan, with App Platform's reason. `validat
 check when a token is set, and runs only the local checks when there isn't one.
 
 Secret values can't be compared with the running app, because App Platform returns them
-encrypted. A secret counts as changed only when it's added or removed, but `apply` always sends
-the current values.
+encrypted. A secret, registry credentials included, counts as changed only when it's added or removed,
+but `apply` always sends the current values.
 
 ## Rollouts
 

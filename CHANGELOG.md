@@ -1769,6 +1769,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- DigitalOcean: `deployify diff`, its JSON output and drift alerts no longer show the registry credentials
+  ([#238](https://github.com/lv3rmeulen/Deployify/issues/238)). With `RegistryCredentialsVariable` set, they printed `username:token` in
+  plain text, because App Platform returns the value encrypted and it always looked changed. **Replace a token that was
+  used this way** if CI logs or alerts may hold it.
 - Aspire Dashboard: the port that takes telemetry is no longer an external endpoint
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). It has no authentication, and Docker Compose published it on every
   address of the Docker host. **Anything outside the deployment that sends telemetry to it stops working**; on Compose,

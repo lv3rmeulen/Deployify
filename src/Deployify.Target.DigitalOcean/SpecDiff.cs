@@ -10,7 +10,7 @@ namespace Deployify.Target.DigitalOcean;
 /// Compares the spec Deployify wants with the one App Platform runs, component by component.
 /// Only the fields Deployify sets are compared: the platform fills in defaults of its own, and
 /// those aren't changes. Secret values can't be compared (App Platform returns them encrypted),
-/// so a secret only counts as changed when it's added or removed.
+/// so a secret only counts as changed when it's added or removed. That goes for registry credentials too.
 /// </summary>
 public static class SpecDiff
 {
@@ -98,10 +98,18 @@ public static class SpecDiff
         return result;
     }
 
-    /// <summary>Envs keyed by name, secrets reduced to a marker, so order and encryption don't count.</summary>
+    /// <summary>
+    /// Envs keyed by name, secrets and registry credentials reduced to a marker, so order and encryption don't count
+    /// and no secret value ends up in an entry.
+    /// </summary>
     private static JsonObject Normalize(JsonObject component)
     {
         var copy = component.DeepClone().AsObject();
+        if (copy["image"] is JsonObject image && image["registry_credentials"] is not null)
+        {
+            image["registry_credentials"] = "(secret)";
+        }
+
         if (copy["envs"] is JsonArray envs)
         {
             var byKey = new JsonObject();
