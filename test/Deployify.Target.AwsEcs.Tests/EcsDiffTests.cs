@@ -53,7 +53,6 @@ public sealed class EcsDiffTests
             .When(["update-service"], Ok("""{"service":{"serviceArn":"arn:aws:ecs:us-east-1:1:service/test-cluster/myapp"}}"""));
         var target = Target(fake);
         var manifest = EcsFixtures.SingleService("myapp");
-        await target.PlanAsync(manifest, config, dir.Path, Ct);
 
         await target.ApplyServiceAsync(manifest, config, dir.Path, "myapp", Ct);
 

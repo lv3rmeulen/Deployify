@@ -630,16 +630,38 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+<<<<<<< HEAD
 - Google Cloud Run: a canary or blue-green rollout resumed by another process (the control plane after a restart, for example)
   moves the traffic at each step ([#135](https://github.com/lv3rmeulen/Deployify/issues/135)). The revision the candidate shares
   the traffic with was only kept in memory, so each step reported its share without changing the split, and the candidate went
   from 0% to 100% at the promotion. It now comes from the live split when it isn't known, and a step that can't tell fails.
+=======
+- Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
+  `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
+  compared with `Production`, so every service looked like another environment's and nothing was deleted.
+>>>>>>> origin/main
 <<<<<<< HEAD
+<<<<<<< HEAD
+- Google Cloud Run: `allowUnauthenticated: false` takes the Cloud Run Invoker role from `allUsers` again, so services that were open
+  close ([#130](https://github.com/lv3rmeulen/Deployify/issues/130)). Before, the role was only ever granted. A grant or removal
+  that fails now fails the service's deploy instead of logging a warning, since the service would turn every call away, or stay open.
+=======
+<<<<<<< HEAD
+=======
+<<<<<<< HEAD
+- Google Cloud Run: `validate` and `ci` stop when a service calls one with internal ingress and has no way to reach it, and `plan` and
+  `generate` warn ([#128](https://github.com/lv3rmeulen/Deployify/issues/128)). With the default settings (`internalIngress: internal`
+  and no VPC egress), the usual front end calling an API was deployed, and every call was turned away. See
+  [Google Cloud Run](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/).
+=======
+>>>>>>> origin/main
 - Google Cloud Run: `apply` no longer writes a new version of every secret, and so a new revision of every service, each time it
   runs ([#126](https://github.com/lv3rmeulen/Deployify/issues/126)). The value read back for the comparison had a line break added,
   so it never matched. Values are now read exactly as stored, line breaks included, and the version comes with the value, which
   saves a call per secret.
+>>>>>>> origin/main
 =======
+>>>>>>> origin/main
 - Google Cloud Run: a PR environment no longer deploys over its base, and destroying it no longer deletes the base's services
   ([#125](https://github.com/lv3rmeulen/Deployify/issues/125)). Services and jobs are named `{servicePrefix}-{service}` with the new
   `cloudrun.servicePrefix`, which an environment added with `env add --extends` gets for itself, and `env set --cloudrun-service-prefix`
@@ -822,6 +844,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `properties.dapr` instead of `properties.configuration.dapr`, where Container Apps reads them.
   Services with Dapr show as changed once. Enabling Dapr on the next `apply` restarts an app's
   running revisions.
+- AWS ECS: the canary error and the rollout strategies guide name the setting `ecs.serviceConnectNamespace`
+  ([#149](https://github.com/lv3rmeulen/Deployify/issues/149)). They said `aws.serviceConnectNamespace`, which doesn't exist.
 - Azure Container Apps: a plain environment variable value with `$(NAME)` or `$$` in it reaches the app as
   written. Container Apps replaced `$(NAME)` with the value of that variable and `$$` with `$`. Secret
   values were never affected. A value that relied on this, in the AppHost or a service override, now
@@ -1015,23 +1039,54 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - In `deployify dashboard`, a canary's pods are shown under the canary (`<service>-canary`) rather than under
   the service, so a crashing canary no longer makes the service look unhealthy. The logs of each cover its
   own pods only; the canary's used to be empty.
+- AWS ECS: canary, linear and blue-green deployments get the deployment circuit breaker too
+  ([#132](https://github.com/lv3rmeulen/Deployify/issues/132)). It was only sent with rolling updates, while Deployify's health gate
+  still left the rollback to ECS, so **a failing canary could end up with nobody rolling it back**. With
+  `deploymentCircuitBreaker: false`, the health gate now rolls back itself, whatever the strategy.
 - With `kubernetes.namespace`, `deployify dashboard` listed the cluster-internal URLs of every service in the
   namespace on each one. A Deployment now has only those of the Services that lead to its pods, which also
   keeps a blue-green preview's URL off the running version.
+- AWS ECS: prune, destroy and run-once jobs no longer remove services of another environment or services Deployify didn't make
+  ([#134](https://github.com/lv3rmeulen/Deployify/issues/134)). A service tagged as Deployify's but without an environment tag (from
+  before environments were tagged) could be pruned by any environment on the cluster; it's now left alone with a warning until its
+  next deploy tags it. A run-once job deleted any active service of its name; it now only removes one Deployify made for this
+  environment, and runs next to any other.
 - Ctrl+C stops `deployify dashboard` right away while a dashboard is connected. It took 5 seconds: the
   resource server waited for the streams the dashboard keeps open, which don't end by themselves.
+- AWS ECS: `apply` registers the task definition it generates itself, no longer the file an earlier `plan` left in the output folder
+  ([#137](https://github.com/lv3rmeulen/Deployify/issues/137)). When the AppHost or the environment changed in between, it wrote the
+  new secrets but registered a task definition that didn't refer to them, or referred to secrets it no longer wrote. Running `apply`
+  without a `plan` first works now too.
 - An Aspire dashboard you run yourself recovers when `deployify dashboard` is restarted. When the resource
   server was away for more than a moment, the dashboard could stay on a loading spinner until it was
   restarted too: it waits for a message on its interactions call, which now gets one.
+- AWS ECS: `plan` and `diff` fail with the AWS CLI's error when it can't list the cluster's services
+  ([#139](https://github.com/lv3rmeulen/Deployify/issues/139)). Expired credentials, a missing permission or a wrong region were taken
+  for an empty cluster, so `plan` listed every service as new, and `apply` tried to create services that existed and failed with an
+  error about that instead of the real one. Ctrl+C is no longer swallowed there either.
 - The Aspire dashboard recognizes the timestamps in a Deployment's logs from `deployify dashboard`, so it can
   hide them and shows the lines of several pods in order. They came after the pod's name, where it takes them
   for text.
+- AWS ECS: the temporary files that pass a secret value to the AWS CLI are created readable by their owner only
+  ([#141](https://github.com/lv3rmeulen/Deployify/issues/141)). They were created with the default mode and restricted afterwards, so
+  other users on the machine could read them in between.
 - When **Restart** on a Deployment in `deployify dashboard` fails, the message gives kubectl's reason, such as
   missing rights, as **Start** and **Stop** already did.
+- AWS ECS: `deployify validate` reports settings ECS would refuse on apply
+  ([#144](https://github.com/lv3rmeulen/Deployify/issues/144)): no subnets, and a `defaultCpu` or `defaultMemory` Fargate doesn't
+  offer. It only checked that the task definition files had a family, containers and a network mode.
 - On the Kubernetes, OpenShift, Helm, Argo CD and Flux targets, the warning that pods could not be restarted
   after their secrets changed or were restored gives kubectl's reason.
+- AWS ECS: Dapr component files reach the sidecar ([#146](https://github.com/lv3rmeulen/Deployify/issues/146)). `--resources-path`
+  pointed at `dapr.componentsPath`, a folder on the machine running Deployify that the task can't see, so the sidecar started
+  without its components. The folder's `.yaml` files now go into the task definition: a small container writes them to a task volume
+  the sidecar reads them from. Keep secrets out of them (use `secretKeyRef`). A sidecar on the `latest` Dapr image gets a warning to
+  pin `dapr.daprVersion`.
 - On Azure Container Apps, the warning that a revision could not be restarted after its secrets changed or were
   restored gives the Azure CLI's reason.
+- AWS ECS: canceling a run (Ctrl+C, a canceled CI job) stops the run-once job's task
+  ([#148](https://github.com/lv3rmeulen/Deployify/issues/148)). It went on in the cluster with nobody watching it, and the next
+  `apply` could start a second one next to it.
 - The resource server always gives the Aspire dashboard a creation time. A resource without one made the
   dashboard stop showing resources. The built-in targets always have one; a source that doesn't know it can now
   leave it out.

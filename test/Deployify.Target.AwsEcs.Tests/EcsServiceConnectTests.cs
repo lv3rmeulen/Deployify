@@ -64,7 +64,6 @@ public sealed class EcsServiceConnectTests
             .When(["list-services"], Ok("""{"serviceArns":[]}"""))
             .When(["create-service"], Ok("""{"service":{"serviceArn":"arn:svc/x"}}"""));
         var target = new EcsDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<EcsDeploymentTarget>.Instance) { Runner = fake };
-        await target.PlanAsync(Manifest(), Config(), dir.Path, Ct);
         (await target.ApplyAsync(Manifest(), Config(), dir.Path, Ct)).ShouldAllBe(r => r.Success);
 
         return fake.Calls.Where(c => c.Args.Contains("create-service")).ToDictionary(

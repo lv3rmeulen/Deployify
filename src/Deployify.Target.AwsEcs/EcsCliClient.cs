@@ -143,18 +143,21 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
     // ── Running services ──────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The names of the cluster's services. Throws when ECS can't be asked (no credentials, no permission, a missing
+    /// cluster), so an error is never taken for an empty cluster.
+    /// </summary>
     public async Task<IReadOnlyList<string>> GetRunningServiceNamesAsync(CancellationToken ct = default)
     {
         var (exit, output) = await RunAsync(BuildArgs("ecs", "list-services", "--cluster", config.ClusterName, "--output", "json"), ct);
         if (exit != 0)
         {
-            logger.LogWarning("ecs list-services failed: {Output}", output);
-            return [];
+            throw new InvalidOperationException($"Failed to list the services of ECS cluster '{config.ClusterName}': {output.Trim()}");
         }
 
         try
         {
-            var doc = JsonDocument.Parse(output);
+            using var doc = JsonDocument.Parse(output);
             return
             [
                 .. doc.RootElement
@@ -164,9 +167,9 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
                     .Select(arn => arn.Split('/').Last()) // ARN → service name
             ];
         }
-        catch
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
-            return [];
+            throw new InvalidOperationException($"Unexpected answer from ecs list-services: {output.Trim()}", ex);
         }
     }
 
@@ -209,11 +212,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
                 ["Type"] = "SecureString",
                 ["Overwrite"] = true
             });
-            await File.WriteAllTextAsync(inputPath, json, ct);
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(inputPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
+            await WriteOwnerOnlyAsync(inputPath, json, ct);
 
             var (exit, output) = await RunAsync(BuildArgs(
                 "ssm", "put-parameter", "--cli-input-json", $"file://{inputPath}", "--output", "json"), ct);
@@ -420,11 +419,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         var inputPath = Path.Combine(Path.GetTempPath(), $"deployify-sm-{Guid.NewGuid():N}.json");
         try
         {
-            await File.WriteAllTextAsync(inputPath, JsonSerializer.Serialize(input), ct);
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(inputPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
+            await WriteOwnerOnlyAsync(inputPath, JsonSerializer.Serialize(input), ct);
 
             return await RunAsync(BuildArgs([.. command, "--cli-input-json", $"file://{inputPath}", "--output", "json"]), ct);
         }
@@ -432,6 +427,23 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         {
             File.Delete(inputPath);
         }
+    }
+
+    /// <summary>
+    /// Writes a file that holds a secret, readable by its owner only from the moment it exists: it is created with that
+    /// mode (on Unix), never created first and restricted afterwards. It must not exist yet.
+    /// </summary>
+    internal static async Task WriteOwnerOnlyAsync(string path, string content, CancellationToken ct)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        await using var stream = new FileStream(path, options);
+        await using var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false));
+        await writer.WriteAsync(content.AsMemory(), ct);
     }
 
     // ── Create or update service ──────────────────────────────────────────────
@@ -616,32 +628,10 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
     // ── Describe running service ──────────────────────────────────────────────
 
+    /// <summary>The task definition the service runs, or null when there's no such service. Throws when ECS can't be asked.</summary>
     public async Task<string?> GetRunningTaskDefinitionArnAsync(
         string serviceName, CancellationToken ct = default)
-    {
-        var (exit, output) = await RunAsync(BuildArgs(
-            "ecs", "describe-services", "--cluster", config.ClusterName, "--services", serviceName, "--output", "json"), ct);
-        if (exit != 0)
-        {
-            return null;
-        }
-
-        try
-        {
-            var doc = JsonDocument.Parse(output);
-            var services = doc.RootElement.GetProperty("services");
-            if (services.GetArrayLength() == 0)
-            {
-                return null;
-            }
-
-            return services[0].GetProperty("taskDefinition").GetString();
-        }
-        catch
-        {
-            return null;
-        }
-    }
+        => (await DescribeServiceAsync(serviceName, ct))?.TaskDefinition;
 
     // ── Rollout ───────────────────────────────────────────────────────────────
 
@@ -685,7 +675,8 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
     /// <summary>
     /// <c>--deployment-configuration</c> for a service: ECS's own canary, linear or blue-green
-    /// strategy, or a rolling update with the circuit breaker (which ECS only allows for rolling).
+    /// strategy, or a rolling update, each with the circuit breaker unless it's turned off, so
+    /// ECS rolls back a deployment whose tasks keep failing whatever the strategy.
     /// A service going back to rolling gets <c>strategy=ROLLING</c>. A service whose strategy
     /// isn't known (a restore) keeps the strategy it has.
     /// </summary>
@@ -712,7 +703,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
         if (desired.IsProgressive)
         {
-            return ["--deployment-configuration", EcsStrategies.Shorthand(desired)];
+            return CircuitBreakerArgs([EcsStrategies.Shorthand(desired)]);
         }
 
         return CircuitBreakerArgs(liveIsRolling ? [] : ["strategy=ROLLING"]);
@@ -900,6 +891,22 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Whether a service of this name is active, and Deployify's tags when it carries them. Throws when ECS can't be asked.
+    /// </summary>
+    public async Task<(bool Active, EcsManagedService? Managed)> DescribeOwnershipAsync(string serviceName, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "ecs", "describe-services", "--cluster", config.ClusterName, "--services", serviceName, "--include", "TAGS", "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to describe ECS service '{serviceName}': {output.Trim()}");
+        }
+
+        var active = EcsServiceStatus.Parse(output) is { Status: "ACTIVE" };
+        return (active, EcsOwnership.ParseManaged(output).FirstOrDefault(m => m.Name == serviceName));
     }
 
     /// <summary>Deletes the service (draining its tasks first: --force scales it down). An already deleted service is fine.</summary>

@@ -175,7 +175,6 @@ public sealed class EcsSecretRevisionTests
             .When(["list-services"], new ProcessResult(0, """{"serviceArns":["arn:aws:ecs:us-east-1:1:service/test-cluster/api"]}""", ""))
             .When(["update-service"], new ProcessResult(0, """{"service":{"serviceArn":"arn:svc/api"}}""", ""));
         var target = new EcsDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<EcsDeploymentTarget>.Instance) { Runner = fake };
-        await target.PlanAsync(manifest, config, dir.Path, Ct);
 
         var applied = await target.ApplyServiceAsync(manifest, config, dir.Path, "api", Ct);
 

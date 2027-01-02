@@ -36,6 +36,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
         var ports = ServicePorts.Assign(manifest, ecsConfig.BasePort);
         // With Service Connect each service is reachable at <name>:<port>.
         var resolver = new PlaceholderResolver(manifest, ports, new EndpointStrategy(), ParameterResolution.For(config));
+        IReadOnlyList<(string Name, string Content)>? daprComponents = null;
 
         foreach (var (name, resource) in manifest.Resources)
         {
@@ -102,6 +103,12 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                 }
 
                 svc.DaprVersion = config.Dapr.DaprVersion;
+                svc.DaprComponents = daprComponents ??= EcsDaprComponents.Read(config.Dapr, config.StateDirectory);
+                if (string.Equals(svc.DaprVersion, "latest", StringComparison.OrdinalIgnoreCase))
+                {
+                    Warn("The Dapr sidecar runs daprio/daprd:latest, so tasks started at different times can run different Dapr " +
+                         "versions. Set dapr.daprVersion (deployify env set --dapr-version) to the version your app is built for.");
+                }
             }
 
             services.Add(svc);
@@ -124,13 +131,13 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
             Warn($"{svc.Name}: its health probes are left out: ECS runs a check inside the container, which needs a shell there. " +
                  "If its image has one, set ecs.generateHealthChecks to true.");
         }
+    }
 
-        void Warn(string message)
+    private void Warn(string message)
+    {
+        if (_warned.Add(message))
         {
-            if (_warned.Add(message))
-            {
-                logger?.LogWarning("{Message}", message);
-            }
+            logger?.LogWarning("{Message}", message);
         }
     }
 
@@ -362,6 +369,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
         };
 
         var containerDefs = new List<Dictionary<string, object?>> { containerDef };
+        var volumes = new List<Dictionary<string, object>>();
 
         if (service.DaprEnabled)
         {
@@ -384,13 +392,11 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                 daprArgs.AddRange(["--app-protocol", protocol]);
             }
 
-            if (config.Dapr.ComponentsPath is not null)
+            var dependsOn = new List<Dictionary<string, object>>
             {
-                daprArgs.Add("--resources-path");
-                daprArgs.Add(config.Dapr.ComponentsPath);
-            }
-
-            containerDefs.Add(new Dictionary<string, object?>
+                new() { ["containerName"] = service.Name, ["condition"] = "START" }
+            };
+            var sidecar = new Dictionary<string, object?>
             {
                 ["name"] = $"{service.Name}-dapr",
                 ["image"] = $"{DaprConstants.SidecarImage}:{service.DaprVersion}",
@@ -401,12 +407,41 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                     new Dictionary<string, object> { ["containerPort"] = service.DaprHttpPort, ["protocol"] = "tcp" },
                     new Dictionary<string, object> { ["containerPort"] = service.DaprGrpcPort, ["protocol"] = "tcp" }
                 },
-                ["dependsOn"] = new[]
-                {
-                    new Dictionary<string, object> { ["containerName"] = service.Name, ["condition"] = "START" }
-                },
+                ["dependsOn"] = dependsOn,
                 ["memoryReservation"] = 64
-            });
+            };
+
+            // The components folder is on the machine that runs Deployify: a container writes its files to a task
+            // volume, and the sidecar starts once it has.
+            if (service.DaprComponents.Count > 0)
+            {
+                var writer = $"{service.Name}-dapr-components";
+                daprArgs.AddRange(["--resources-path", EcsDaprComponents.MountPath]);
+                sidecar["mountPoints"] = new[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        ["sourceVolume"] = EcsDaprComponents.Volume, ["containerPath"] = EcsDaprComponents.MountPath, ["readOnly"] = true
+                    }
+                };
+                dependsOn.Add(new() { ["containerName"] = writer, ["condition"] = "SUCCESS" });
+                containerDefs.Add(new Dictionary<string, object?>
+                {
+                    ["name"] = writer,
+                    ["image"] = EcsDaprComponents.WriterImage,
+                    ["essential"] = false,
+                    ["entryPoint"] = new[] { "sh", "-c" },
+                    ["command"] = new[] { EcsDaprComponents.Script(service.DaprComponents) },
+                    ["mountPoints"] = new[]
+                    {
+                        new Dictionary<string, object> { ["sourceVolume"] = EcsDaprComponents.Volume, ["containerPath"] = EcsDaprComponents.MountPath }
+                    },
+                    ["memoryReservation"] = 16
+                });
+                volumes.Add(new Dictionary<string, object> { ["name"] = EcsDaprComponents.Volume });
+            }
+
+            containerDefs.Add(sidecar);
         }
 
         var taskDef = new Dictionary<string, object?>
@@ -418,6 +453,11 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
             ["networkMode"] = "awsvpc",
             ["requiresCompatibilities"] = new[] { ecsConfig.LaunchType.ToString().ToUpperInvariant() }
         };
+
+        if (volumes.Count > 0)
+        {
+            taskDef["volumes"] = volumes;
+        }
 
         if (ecsConfig.ExecutionRoleArn is not null)
         {

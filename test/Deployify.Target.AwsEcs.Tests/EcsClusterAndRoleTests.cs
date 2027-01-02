@@ -54,7 +54,6 @@ public sealed class EcsClusterAndRoleTests
         using var dir = new EcsFixtures.TempDir();
         var manifest = EcsFixtures.SingleService("myapp");
         var target = Target(fake);
-        await target.PlanAsync(manifest, config, dir.Path, Ct);
         return (await target.ApplyAsync(manifest, config, dir.Path, Ct)).Single();
     }
 

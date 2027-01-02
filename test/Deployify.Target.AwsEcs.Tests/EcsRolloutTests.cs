@@ -176,7 +176,6 @@ public sealed class EcsRolloutTests
             Deployment("PRIMARY", Old, "COMPLETED", 1, 1),
             Deployment("ACTIVE", New, "FAILED", 1, 0, reason: "ECS deployment circuit breaker: tasks failed to start.")));
         var target = Target(fake);
-        await target.PlanAsync(manifest, config, dir.Path, Ct);
 
         var results = await target.ApplyAsync(manifest, config, dir.Path, Ct);
 
@@ -195,7 +194,6 @@ public sealed class EcsRolloutTests
         var manifest = EcsFixtures.SingleService("myapp");
         var fake = StableAfterDeploy(Describe(New, 1, Deployment("PRIMARY", New, "COMPLETED", 1, 1)));
         var target = Target(fake);
-        await target.PlanAsync(manifest, config, dir.Path, Ct);
 
         var results = await target.ApplyAsync(manifest, config, dir.Path, Ct);
 

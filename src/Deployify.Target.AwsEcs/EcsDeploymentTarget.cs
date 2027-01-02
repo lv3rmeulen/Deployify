@@ -257,6 +257,9 @@ public sealed partial class EcsDeploymentTarget(
         var results = new List<ValidationResult>();
         var client = ClientFor(cfg);
 
+        // The files only hold what the task definitions say; the settings ECS checks on apply are checked here.
+        results.Add(new ValidationResult { ArtifactName = EcsConfigValidation.ArtifactName, Errors = EcsConfigValidation.Errors(cfg) });
+
         foreach (var svc in services)
         {
             var path = await _generator.WriteTaskDefinitionAsync(svc, config, cfg, outputDirectory, ct);
@@ -321,20 +324,12 @@ public sealed partial class EcsDeploymentTarget(
         EcsService svc, EnvironmentConfig config, EcsTargetConfig cfg, EcsCliClient client,
         string outputDirectory, bool waitForStable, CancellationToken ct)
     {
-        var taskDefPath = Path.Combine(outputDirectory, $"{svc.Name}.taskdef.json");
-        if (!File.Exists(taskDefPath))
-        {
-            return (new DeploymentResult
-            {
-                ServiceName = svc.Name,
-                Success = false,
-                Error = $"Task definition not found: {taskDefPath}. Run 'deployify plan' first."
-            }, null);
-        }
-
         string? taskDefArn = null;
         try
         {
+            // Written again from what this run generated, so the task definition and the secrets it refers to always
+            // match, also when the manifest or config changed since plan wrote the file.
+            var taskDefPath = await _generator.WriteTaskDefinitionAsync(svc, config, cfg, outputDirectory, ct);
             await client.EnsureClusterAsync(ct);
             taskDefArn = await RegisterTaskDefinitionAsync(svc, config, cfg, client, taskDefPath, ct);
 
@@ -500,10 +495,8 @@ public sealed partial class EcsDeploymentTarget(
     {
         var cfg = GetConfig(config);
         var status = await ClientFor(cfg).DescribeServiceAsync(service, ct);
-        // ECS's canary, linear and blue-green deployments roll back by themselves too.
-        var platformRollsBack = cfg.DeploymentCircuitBreaker ||
-                                status?.Strategy is { } strategy && !strategy.Equals("ROLLING", StringComparison.OrdinalIgnoreCase);
-        return EcsRolloutHealth.Evaluate(status, revision, platformRollsBack);
+        // The circuit breaker goes with every strategy (see EcsCliClient), so ECS rolls back by itself exactly when it's on.
+        return EcsRolloutHealth.Evaluate(status, revision, cfg.DeploymentCircuitBreaker);
     }
 
     public async Task<string?> RestoreAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct = default)
@@ -660,16 +653,8 @@ public sealed partial class EcsDeploymentTarget(
         IReadOnlyList<EcsService> services, EnvironmentConfig config, EcsTargetConfig cfg, CancellationToken ct)
     {
         var client = ClientFor(cfg);
-        IReadOnlyDictionary<string, EcsDescribedService> running;
-        try
-        {
-            running = await client.DescribeServicesAsync(services.Select(s => s.Name), ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning("Could not describe the ECS services ({Message}); every service is shown as new.", ex.Message);
-            return [.. services.Select(s => new DiffEntry { ServiceName = s.Name, Kind = DiffKind.Added })];
-        }
+        // An error stops the diff (and the plan built from it): taking it for an empty cluster would show every service as new.
+        var running = await client.DescribeServicesAsync(services.Select(s => s.Name), ct);
 
         var entries = new List<DiffEntry>();
         foreach (var svc in services)
@@ -715,7 +700,7 @@ public sealed partial class EcsDeploymentTarget(
         {
             return
             [
-                .. (await client.GetManagedServicesAsync(ct))
+                .. Owned(await client.GetManagedServicesAsync(ct), cfg)
                     .Where(m => m.Environment is null || cfg.DeployifyEnvironment is null || m.Environment == cfg.DeployifyEnvironment)
                     .Select(m => m.Name)
             ];
@@ -730,7 +715,33 @@ public sealed partial class EcsDeploymentTarget(
     // ── Lifecycle (destroy / prune) ───────────────────────────────────────────
 
     public async Task<IReadOnlyList<ManagedService>> ListManagedAsync(EnvironmentConfig config, CancellationToken ct = default)
-        => [.. (await ClientFor(GetConfig(config)).GetManagedServicesAsync(ct)).Select(m => new ManagedService(m.Name, m.Arn, m.Environment))];
+    {
+        var cfg = GetConfig(config);
+        return [.. Owned(await ClientFor(cfg).GetManagedServicesAsync(ct), cfg).Select(m => new ManagedService(m.Name, m.Arn, m.Environment))];
+    }
+
+    /// <summary>
+    /// Leaves out services tagged as Deployify's but with no environment tag, when this environment has a name: they
+    /// were deployed before environments were tagged, possibly by another environment on the same cluster, so neither
+    /// prune nor destroy may take them. Their next deploy tags them; until then they get a warning.
+    /// </summary>
+    private IEnumerable<EcsManagedService> Owned(IReadOnlyList<EcsManagedService> managed, EcsTargetConfig cfg)
+    {
+        if (cfg.DeployifyEnvironment is null)
+        {
+            return managed;
+        }
+
+        var untagged = managed.Where(m => m.Environment is null).Select(m => m.Name).ToList();
+        if (untagged.Count > 0)
+        {
+            logger.LogWarning(
+                "ECS services {Services} carry no {Tag} tag, so it isn't known which environment they belong to: prune and destroy " +
+                "leave them alone. Deploying them from their environment tags them.", string.Join(", ", untagged), EcsOwnership.EnvironmentTag);
+        }
+
+        return managed.Where(m => m.Environment is not null);
+    }
 
     /// <summary>
     /// Deletes the service, deregisters its task definition revisions, and (unless secrets are
