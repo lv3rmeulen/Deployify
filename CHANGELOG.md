@@ -1794,6 +1794,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- IIS and Host: a release's fingerprint holds a slow, salted digest of the secret values (PBKDF2-SHA256, 600,000 rounds, salted with
+  the environment and service) instead of the values themselves ([#100](https://github.com/lv3rmeulen/Deployify/issues/100)). The
+  fingerprint is readable by every user on the server and part of release names, and with a fast hash anyone could test guesses for
+  a weak secret offline. Fingerprints change, so **every site and service is deployed again once**, as a new release.
 - Aspire Dashboard: the port that takes telemetry is no longer an external endpoint
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). It has no authentication, and Docker Compose published it on every
   address of the Docker host. **Anything outside the deployment that sends telemetry to it stops working**; on Compose,
