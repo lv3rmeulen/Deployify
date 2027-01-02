@@ -226,6 +226,26 @@ public sealed class LinuxScriptTests : IDisposable
     }
 
     [Fact]
+    public async Task AnotherEnvironment_CantTakeOverTheService()
+    {
+        RequireLinux();
+        var release = Release("aaaa");
+        await Host().ApplyAsync(release, Ct);
+        var staging = new HostService
+        {
+            Service = "api", Name = "prod-api", UnitName = "deployify-prod-api", Environment = "staging", KeepReleases = 2
+        };
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Host().ApplyAsync(release with { Service = staging }, Ct));
+        await Should.ThrowAsync<InvalidOperationException>(() => Host().DeleteAsync(ServiceRef.Of(staging), Ct));
+        await Should.ThrowAsync<InvalidOperationException>(() => Host().ActivateAsync(ServiceRef.Of(staging), release.Release, Ct));
+
+        ex.Message.ShouldContain("belongs to environment 'prod', not 'staging'");
+        (await Host().ListAsync(Ct)).Single().Environment.ShouldBe("prod");
+        Directory.Exists(ServiceDir).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task Prepare_RefusesAFolderDeployifyDidntCreate()
     {
         RequireLinux();

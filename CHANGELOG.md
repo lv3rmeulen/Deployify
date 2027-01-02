@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: a deploy, rollback or destroy stops when the service's folder on the host belongs to another environment
+  ([#96](https://github.com/lv3rmeulen/Deployify/issues/96)). Two environments with the same `namePrefix` used to take over each
+  other's service, and one environment's destroy or prune could remove the other's.
 <<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: two env vars that would share a Secret Manager secret stop `plan`, and `validate` reports them

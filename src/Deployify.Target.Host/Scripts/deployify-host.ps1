@@ -54,6 +54,19 @@ $server = {
         return $null
     }
 
+    # With two environments on one host under the same name (the same host.namePrefix), the second
+    # would take over the first one's service; its destroy or prune could later remove it. Refused.
+    function Assert-Environment($marker, $environment, [string]$name) {
+        if ($null -eq $marker -or $null -eq $environment) { return }
+        $owner = [string]$marker.environment
+        if ($owner -ne [string]$environment) {
+            if (-not $owner) { $owner = '(none)' }
+            $wanted = [string]$environment
+            if (-not $wanted) { $wanted = '(none)' }
+            throw "'$name' on $env:COMPUTERNAME belongs to environment '$owner', not '$wanted'; give one of them another host.namePrefix."
+        }
+    }
+
     function Get-ReleasePath([string]$serviceDir, [string]$release) {
         return Join-Path (Join-Path $serviceDir 'releases') $release
     }
@@ -307,6 +320,7 @@ $server = {
             if ($null -eq (Read-Marker $serviceDir) -and $null -ne (Get-Service -Name $svc.unitName -ErrorAction SilentlyContinue)) {
                 throw "Windows service '$($svc.unitName)' already exists on $env:COMPUTERNAME and was not installed by Deployify."
             }
+            Assert-Environment (Read-Marker $serviceDir) $svc.environment $svc.name
             $release = Get-ReleasePath $serviceDir $svc.release
             $app = Join-Path $release 'app'
             if (Test-Path (Join-Path $release '.complete')) {
@@ -389,6 +403,7 @@ $server = {
             if ($null -eq $marker -or $marker.managedBy -ne 'deployify') {
                 throw "'$($request.name)' was not deployed by Deployify on $env:COMPUTERNAME."
             }
+            Assert-Environment $marker $request.environment $request.name
             $release = Get-ReleasePath $serviceDir $request.release
             $saved = Read-Settings $serviceDir $request.release
             if (-not (Test-Path (Join-Path $release '.complete')) -or $null -eq $saved) {
@@ -508,6 +523,7 @@ $server = {
             if ($null -eq $marker -or $marker.managedBy -ne 'deployify') {
                 throw "'$($request.name)' was not deployed by Deployify on $env:COMPUTERNAME; leaving it alone."
             }
+            Assert-Environment $marker $request.environment $request.name
             $service = Get-Service -Name $request.unitName -ErrorAction SilentlyContinue
             if ($null -ne $service) {
                 if ($service.Status -ne 'Stopped') {
