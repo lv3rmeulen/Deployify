@@ -630,9 +630,30 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+<<<<<<< HEAD
 - Google Cloud Run: two env vars that would share a Secret Manager secret stop `plan`, and `validate` reports them
   ([#147](https://github.com/lv3rmeulen/Deployify/issues/147)). Secret names turn characters they can't hold into `-`, so service
   `a-b`'s `C` and service `a`'s `b-C` were both `{prefix}-a-b-C`, and each deploy overwrote the other's value.
+=======
+- Google Cloud Run: a project number that couldn't be looked up is tried again next time
+  ([#143](https://github.com/lv3rmeulen/Deployify/issues/143)). Before, a long-running process such as the control plane kept the
+  failure, and every later plan or apply in that project stopped until it restarted.
+<<<<<<< HEAD
+- Google Cloud Run: a run-once job canceled with Ctrl+C, a canceled CI job or a lost state lock cancels its execution
+  ([#138](https://github.com/lv3rmeulen/Deployify/issues/138)). Before, the migration went on running with nobody watching it.
+=======
+<<<<<<< HEAD
+- Google Cloud Run: `deployify logs --follow` no longer drops lines that Cloud Logging takes in late, or that share a time with the
+  last line shown ([#140](https://github.com/lv3rmeulen/Deployify/issues/140)). Each look now starts a little before the newest line
+  shown, and lines already shown are left out by their `insertId`.
+=======
+<<<<<<< HEAD
+- Google Cloud Run: `validate` and `ci` catch settings Cloud Run turns down, which failed only at apply
+  ([#142](https://github.com/lv3rmeulen/Deployify/issues/142)): a service name that doesn't start with a letter or ends with `-`, a CPU
+  limit under one CPU without `concurrency: 1`, an unknown `internalIngress` or `vpcEgress`, and a minimum number of instances above
+  the maximum, or a maximum of 0.
+=======
+>>>>>>> origin/main
 <<<<<<< HEAD
 <<<<<<< HEAD
 - Google Cloud Run: after a rollback, `plan`, `diff` and drift checks show the service as changed
@@ -646,6 +667,7 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   from 0% to 100% at the promotion. It now comes from the live split when it isn't known, and a step that can't tell fails.
 >>>>>>> origin/main
 =======
+>>>>>>> origin/main
 - Google Cloud Run: `destroy` and `prune` work in environments whose names have capitals or characters a label can't hold, such as
   `Production` or `prod.eu` ([#133](https://github.com/lv3rmeulen/Deployify/issues/133)). The label holds `production`, which was
   compared with `Production`, so every service looked like another environment's and nothing was deleted.

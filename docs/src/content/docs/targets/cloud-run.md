@@ -121,7 +121,8 @@ a revision by name (after a rollback, or during a canary), or when a setting Dep
 env vars, CPU, memory, scaling, ingress, service account, concurrency or VPC egress) was changed in the
 console or with `gcloud`. `deployify drift` reports both. Only services carrying Deployify's labels for the environment are listed for
 removal. `deployify logs <service>` reads the services' stdout and stderr from Cloud Logging, and
-`--follow` asks for new lines every five seconds. The tail is the service's most recent lines as a
+`--follow` asks for new lines every five seconds. Each look starts 30 seconds before the newest line
+shown, so lines Cloud Logging takes in late still show, once each. The tail is the service's most recent lines as a
 whole, not per instance. Cloud Logging looks back one day unless `--since` is given.
 
 Init flags: `--cloudrun-project`, `--cloudrun-region`, `--cloudrun-service-account`
