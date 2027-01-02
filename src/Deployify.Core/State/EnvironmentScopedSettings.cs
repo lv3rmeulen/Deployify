@@ -15,7 +15,7 @@ namespace Deployify.Core.State;
 /// Route hosts, the jobs of the Nomad targets (named after their service in one Nomad namespace, and in
 /// Consul's catalog), the Container Apps of the Azure Container Apps target (named after their service in one
 /// resource group), the services and jobs of the Cloud Run target (named after their service in one project
-/// and region), secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, and the
+/// and region), the environment an explicit <c>railway.environment</c> names, secrets kept under an explicit Key Vault or Secret Manager <c>secretPrefix</c>, and the
 /// folder an explicit <c>gitops.path</c> gives the Argo CD and Flux targets in their config repository.
 /// </summary>
 /// <remarks>
@@ -37,6 +37,7 @@ public static class EnvironmentScopedSettings
         ScopeSecretPrefixes(inherited, NamespaceLabel(environment));
         ScopeGitOpsPath(inherited, NamespaceLabel(environment));
         ScopeAzureResourceGroup(inherited, NamespaceLabel(environment));
+        ScopeRailwayEnvironment(inherited, environment);
         ScopeNamePrefix(inherited, "nomad", DeploymentTargetType.Names.Nomad, "jobPrefix", NamespaceLabel(environment));
         ScopeNamePrefix(inherited, "nomadconsul", DeploymentTargetType.Names.NomadConsul, "jobPrefix", NamespaceLabel(environment));
         ScopeNamePrefix(inherited, "aca", DeploymentTargetType.Names.AzureContainerApps, "appPrefix", NamespaceLabel(environment));
@@ -99,6 +100,23 @@ public static class EnvironmentScopedSettings
             aca[groupKey] is JsonValue value && value.TryGetValue<string>(out var group) && !string.IsNullOrWhiteSpace(group))
         {
             aca[groupKey] = $"{group.Trim()}-{label}";
+        }
+    }
+
+    /// <summary>
+    /// An explicit <c>railway.environment</c> becomes the new environment's own name, which is also the default.
+    /// The base's would put a PR environment's services over the base's, as the same owner, and destroying it
+    /// would delete them. The target refuses a name that doesn't exist, or creates it with <c>createEnvironment</c>.
+    /// </summary>
+    private static void ScopeRailwayEnvironment(JsonObject inherited, string environment)
+    {
+        if (EnvironmentInheritance.FindKey(inherited, nameof(EnvironmentConfig.TargetConfig)) is { } targetKey &&
+            inherited[targetKey] is JsonObject targetConfig &&
+            EnvironmentInheritance.FindKey(targetConfig, "railway") is { } railwayKey && targetConfig[railwayKey] is JsonObject railway &&
+            EnvironmentInheritance.FindKey(railway, "environment") is { } environmentKey &&
+            railway[environmentKey] is JsonValue value && value.TryGetValue<string>(out var name) && !string.IsNullOrWhiteSpace(name))
+        {
+            railway[environmentKey] = environment;
         }
     }
 

@@ -693,6 +693,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   ([#55](https://github.com/lv3rmeulen/Deployify/issues/55)). Before, they were left out without a warning. Secret parameters in them
   are references, filled from an `.env` file. It needs `AddDeployify()`. Other targets now warn that they leave these files out. See
   [files](https://lv3rmeulen.github.io/Deployify/targets/compose/#container-files).
+- Railway: an environment made with `env add --extends` no longer deploys into the base's Railway environment
+  ([#277](https://github.com/lv3rmeulen/Deployify/issues/277)). It inherited an explicit `Environment`, so `pr-42` extending `prod`
+  replaced production's services, and destroying it deleted them. It now gets its own name there. Environments already in
+  `deployify-state.json` keep what they have.
 - Docker Compose: a service starts after the ones it waits for with `WaitFor`, also when it doesn't refer to them
   ([#55](https://github.com/lv3rmeulen/Deployify/issues/55)). It needs `AddDeployify()`.
 - Docker Compose: an app in which two services refer to each other can be deployed
