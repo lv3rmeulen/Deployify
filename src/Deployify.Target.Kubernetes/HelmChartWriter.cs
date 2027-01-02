@@ -132,14 +132,7 @@ image:
   # Empty when the reference is pinned by digest (repository then carries it).
   tag: {Q(image.Tag)}
 
-resources:
-  requests:
-    cpu: {Q(svc.CpuRequest)}
-    memory: {Q(svc.MemoryRequest)}
-  limits:
-    cpu: {Q(svc.CpuLimit)}
-    memory: {Q(svc.MemoryLimit)}
-
+{RenderResources(svc)}
 """);
         if (svc.HasIngress)
         {
@@ -153,6 +146,20 @@ ingress:
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>The container's resources, with what the service's own settings add (GPUs, say) or leave out.</summary>
+    private static string RenderResources(KubernetesServiceManifest svc)
+    {
+        var sb = new StringBuilder("resources:");
+        var yaml = YamlWriter.CamelCase.Serialize(KubernetesManifestBuilder.Resources(svc), root =>
+        {
+            SettingsOverlay.Resources(root, svc.Settings);
+            SettingsOverlay.QuoteScalars(root);
+        });
+        return yaml.TrimEnd() == "{}"
+            ? sb.Append(" {}\n").ToString()
+            : sb.Append('\n').AppendJoin('\n', yaml.TrimEnd().Split('\n').Select(line => "  " + line)).Append('\n').ToString();
     }
 
     /// <summary>
@@ -262,7 +269,7 @@ ingress:
             ("spec.rules[0].host", _ => "{{ .Values.ingress.host | quote }}")
         ],
         _ => [ReleaseNamespace]
-    }, EscapeTemplateActions);
+    }, EscapeTemplateActions, KubernetesManifestBuilder.Overlay(model));
 
     /// <summary>
     /// Every object goes in the release's namespace, <c>helm install --namespace</c>'s, rather than

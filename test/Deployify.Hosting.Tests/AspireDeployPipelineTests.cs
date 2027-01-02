@@ -263,7 +263,7 @@ public sealed class AspireDeployPipelineTests : IDisposable
     }
 
     [Fact]
-    public async Task ContainerAppSettingsAndProbes_ReachTheTarget_ThroughTheManifest()
+    public async Task SettingsPerTargetAndProbes_ReachTheTarget_ThroughTheManifest()
     {
         var ct = TestContext.Current.CancellationToken;
         // A parameter only these settings use needs a value like any other.
@@ -281,7 +281,9 @@ public sealed class AspireDeployPipelineTests : IDisposable
                 app.Cpu = 1;
                 app.AddCustomDomain(domain);
             })
-            .WithDeployifyContainerApp(app => app.MaxReplicas = 10);
+            .WithDeployifyContainerApp(app => app.MaxReplicas = 10)
+            .WithDeployifyKubernetes(k8s => k8s.MemoryLimit = "1Gi")
+            .WithDeployifyKubernetes(k8s => k8s.Pod["priorityClassName"] = "high");
         builder.AddDeployify(configure: o =>
         {
             o.AutoApprove = true;
@@ -295,6 +297,10 @@ public sealed class AspireDeployPipelineTests : IDisposable
         settings.Cpu.ShouldBe(1);
         settings.MaxReplicas.ShouldBe(10);
         settings.CustomDomains!.ShouldHaveSingleItem().Name.ShouldBe("{domain.value}");
+
+        var kubernetes = Deployify.Target.Kubernetes.KubernetesServiceSettings.FromManifest(manifest.Resources["api"])!;
+        kubernetes.MemoryLimit.ShouldBe("1Gi");
+        kubernetes.Pod["priorityClassName"]!.ToString().ShouldBe("high");
 
         var probe = ResourceProbe.Read(manifest.Resources["api"]).ShouldHaveSingleItem();
         (probe.Type, probe.Endpoint, probe.Path, probe.FailureThreshold).ShouldBe(("readiness", "web", "/ready", 7));

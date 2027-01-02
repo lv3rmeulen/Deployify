@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using YamlDotNet.RepresentationModel;
@@ -51,18 +52,21 @@ internal static class CandidateManifests
 
         podLabels.Children[new YamlScalarNode(CandidateOfLabel)] = new YamlScalarNode(service);
 
-        if (secretName is not null && originalSecretName is not null &&
-            Child(Map(template, "spec"), "containers") is YamlSequenceNode secretContainers)
+        // A service's own settings can add sidecars and init containers, which may read its configuration too.
+        List<YamlMappingNode> containers = [.. new[] { "initContainers", "containers" }
+            .Select(list => Child(Map(template, "spec"), list)).OfType<YamlSequenceNode>().SelectMany(list => list.Children).OfType<YamlMappingNode>()];
+
+        if (secretName is not null && originalSecretName is not null)
         {
-            foreach (var container in secretContainers.Children.OfType<YamlMappingNode>())
+            foreach (var container in containers)
             {
                 RenameSecretReferences(container, originalSecretName, secretName);
             }
         }
 
-        if (configMapName is not null && Child(Map(template, "spec"), "containers") is YamlSequenceNode containers)
+        if (configMapName is not null)
         {
-            foreach (var container in containers.Children.OfType<YamlMappingNode>())
+            foreach (var container in containers)
             {
                 if (Child(container, "envFrom") is not YamlSequenceNode envFrom)
                 {

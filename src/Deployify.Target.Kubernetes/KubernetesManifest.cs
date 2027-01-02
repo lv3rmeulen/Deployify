@@ -88,11 +88,14 @@ public sealed class KubernetesServiceManifest
     public List<KubernetesPort> Ports { get; set; } = [];
     public List<string> Dependencies { get; set; } = [];
 
-    // Resource requests/limits
+    // Resource requests/limits; empty for none
     public string CpuRequest { get; set; } = "100m";
     public string CpuLimit { get; set; } = "500m";
     public string MemoryRequest { get; set; } = "128Mi";
     public string MemoryLimit { get; set; } = "512Mi";
+
+    /// <summary>The service's own settings, in the order they apply: the AppHost's, then the environment's.</summary>
+    internal List<KubernetesServiceSettings> Settings { get; } = [];
 
     // Which optional resources to generate
     public bool HasConfigMap => Env.Count > 0;

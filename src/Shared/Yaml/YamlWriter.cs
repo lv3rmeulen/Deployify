@@ -54,12 +54,36 @@ internal sealed partial class YamlWriter
         return TrailingSpaceAfterKey().Replace(writer.ToString(), ":\n");
     }
 
+    /// <summary>Serializes <paramref name="manifest"/> after <paramref name="edit"/> changed it as a YAML tree.</summary>
+    public string Serialize(object manifest, Action<YamlMappingNode> edit)
+    {
+        var stream = Load(manifest);
+        edit((YamlMappingNode)stream.Documents.Single().RootNode);
+        return Save(stream);
+    }
+
+    private YamlStream Load(object manifest)
+    {
+        var stream = new YamlStream();
+        stream.Load(new StringReader(Serialize(manifest)));
+        return stream;
+    }
+
+    private static string Save(YamlStream stream)
+    {
+        using var writer = new StringWriter { NewLine = "\n" };
+        stream.Save(new Emitter(writer, Settings), assignAnchors: false);
+        var text = writer.ToString();
+        return text.EndsWith("...\n", StringComparison.Ordinal) ? text[..^4] : text; // the document end marker YamlStream adds
+    }
+
     /// <summary>
     /// Serializes <paramref name="manifest"/> with the node at each path replaced by raw text
     /// (a Helm template action, say). Paths are keys separated by dots, with <c>[n]</c> for a
     /// sequence item; every path must exist, so a change to the models can't silently leave a
     /// value in place. <paramref name="transform"/> runs on the YAML before the raw text goes
-    /// in, so it can escape the rest of the document without touching the replacements.
+    /// in, so it can escape the rest of the document without touching the replacements. <paramref name="edit"/>
+    /// changes the YAML tree first.
     /// </summary>
     /// <param name="replacements">
     /// Path → the text that takes the node's place, given the column its key starts at. Text
@@ -68,11 +92,12 @@ internal sealed partial class YamlWriter
     public string SerializeWithReplacements(
         object manifest,
         IReadOnlyList<(string Path, Func<int, string> Replacement)> replacements,
-        Func<string, string>? transform = null)
+        Func<string, string>? transform = null,
+        Action<YamlMappingNode>? edit = null)
     {
-        var stream = new YamlStream();
-        stream.Load(new StringReader(Serialize(manifest)));
+        var stream = Load(manifest);
         var root = (YamlMappingNode)stream.Documents.Single().RootNode;
+        edit?.Invoke(root);
 
         var markers = new List<(string Marker, Func<int, string> Replacement)>();
         foreach (var (path, replacement) in replacements)
@@ -82,14 +107,7 @@ internal sealed partial class YamlWriter
             markers.Add((marker, replacement));
         }
 
-        using var writer = new StringWriter { NewLine = "\n" };
-        stream.Save(new Emitter(writer, Settings), assignAnchors: false);
-        var text = writer.ToString();
-        if (text.EndsWith("...\n", StringComparison.Ordinal))
-        {
-            text = text[..^4]; // the document end marker YamlStream adds
-        }
-
+        var text = Save(stream);
         text = transform?.Invoke(text) ?? text;
         foreach (var (marker, replacement) in markers)
         {

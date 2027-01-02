@@ -253,12 +253,78 @@ and `destroy --volumes` deletes the claims and the namespace, including those le
 prunes. This holds for the Kubernetes, Helm, OpenShift and OVHcloud targets; on Argo CD and Flux
 the controller's own pruning decides what happens to a claim.
 
+## Settings per service
+
+`cpuRequest`, `cpuLimit`, `memoryRequest` and `memoryLimit` apply to every service. A service gets its own in the AppHost,
+with the [Deployify.Hosting](/Deployify/guides/aspire-deploy/) package, along with anything else of its pod:
+
+```csharp
+using System.Text.Json.Nodes;
+
+builder.AddDotnetProject("api", "../Api/Api.csproj")
+    .WithDeployifyKubernetes(k8s =>
+    {
+        k8s.CpuLimit = "2";
+        k8s.MemoryLimit = "2Gi";
+
+        // Any other property, by its name in the Kubernetes API.
+        k8s.Pod["nodeSelector"] = new JsonObject { ["disk"] = "ssd" };
+        k8s.PodAnnotations["prometheus.io/scrape"] = "true";
+    });
+
+builder.AddDeployify();
+```
+
+`AddDeployify()` writes the settings into the manifest, so they apply to `aspire deploy` and to Deployify's own CLI. Helm,
+OpenShift, OVHcloud, Argo CD and Flux deployments use them too; other targets ignore them.
+
+An environment changes them, or sets them without an AppHost callback, in `services`. It wins over the AppHost, so
+production can be larger than staging:
+
+```json
+"kubernetes": {
+  "services": {
+    "api": {
+      "memoryLimit": "4Gi",
+      "pod": {
+        "nodeSelector": { "disk": "nvme" },
+        "tolerations": [ { "key": "dedicated", "operator": "Equal", "value": "api", "effect": "NoSchedule" } ]
+      }
+    }
+  }
+}
+```
+
+| In the AppHost | In `services` | |
+|---|---|---|
+| `CpuRequest`, `CpuLimit`, `MemoryRequest`, `MemoryLimit` | `cpuRequest`, `cpuLimit`, `memoryRequest`, `memoryLimit` | An empty string leaves the request or limit out |
+| `PodLabels`, `PodAnnotations` | `podLabels`, `podAnnotations` | |
+| `Container` | `container` | The service's own container: `securityContext`, `lifecycle`, `volumeMounts`, other `resources` such as GPUs, … |
+| `Pod` | `pod` | The pod's spec: `nodeSelector`, `tolerations`, `affinity`, `initContainers`, `volumes`, sidecars in `containers`, … |
+| `Deployment` | `deployment` | The rest of the Deployment, from the top: `metadata`, `spec.strategy`, `spec.minReadySeconds`, … |
+
+- Kubernetes refuses a request above its limit. When you set only one of the two and the other no longer fits, the other
+  follows: a `memoryRequest` of `1Gi` raises the default limit of `512Mi` to `1Gi`.
+- The names and shapes are those of the
+  [Kubernetes API](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/deployment-v1/). Deployify
+  doesn't know them all, so run `deployify validate` to have the cluster check what you set.
+- The settings are laid over what Deployify generates. Objects merge, and containers, ports and volume mounts merge by
+  their name or path, so a container added to `Pod["containers"]` is a sidecar. An environment variable or volume replaces
+  the one of its name, and `envFrom` is added to. Other lists are replaced, and `null` removes a property.
+- A string can hold a parameter: `pool.Resource.ValueExpression` for `var pool = builder.AddParameter("pool")`. A secret
+  parameter is refused, since anyone who can read the Deployment can read the settings. Give it to the service as an
+  environment variable.
+- Deployify keeps control of the Deployment's name, namespace and selector, the container's name and image, its own labels
+  and annotations, and the number of replicas, which has [settings of its own](/Deployify/reference/state-file/#replicas).
+  Setting one of those stops `plan` and `generate`.
+- A [run-once job](/Deployify/guides/jobs/) gets the settings of its pod and container, without probes.
+
 ## Customizations for Aspire's own publisher
 
 `PublishAsKubernetesService` in the AppHost (from `Aspire.Hosting.Kubernetes`) changes the objects that Aspire's own
 Kubernetes deployment generates. Deployify generates its own, so it can't apply those changes: it leaves them out and
-warns for each service that has them. Set what you need in `targetConfig.kubernetes` or
-[`serviceOverrides`](/Deployify/reference/state-file/#service-overrides) instead. The warning needs `AddDeployify()` in the
+warns for each service that has them. Set what you need with
+[`WithDeployifyKubernetes`](#settings-per-service) instead. The warning needs `AddDeployify()` in the
 AppHost, since Aspire's manifest doesn't mention these customizations. Helm, OpenShift, OVHcloud, Argo CD and Flux
 deployments give it too.
 

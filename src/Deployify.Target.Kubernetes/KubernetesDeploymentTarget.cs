@@ -449,8 +449,8 @@ public sealed partial class KubernetesDeploymentTarget(
             {
                 ["namespace"] = svc.Namespace,
                 ["ingress"] = svc.HasIngress ? $"{(svc.IngressTlsSecretName is null ? "http" : "https")}://{svc.IngressHost}" : "no",
-                ["cpu"] = $"req:{svc.CpuRequest} limit:{svc.CpuLimit}",
-                ["memory"] = $"req:{svc.MemoryRequest} limit:{svc.MemoryLimit}",
+                ["cpu"] = $"req:{OrNone(svc.CpuRequest)} limit:{OrNone(svc.CpuLimit)}",
+                ["memory"] = $"req:{OrNone(svc.MemoryRequest)} limit:{OrNone(svc.MemoryLimit)}",
                 ["configmap"] = svc.HasConfigMap ? "yes" : "no",
                 ["secret"] = !svc.HasSecret ? "no"
                     : svc.UsesVaultAgent ? $"vault: {svc.VaultKvApiPath}"
@@ -1676,6 +1676,8 @@ public sealed partial class KubernetesDeploymentTarget(
 
     private static (string Kind, string ApiVersion, string Name, string? Ns) ExtractMeta(string yaml)
         => Manifests.KubernetesYaml.ReadMetadata(yaml);
+
+    private static string OrNone(string quantity) => quantity.Length == 0 ? "none" : quantity;
 
     internal static KubernetesTargetConfig GetConfig(EnvironmentConfig config)
     {

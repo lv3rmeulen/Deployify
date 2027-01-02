@@ -183,6 +183,14 @@ public sealed class KubernetesTargetConfig
     internal string? VolumeStorageClass(string volume)
         => Volumes?.GetValueOrDefault(volume)?.StorageClassName is { Length: > 0 } storageClass ? storageClass
             : string.IsNullOrWhiteSpace(StorageClassName) ? null : StorageClassName.Trim();
+
+    /// <summary>
+    /// Settings for single services, keyed by their Aspire resource name, such as
+    /// <c>"services": { "api": { "memoryLimit": "2Gi" } }</c>. They win over what the AppHost sets with
+    /// <c>WithDeployifyKubernetes</c>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, KubernetesServiceSettings>? Services { get; set; }
 }
 
 /// <summary>HTTPS settings for the Ingresses, under targetConfig["kubernetes"].ingressTls.</summary>

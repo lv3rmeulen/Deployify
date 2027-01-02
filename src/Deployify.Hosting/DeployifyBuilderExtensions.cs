@@ -5,6 +5,7 @@ using Aspire.Hosting.Pipelines;
 using Deployify.Core.Jobs;
 using Deployify.Hosting;
 using Deployify.Target.AzureContainerApps;
+using Deployify.Target.Kubernetes;
 
 namespace Aspire.Hosting;
 
@@ -93,6 +94,34 @@ public static class DeployifyBuilderExtensions
 
         RequireDeployify(builder, nameof(WithDeployifyContainerApp));
         return builder.WithAnnotation(new DeployifyContainerAppAnnotation(configure), ResourceAnnotationMutationBehavior.Append);
+    }
+
+    /// <summary>
+    /// Settings for this service when Deployify deploys it to Kubernetes (the Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and
+    /// Flux targets), from <c>aspire deploy</c> or its own CLI: CPU, memory, and any other property of the pod and the Deployment,
+    /// laid over what Deployify generates. Other targets ignore them. An environment can change them under
+    /// <c>kubernetes.services</c> in deployify-state.json. Needs <see cref="AddDeployify"/>, which writes them into the manifest.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// builder.AddDotnetProject("api", "../Api/Api.csproj")
+    ///     .WithDeployifyKubernetes(k8s =>
+    ///     {
+    ///         k8s.MemoryLimit = "2Gi";
+    ///         k8s.Pod["nodeSelector"] = new JsonObject { ["disk"] = "ssd" };
+    ///     });
+    /// </code>
+    /// </example>
+    /// <param name="builder">A project, container or executable.</param>
+    /// <param name="configure">Runs when the manifest is written. Several calls add up, in order.</param>
+    public static IResourceBuilder<T> WithDeployifyKubernetes<T>(this IResourceBuilder<T> builder, Action<KubernetesServiceSettings> configure)
+        where T : IResource
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        RequireDeployify(builder, nameof(WithDeployifyKubernetes));
+        return builder.WithAnnotation(new DeployifyKubernetesAnnotation(configure), ResourceAnnotationMutationBehavior.Append);
     }
 
     /// <summary>

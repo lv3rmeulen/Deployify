@@ -62,6 +62,14 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   requests on the host target and IIS. On Compose and ECS, `generateHealthChecks` writes a check that runs inside the
   container, for images with a shell. See the new health probes guide. **An AppHost that already uses `WithHttpProbe`
   gets these checks on the next deploy** (not on Compose and ECS, where it's off by default).
+- CPU, memory and any other pod setting of a single service on Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux
+  ([#37](https://github.com/lv3rmeulen/Deployify/issues/37)). In the AppHost,
+  `WithDeployifyKubernetes(k8s => { k8s.MemoryLimit = "2Gi"; k8s.Pod["nodeSelector"] = …; })` (Deployify.Hosting) lays
+  settings over the generated Deployment: node selectors, tolerations, affinity, init containers, sidecars, pod labels
+  and annotations, security contexts, GPUs. `kubernetes.services.{service}` in deployify-state.json sets the same per
+  environment and wins. An empty CPU or memory limit, for one service or in `kubernetes.cpuLimit` for all, now leaves
+  it out. Until now all services had one size. See
+  [settings per service](https://lv3rmeulen.github.io/Deployify/targets/kubernetes/#settings-per-service).
 - CPU, memory, replicas and any other property of a single Azure Container App. In the AppHost,
   `WithDeployifyContainerApp(app => { app.Cpu = 1; app.Ingress["stickySessions"] = …; })` (Deployify.Hosting)
   lays settings over the generated app: health probes, custom domains, scale rules, sidecars, workload

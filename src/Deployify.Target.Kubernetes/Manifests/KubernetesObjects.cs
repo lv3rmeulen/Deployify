@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Deployify.Yaml;
+using YamlDotNet.Serialization;
 
 namespace Deployify.Target.Kubernetes.Manifests;
 
@@ -58,6 +59,10 @@ internal sealed class DeploymentManifest
     public string Kind => "Deployment";
     public required ObjectMeta Metadata { get; init; }
     public required DeploymentSpec Spec { get; init; }
+
+    /// <summary>The service's own settings, laid over this object when it is written: the AppHost's, then the environment's.</summary>
+    [YamlIgnore]
+    public IReadOnlyList<KubernetesServiceSettings> Settings { get; init; } = [];
 }
 
 internal sealed class DeploymentSpec
@@ -82,6 +87,10 @@ internal sealed class JobManifest
     public string Kind => "Job";
     public required ObjectMeta Metadata { get; init; }
     public required JobSpec Spec { get; init; }
+
+    /// <summary>As for <see cref="DeploymentManifest.Settings"/>.</summary>
+    [YamlIgnore]
+    public IReadOnlyList<KubernetesServiceSettings> Settings { get; init; } = [];
 }
 
 internal sealed class JobSpec
@@ -213,14 +222,14 @@ internal sealed class SecretKeySelector
 
 internal sealed class ResourceRequirements
 {
-    public required ResourceList Requests { get; init; }
-    public required ResourceList Limits { get; init; }
+    public ResourceList? Requests { get; init; }
+    public ResourceList? Limits { get; init; }
 }
 
 internal sealed class ResourceList
 {
-    public required string Cpu { get; init; }
-    public required string Memory { get; init; }
+    public string? Cpu { get; init; }
+    public string? Memory { get; init; }
 }
 
 internal sealed class Probe
