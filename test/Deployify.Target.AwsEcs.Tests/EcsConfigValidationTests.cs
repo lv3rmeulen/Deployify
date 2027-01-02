@@ -38,5 +38,14 @@ public sealed class EcsConfigValidationTests
         => EcsConfigValidation.Errors(Cfg(cpu: 300)).ShouldHaveSingleItem().ShouldStartWith("ecs.defaultCpu is 300");
 
     [Fact]
+    public void APublicIpOnEc2_IsAnError()
+    {
+        var cfg = Cfg(launchType: EcsLaunchType.Ec2);
+        cfg.AssignPublicIp = true;
+
+        EcsConfigValidation.Errors(cfg).ShouldHaveSingleItem().ShouldStartWith("ecs.assignPublicIp can't be true with the Ec2 launch type");
+    }
+
+    [Fact]
     public void OnEc2_AnyCpuAndMemoryGo() => EcsConfigValidation.Errors(Cfg(300, 700, EcsLaunchType.Ec2)).ShouldBeEmpty();
 }
