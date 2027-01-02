@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Publishing;
 using Deployify.Core.Jobs;
@@ -23,7 +24,7 @@ internal sealed record DeployifyScheduleAnnotation(string Cron) : IResourceAnnot
 
 /// <summary>
 /// Writes what Aspire's manifest leaves out about single resources into the Deployify resource's manifest entry:
-/// their health probes (<c>WithHttpProbe</c>), their replicas (<c>WithReplicas</c>), their schedule and their settings for a target. That way they also reach
+/// their health probes (<c>WithHttpProbe</c>), their replicas (<c>WithReplicas</c>), how they export telemetry (<c>WithOtlpExporter</c>), their schedule and their settings for a target. That way they also reach
 /// Deployify's own CLI, which only sees the manifest.
 /// </summary>
 internal static class DeployifyTargetSettings
@@ -38,6 +39,7 @@ internal static class DeployifyTargetSettings
     {
         var probes = new JsonObject();
         var replicas = new JsonObject();
+        var otlp = new JsonObject();
         var containerApps = new JsonObject();
         var kubernetes = new JsonObject();
         var schedules = new JsonObject();
@@ -53,6 +55,13 @@ internal static class DeployifyTargetSettings
             if (resource.Annotations.OfType<ReplicaAnnotation>().LastOrDefault() is { } count)
             {
                 replicas[resource.Name] = count.Replicas;
+            }
+
+            if (resource.Annotations.OfType<OtlpExporterAnnotation>().LastOrDefault() is { } exporter)
+            {
+                otlp[resource.Name] = exporter.RequiredProtocol is OtlpProtocol.HttpProtobuf or OtlpProtocol.HttpJson
+                    ? DashboardTelemetry.Http
+                    : DashboardTelemetry.Grpc;
             }
 
             if (resource.Annotations.OfType<DeployifyScheduleAnnotation>().LastOrDefault() is { } schedule)
@@ -99,6 +108,11 @@ internal static class DeployifyTargetSettings
         if (replicas.Count > 0)
         {
             all[ResourceReplicas.ManifestKey] = replicas;
+        }
+
+        if (otlp.Count > 0)
+        {
+            all[DashboardTelemetry.ManifestKey] = otlp;
         }
 
         if (schedules.Count > 0)

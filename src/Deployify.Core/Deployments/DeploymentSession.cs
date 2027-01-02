@@ -394,6 +394,7 @@ public sealed record DeploymentSession(
                 .WithDashboardIfEnabled(Config)
                 .WithDaprIfEnabled(Config)
                 .WithTargetSettings()
+                .WithDashboardTelemetry(Config)
                 .WithInferredReferences()
                 .WithJobs(Config);
             Jobs = JobPlan.Build(manifest, Config);

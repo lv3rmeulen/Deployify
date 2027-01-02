@@ -461,9 +461,10 @@ public static class AspireManifestExtensions
         var db = config.Dashboard;
         var env = new Dictionary<string, string>
         {
-            ["DASHBOARD__OTLP__ENDPOINT_URL"] = $"http://0.0.0.0:{db.OtlpPort}",
-            ["DASHBOARD__RESOURCESERVICE__ENDPOINT_URL"] = "http://0.0.0.0:18300",
-            ["DASHBOARD__FRONTEND__ENDPOINT_URL"] = $"http://0.0.0.0:{db.Port}"
+            // What the dashboard listens on. Older images read the DOTNET_ name, newer ones prefer the other.
+            ["ASPNETCORE_URLS"] = $"http://+:{db.Port}",
+            ["ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL"] = $"http://+:{db.OtlpPort}",
+            ["DOTNET_DASHBOARD_OTLP_ENDPOINT_URL"] = $"http://+:{db.OtlpPort}"
         };
         var browserToken = Secrets.Resolve(db.BrowserToken);
         if (browserToken is not null)
@@ -482,7 +483,8 @@ public static class AspireManifestExtensions
                 Bindings = new Dictionary<string, AspireBinding>
                 {
                     ["http"] = new() { Scheme = "http", Protocol = "tcp", ContainerPort = db.Port, IsExternal = true },
-                    ["otlp"] = new() { Scheme = "grpc", Protocol = "tcp", ContainerPort = db.OtlpPort, IsExternal = true }
+                    // Not external: it takes telemetry from anyone who can reach it.
+                    [AspireDashboard.OtlpBinding] = new() { Scheme = "grpc", Protocol = "tcp", ContainerPort = db.OtlpPort }
                 }
             }
         };

@@ -67,7 +67,7 @@ public sealed class DashboardIntegrationTests
 
         var job = await File.ReadAllTextAsync(
             Path.Combine(dir.Path, "deployify-output", "aspire-dashboard.nomad.json"), TestContext.Current.CancellationToken);
-        job.ShouldContain("DASHBOARD__OTLP__ENDPOINT_URL");
+        job.ShouldContain("ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL");
     }
 
     [Fact]
@@ -115,6 +115,50 @@ public sealed class DashboardIntegrationTests
         var yml = await File.ReadAllTextAsync(composePath, TestContext.Current.CancellationToken);
         yml.ShouldContain("aspire-dashboard");
         yml.ShouldContain("mcr.microsoft.com/dotnet/aspire-dashboard");
+    }
+
+    [Fact]
+    public async Task Plan_Compose_SendsTelemetryToTheDashboard_OverTheProjectNetwork()
+    {
+        using var dir = new TempDir();
+        await Harness.WriteComposeStateAsync(dir.Path, deployDashboard: true, ct: TestContext.Current.CancellationToken);
+        await Harness.WriteManifestAsync(dir.Path, ct: TestContext.Current.CancellationToken);
+
+        await Root().InvokeAsync(["plan", "--project-path", dir.Path], TestContext.Current.CancellationToken);
+
+        var yml = await File.ReadAllTextAsync(
+            Path.Combine(dir.Path, "deployify-output", "compose.yml"), TestContext.Current.CancellationToken);
+        yml.ShouldContain("http://aspire-dashboard:18889");
+        yml.ShouldContain("18888:18888/tcp");
+        yml.ShouldNotContain("18889:18889", customMessage: "the OTLP port has no authentication, so it stays off the host");
+    }
+
+    [Fact]
+    public async Task Plan_NomadConsul_SendsTelemetryThroughTheMesh()
+    {
+        using var dir = new TempDir();
+        await Harness.WriteNomadConsulStateAsync(dir.Path, deployDashboard: true, ct: TestContext.Current.CancellationToken);
+        await Harness.WriteManifestAsync(dir.Path, ct: TestContext.Current.CancellationToken);
+
+        await Root().InvokeAsync(["plan", "--project-path", dir.Path], TestContext.Current.CancellationToken);
+
+        var job = await File.ReadAllTextAsync(
+            Path.Combine(dir.Path, "deployify-output", "api.nomad.json"), TestContext.Current.CancellationToken);
+        job.ShouldContain("\"OTEL_EXPORTER_OTLP_ENDPOINT\": \"http://localhost:15");
+    }
+
+    [Fact]
+    public async Task Plan_Nomad_LeavesServicesIndependentOfTheDashboard()
+    {
+        using var dir = new TempDir();
+        await Harness.WriteNomadStateAsync(dir.Path, deployDashboard: true, ct: TestContext.Current.CancellationToken);
+        await Harness.WriteManifestAsync(dir.Path, ct: TestContext.Current.CancellationToken);
+
+        await Root().InvokeAsync(["plan", "--project-path", dir.Path], TestContext.Current.CancellationToken);
+
+        var job = await File.ReadAllTextAsync(
+            Path.Combine(dir.Path, "deployify-output", "api.nomad.json"), TestContext.Current.CancellationToken);
+        job.ShouldNotContain("OTEL_EXPORTER_OTLP_ENDPOINT", customMessage: "a task waits for the services its environment refers to");
     }
 
     // ── NomadConsul target with dashboard ──────────────────────────────────────

@@ -329,6 +329,33 @@ public sealed class AspireDeployPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task OtlpExporters_ReachTheTarget_ThroughTheManifest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await WriteStateAsync(ct);
+        var target = FakeTarget();
+        var builder = CreateBuilder(["--operation", "publish", "--step", "deployify-deploy"]);
+        builder.AddDotnetProject("api", WriteProject("Api"));
+        builder.AddContainer("node", "example/node", "1").WithOtlpExporter();
+        builder.AddContainer("browser", "example/browser", "1").WithOtlpExporter(OtlpProtocol.HttpProtobuf);
+        builder.AddContainer("cache", "redis", "8");
+        builder.AddDeployify(configure: o =>
+        {
+            o.AutoApprove = true;
+            o.ImageTag = "build-42";
+        }).Resource.ConfigureServices = s => s.AddSingleton<IDeploymentTargetFactory>(new DeploymentTargetFactory([target]));
+
+        await RunAsync(builder, ct);
+
+        var manifest = (AspireManifest)target.ReceivedCalls().Single(c => c.GetMethodInfo().Name == "ApplyAsync").GetArguments()[0]!;
+        string? Otlp(string name) => manifest.Resources[name].Annotations?.GetValueOrDefault(TargetSettings.Annotation(DashboardTelemetry.ManifestKey));
+        Otlp("api").ShouldBe("\"grpc\"");
+        Otlp("node").ShouldBe("\"grpc\"");
+        Otlp("browser").ShouldBe("\"http\"");
+        Otlp("cache").ShouldBeNull("it exports nothing");
+    }
+
+    [Fact]
     public async Task AScheduledJob_ReachesTheTarget_AfterTheServices()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -279,7 +279,7 @@ public sealed class DashboardConfig
     /// When set, the dashboard login requires this token.
     /// Maps to DASHBOARD__FRONTEND__AUTHMODE=BrowserToken and
     /// DASHBOARD__FRONTEND__BROWSERTOKEN env vars.
-    /// Leave null to run unauthenticated (suitable for private networks).
+    /// When null, the dashboard makes up a token each time it starts and writes it to its log.
     /// </summary>
     public string? BrowserToken { get; set; }
 
@@ -352,6 +352,9 @@ public static class AspireDashboard
     public const string ResourceName = "aspire-dashboard";
     public const string Image = "mcr.microsoft.com/dotnet/aspire-dashboard";
     public const string ResourceType = "container.v0";
+
+    /// <summary>The name of the binding that takes telemetry (OTLP over gRPC).</summary>
+    public const string OtlpBinding = "otlp";
 }
 
 public sealed class ServiceOverride
