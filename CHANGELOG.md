@@ -1788,6 +1788,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- Host: on Linux, units set `NoNewPrivileges=yes`, so code running in a service can no longer use the deploy user's `sudo` rights
+  to start a unit as root ([#152](https://github.com/lv3rmeulen/Deployify/issues/152)). They also set `ProtectSystem=full` and
+  `PrivateTmp=yes`. **An app that writes to `/usr`, `/boot` or `/etc`, or shares files with other programs through `/tmp`, stops
+  working.** Every service restarts once at its next deploy, because its unit changes.
 - Aspire Dashboard: the port that takes telemetry is no longer an external endpoint
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). It has no authentication, and Docker Compose published it on every
   address of the Docker host. **Anything outside the deployment that sends telemetry to it stops working**; on Compose,
