@@ -29,6 +29,9 @@ Generates ECS task definition JSON files and registers/updates services via the 
 
 - `serviceConnectNamespace` enables ECS Service Connect so services reach each other by name.
   Without it, inter-service URLs can't be resolved on ECS.
+- `defaultDesiredCount` (default `1`) is the number of tasks a new service starts with. A deploy leaves an existing
+  service's count alone, so Application Auto Scaling or a count set by hand stays; a service's own `count` (in
+  `serviceOverrides`) or the AppHost's `WithReplicas` is set on every deploy instead.
 - `waitForStable` (default `true`) makes `apply` wait until each service reaches a steady
   state, so a task that crash-loops is reported as a failure instead of a success.
 - `generateHealthChecks` (default `false`) writes a container health check for each service with a

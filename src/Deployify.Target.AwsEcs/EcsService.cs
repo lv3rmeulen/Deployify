@@ -18,6 +18,13 @@ public sealed class EcsService
 
     public int DesiredCount { get; set; } = 1;
 
+    /// <summary>
+    /// Whether the count comes from the service itself (its <c>count</c> or the AppHost's <c>WithReplicas</c>), so every
+    /// deploy sets it. A count from <c>defaultDesiredCount</c> only goes to a new service: an existing one keeps the count
+    /// autoscaling or somebody gave it.
+    /// </summary>
+    public bool CountIsSet { get; set; }
+
     public int Cpu { get; set; } = 256;
 
     public int Memory { get; set; } = 512;

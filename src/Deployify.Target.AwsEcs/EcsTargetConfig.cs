@@ -49,7 +49,10 @@ public sealed class EcsTargetConfig
     /// <summary>Default memory in MiB for tasks.</summary>
     public int DefaultMemory { get; set; } = 512;
 
-    /// <summary>Default number of desired task instances per service.</summary>
+    /// <summary>
+    /// Number of tasks a new service starts with. An existing service keeps its count (from autoscaling or set by hand);
+    /// a service's own <c>count</c>, or the AppHost's <c>WithReplicas</c>, is set on every deploy instead.
+    /// </summary>
     public int DefaultDesiredCount { get; set; } = 1;
 
     /// <summary>
