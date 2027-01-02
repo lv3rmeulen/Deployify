@@ -228,6 +228,34 @@ public sealed class HostDeploymentTargetTests
     }
 
     [Fact]
+    public async Task Restore_GoesOnToTheOtherHosts_WhenOneFails_AndReportsEveryFailure()
+    {
+        var web01 = new FakeHost("web01");
+        var web02 = new FakeHost("web02");
+        var web03 = new FakeHost("web03");
+        foreach (var h in new[] { web01, web02, web03 })
+        {
+            h.Runs("api", "prod-api", "r1", "fp-r1");
+        }
+
+        var hosts = new Dictionary<string, FakeHost> { ["web01"] = web01, ["web02"] = web02, ["web03"] = web03 };
+        var config = Fixtures.Config(h => h.Hosts = ["web01", "web02", "web03"]);
+        var target = Fixtures.Target(hosts);
+        var output = Fixtures.TempDir();
+        PublishAll(output);
+        var snapshot = await target.CaptureAsync(Fixtures.Manifest(), config, "api", Ct);
+        await target.ApplyServiceAsync(Fixtures.Manifest(), config, output, "api", Ct);
+        web01.Unavailable = "ssh was not found";
+        web02.Releases["prod-api"].Remove("r1"); // pruned since
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => target.RestoreAsync(config, snapshot, Ct));
+
+        web03.Services["prod-api"].Release.ShouldBe("r1"); // the hosts after the failing ones still go back
+        ex.Message.ShouldContain("web01: ssh was not found");
+        ex.Message.ShouldContain("web02: Release r1 is no longer on web02.");
+    }
+
+    [Fact]
     public async Task Restore_RemovesAServiceTheRolloutCreated()
     {
         var web01 = new FakeHost("web01");
