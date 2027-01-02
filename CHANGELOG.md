@@ -544,6 +544,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- **Fly.io, Render, Railway, DigitalOcean and Radius: environments that don't set a name in `TargetConfig` move to their own name**
+  ([#275](https://github.com/lv3rmeulen/Deployify/issues/275)). What they deployed until now is under `production` or
+  `deployify-default`, and the next apply creates everything again next to it, with empty databases. To keep an environment where it is, set
+  `Environment` to `production` (Fly.io, Render, Railway), `AppName` to `deployify-default` (DigitalOcean) or `ApplicationName` to
+  `deployify-default` (Radius) in that one environment before applying. An environment that extends it must set a name of its own.
 - Docker Compose: an environment with `containerRuntime` set to `Podman` is deployed with `podman compose`
   ([#56](https://github.com/lv3rmeulen/Deployify/issues/56)). Before, its images were built with Podman and then deployed with Docker. It
   needs Podman 5.4.0 or later and Docker Compose. **An environment with that setting that runs on Docker today moves to Podman on the next
@@ -630,6 +635,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Plugins get the environment's name, so the Fly.io, Render, Railway, DigitalOcean and Radius targets keep environments apart
+  ([#275](https://github.com/lv3rmeulen/Deployify/issues/275)). The name wasn't part of the plugin protocol, so these targets used
+  `production` (Fly.io, Render, Railway) or `deployify-default` (DigitalOcean, Radius) for every environment that didn't set its own name in
+  `TargetConfig`: environments deployed over each other, and destroying one, a PR environment for example, could delete another's
+  services and data. Paths relative to `deployify-state.json` work in plugins too. This is plugin protocol 1.2; **update both Deployify
+  and the plugins**. A new plugin with an older Deployify stops with an error instead of guessing the name.
 - IIS: a new site that fails to start (its port in use, for example) can be deployed again, destroyed and rolled back
   ([#90](https://github.com/lv3rmeulen/Deployify/issues/90)). Its `deployify.json` marker was only written after a successful start,
   so every later `apply`, `destroy` and rollback refused the site as not deployed by Deployify.

@@ -21,8 +21,9 @@ public static class PluginProtocol
     /// The protocol version this contract describes. Deployify talks to a plugin when the major
     /// versions match; a higher minor version only adds optional methods and fields.
     /// 1.1 added the <c>logs/*</c> methods (capability <see cref="Capabilities.Logs"/>).
+    /// 1.2 added <see cref="TargetRequest.EnvironmentName"/> and <see cref="TargetRequest.StateDirectory"/>.
     /// </summary>
-    public static readonly Version Version = new(1, 1);
+    public static readonly Version Version = new(1, 2);
 
     /// <summary>The executable name prefix Deployify looks for: <c>deployify-target-&lt;id&gt;</c>.</summary>
     public const string ExecutablePrefix = "deployify-target-";

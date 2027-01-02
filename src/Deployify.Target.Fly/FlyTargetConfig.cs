@@ -81,14 +81,17 @@ public sealed class FlyTargetConfig
     public string? DeployifyEnvironment { get; set; }
 
     /// <summary>The environment in names: <see cref="Environment"/>, or the Deployify environment's name.</summary>
+    [JsonIgnore]
     public string EffectiveEnvironment
-        => !string.IsNullOrWhiteSpace(Environment) ? Environment.Trim() : DeployifyEnvironment ?? "production";
+        => !string.IsNullOrWhiteSpace(Environment) ? Environment.Trim() : DeployifyEnvironment ?? throw new MissingEnvironmentNameException("fly.Environment");
 
     /// <summary>The prefix of every name: <see cref="NamePrefix"/>, or <c>{project}-{environment}-</c>.</summary>
+    [JsonIgnore]
     public string EffectivePrefix
         => NamePrefix ?? FlyNames.Clean($"{Project ?? "deployify"}-{EffectiveEnvironment}") + "-";
 
     /// <summary>What Deployify writes into the ownership marker of every app it creates.</summary>
+    [JsonIgnore]
     public string Owner => $"{EffectivePrefix.TrimEnd('-')}";
 
     /// <summary>The Fly app name of an Aspire resource.</summary>

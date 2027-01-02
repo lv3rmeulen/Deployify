@@ -86,7 +86,7 @@ internal sealed class FullTarget : IDeploymentTarget, IRolloutTarget, IResourceL
         ]);
 
     public Task<ServiceSnapshot> CaptureAsync(AspireManifest manifest, EnvironmentConfig config, string service, CancellationToken ct = default)
-        => Task.FromResult(new ServiceSnapshot { ServiceName = service, Existed = true, Revision = "r1", Data = { ["count"] = "2" } });
+        => Task.FromResult(new ServiceSnapshot { ServiceName = service, Existed = true, Revision = "r1", Data = { ["count"] = "2", ["environment"] = config.Name ?? "" } });
 
     public Task<AppliedRevision> ApplyServiceAsync(AspireManifest manifest, EnvironmentConfig config, string outputDirectory, string service, CancellationToken ct = default)
         => Task.FromResult(new AppliedRevision { ServiceName = service, Success = true, Revision = "r2" });
@@ -97,7 +97,10 @@ internal sealed class FullTarget : IDeploymentTarget, IRolloutTarget, IResourceL
             : HealthObservation.Reverted("circuit breaker", "r1"));
 
     public Task<string?> RestoreAsync(EnvironmentConfig config, ServiceSnapshot snapshot, CancellationToken ct = default)
-        => Task.FromResult<string?>($"{snapshot.Revision}+{snapshot.Data["count"]}");
+    {
+        Recorder.Record("restore", config);
+        return Task.FromResult<string?>($"{snapshot.Revision}+{snapshot.Data["count"]}");
+    }
 
     public Task<bool> HasNativeRollbackAsync(EnvironmentConfig config, CancellationToken ct = default)
         => Task.FromResult(true);

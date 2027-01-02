@@ -94,10 +94,12 @@ public sealed class RenderTargetConfig
     public string? DeployifyEnvironment { get; set; }
 
     /// <summary>The Render environment to use: <see cref="Environment"/>, or the Deployify environment's name.</summary>
+    [JsonIgnore]
     public string EffectiveEnvironment
-        => !string.IsNullOrWhiteSpace(Environment) ? Environment.Trim() : DeployifyEnvironment ?? "production";
+        => !string.IsNullOrWhiteSpace(Environment) ? Environment.Trim() : DeployifyEnvironment ?? throw new MissingEnvironmentNameException("render.Environment");
 
     /// <summary>The prefix of every name: <see cref="NamePrefix"/>, or <c>{project}-{environment}-</c>.</summary>
+    [JsonIgnore]
     public string EffectivePrefix
         => NamePrefix ?? RenderNames.Clean($"{Project}-{EffectiveEnvironment}") + "-";
 

@@ -148,6 +148,37 @@ public sealed class RemoteTargetTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task EnvironmentNameAndStateDirectory_ReachTheTarget()
+    {
+        var target = _plugin.Target("full");
+        var config = Config();
+        config.Name = "staging";
+        config.StateDirectory = "/srv/shop";
+
+        // One call of each kind of request; the recorder has the config the target was handed.
+        Func<Task>[] calls =
+        [
+            () => target.PingAsync(config, Ct),
+            () => target.PublishAsync(Manifest, config, "apphost", Ct),
+            () => target.DeleteServiceAsync(config, "api", new DeleteOptions(), Ct)
+        ];
+        foreach (var call in calls)
+        {
+            Recorder.LastConfig = null;
+            await call();
+            Recorder.LastConfig.ShouldNotBeNull();
+            Recorder.LastConfig.Name.ShouldBe("staging");
+            Recorder.LastConfig.StateDirectory.ShouldBe("/srv/shop");
+        }
+
+        // Rollout calls about one service, and restoring a snapshot, have request types of their own.
+        (await target.CaptureAsync(Manifest, config, "api", Ct)).Data["environment"].ShouldBe("staging");
+        (await target.RestoreAsync(config, new ServiceSnapshot { ServiceName = "api", Revision = "r1", Data = { ["count"] = "2" } }, Ct))
+            .ShouldBe("r1+2");
+        Recorder.LastConfig!.Name.ShouldBe("staging");
+    }
+
+    [Fact]
     public async Task RolloutMethods_RoundTrip()
     {
         IRolloutTarget rollout = _plugin.Target("full");

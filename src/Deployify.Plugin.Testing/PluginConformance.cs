@@ -426,7 +426,8 @@ public static class PluginConformance
             await connection.InvokeAsync<object?>(PluginProtocol.Methods.Explain, new TargetRequest
             {
                 TargetId = "deployify-conformance-unknown",
-                Environment = WireMapping.ToWire(config)
+                Environment = WireMapping.ToWire(config),
+                EnvironmentName = config.Name
             }, ct);
             return new("rejects targets it doesn't serve", CheckOutcome.Failed, "a call for an unknown target ID succeeded");
         }
@@ -440,6 +441,9 @@ public static class PluginConformance
     private static EnvironmentConfig WithCanaries(AspireManifest manifest, EnvironmentConfig config)
     {
         var copy = WireMapping.EnvironmentFromWire(WireMapping.ToWire(config));
+        // Deployify always names the environment, so a target may insist on it.
+        copy.Name = config.Name ?? "conformance";
+        copy.StateDirectory = config.StateDirectory;
         foreach (var (name, value) in config.Parameters)
         {
             copy.Parameters[name] = value;

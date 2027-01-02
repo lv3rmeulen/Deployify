@@ -75,6 +75,20 @@ public record TargetRequest
 
     public required JsonElement Environment { get; init; }
 
+    /// <summary>
+    /// The environment's name: its key in <c>deployify-state.json</c>, which <see cref="Environment"/>
+    /// doesn't hold. Since protocol 1.2; null from an older Deployify. A target that names or tags
+    /// what it creates after the environment must not make up a name when this is null: two
+    /// environments would then share it.
+    /// </summary>
+    public string? EnvironmentName { get; init; }
+
+    /// <summary>
+    /// The folder of the <c>deployify-state.json</c> the environment was read from, for paths in it
+    /// that are relative to that file. Since protocol 1.2; null when it wasn't read from a file.
+    /// </summary>
+    public string? StateDirectory { get; init; }
+
     public JsonElement? Manifest { get; init; }
 
     /// <summary>Where generated artifacts are read from and written to.</summary>

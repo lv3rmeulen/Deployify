@@ -67,10 +67,11 @@ public sealed class DoTargetConfig
     public string? DeployifyEnvironment { get; set; }
 
     /// <summary>The app name to use: <see cref="AppName"/>, or one made from the environment's name.</summary>
+    [JsonIgnore]
     public string EffectiveAppName
         => !string.IsNullOrWhiteSpace(AppName)
             ? AppName
-            : Names.Component($"deployify-{DeployifyEnvironment ?? "default"}");
+            : Names.Component($"deployify-{DeployifyEnvironment ?? throw new MissingEnvironmentNameException($"{Key}.{nameof(AppName)}")}");
 
     public static DoTargetConfig From(EnvironmentConfig config)
     {

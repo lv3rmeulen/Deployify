@@ -378,13 +378,14 @@ in [`Deployify.Plugin.Contracts`](https://github.com/lv3rmeulen/Deployify/blob/m
 
 A session:
 
-1. Deployify starts the plugin with `DEPLOYIFY_PLUGIN=1` and `DEPLOYIFY_PLUGIN_PROTOCOL=1.1` set.
+1. Deployify starts the plugin with `DEPLOYIFY_PLUGIN=1` and `DEPLOYIFY_PLUGIN_PROTOCOL=1.2` set.
 2. It sends `initialize` `{ protocolVersion, hostVersion }`. The plugin answers
    `{ protocolVersion, plugin: { name, version }, targets: [{ id, displayName, capabilities, configKey?, configSchema? }] }`.
    The major protocol versions must match; a higher minor version only adds optional things.
 3. Deployify calls target methods, possibly several at once. Each request carries `targetId`,
    `environment` (the environment as it appears in `deployify-state.json`, without
-   `Parameters`), usually `manifest` (Aspire's `manifest.json`), and `outputDirectory` where relevant.
+   `Parameters`), `environmentName` (its key in that file) and `stateDirectory` (the file's folder),
+   usually `manifest` (Aspire's `manifest.json`), and `outputDirectory` where relevant.
 4. It sends a `shutdown` notification and closes stdin. The plugin exits when stdin closes.
 
 | Method | Extra request fields | Result |
@@ -425,6 +426,11 @@ that implements `IServiceLogSource`.
 
 `kind` is one of `added`, `removed`, `changed`, `unchanged`, `unknown`. `state` is one of
 `progressing`, `healthy`, `failed`, `revertedByPlatform`.
+
+`environmentName` and `stateDirectory` came with protocol 1.2, so an older Deployify leaves them
+out. Use `environmentName` in the names or tags of what you deploy, so environments stay apart, and
+return an error when you need it and it isn't there: with a made-up name, two environments would
+share their resources. In .NET they are `EnvironmentConfig.Name` and `StateDirectory`.
 
 The plugin may call Deployify:
 

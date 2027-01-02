@@ -109,6 +109,8 @@ public sealed class RemoteDeploymentTarget
             TargetId = TargetType.Value,
             Manifest = WireMapping.ToWire(manifest),
             Environment = WireMapping.ToWire(config),
+            EnvironmentName = config.Name,
+            StateDirectory = config.StateDirectory,
             AppHostDirectory = appHostDirectory
         }, ct);
     }
@@ -149,6 +151,8 @@ public sealed class RemoteDeploymentTarget
         {
             TargetId = TargetType.Value,
             Environment = WireMapping.ToWire(config),
+            EnvironmentName = config.Name,
+            StateDirectory = config.StateDirectory,
             Snapshot = WireMapping.ToWire(snapshot)
         }, ct);
         return result.Revision;
@@ -195,6 +199,8 @@ public sealed class RemoteDeploymentTarget
         {
             TargetId = TargetType.Value,
             Environment = WireMapping.ToWire(config),
+            EnvironmentName = config.Name,
+            StateDirectory = config.StateDirectory,
             Service = query.Service,
             Tail = query.Tail,
             Since = query.Since,
@@ -308,6 +314,8 @@ public sealed class RemoteDeploymentTarget
             TargetId = TargetType.Value,
             Manifest = manifest is null ? null : WireMapping.ToWire(manifest),
             Environment = WireMapping.ToWire(config),
+            EnvironmentName = config.Name,
+            StateDirectory = config.StateDirectory,
             OutputDirectory = outputDirectory
         }, ct);
     }
@@ -323,6 +331,8 @@ public sealed class RemoteDeploymentTarget
             TargetId = TargetType.Value,
             Manifest = manifest is null ? null : WireMapping.ToWire(manifest),
             Environment = WireMapping.ToWire(config),
+            EnvironmentName = config.Name,
+            StateDirectory = config.StateDirectory,
             OutputDirectory = outputDirectory,
             Service = service,
             Revision = revision
@@ -338,6 +348,8 @@ public sealed class RemoteDeploymentTarget
         {
             TargetId = TargetType.Value,
             Environment = WireMapping.ToWire(config),
+            EnvironmentName = config.Name,
+            StateDirectory = config.StateDirectory,
             Service = service,
             KeepSecrets = options.KeepSecrets,
             RemoveVolumes = options.RemoveVolumes

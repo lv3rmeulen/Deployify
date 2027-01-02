@@ -81,7 +81,7 @@ public sealed class RadiusTargetConfig
     public string EffectiveApplicationName
         => !string.IsNullOrWhiteSpace(ApplicationName)
             ? ApplicationName
-            : Names.Resource($"deployify-{DeployifyEnvironment ?? "default"}");
+            : Names.Resource($"deployify-{DeployifyEnvironment ?? throw new MissingEnvironmentNameException($"{Key}.{nameof(ApplicationName)}")}");
 
     /// <summary>
     /// The <c>-w</c>, <c>-g</c> and (when <paramref name="withEnvironment"/>) <c>-e</c> arguments

@@ -276,6 +276,8 @@ internal sealed class PluginServer(
 
         var manifest = request.Manifest is { } m ? WireMapping.ManifestFromWire(m) : new AspireManifest();
         var config = WireMapping.EnvironmentFromWire(request.Environment);
+        config.Name = request.EnvironmentName;
+        config.StateDirectory = request.StateDirectory;
         config.ParameterSource = new RemoteParameterSource(rpc());
 
         try

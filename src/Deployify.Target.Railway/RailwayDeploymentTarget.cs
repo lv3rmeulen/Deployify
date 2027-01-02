@@ -636,7 +636,7 @@ public sealed partial class RailwayDeploymentTarget(IPublisher publisher, ILogge
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, RailwayTargetScope> _scopes = new(StringComparer.Ordinal);
 
-    private static string ScopeKey(RailwayTargetConfig cfg) => $"{cfg.ProjectId}|{cfg.EffectiveEnvironment}|{cfg.DeployifyEnvironment}";
+    private static string ScopeKey(RailwayTargetConfig cfg) => $"{cfg.ProjectId}|{cfg.Environment?.Trim()}|{cfg.DeployifyEnvironment}";
 
     private void ForgetScope(RailwayTargetConfig cfg) => _scopes.TryRemove(ScopeKey(cfg), out _);
 

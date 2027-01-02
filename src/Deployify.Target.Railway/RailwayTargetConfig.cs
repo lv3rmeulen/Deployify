@@ -81,8 +81,9 @@ public sealed class RailwayTargetConfig
     public string? DeployifyEnvironment { get; set; }
 
     /// <summary>The Railway environment to use: <see cref="Environment"/>, or the Deployify environment's name.</summary>
+    [JsonIgnore]
     public string EffectiveEnvironment
-        => !string.IsNullOrWhiteSpace(Environment) ? Environment.Trim() : DeployifyEnvironment ?? "production";
+        => !string.IsNullOrWhiteSpace(Environment) ? Environment.Trim() : DeployifyEnvironment ?? throw new MissingEnvironmentNameException("railway.Environment");
 
     public static RailwayTargetConfig From(EnvironmentConfig config)
     {
