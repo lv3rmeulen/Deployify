@@ -878,6 +878,12 @@ public sealed class AcaManifestGenerator
             config["ingress"] = ingress;
         }
 
+        // Aspire does the same. The Azure CLI leaves this out; see EnsureDataProtectionAsync.
+        if (app.IsProjectService)
+        {
+            config["runtime"] = new Dictionary<string, object> { ["dotnet"] = new Dictionary<string, object> { ["autoConfigureDataProtection"] = true } };
+        }
+
         // ACR registry credential
         if (acaConfig.AcrLoginServer is not null)
         {

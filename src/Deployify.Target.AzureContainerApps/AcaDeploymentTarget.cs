@@ -352,6 +352,7 @@ public sealed partial class AcaDeploymentTarget(
             }
 
             logger.LogInformation("Deployed Container App '{Name}' → {Id}", app.Name, resourceId);
+            await EnsureDataProtectionAsync(app, specPath, client, ct);
             await RestartForDaprAsync(app, revisionBefore, client, ct);
 
             return new DeploymentResult
