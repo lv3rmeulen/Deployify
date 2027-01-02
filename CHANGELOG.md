@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: on Linux, `destroy` and `apply --prune` stop with the error when a service's unit can't be stopped and disabled, and leave
+  its folder in place ([#108](https://github.com/lv3rmeulen/Deployify/issues/108)). They used to report the unit as removed and
+  delete the folder anyway, while the unit kept running from deleted files.
 <<<<<<< HEAD
 - Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
   ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret

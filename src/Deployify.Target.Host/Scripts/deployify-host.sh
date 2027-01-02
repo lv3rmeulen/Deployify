@@ -290,8 +290,13 @@ delete)
     d="$(service_dir)"
     if [ ! -d "$d" ]; then exit 0; fi
     require_owned
-    as_root systemctl disable --now "$arg_unit.service" >/dev/null 2>&1 || true
-    out removed "systemd unit $arg_unit.service"
+    # Only a unit that is gone may be skipped: one that can't be stopped would keep running from
+    # deleted files, with its link in /etc/systemd/system pointing at nothing.
+    if [ "$(systemctl show -p LoadState --value "$arg_unit.service" 2>/dev/null || true)" = loaded ]; then
+        as_root systemctl disable --now "$arg_unit.service" >/dev/null ||
+            fail "Could not stop and disable $arg_unit.service on $HOSTNAME_, so $d was left in place."
+        out removed "systemd unit $arg_unit.service"
+    fi
     as_root systemctl daemon-reload || true
     as_root systemctl reset-failed "$arg_unit.service" >/dev/null 2>&1 || true
     rm -rf -- "${d:?}"

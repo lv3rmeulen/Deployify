@@ -46,7 +46,9 @@ public sealed class LinuxScriptTests : IDisposable
             echo active > "$state/$u.active"
             echo "$(readlink "$(dirname "$(readlink "$DEPLOYIFY_UNIT_DIR/$1")")/current")" > "$state/$u.started" ;;
           is-active) u="${1%.service}"; s="$(cat "$state/$u.active" 2>/dev/null || echo inactive)"; echo "$s"; [ "$s" = active ] ;;
-          disable) [ "$1" = --now ] && shift; u="${1%.service}"; rm -f "$DEPLOYIFY_UNIT_DIR/$1"; echo inactive > "$state/$u.active" ;;
+          disable) [ "$1" = --now ] && shift; u="${1%.service}"
+            [ -f "$state/$u.nodisable" ] && { echo "Failed to disable unit: Access denied" >&2; exit 1; }
+            rm -f "$DEPLOYIFY_UNIT_DIR/$1"; echo inactive > "$state/$u.active" ;;
           show)
             unit=""; props=(); value=no
             while [ $# -gt 0 ]; do
@@ -261,6 +263,33 @@ public sealed class LinuxScriptTests : IDisposable
         Directory.Exists(ServiceDir).ShouldBeFalse();
         File.Exists(Path.Combine(UnitDir, "deployify-prod-api.service")).ShouldBeFalse();
         (await Host().DeleteAsync(ServiceRef.Of(Api), Ct)).ShouldBeEmpty(); // already gone
+    }
+
+    [Fact]
+    public async Task Delete_LeavesTheFolder_WhenTheUnitCantBeDisabled()
+    {
+        RequireLinux();
+        await Host().ApplyAsync(Release("aaaa"), Ct);
+        File.WriteAllText(Path.Combine(State, "deployify-prod-api.nodisable"), "");
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Host().DeleteAsync(ServiceRef.Of(Api), Ct));
+
+        ex.Message.ShouldContain("Could not stop and disable deployify-prod-api.service");
+        ex.Message.ShouldContain("Access denied");
+        Directory.Exists(ServiceDir).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Delete_RemovesTheFolder_OfAUnitThatIsAlreadyGone()
+    {
+        RequireLinux();
+        await Host().ApplyAsync(Release("aaaa"), Ct);
+        File.Delete(Path.Combine(UnitDir, "deployify-prod-api.service"));
+
+        var removed = await Host().DeleteAsync(ServiceRef.Of(Api), Ct);
+
+        removed.ShouldBe([$"folder {ServiceDir}"]);
+        Directory.Exists(ServiceDir).ShouldBeFalse();
     }
 
     [Fact]
