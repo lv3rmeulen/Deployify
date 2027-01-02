@@ -292,6 +292,7 @@ public sealed partial class EcsDeploymentTarget(
             if (waitForStable)
             {
                 await client.WaitForStableAsync(svc.Name, ct);
+                await EnsureRunsRevisionAsync(client, svc.Name, taskDefArn, ct);
             }
 
             return (new DeploymentResult
@@ -311,6 +312,27 @@ public sealed partial class EcsDeploymentTarget(
                 Error = ex.Message
             }, taskDefArn);
         }
+    }
+
+    /// <summary>
+    /// After <c>services-stable</c>: throws unless the service settled on <paramref name="taskDefArn"/>. A service the
+    /// circuit breaker rolled back (or that another deploy replaced) is stable too, on another revision.
+    /// </summary>
+    private static async Task EnsureRunsRevisionAsync(EcsCliClient client, string service, string taskDefArn, CancellationToken ct)
+    {
+        var status = await client.DescribeServiceAsync(service, ct);
+        var primary = status?.Deployments.FirstOrDefault(d => d.Status == "PRIMARY");
+        var running = primary?.TaskDefinition ?? status?.TaskDefinition;
+        if (running is null || running == taskDefArn)
+        {
+            return;
+        }
+
+        var ours = status!.Deployments.FirstOrDefault(d => d.TaskDefinition == taskDefArn);
+        var why = ours?.RolloutStateReason is { Length: > 0 } reason ? $": {reason}" : ".";
+        throw new InvalidOperationException(
+            $"ECS went back to {EcsRolloutHealth.Short(running)} instead of running {EcsRolloutHealth.Short(taskDefArn)}{why} " +
+            "Check the new tasks' logs (deployify logs) for why they failed.");
     }
 
     /// <summary>

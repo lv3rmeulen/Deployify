@@ -753,6 +753,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `uri`), on every target. Before, a password with a character such as `@`, `/` or `+` broke variables like `DB_URI`;
   the passwords Aspire generates can have them. Connection strings without a URI weren't affected. The next apply
   corrects such a variable. On DigitalOcean and Railway, a password the platform fills in itself isn't encoded.
+- AWS ECS: `apply` no longer reports a deploy as a success after ECS rolled it back
+  ([#120](https://github.com/lv3rmeulen/Deployify/issues/120)). When the new tasks kept failing, the deployment circuit breaker went
+  back to the previous task definition, the service settled on it, and `waitForStable` passed. `apply`, `ci` and `aspire deploy` now
+  check which revision the service settled on, and fail with ECS's reason when it isn't the new one.
 - Railway: a `HealthCheckPath` now reaches the app. Railway sends the check to the port in `PORT`, which nothing set, so
   an app that listened on another port never passed it. Deployify sets `PORT` to the service's HTTP port when it has a
   health check, unless the AppHost already sets it.
