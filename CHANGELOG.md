@@ -950,6 +950,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - In `deployify dashboard`, a canary's pods are shown under the canary (`<service>-canary`) rather than under
   the service, so a crashing canary no longer makes the service look unhealthy. The logs of each cover its
   own pods only; the canary's used to be empty.
+- AWS ECS: canary, linear and blue-green deployments get the deployment circuit breaker too
+  ([#132](https://github.com/lv3rmeulen/Deployify/issues/132)). It was only sent with rolling updates, while Deployify's health gate
+  still left the rollback to ECS, so **a failing canary could end up with nobody rolling it back**. With
+  `deploymentCircuitBreaker: false`, the health gate now rolls back itself, whatever the strategy.
 - With `kubernetes.namespace`, `deployify dashboard` listed the cluster-internal URLs of every service in the
   namespace on each one. A Deployment now has only those of the Services that lead to its pods, which also
   keeps a blue-green preview's URL off the running version.

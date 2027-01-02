@@ -599,7 +599,8 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
     /// <summary>
     /// <c>--deployment-configuration</c> for a service: ECS's own canary, linear or blue-green
-    /// strategy, or a rolling update with the circuit breaker (which ECS only allows for rolling).
+    /// strategy, or a rolling update, each with the circuit breaker unless it's turned off, so
+    /// ECS rolls back a deployment whose tasks keep failing whatever the strategy.
     /// A service going back to rolling gets <c>strategy=ROLLING</c>. A service whose strategy
     /// isn't known (a restore) keeps the strategy it has.
     /// </summary>
@@ -626,7 +627,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
         if (desired.IsProgressive)
         {
-            return ["--deployment-configuration", EcsStrategies.Shorthand(desired)];
+            return CircuitBreakerArgs([EcsStrategies.Shorthand(desired)]);
         }
 
         return CircuitBreakerArgs(liveIsRolling ? [] : ["strategy=ROLLING"]);
