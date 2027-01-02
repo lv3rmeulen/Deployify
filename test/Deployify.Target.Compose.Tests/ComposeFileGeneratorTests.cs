@@ -303,6 +303,61 @@ public sealed class ComposeFileGeneratorTests
         published["pg-public"].ShouldBe("5432:5432/tcp");
     }
 
+    private async Task<string> MergedWithCountAsync(AspireManifest manifest, string service, int count, ComposeTargetConfig cfg)
+    {
+        var config = Fixtures.ComposeConfig();
+        config.ServiceOverrides[service] = new ServiceOverride { Count = count };
+        using var dir = new TempDir();
+        var svcs = await _sut.GenerateAsync(manifest, config, cfg, TestContext.Current.CancellationToken);
+        return await File.ReadAllTextAsync(await _sut.WriteMergedFileAsync(svcs, dir.Path, cfg, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>Before, the count was read and shown by explain, but Compose always ran one container (#14).</summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(0)]
+    public async Task TheCount_IsWrittenAsReplicas(int count)
+        => (await MergedWithCountAsync(Containers(("worker", Tcp(9000))), "worker", count, Cfg()))
+            .ShouldContain($"deploy:\n      replicas: {count}");
+
+    [Fact]
+    public async Task ACountOfOne_WritesNoDeploySection()
+        => (await MergedWithCountAsync(Containers(("worker", Tcp(9000))), "worker", 1, Cfg())).ShouldNotContain("deploy:");
+
+    [Fact]
+    public async Task ACountAboveOne_WithAPublishedPort_IsRefused()
+    {
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
+            MergedWithCountAsync(Containers(("web", Tcp(8080, external: true))), "web", 2, Cfg()));
+
+        ex.Message.ShouldContain("web has a count of 2, but publishes 8080/tcp on the Docker host");
+    }
+
+    [Fact]
+    public async Task ACountAboveOne_WithADaprSidecar_IsRefused()
+    {
+        var manifest = Containers(("worker", Tcp(9000)));
+        manifest.Resources["worker"].Annotations = new() { ["dapr/enabled"] = "true" };
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => MergedWithCountAsync(manifest, "worker", 2, Cfg()));
+
+        ex.Message.ShouldContain("Dapr sidecar");
+    }
+
+    /// <summary>With the dev profile, a container with a Dapr sidecar started without it (#13).</summary>
+    [Fact]
+    public async Task ADaprSidecar_IsInItsAppsProfiles()
+    {
+        var manifest = Containers(("cache", Tcp(6379)));
+        manifest.Resources["cache"].Annotations = new() { ["dapr/enabled"] = "true" };
+        using var dir = new TempDir();
+        var cfg = Cfg(profiles: true);
+        var svcs = await _sut.GenerateAsync(manifest, Fixtures.ComposeConfig(), cfg, TestContext.Current.CancellationToken);
+        var yaml = await File.ReadAllTextAsync(await _sut.WriteMergedFileAsync(svcs, dir.Path, cfg, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+
+        yaml.Split("cache-dapr:")[1].ShouldContain("profiles:\n      - dev\n      - prod");
+    }
+
     [Fact]
     public async Task Explain_SaysWhichPortsArePublished()
     {
@@ -328,15 +383,21 @@ public sealed class ComposeFileGeneratorTests
         (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldNotContain("healthcheck:");
     }
 
+    /// <summary>
+    /// A per-service file can't name services it doesn't define: docker compose config refuses it, so validate
+    /// failed for every service with a dependency (#15). The merged file, which apply uses, keeps them.
+    /// </summary>
     [Fact]
-    public async Task WriteServiceFile_ContainsDependsOn_WhenDepsExist()
+    public async Task Dependencies_AreInTheMergedFile_NotInPerServiceFiles()
     {
         using var dir = new TempDir();
         var cfg = Cfg();
         var svcs = await _sut.GenerateAsync(Fixtures.SimpleManifest(), Fixtures.ComposeConfig(), cfg, TestContext.Current.CancellationToken);
         var worker = svcs.Single(s => s.Name == "worker");
         var path = await _sut.WriteServiceFileAsync(worker, dir.Path, cfg, TestContext.Current.CancellationToken);
-        (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldContain("depends_on:");
+        (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ShouldNotContain("depends_on:");
+        var merged = await File.ReadAllTextAsync(await _sut.WriteMergedFileAsync(svcs, dir.Path, cfg, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+        merged.Split("\n  worker:")[1].ShouldContain("depends_on:\n      api:");
     }
 
     [Fact]

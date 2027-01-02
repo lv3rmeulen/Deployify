@@ -26,6 +26,7 @@ internal sealed class ComposeFileNetworks
 internal sealed class ComposeServiceDefinition
 {
     public required Quoted Image { get; init; }
+    public List<string>? Entrypoint { get; init; }
     public List<string>? Command { get; init; }
     public required string Restart { get; init; }
     public List<string>? Profiles { get; init; }
@@ -34,6 +35,9 @@ internal sealed class ComposeServiceDefinition
     public Dictionary<string, Quoted>? Environment { get; init; }
     /// <summary>Short-syntax strings from the target config, and <see cref="ComposeMountDefinition"/>s from the AppHost.</summary>
     public List<object>? Volumes { get; init; }
+    /// <summary>Only <c>replicas</c>, and only when a service runs other than one container.</summary>
+    public ComposeDeploy? Deploy { get; init; }
+
     public ComposeHealthcheck? Healthcheck { get; init; }
     public string? NetworkMode { get; init; }
     public List<string>? Networks { get; init; }
@@ -51,6 +55,11 @@ internal sealed class ComposeMountDefinition
     public required string Source { get; init; }
     public required string Target { get; init; }
     public bool? ReadOnly { get; init; }
+}
+
+internal sealed class ComposeDeploy
+{
+    public required int Replicas { get; init; }
 }
 
 internal sealed class ComposeHealthcheck

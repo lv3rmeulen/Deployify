@@ -12,6 +12,9 @@ namespace Deployify.Target.Compose;
 /// Wraps the Docker Compose CLI.
 /// Tries "docker compose" (plugin) first, falls back to "docker-compose" (standalone).
 /// </summary>
+/// <summary>What <c>docker compose up --dry-run</c> said (<paramref name="Output"/>), or why it said nothing (<paramref name="Problem"/>).</summary>
+public sealed record ComposeDryRun(string? Output, string? Problem);
+
 public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IProcessRunner? runner = null)
 {
     private readonly IProcessRunner _runner = runner ?? ProcessRunner.Default;
@@ -28,25 +31,49 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     public static async Task<bool> IsAvailableAsync(IProcessRunner runner, CancellationToken ct = default)
         => await DetectCliAsync(runner, ct) is not null;
 
-    /// <summary>Returns a description of which CLI will be used, or null if none found.</summary>
-    public static Task<string?> DetectCliAsync(CancellationToken ct = default)
+    /// <summary>The Compose CLI that will be used, with its version, or null if none is found.</summary>
+    public static Task<ComposeCli?> DetectCliAsync(CancellationToken ct = default)
         => DetectCliAsync(ProcessRunner.Default, ct);
 
-    /// <summary>Returns a description of which CLI will be used, or null if none found.</summary>
-    public static async Task<string?> DetectCliAsync(IProcessRunner runner, CancellationToken ct = default)
+    /// <summary>
+    /// The Compose CLI that will be used, with its version: the <c>docker compose</c> plugin, else a
+    /// standalone <c>docker-compose</c>. Null if neither is found.
+    /// </summary>
+    public static async Task<ComposeCli?> DetectCliAsync(IProcessRunner runner, CancellationToken ct = default)
     {
-        if (await runner.IsAvailableAsync("docker", ["compose", "version"], ct: ct))
+        if (await ProbeAsync(runner, "docker", ["compose", "version", "--short"], ct) is { } plugin)
         {
-            return "docker compose (plugin)";
+            return new ComposeCli("docker", IsPlugin: true, ComposeCli.ParseVersion(plugin));
         }
 
-        if (await runner.IsAvailableAsync("docker-compose", ["--version"], ct: ct))
+        if (await ProbeAsync(runner, "docker-compose", ["version", "--short"], ct) is { } standalone)
         {
-            return "docker-compose (standalone)";
+            return new ComposeCli("docker-compose", IsPlugin: false, ComposeCli.ParseVersion(standalone));
         }
 
         return null;
     }
+
+    /// <summary>The probe's output when it ran and succeeded, else null.</summary>
+    private static async Task<string?> ProbeAsync(IProcessRunner runner, string fileName, string[] args, CancellationToken ct)
+    {
+        try
+        {
+            var result = await runner.RunAsync(new ProcessSpec(fileName, args) { Timeout = TimeSpan.FromSeconds(30) }, ct);
+            return result.Ok ? result.Stdout : null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is ToolNotFoundException or TimeoutException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Problems already logged in this process, so each shows once per run.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> s_warned = new();
 
     // ── Core operations ───────────────────────────────────────────────────────
 
@@ -85,20 +112,6 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         return (result.ExitCode == 0, result.ExitCode == 0 ? result.Stdout : result.Stderr);
     }
 
-    /// <summary>Brings down the project, removing containers (but not volumes).</summary>
-    public async Task<(bool Ok, string Output)> DownAsync(
-        string composeFilePath, bool removeVolumes = false, CancellationToken ct = default)
-    {
-        var args = new List<string> { "-p", config.ProjectName, "-f", composeFilePath, "down" };
-        if (removeVolumes)
-        {
-            args.Add("-v");
-        }
-
-        var result = await RunAsync(args, ct);
-        return (result.ExitCode == 0, result.ExitCode == 0 ? result.Stdout : result.Stderr);
-    }
-
     /// <summary>Returns running service names under the project.</summary>
     public async Task<IReadOnlyList<string>> GetRunningServicesAsync(
         string composeFilePath, CancellationToken ct = default)
@@ -128,23 +141,25 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     }
 
     /// <summary>
-    /// Returns a human-readable list of what "up" would change.
-    /// Uses "docker compose up --dry-run" (available in Compose v2.18+).
-    /// Returns null when dry-run is not supported.
+    /// What "up" would change, from "docker compose up --dry-run" (Compose 2.18 or later): its output,
+    /// or, when it gives none, why: no dry-run in this Compose, or the error the dry run stopped with.
     /// </summary>
-    public async Task<string?> DryRunUpAsync(
+    public async Task<ComposeDryRun> DryRunUpAsync(
         string composeFilePath, IEnumerable<string>? profiles = null, CancellationToken ct = default)
     {
         var args = new List<string> { "-p", config.ProjectName };
         args.AddRange(ProfileArgs(profiles));
         args.AddRange(["-f", composeFilePath, "up", "-d", "--dry-run"]);
         var result = await RunAsync(args, ct);
-        if (result.ExitCode == 0 || result.Stdout.Contains("DRY-RUN", StringComparison.OrdinalIgnoreCase))
+        var output = (result.Stdout.Trim() + "\n" + result.Stderr.Trim()).Trim();
+        if (result.ExitCode == 0 || result.Stdout.Contains("DRY-RUN", StringComparison.Ordinal))
         {
-            return result.Stdout.Trim() + result.Stderr.Trim();
+            return new ComposeDryRun(output, null);
         }
 
-        return null;
+        return new ComposeDryRun(null, result.Stderr.Contains("unknown flag", StringComparison.OrdinalIgnoreCase)
+            ? "this docker compose has no 'up --dry-run' (needs Compose 2.18+)"
+            : $"docker compose up --dry-run failed: {result.ErrorOrOutput.Trim()}");
     }
 
     /// <summary>
@@ -376,11 +391,12 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
 
     /// <summary>
     /// Brings up one service from the given compose files without touching its dependencies
-    /// (<c>up -d --no-deps service</c>).
+    /// (<c>up -d --no-deps service</c>); with <paramref name="forceRecreate"/>, recreates it even when
+    /// its configuration is unchanged.
     /// </summary>
     public async Task<(bool Ok, string Output)> UpServiceAsync(
         IReadOnlyList<string> composeFiles, string service, IEnumerable<string>? profiles = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool forceRecreate = false)
     {
         var args = new List<string> { "-p", config.ProjectName };
         args.AddRange(ProfileArgs(profiles));
@@ -389,7 +405,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             args.AddRange(["-f", file]);
         }
 
-        args.AddRange(["up", "-d", "--no-deps", service]);
+        args.AddRange(forceRecreate ? ["up", "-d", "--no-deps", "--force-recreate", service] : ["up", "-d", "--no-deps", service]);
         var result = await RunAsync(args, ct);
         return (result.ExitCode == 0, result.ExitCode == 0 ? result.Stdout : result.Stderr);
     }
@@ -435,11 +451,13 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     /// Names of the services that have containers in this project, running or not. Throws when
     /// the Docker daemon can't be asked.
     /// </summary>
-    public async Task<IReadOnlyList<string>> GetProjectServicesAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> GetProjectServicesAsync(CancellationToken ct = default, bool servicesOnly = false)
     {
+        // With servicesOnly, the containers of "docker compose run" (run-once jobs) are left out.
+        string[] oneOff = servicesOnly ? ["--filter", "label=com.docker.compose.oneoff=False"] : [];
         var ps = await RunDockerAsync(
         [
-            "ps", "-a", "--filter", $"label=com.docker.compose.project={config.ProjectName}",
+            "ps", "-a", "--filter", $"label=com.docker.compose.project={config.ProjectName}", .. oneOff,
             "--format", "{{.Label \"com.docker.compose.service\"}}"
         ], ct);
         if (!ps.Ok)
@@ -533,23 +551,15 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             return;
         }
 
-        if (await _runner.IsAvailableAsync("docker", ["compose", "version"], ct: ct))
+        var cli = await DetectCliAsync(_runner, ct) ?? throw new InvalidOperationException(
+            "Neither 'docker compose' nor 'docker-compose' found on PATH. " +
+            "Install Docker Desktop or the Compose plugin.");
+        _resolvedBinary = cli.FileName;
+        _usePlugin = cli.IsPlugin;
+        logger.LogDebug("Using {Cli}.", cli.Description);
+        foreach (var warning in cli.Warnings().Where(w => s_warned.TryAdd(w, true)))
         {
-            _resolvedBinary = "docker";
-            _usePlugin = true;
-            logger.LogDebug("Using Docker Compose plugin (docker compose).");
-        }
-        else if (await _runner.IsAvailableAsync("docker-compose", ["--version"], ct: ct))
-        {
-            _resolvedBinary = "docker-compose";
-            _usePlugin = false;
-            logger.LogDebug("Using Docker Compose standalone (docker-compose).");
-        }
-        else
-        {
-            throw new InvalidOperationException(
-                "Neither 'docker compose' nor 'docker-compose' found on PATH. " +
-                "Install Docker Desktop or the Compose plugin.");
+            logger.LogWarning("{Warning}", warning);
         }
     }
 

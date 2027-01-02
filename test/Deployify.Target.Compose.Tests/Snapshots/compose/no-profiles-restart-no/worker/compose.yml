@@ -9,9 +9,6 @@ services:
       - cache:/var/cache/worker
     networks:
       - shop
-    depends_on:
-      api:
-        condition: service_started
 
 volumes:
   cache:

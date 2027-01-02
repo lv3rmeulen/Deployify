@@ -575,8 +575,47 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - Kubernetes manifests and Compose files are written from typed models. The objects are
   unchanged; a few values are quoted differently.
 
+### Deprecated
+
+- `compose.outputPath`, which was never used: the compose files go to the environment's `outputPath`. A value other than
+  the default logs a warning ([#22](https://github.com/lv3rmeulen/Deployify/issues/22)).
+- Docker Compose v1 (the standalone, Python `docker-compose`, end of life since 2023) on the Compose target. It still runs,
+  with a warning, and support for it goes away in a later release: it has no `up --dry-run` and no `!override`, so plan
+  can't tell what changes and a rollback fails. Install the Docker Compose plugin, 2.24.4 or later
+  ([#20](https://github.com/lv3rmeulen/Deployify/issues/20)). A standalone Compose v2 binary is fine.
+- `compose.generateMergedFile`. It is ignored now: apply, health-gated rollouts and run-once jobs all need the merged
+  `compose.yml`, so it is always written, and setting the option to `false` logs a warning. It goes away in a later release.
+
 ### Fixed
 
+- Docker Compose: a container's arguments (`WithArgs`) and entrypoint (`WithEntrypoint`) from the AppHost are its
+  `command` and `entrypoint` ([#23](https://github.com/lv3rmeulen/Deployify/issues/23)). Before, they were dropped, and the
+  container started with the image's defaults. An argument with a secret parameter is a `${...}` reference, filled from
+  the `.env` file next to the compose file.
+- Docker Compose: a Compose too old for what Deployify needs now says so, once per run and in `deployify ping`
+  ([#20](https://github.com/lv3rmeulen/Deployify/issues/20)): before 2.18, plan can't tell what changes; before 2.24.4, a
+  rollback that restores a service's environment fails. Before, those failed with errors that didn't point at the cause.
+- Docker Compose: a `compose.projectName` Compose refuses (capitals, dots, spaces) stops the run before Compose runs, with
+  a valid name to use instead ([#18](https://github.com/lv3rmeulen/Deployify/issues/18)). `deployify init` suggests a valid
+  name made from the environment's (`Staging` becomes `staging`), and fixes up one typed with other characters.
+- Docker Compose: plan and diff see every container of the project, not only running ones
+  ([#17](https://github.com/lv3rmeulen/Deployify/issues/17)). A stopped or crashed service showed as new; it now shows as
+  changed ("not running"), since apply starts it. A stopped service no longer in the AppHost now shows as removed. When
+  `docker compose up --dry-run` fails, plan shows Compose's error; before, any failure read "needs Compose 2.18+".
+- Docker Compose: `generateMergedFile: false` no longer makes apply fail with "compose.yml not found"
+  ([#16](https://github.com/lv3rmeulen/Deployify/issues/16)). The merged file is always written; see **Deprecated**.
+- Docker Compose: `deployify validate` no longer fails for every service that has a dependency
+  ([#15](https://github.com/lv3rmeulen/Deployify/issues/15)). A per-service compose file named the services it depends on,
+  which are in other files, and Compose refuses a file that names a service it doesn't define. Per-service files now leave
+  `depends_on` out; the merged file, which apply uses, keeps it.
+- Docker Compose: a service's `count` runs that many containers (`deploy.replicas`)
+  ([#14](https://github.com/lv3rmeulen/Deployify/issues/14)). Before, Compose always ran one, while `explain` showed the
+  count. A count above 1 stops plan for a service that publishes a port on the Docker host, or has a Dapr sidecar: only one
+  container can have a host port, and a sidecar shares one container's network. A count of 0 stops the service.
+- Docker Compose: a Dapr sidecar is recreated with its app during a health-gated rollout and its rollback
+  ([#13](https://github.com/lv3rmeulen/Deployify/issues/13)). The sidecar shares the network of the container it started
+  with, so once the app was replaced on its own, the sidecar and the app couldn't reach each other. A sidecar is now also
+  in its app's Compose profiles: with the `dev` profile, a container started without its sidecar.
 - Docker Compose: a health-gated rollout that changed only a service's config or secrets, and failed, now rolls back its
   environment ([#12](https://github.com/lv3rmeulen/Deployify/issues/12)). The image stays the same in such a rollout, and
   the rollback stopped there, leaving the new environment live.
@@ -1462,6 +1501,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- Docker Compose: the `.env` files that hold secrets are owner-only from the moment they exist
+  ([#19](https://github.com/lv3rmeulen/Deployify/issues/19)); before, a file was written first and restricted afterward,
+  so others could read it in between. The files of a service no longer in the AppHost, with its secrets, are now
+  deleted, and so is an `.env` file nothing uses any more (after switching `generateEnvFile`, say). The same goes for
+  the rollback files that hold a service's environment.
 - Docker Compose publishes only the endpoints the AppHost marks external (`WithExternalHttpEndpoints()`, `isExternal: true`)
   on the Docker host. Before, it published every endpoint on every address, a database's too, and Docker's own firewall
   rules put them past a host firewall such as ufw. **The next apply takes the other ports off the host**: services still

@@ -35,6 +35,20 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         EnvironmentConfig config,
         ComposeTargetConfig composeConfig, CancellationToken ct = default)
     {
+        if (!composeConfig.GenerateMergedFile && _warned.Add("generateMergedFile"))
+        {
+            logger?.LogWarning(
+                "compose.generateMergedFile is deprecated and ignored: apply, rollouts and jobs all need the merged compose.yml, " +
+                "so it is always written. Remove the setting; it goes away in a later release.");
+        }
+
+        if (composeConfig.OutputPath != ComposeTargetConfig.DefaultOutputPath && _warned.Add("outputPath"))
+        {
+            logger?.LogWarning(
+                "compose.outputPath is deprecated and not used: the compose files go to the environment's outputPath. " +
+                "Remove the setting, or set outputPath on the environment instead; it goes away in a later release.");
+        }
+
         var services = new List<ComposeService>();
         var ports = ServicePorts.Assign(manifest, composeConfig.BasePort);
 
@@ -123,6 +137,24 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
                 svc.DaprVersion = config.Dapr.DaprVersion;
             }
 
+            // The container's entrypoint and arguments from the AppHost (WithEntrypoint, WithArgs).
+            if (resource.ExtensionData is { } ext)
+            {
+                if (ext.TryGetValue("entrypoint", out var entrypoint) && entrypoint.ValueKind == System.Text.Json.JsonValueKind.String &&
+                    entrypoint.GetString() is { Length: > 0 } command)
+                {
+                    svc.Entrypoint = await resolver.Expressions.ResolveAsync(command, ct);
+                }
+
+                if (ext.TryGetValue("args", out var args) && args.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    foreach (var arg in args.EnumerateArray().Where(a => a.ValueKind == System.Text.Json.JsonValueKind.String))
+                    {
+                        svc.Args.Add(await resolver.Expressions.ResolveAsync(arg.GetString()!, ct));
+                    }
+                }
+            }
+
             // The AppHost's volumes and bind mounts. compose.volumes only declares volumes (and their
             // drivers); a service mounts one through compose.bindMounts ("data:/app/data").
             svc.Mounts.AddRange(ComposeVolumes.Read(name, resource));
@@ -141,6 +173,7 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
             services.Add(svc);
         }
 
+        CheckReplicas(services, composeConfig);
         AssignHostPorts(services, composeConfig);
         Unresolved = [.. resolver.Unresolved];
         return services;
@@ -163,17 +196,27 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         await File.WriteAllTextAsync(path, yaml, s_utf8NoBom, ct);
         svc.ComposeFilePath = path;
 
+        // Compose reads the .env file next to a compose file to fill in ${...}. Secret arguments always
+        // need theirs; secret env values only when env is inline.
+        var argumentVariables = ArgumentVariables([svc]);
         if (composeConfig.GenerateEnvFile && HasEnv(svc))
         {
+            // The service's env file is that same .env: its arguments' parameters go in it too.
             var envPath = Path.Combine(dir, ".env");
-            await WriteEnvFileAsync(svc, envPath, ct);
+            await WriteEnvFileAsync(svc, envPath, argumentVariables, ct);
             svc.EnvFilePath = envPath;
         }
-        else if (!composeConfig.GenerateEnvFile && svc.SecretEnv.Count > 0)
+        else if ((!composeConfig.GenerateEnvFile && svc.SecretEnv.Count > 0) || argumentVariables.Count > 0)
         {
-            // Inline env: secrets appear in compose.yml as ${Parameters__x}; Compose reads the
-            // values from the .env file next to the compose file.
-            await WriteInterpolationEnvFileAsync(Path.Combine(dir, ".env"), InterpolationVariables([svc]), ct);
+            // Secrets appear in compose.yml as ${Parameters__x}; Compose reads the values from the .env
+            // file next to the compose file.
+            var variables = composeConfig.GenerateEnvFile ? argumentVariables : Merge(InterpolationVariables([svc]), argumentVariables);
+            await WriteInterpolationEnvFileAsync(Path.Combine(dir, ".env"), variables, ct);
+        }
+        else
+        {
+            // No env file any more (the secrets went, or env is inline now): don't leave the old one behind.
+            DeleteIfGenerated(Path.Combine(dir, ".env"), GeneratedMarker);
         }
 
         return path;
@@ -189,11 +232,21 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         var path = Path.Combine(outputDirectory, "compose.yml");
         await File.WriteAllTextAsync(path, yaml, s_utf8NoBom, ct);
 
-        var variables = InterpolationVariables(services);
-        if (!composeConfig.GenerateEnvFile && variables.Count > 0)
+        // No service reads this .env as its env file: it only fills in compose.yml's ${...}.
+        var variables = composeConfig.GenerateEnvFile
+            ? ArgumentVariables(services)
+            : Merge(InterpolationVariables(services), ArgumentVariables(services));
+        if (variables.Count > 0)
         {
             await WriteInterpolationEnvFileAsync(Path.Combine(outputDirectory, ".env"), variables, ct);
         }
+        else
+        {
+            DeleteIfGenerated(Path.Combine(outputDirectory, ".env"), GeneratedMarker);
+        }
+
+        // The merged file names every service: files of the ones no longer in the AppHost can go.
+        RemoveStaleServiceFiles(services, outputDirectory);
 
         return path;
     }
@@ -203,7 +256,9 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
     private static string RenderServiceFile(ComposeService svc, ComposeTargetConfig cfg)
     {
         var services = new Dictionary<string, ComposeServiceDefinition>(StringComparer.Ordinal);
-        AddService(services, svc, cfg, envFileRef: "./.env");
+        // No depends_on: the services it names are in other files, and Compose refuses a file that names
+        // a service it doesn't define. The merged file, which apply uses, has them.
+        AddService(services, svc, cfg, envFileRef: "./.env", withDependencies: false);
 
         // Declare the named volumes this service uses.
         var volumes = ComposeVolumes.Declared([svc], cfg).ToDictionary(v => v.Key, v => Volume(v.Value), StringComparer.Ordinal);
@@ -285,7 +340,7 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
     private static ComposeVolumeDefinition? Volume(string? driver) => driver is null ? null : new ComposeVolumeDefinition { Driver = driver };
 
     private static void AddService(
-        Dictionary<string, ComposeServiceDefinition> services, ComposeService svc, ComposeTargetConfig cfg, string envFileRef)
+        Dictionary<string, ComposeServiceDefinition> services, ComposeService svc, ComposeTargetConfig cfg, string envFileRef, bool withDependencies = true)
     {
         Dictionary<string, Quoted>? environment = null;
         if (HasEnv(svc) && !cfg.GenerateEnvFile)
@@ -306,6 +361,8 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         services[svc.Name] = new ComposeServiceDefinition
         {
             Image = ImageReference.Format(svc.Image!, svc.ImageTag),
+            Entrypoint = svc.Entrypoint is { } entrypoint ? [Argument(entrypoint)] : null,
+            Command = svc.Args.Count > 0 ? [.. svc.Args.Select(Argument)] : null,
             Restart = svc.RestartPolicy,
             Profiles = svc.Profiles.Count > 0 ? [.. svc.Profiles] : null,
             Ports = svc.Ports.Select(p => PortMapping(p, cfg)).OfType<string>().Select(m => new Quoted(m)).ToList() is { Count: > 0 } published
@@ -324,11 +381,12 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
                     .. svc.BindMounts
                 ]
                 : null,
+            Deploy = svc.Replicas == 1 ? null : new ComposeDeploy { Replicas = svc.Replicas },
             Healthcheck = Healthcheck(svc),
             Networks = [cfg.ProjectName],
             // Wait for the container to start. (A service_healthy condition would need an
             // in-container healthcheck command, which most images can't run.)
-            DependsOn = svc.DependsOn.Count > 0
+            DependsOn = withDependencies && svc.DependsOn.Count > 0
                 ? svc.DependsOn.ToDictionary(d => d, _ => new ComposeDependency { Condition = "service_started" }, StringComparer.Ordinal)
                 : null
         };
@@ -357,8 +415,43 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         };
     }
 
+    /// <summary>
+    /// The variables that secret arguments and a secret entrypoint refer to as <c>${…}</c>, with their values.
+    /// An argument without a secret is written as it is.
+    /// </summary>
+    public static SortedDictionary<string, string> ArgumentVariables(IEnumerable<ComposeService> services)
+    {
+        var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var part in services
+                     .SelectMany(s => s.Args.Append(s.Entrypoint).OfType<ResolvedValue>())
+                     .Where(v => v.IsSecret)
+                     .SelectMany(v => v.Parameters))
+        {
+            result[ResolvedEnvironment.VariableName(part)] = part.Value;
+        }
+
+        return result;
+    }
+
+    private static SortedDictionary<string, string> Merge(SortedDictionary<string, string> a, SortedDictionary<string, string> b)
+    {
+        var merged = new SortedDictionary<string, string>(a, StringComparer.Ordinal);
+        foreach (var (k, v) in b)
+        {
+            merged[k] = v;
+        }
+
+        return merged;
+    }
+
+    /// <summary>An argument as the compose file has it: a secret one refers to its parameters as <c>${…}</c>.</summary>
+    private static string Argument(ResolvedValue value)
+        => value.IsSecret
+            ? value.Render(p => "${" + ResolvedEnvironment.VariableName(p) + "}", text: EscapeInterpolation)
+            : EscapeInterpolation(value.ToString());
+
     private static async Task WriteEnvFileAsync(
-        ComposeService svc, string path, CancellationToken ct)
+        ComposeService svc, string path, IReadOnlyDictionary<string, string> argumentVariables, CancellationToken ct)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"# .env for {svc.Name} — generated by deployify");
@@ -372,6 +465,17 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         foreach (var (k, v) in svc.SecretEnv)
         {
             sb.AppendLine($"{k}={EscapeEnvValue(v.ToString())}");
+        }
+
+        if (argumentVariables.Count > 0)
+        {
+            // Compose reads this file to fill in the arguments' ${...} too.
+            sb.AppendLine();
+            sb.AppendLine("# Secret parameters the arguments refer to");
+            foreach (var (k, v) in argumentVariables)
+            {
+                sb.AppendLine($"{k}={EscapeEnvValue(v)}");
+            }
         }
 
         await WriteSecretFileAsync(path, sb.ToString(), ct);
@@ -407,19 +511,107 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         await WriteSecretFileAsync(path, sb.ToString(), ct);
     }
 
-    /// <summary>Writes a file that may hold secrets, readable by the owner only on Unix.</summary>
-    private static async Task WriteSecretFileAsync(string path, string content, CancellationToken ct)
+    private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+    /// <summary>
+    /// Writes a file that may hold secrets, readable by the owner only on Unix. A new file is created with
+    /// that mode, and an existing one gets it before it is written, so the secrets are never readable by
+    /// others, not even between writing and restricting the file.
+    /// </summary>
+    internal static async Task WriteSecretFileAsync(string path, string content, CancellationToken ct)
     {
-        await File.WriteAllTextAsync(path, content, s_utf8NoBom, ct);
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            await File.WriteAllTextAsync(path, content, s_utf8NoBom, ct);
+            return;
+        }
+
+        if (File.Exists(path))
+        {
+            File.SetUnixFileMode(path, OwnerOnly);
+        }
+
+        var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, UnixCreateMode = OwnerOnly };
+        await using var stream = new FileStream(path, options);
+        await using var writer = new StreamWriter(stream, s_utf8NoBom);
+        await writer.WriteAsync(content.AsMemory(), ct);
+    }
+
+    /// <summary>The first line of every .env file Deployify writes contains this; a file without it isn't touched.</summary>
+    private const string GeneratedMarker = "generated by deployify";
+
+    /// <summary>The first line of every per-service compose file Deployify writes.</summary>
+    private const string ServiceFileHeader = "# Generated by deployify — service:";
+
+    /// <summary>Deletes <paramref name="path"/> when it is a file Deployify wrote (its first line says so).</summary>
+    private static void DeleteIfGenerated(string path, string marker)
+    {
+        if (File.Exists(path) && File.ReadLines(path).FirstOrDefault() is { } first &&
+            first.Contains(marker, StringComparison.Ordinal))
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// Removes the files of services that are no longer generated: a folder of the output directory whose
+    /// <c>compose.yml</c> Deployify wrote for a service not in <paramref name="services"/> loses that file
+    /// and its <c>.env</c>, which can hold the service's secrets, and the folder goes when it is then empty.
+    /// Run-once jobs write theirs again when they run. Folders Deployify didn't write are left alone.
+    /// </summary>
+    internal static void RemoveStaleServiceFiles(IReadOnlyList<ComposeService> services, string outputDirectory)
+    {
+        if (!Directory.Exists(outputDirectory))
+        {
+            return;
+        }
+
+        var current = services.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var dir in Directory.EnumerateDirectories(outputDirectory))
+        {
+            var name = Path.GetFileName(dir);
+            var compose = Path.Combine(dir, "compose.yml");
+            if (name.StartsWith('.') || current.Contains(name) || !File.Exists(compose) ||
+                File.ReadLines(compose).FirstOrDefault()?.StartsWith(ServiceFileHeader, StringComparison.Ordinal) != true)
+            {
+                continue;
+            }
+
+            DeleteIfGenerated(Path.Combine(dir, ".env"), GeneratedMarker);
+            File.Delete(compose);
+            if (!Directory.EnumerateFileSystemEntries(dir).Any())
+            {
+                Directory.Delete(dir);
+            }
         }
     }
 
     private static bool HasEnv(ComposeService svc) => svc.Env.Count > 0 || svc.SecretEnv.Count > 0;
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Refuses a <c>count</c> Compose can't run: every container of a service would publish the same host
+    /// port, and a Dapr sidecar shares the network of one container only. A count of 0 stops the service.
+    /// </summary>
+    internal static void CheckReplicas(IReadOnlyList<ComposeService> services, ComposeTargetConfig cfg)
+    {
+        foreach (var svc in services.Where(s => s.Replicas > 1))
+        {
+            if (svc.Ports.FirstOrDefault(p => PortMapping(p, cfg) is not null) is { } port)
+            {
+                throw new InvalidOperationException(
+                    $"{svc.Name} has a count of {svc.Replicas}, but publishes {port.ContainerPort}/{port.Protocol} on the Docker host, " +
+                    "where only one container can have a port. Use a count of 1, or publish no port (services reach it by name).");
+            }
+
+            if (svc.DaprEnabled)
+            {
+                throw new InvalidOperationException(
+                    $"{svc.Name} has a count of {svc.Replicas} and a Dapr sidecar, which shares the network of one container only. Use a count of 1.");
+            }
+        }
+    }
 
     /// <summary>
     /// Gives every published port a host port of its own. Containers listen on their own ports, so two
@@ -533,7 +725,8 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
             Image = $"{DaprConstants.SidecarImage}:{svc.DaprVersion}",
             Command = command,
             Restart = svc.RestartPolicy,
-            Profiles = cfg.GenerateProfiles ? ["prod"] : null,
+            // Wherever its app runs: a sidecar without its app can't start, and an app without its sidecar has no Dapr.
+            Profiles = svc.Profiles.Count > 0 ? [.. svc.Profiles] : null,
             NetworkMode = $"service:{svc.Name}",
             DependsOn = new List<string> { svc.Name }
         };

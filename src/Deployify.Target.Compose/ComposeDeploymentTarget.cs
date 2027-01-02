@@ -60,9 +60,14 @@ public sealed partial class ComposeDeploymentTarget(
     public async Task<(bool Ok, string? Error)> PingAsync(
         EnvironmentConfig config, CancellationToken ct = default)
     {
-        if (!await CliAvailableAsync(ct))
+        if (await ComposeRunner.DetectCliAsync(Processes, ct) is not { } cli)
         {
             return (false, "Neither 'docker compose' nor 'docker-compose' found on PATH.");
+        }
+
+        foreach (var warning in cli.Warnings())
+        {
+            logger.LogWarning("{Warning}", warning);
         }
 
         var cfg = GetConfig(config);
@@ -87,10 +92,7 @@ public sealed partial class ComposeDeploymentTarget(
             paths.Add(await _generator.WriteServiceFileAsync(svc, outputDirectory, cfg, ct));
         }
 
-        if (cfg.GenerateMergedFile)
-        {
-            paths.Add(await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct));
-        }
+        paths.Add(await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct));
 
         return paths;
     }
@@ -131,24 +133,21 @@ public sealed partial class ComposeDeploymentTarget(
             }
         }
 
-        // Also validate the merged file
-        if (cfg.GenerateMergedFile)
+        // Also validate the merged file, which apply uses
+        var mergedPath = await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct);
+        if (runner is not null)
         {
-            var mergedPath = await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct);
-            if (runner is not null)
+            var (ok, output) = await runner.ValidateAsync(mergedPath, ct);
+            results.Add(new ValidationResult
             {
-                var (ok, output) = await runner.ValidateAsync(mergedPath, ct);
-                results.Add(new ValidationResult
-                {
-                    ArtifactName = mergedPath,
-                    Errors = ok ? [] : [output]
-                });
-            }
-            else
-            {
-                results.Add(new ValidationResult { ArtifactName = mergedPath, Errors = [] });
-                logger.LogWarning("docker compose not found — skipping config validation.");
-            }
+                ArtifactName = mergedPath,
+                Errors = ok ? [] : [output]
+            });
+        }
+        else
+        {
+            results.Add(new ValidationResult { ArtifactName = mergedPath, Errors = [] });
+            logger.LogWarning("docker compose not found — skipping config validation.");
         }
 
         return results;
@@ -183,10 +182,7 @@ public sealed partial class ComposeDeploymentTarget(
             await _generator.WriteServiceFileAsync(svc, outputDirectory, cfg, ct);
         }
 
-        if (cfg.GenerateMergedFile)
-        {
-            await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct);
-        }
+        await _generator.WriteMergedFileAsync(services, outputDirectory, cfg, ct);
 
         var desired = services.Select(s => s.Name).ToHashSet();
         var mergedPath = Path.Combine(outputDirectory, "compose.yml");
@@ -197,13 +193,17 @@ public sealed partial class ComposeDeploymentTarget(
 
         if (!File.Exists(mergedPath))
         {
-            return Unknown(desired, "there is no compose.yml to compare (generateMergedFile is off)");
+            return Unknown(desired, "there is no compose.yml to compare");
         }
 
         var runner = Runner(cfg);
+        // Every service with a container in the project, running or not (by Compose's labels, so
+        // services no longer in the file are seen too), and the ones that run.
+        IReadOnlyList<string> existing;
         IReadOnlyList<string> running;
         try
         {
+            existing = await runner.GetProjectServicesAsync(ct, servicesOnly: true);
             running = await runner.GetRunningServicesAsync(mergedPath, ct);
         }
         catch (InvalidOperationException ex)
@@ -217,28 +217,29 @@ public sealed partial class ComposeDeploymentTarget(
         var dryRun = await runner.DryRunUpAsync(mergedPath, cfg.GenerateProfiles ? ["prod"] : null, ct);
 
         // Dapr sidecars run as "<service>-dapr"; they belong to their service.
-        var runningSet = running
-            .Where(r => !(r.EndsWith("-dapr", StringComparison.Ordinal) && desired.Contains(r[..^5])))
-            .ToHashSet();
+        bool IsSidecar(string s) => s.EndsWith("-dapr", StringComparison.Ordinal) && desired.Contains(s[..^5]);
+        var existingSet = existing.Where(s => !IsSidecar(s)).ToHashSet();
+        var runningSet = running.ToHashSet();
 
         var entries = new List<DiffEntry>();
         foreach (var name in desired)
         {
-            if (!runningSet.Contains(name))
+            if (!existingSet.Contains(name))
             {
                 entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Added });
             }
-            else if (dryRun is null)
+            else if (dryRun.Output is null)
             {
-                entries.Add(new DiffEntry
-                {
-                    ServiceName = name, Kind = DiffKind.Unknown,
-                    Reason = "this docker compose has no 'up --dry-run' (needs Compose 2.18+)"
-                });
+                entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Unknown, Reason = dryRun.Problem });
             }
-            else if (WouldRecreate(dryRun, cfg.ProjectName, name))
+            else if (WouldRecreate(dryRun.Output, cfg.ProjectName, name))
             {
                 entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Changed, Field = "config" });
+            }
+            else if (!runningSet.Contains(name))
+            {
+                // Stopped or crashed: apply starts it again.
+                entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Changed, Field = "state", Reason = "not running" });
             }
             else
             {
@@ -246,7 +247,7 @@ public sealed partial class ComposeDeploymentTarget(
             }
         }
 
-        foreach (var name in runningSet.Except(desired))
+        foreach (var name in existingSet.Except(desired).Order(StringComparer.Ordinal))
         {
             entries.Add(new DiffEntry { ServiceName = name, Kind = DiffKind.Removed });
         }
@@ -451,14 +452,8 @@ public sealed partial class ComposeDeploymentTarget(
         }
     }
 
-    private static async Task WriteOwnerOnlyAsync(string path, string content, CancellationToken ct)
-    {
-        await File.WriteAllTextAsync(path, content, ct);
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
-    }
+    private static Task WriteOwnerOnlyAsync(string path, string content, CancellationToken ct)
+        => ComposeFileGenerator.WriteSecretFileAsync(path, content, ct);
 
     public async Task<AppliedRevision> ApplyServiceAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, string service,
@@ -482,6 +477,12 @@ public sealed partial class ComposeDeploymentTarget(
         if (!ok)
         {
             return new AppliedRevision { ServiceName = service, Success = false, Error = output.Trim() };
+        }
+
+        if (manifest.Resources.TryGetValue(service, out var resource) && resource.HasDaprSidecar &&
+            await RecreateSidecarAsync(runner, [mergedPath], service, cfg, ct) is { } sidecarError)
+        {
+            return new AppliedRevision { ServiceName = service, Success = false, Error = sidecarError };
         }
 
         var containers = await runner.GetServiceContainersAsync(service, ct);
@@ -560,6 +561,12 @@ public sealed partial class ComposeDeploymentTarget(
                 $"Could not bring {service} back up on {ComposeRolloutHealth.Short(previous)}: {output.Trim()}");
         }
 
+        if ((await runner.GetServiceContainersAsync(SidecarName(service), ct)).Count > 0 &&
+            await RecreateSidecarAsync(runner, [.. files, overridePath], service, cfg, ct) is { } sidecarError)
+        {
+            throw new InvalidOperationException($"Brought {service} back up, but not its Dapr sidecar: {sidecarError}");
+        }
+
         logger.LogInformation("Brought {Name} back up on image {Image}.", service, previous);
         return previous; // image IDs are immutable: wait for this very one
     }
@@ -570,6 +577,21 @@ public sealed partial class ComposeDeploymentTarget(
     /// </summary>
     internal static bool SameEnvironment(IReadOnlyList<string>? current, IReadOnlyList<string>? saved)
         => saved is null || (current is not null && current.ToHashSet(StringComparer.Ordinal).SetEquals(saved));
+
+    private static string SidecarName(string service) => $"{service}-dapr";
+
+    /// <summary>
+    /// Recreates a service's Dapr sidecar after the service was brought up on its own. The sidecar shares
+    /// the service's network namespace (<c>network_mode: service:...</c>), which belongs to the container
+    /// it started with: once that container is replaced, the sidecar can't reach the new one. Its own
+    /// configuration is unchanged, so only <c>--force-recreate</c> replaces it. Returns the error, or null.
+    /// </summary>
+    private static async Task<string?> RecreateSidecarAsync(
+        ComposeRunner runner, IReadOnlyList<string> files, string service, ComposeTargetConfig cfg, CancellationToken ct)
+    {
+        var (ok, output) = await runner.UpServiceAsync(files, SidecarName(service), Profiles(cfg), ct, forceRecreate: true);
+        return ok ? null : output.Trim();
+    }
 
     public Task<bool> HasNativeRollbackAsync(EnvironmentConfig config, CancellationToken ct = default)
         => Task.FromResult(false);
@@ -744,11 +766,12 @@ public sealed partial class ComposeDeploymentTarget(
 
     private static ComposeTargetConfig GetConfig(EnvironmentConfig config)
     {
-        if (config.TargetConfig.TryGetValue("compose", out var raw) && raw is JsonElement el)
-        {
-            return el.Deserialize<ComposeTargetConfig>(TargetConfigJsonOptions.Default) ?? new ComposeTargetConfig();
-        }
+        var cfg = config.TargetConfig.TryGetValue("compose", out var raw) && raw is JsonElement el
+            ? el.Deserialize<ComposeTargetConfig>(TargetConfigJsonOptions.Default) ?? new ComposeTargetConfig()
+            : new ComposeTargetConfig();
 
-        return new ComposeTargetConfig();
+        // Before anything runs Compose, which would refuse it with a less helpful message.
+        ComposeProjectName.EnsureValid(cfg.ProjectName);
+        return cfg;
     }
 }

@@ -34,7 +34,15 @@ internal sealed class ComposeInitFlow : ITargetInitFlow
     public async Task<Dictionary<string, object?>> PromptAsync(DeploymentTargetType target, InitContext context, CancellationToken ct)
     {
         AnsiConsole.MarkupLine("[dim]Docker Compose settings:[/]");
-        var project = await ConsolePrompts.AskAsync("Project name:", context.EnvironmentName, ct);
+        // The environment's name can have capitals or dots, which Compose refuses in a project name.
+        var project = await ConsolePrompts.AskAsync("Project name:", ComposeProjectName.Normalize(context.EnvironmentName), ct);
+        if (!ComposeProjectName.IsValid(project))
+        {
+            var normalized = ComposeProjectName.Normalize(project);
+            AnsiConsole.MarkupLineInterpolated(
+                $"[dim]Using '{normalized}': Compose project names are lowercase letters, digits, '-' and '_'.[/]");
+            project = normalized;
+        }
         var restart = await ConsolePrompts.AskAsync("Restart policy:", "unless-stopped", ct);
         return Config(project, restart);
     }

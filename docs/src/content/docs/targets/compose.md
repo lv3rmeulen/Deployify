@@ -5,23 +5,66 @@ description: "Deploying an Aspire app to Docker Compose with Deployify."
 
 Target ID: `Compose`
 
-Generates a `docker-compose.yml` (and optionally a merged override file and `.env`). Applies via `docker compose up`.
+Runs the app on one Docker host with Docker Compose. Deployify writes the compose files, then runs
+`docker compose up` with them. It needs the Docker Compose plugin, 2.24.4 or later; Compose v1 is deprecated
+and support for it goes away in a later release.
+
+## Files
+
+The files go to the environment's output folder (`outputPath` on the environment, `deployify-output` next to
+the AppHost by default):
+
+| File | What it is |
+| --- | --- |
+| `compose.yml` | Every service, with dependencies. `apply`, rollouts and rollbacks run it. |
+| `<service>/compose.yml` | One service, without its dependencies. Run-once jobs run theirs. |
+| `<service>/.env` | The service's environment variables, secrets included (with `generateEnvFile`). |
+| `.env` | The secret parameters `compose.yml` refers to as `${...}` (without `generateEnvFile`). |
+| `.deployify-rollback/` | Each service's environment before a rollout, so a rollback can restore it. |
+
+The `.env` files and the rollback files hold secrets: on Linux and macOS, only their owner can read them.
+Files of a service that's no longer in the AppHost are deleted. Don't commit any of them.
+
+## Settings
 
 ```json
 "targetConfig": {
   "compose": {
-    "projectName": "myapp",
+    "projectName": "shop",
     "restartPolicy": "unless-stopped",
-    "generateProfiles": false,
-    "generateEnvFile": false,
-    "generateMergedFile": true,
+    "generateEnvFile": true,
+    "generateProfiles": true,
     "generateHealthChecks": false,
-    "publishInternalPorts": false
+    "publishInternalPorts": false,
+    "basePort": 8080,
+    "volumes": { "uploads": "local" },
+    "bindMounts": { "api": [ "uploads:/app/uploads" ] }
   }
 }
 ```
 
+| Key | Default | What it does |
+| --- | --- | --- |
+| `projectName` | `deployify` | The Compose project, and the name of its network. Lowercase letters, digits, `-` and `_`, starting with a letter or digit. |
+| `restartPolicy` | `unless-stopped` | Compose's `restart` for every service. |
+| `generateEnvFile` | `true` | Environment variables in `<service>/.env`. With `false`, they're in `compose.yml`, and secrets are `${...}` references filled from `.env`. |
+| `generateProfiles` | `true` | Compose profiles: your own code (projects, Dockerfile builds) in `prod`; containers in `dev` and `prod`. Deployify runs `prod`. |
+| `generateHealthChecks` | `false` | A healthcheck for each service with a health probe; see below. |
+| `publishInternalPorts` | `false` | Also publish endpoints that aren't external, on `127.0.0.1` only; see [Ports](#ports). |
+| `basePort` | `8080` | The first port given to an endpoint that has none in the AppHost. |
+| `volumes` | none | More named volumes, with their driver; see [Volumes](#volumes). |
+| `bindMounts` | none | More mounts per service, in Compose's short syntax; see [Volumes](#volumes). |
+| `generateMergedFile` | `true` | Deprecated and ignored: `compose.yml` is always written. |
+| `outputPath` | | Deprecated and not used: files go to the environment's `outputPath`. |
+
 Init flags: `--compose-project`, `--compose-restart`
+
+A container's arguments (`WithArgs`) and entrypoint (`WithEntrypoint`) are its `command` and `entrypoint`. An argument
+with a secret parameter is a `${...}` reference, filled from the `.env` file next to the compose file; with
+`generateEnvFile`, that is the service's own `.env`, so the container also gets the parameter as `Parameters__<name>`.
+
+A service's `count` runs that many containers. A count above 1 isn't possible for a service that publishes a port
+on the host or has a Dapr sidecar.
 
 `generateHealthChecks` writes a healthcheck for each service with a [health probe](/Deployify/guides/health-probes/) in the
 AppHost. It is off by default: Compose runs the check inside the container, so the image needs a shell. .NET's
@@ -88,3 +131,16 @@ Plan stops when a service would start on a new, empty volume while a container o
 path somewhere else. A database deployed with a Deployify version before this one kept its data in the image's own,
 unnamed volume, for example. The message gives the commands that copy the data into the new volume, or that create it
 empty on purpose. Once the volume exists, plan goes on, and the next apply moves the service onto it.
+
+## Run-once jobs
+
+A [run-once job](/Deployify/guides/jobs/) runs with `docker compose run --rm` from its own compose file, on the
+project's network, with the environment and secrets a service of that name would get. It reaches the services
+by name, and its container is removed when it finishes.
+
+## Logs, destroy and prune
+
+`deployify logs` reads `docker logs` of the service's containers, found by Compose's labels: the running ones,
+or the most recent one when none runs. `destroy` removes the project's containers and its network, and with
+`--volumes` the volumes Compose made for the project. Images stay in the local image store. `prune` removes the
+containers of services that are no longer in the AppHost.

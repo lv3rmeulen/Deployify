@@ -27,6 +27,15 @@ public sealed class ComposeService
     /// </summary>
     public Dictionary<string, ResolvedValue> SecretEnv { get; set; } = [];
 
+    /// <summary>
+    /// The container's arguments from the AppHost (<c>WithArgs</c>), resolved. One that contains a secret
+    /// parameter is written as a <c>${...}</c> reference, filled from a <c>.env</c> file.
+    /// </summary>
+    public List<ResolvedValue> Args { get; set; } = [];
+
+    /// <summary>The container's entrypoint from the AppHost (<c>WithEntrypoint</c>), or null for the image's.</summary>
+    public ResolvedValue? Entrypoint { get; set; }
+
     public List<ComposePort> Ports { get; set; } = [];
 
     public List<string> DependsOn { get; set; } = [];
