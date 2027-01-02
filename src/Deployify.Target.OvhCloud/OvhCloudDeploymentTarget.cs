@@ -29,8 +29,12 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
     private readonly ILogger _logger;
     private readonly HttpMessageHandler? _apiHandler;
 
-    /// <summary>Kubeconfig paths already fetched in this process, by project and cluster.</summary>
-    private readonly Dictionary<string, string> _connected = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Kubeconfigs already fetched in this process, by project, cluster and the file each was
+    /// written to. Two environments on one cluster with different ovhcloud.kubeconfigPath values
+    /// each get their own file, rather than the second being handed a path that was never written.
+    /// </summary>
+    private readonly HashSet<string> _connected = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _connectLock = new(1, 1);
 
     /// <summary>Does the cluster work once it has been reached.</summary>
@@ -129,8 +133,8 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
         await _connectLock.WaitAsync(ct);
         try
         {
-            var key = $"{projectId}/{ovh.ClusterId}";
-            if (!_connected.ContainsKey(key))
+            var key = $"{projectId}/{ovh.ClusterId}|{path}";
+            if (!_connected.Contains(key))
             {
                 using var api = Api(ovh);
                 var cluster = new OvhKubernetesCluster(api, projectId, ovh.ClusterId);
@@ -140,7 +144,7 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
                 await cluster.WriteKubeconfigAsync(path, ct);
                 _logger.LogInformation("Connected to OVHcloud cluster {Name} ({Region}, Kubernetes {Version}).",
                     info.Name, info.Region, info.Version ?? "?");
-                _connected[key] = path;
+                _connected.Add(key);
             }
         }
         finally

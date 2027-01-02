@@ -613,6 +613,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- OVHcloud: two environments on one cluster with different `ovhcloud.kubeconfigPath` values, run in one process (`drift`
+  across environments, `env expire`), each get the kubeconfig they ask for ([#82](https://github.com/lv3rmeulen/Deployify/issues/82)).
+  Before, the second was handed a file that wasn't written in that run: missing, or left over from an earlier one.
 - Azure Container Apps: a job from Aspire's own `PublishAsScheduledAzureContainerAppJob` was deployed as a service, which started
   over each time it ended ([#42](https://github.com/lv3rmeulen/Deployify/issues/42)). It is now a scheduled job with that schedule. **One that is
   started by hand (`PublishAsAzureContainerAppJob`) stops plan and apply** until the environment says when it runs, unless a
