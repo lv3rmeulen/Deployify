@@ -80,6 +80,13 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   environment and wins. An empty CPU or memory limit, for one service or in `kubernetes.cpuLimit` for all, now leaves
   it out. Until now all services had one size. See
   [settings per service](https://lv3rmeulen.github.io/Deployify/targets/kubernetes/#settings-per-service).
+- Autoscaling on Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux ([#40](https://github.com/lv3rmeulen/Deployify/issues/40)).
+  `k8s.Autoscaling = new() { MinReplicas = 2, MaxReplicas = 10, CpuUtilization = 70 }` in `WithDeployifyKubernetes`, or
+  `autoscaling` in `kubernetes.services.{service}`, generates a HorizontalPodAutoscaler that goes by CPU, memory or both.
+  The Deployment then has no replica count, so an apply keeps the pods the autoscaler chose and plan, diff and drift checks
+  don't report them. Rollouts, rollbacks, Argo Rollouts and Flagger work with the live number. Until now every service ran a
+  fixed number of pods, and each apply put it back. See
+  [autoscaling](https://lv3rmeulen.github.io/Deployify/targets/kubernetes/#autoscaling).
 - CPU, memory, replicas and any other property of a single Azure Container App. In the AppHost,
   `WithDeployifyContainerApp(app => { app.Cpu = 1; app.Ingress["stickySessions"] = …; })` (Deployify.Hosting)
   lays settings over the generated app: health probes, custom domains, scale rules, sidecars, workload

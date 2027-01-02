@@ -765,4 +765,23 @@ public sealed class HelmDeploymentTargetTests
     [Fact]
     public void TheTarget_IsHelm()
         => Target(Helm()).TargetType.ShouldBe(DeploymentTargetType.Helm);
+
+    [Fact]
+    public async Task TheFirstAutoscaledUpgrade_PutsThePodsBack_ThatHelmTookAway()
+    {
+        static string Pods(int replicas) => "{\"metadata\":{\"name\":\"api\",\"generation\":7},\"spec\":{\"replicas\":" + replicas + ",\"template\":{}},\"status\":{}}";
+        var fake = Helm();
+        // Without spec.replicas in the new chart, Helm's merge removes it, and the cluster fills in 1.
+        fake.When(c => c.FileName == "kubectl" && c.Args.Contains("get") && c.Args.Contains("deployment"),
+            _ => Ok(Pods(fake.Calls.Any(c => c.FileName == "helm" && c.Args.Contains("upgrade")) ? 1 : 5)));
+        using var dir = new TempDir();
+        var target = Target(fake);
+        var config = Fixtures.Config().WithAutoscaling("api");
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        var applied = await target.ApplyServiceAsync(Fixtures.Manifest(), config, dir.Path, "api", Ct);
+
+        fake.Single("scale", "deployment/api").Args.ShouldContain("--replicas=5");
+        applied.Revision!.ShouldStartWith("7@");
+    }
 }

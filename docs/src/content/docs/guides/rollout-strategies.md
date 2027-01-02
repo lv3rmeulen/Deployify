@@ -184,12 +184,14 @@ service's Service as `activeService` and a committed `<service>-preview` Service
 `previewService`, with `autoPromotionSeconds` from `previewPause` and `scaleDownDelaySeconds` from
 `scaleDownDelay`. The service's Argo CD Application gets `ignoreDifferences` for the Deployment's
 replicas and the Services' selectors (with `RespectIgnoreDifferences=true`), so self-heal doesn't
-undo what Argo Rollouts changes. Argo Rollouts must be installed in the cluster.
+undo what Argo Rollouts changes. An [autoscaled](/Deployify/targets/kubernetes/#autoscaling) service's
+autoscaler scales the Rollout. Argo Rollouts must be installed in the cluster.
 
 **Flux (Flagger).** For a service with a strategy, Deployify commits a Flagger `Canary`
 (`canary.yaml`). The service's own Service is left out of the tree, because Flagger creates
 `<service>`, `<service>-primary` and `<service>-canary` itself. The Deployment's replica count
-moves to a HorizontalPodAutoscaler pinned at that count, which Flagger copies for the primary.
+moves to a HorizontalPodAutoscaler pinned at that count, which Flagger copies for the primary. An
+[autoscaled](/Deployify/targets/kubernetes/#autoscaling) service keeps its own autoscaler, which Flagger copies.
 Canary steps become `stepWeights`; Flagger waits the same `interval` after every step, so all
 steps need the same pause. Canary weights need a provider that routes traffic: set
 `targetConfig.flux.flagger.provider` (`nginx`, `istio`, `linkerd`, `gatewayapi:v1`, …; not `gatewayapi` together with

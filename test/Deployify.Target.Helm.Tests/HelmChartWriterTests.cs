@@ -395,4 +395,21 @@ public sealed class HelmChartWriterTests
 
         KubernetesManifestGenerator.Render(svc).Select(f => f.FileName).ShouldBe(["namespace.yaml", "configmap.yaml", "deployment.yaml", "service.yaml"]);
     }
+
+    [Fact]
+    public async Task AnAutoscaledServicesChart_HasTheLeastAndMostPodsInItsValues()
+    {
+        using var dir = await GenerateAsync(Fixtures.Config().WithAutoscaling("api"));
+
+        var values = dir.Read("helm", "api", "values.yaml");
+        values.ShouldContain("autoscaling:\n  minReplicas: 2\n  maxReplicas: 10\n");
+        values.ShouldNotContain("replicaCount");
+        dir.Read("helm", "api", "templates", "deployment.yaml").ShouldNotContain("replicas:");
+        var hpa = dir.Read("helm", "api", "templates", "hpa.yaml");
+        hpa.ShouldContain("namespace: {{ .Release.Namespace }}");
+        hpa.ShouldContain("minReplicas: {{ .Values.autoscaling.minReplicas }}");
+        hpa.ShouldContain("maxReplicas: {{ .Values.autoscaling.maxReplicas }}");
+        hpa.ShouldContain("averageUtilization: 80");
+        dir.Read("helm", "worker", "values.yaml").ShouldContain("replicaCount: 2");
+    }
 }

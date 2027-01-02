@@ -67,11 +67,58 @@ internal sealed class DeploymentManifest
 
 internal sealed class DeploymentSpec
 {
-    public required int Replicas { get; init; }
+    /// <summary>Left out for an autoscaled service: applying the Deployment then leaves its number of pods as it is.</summary>
+    public int? Replicas { get; init; }
     /// <summary>Recreate for a service with a writable volume: see KubernetesManifestBuilder.</summary>
     public DeploymentStrategy? Strategy { get; init; }
     public required LabelSelector Selector { get; init; }
     public required PodTemplate Template { get; init; }
+}
+
+/// <summary>Scales a Deployment by the average load of its pods.</summary>
+internal sealed class HorizontalPodAutoscalerManifest
+{
+    public string ApiVersion => "autoscaling/v2";
+    public string Kind => "HorizontalPodAutoscaler";
+    public required ObjectMeta Metadata { get; init; }
+    public required HorizontalPodAutoscalerSpec Spec { get; init; }
+}
+
+internal sealed class HorizontalPodAutoscalerSpec
+{
+    public required ScaleTargetReference ScaleTargetRef { get; init; }
+    public required int MinReplicas { get; init; }
+    public required int MaxReplicas { get; init; }
+    public required List<MetricSpec> Metrics { get; init; }
+}
+
+internal sealed class ScaleTargetReference
+{
+    public string ApiVersion => "apps/v1";
+    public string Kind => "Deployment";
+    public required string Name { get; init; }
+}
+
+internal sealed class MetricSpec
+{
+    public required string Type { get; init; }
+    public ResourceMetric? Resource { get; init; }
+    public ResourceMetric? ContainerResource { get; init; }
+}
+
+internal sealed class ResourceMetric
+{
+    public required string Name { get; init; }
+
+    /// <summary>For a <c>containerResource</c>: the one container that counts.</summary>
+    public string? Container { get; init; }
+    public required MetricTarget Target { get; init; }
+}
+
+internal sealed class MetricTarget
+{
+    public string Type => "Utilization";
+    public required int AverageUtilization { get; init; }
 }
 
 internal sealed class DeploymentStrategy

@@ -56,6 +56,11 @@ internal static class KubernetesManifestBuilder
         }
 
         files.Add(("deployment.yaml", Deployment(svc)));
+        if (svc.Autoscaler is { } autoscaler)
+        {
+            files.Add((KubernetesAutoscaler.FileName, Autoscaler(svc, autoscaler)));
+        }
+
         if (svc.HasService)
         {
             files.Add(("service.yaml", Service(svc)));
@@ -94,7 +99,7 @@ internal static class KubernetesManifestBuilder
     {
         svc.HealthCheckType = HealthCheckTypes.None;
         var files = Build(svc)
-            .Where(f => f.FileName is not ("deployment.yaml" or "service.yaml" or "route.yaml" or "ingress.yaml" or "pvc.yaml") &&
+            .Where(f => f.FileName is not ("deployment.yaml" or "service.yaml" or "route.yaml" or "ingress.yaml" or "pvc.yaml" or KubernetesAutoscaler.FileName) &&
                         !f.FileName.StartsWith(HttpRouteFilePrefix, StringComparison.Ordinal))
             .ToList();
         var labels = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -380,7 +385,7 @@ internal static class KubernetesManifestBuilder
         Metadata = Meta(svc),
         Spec = new DeploymentSpec
         {
-            Replicas = svc.Replicas,
+            Replicas = svc.Autoscaler is null ? svc.Replicas : null,
             // A ReadWriteOnce claim stays attached to the old pod's node until that pod is gone, and two
             // copies of a database must never write to the same files: replace the pod, don't overlap.
             Strategy = svc.HasWritableVolume ? new DeploymentStrategy { Type = "Recreate" } : null,
@@ -392,6 +397,42 @@ internal static class KubernetesManifestBuilder
         },
         Settings = svc.Settings
     };
+
+    private static HorizontalPodAutoscalerManifest Autoscaler(KubernetesServiceManifest svc, KubernetesAutoscaler autoscaler)
+    {
+        // The autoscaler can't work out a pod's utilization when one of its containers has no request, and a sidecar's load
+        // isn't the service's: with other containers in the pod, only the service's own counts.
+        var alone = !svc.DaprEnabled && !svc.UsesVaultAgent &&
+                    !svc.Settings.Any(s => s.Pod["containers"] is System.Text.Json.Nodes.JsonArray { Count: > 0 });
+        return new HorizontalPodAutoscalerManifest
+        {
+            Metadata = Meta(svc),
+            Spec = new HorizontalPodAutoscalerSpec
+            {
+                ScaleTargetRef = new ScaleTargetReference { Name = svc.ServiceName },
+                MinReplicas = autoscaler.MinReplicas,
+                MaxReplicas = autoscaler.MaxReplicas,
+                Metrics = [.. new[] { Metric("cpu", autoscaler.CpuUtilization), Metric("memory", autoscaler.MemoryUtilization) }.OfType<MetricSpec>()]
+            }
+        };
+
+        MetricSpec? Metric(string name, int? utilization)
+        {
+            if (utilization is not { } percent)
+            {
+                return null;
+            }
+
+            var target = new MetricTarget { AverageUtilization = percent };
+            return alone
+                ? new MetricSpec { Type = "Resource", Resource = new ResourceMetric { Name = name, Target = target } }
+                : new MetricSpec
+                {
+                    Type = "ContainerResource",
+                    ContainerResource = new ResourceMetric { Name = name, Container = svc.ServiceName, Target = target }
+                };
+        }
+    }
 
     /// <summary>The pod of a service's Deployment, or of a job run (with <paramref name="restartPolicy"/> Never).</summary>
     private static PodTemplate PodTemplate(

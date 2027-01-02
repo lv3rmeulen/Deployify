@@ -434,10 +434,11 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             }
 
             // Secrets outside the chart (an external backend) change without the release changing.
-            string? secretChange;
+            string? secretChange, stopped;
             try
             {
                 secretChange = await Kubernetes.DescribeSecretChangeAsync(svc, config, Kubectl(config), ct, includeInline: false);
+                stopped = await KubernetesAutoscaler.DescribeStoppedAsync(Kubectl(config), svc, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -448,12 +449,12 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
                 continue;
             }
 
-            entries.Add(diff.Kind == KubectlDiffKind.Same && secretChange is null
+            entries.Add(diff.Kind == KubectlDiffKind.Same && secretChange is null && stopped is null
                 ? new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unchanged }
                 : new DiffEntry
                 {
                     ServiceName = svc.ServiceName, Kind = DiffKind.Changed, Field = "release",
-                    NewValue = string.Join("\n", new[] { diff.Text, secretChange ?? "" }.Where(t => t.Length > 0))
+                    NewValue = string.Join("\n", new[] { diff.Text, secretChange ?? "", stopped ?? "" }.Where(t => t.Length > 0))
                 });
         }
 
@@ -528,6 +529,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             var secretsChanged = await Kubernetes.SyncSecretsAsync(svc, config, kubectl, ct);
             // An inline Secret is part of the chart: a new version after the upgrade means new values.
             var inlineBefore = await KubernetesDeploymentTarget.InlineSecretVersionAsync(svc, kubectl, ct);
+            var pods = await KubernetesAutoscaler.BeforeApplyAsync(kubectl, svc, ct);
             var result = await TrackAsync($"{svc.Namespace}/{svc.ServiceName}",
                 () => Helm(config).UpgradeInstallAsync(svc.ServiceName, chart, svc.Namespace, ct));
             if (!result.Ok)
@@ -550,6 +552,8 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
                 _logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted: {Reason}", svc.ServiceName, reason);
             }
 
+            // The first chart without spec.replicas takes away the number an earlier one set, which leaves one pod.
+            await KubernetesAutoscaler.KeepPodsAsync(kubectl, svc, pods, ct);
             return await Kubernetes.CheckAdmissionAsync(kubectl, svc, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -611,6 +615,9 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
 
     private const string NamespaceKey = "namespace";
     private const string ReleaseStatusKey = "releaseStatus";
+
+    /// <summary>Set when this rollout's version of the service is autoscaled, so its number of pods can change at any moment.</summary>
+    private const string AutoscaledKey = "autoscaled";
 
     // ── Interrupted helm operations ───────────────────────────────────────────
 
@@ -759,6 +766,11 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         }
 
         data[ReleaseStatusKey] = release.Status;
+        if (svc.Autoscaler is not null)
+        {
+            data[AutoscaledKey] = "true";
+        }
+
         await Kubernetes.CaptureSecretVersionsAsync(svc, config, data, ct);
 
         // helm rollback doesn't know the out-of-band Secret, and memory only lasts this run: keep a copy
@@ -795,7 +807,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
         {
             return new AppliedRevision
             {
-                ServiceName = service, Success = true, Revision = await GenerationAsync(config, svc.Namespace, service, ct)
+                ServiceName = service, Success = true, Revision = await GenerationAsync(config, svc.Namespace, service, svc.Autoscaler is not null, ct)
             };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -907,7 +919,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             }
         }
 
-        return await GenerationAsync(config, ns, service, ct);
+        return await GenerationAsync(config, ns, service, snapshot.Data.ContainsKey(AutoscaledKey), ct);
     }
 
     /// <summary>
@@ -989,7 +1001,7 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
             _logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted: {Reason}", service, reason);
         }
 
-        return await GenerationAsync(config, svc.Namespace, service, ct);
+        return await GenerationAsync(config, svc.Namespace, service, svc.Autoscaler is not null, ct);
     }
 
     public async Task FinishAsync(EnvironmentConfig config, string service, string candidate, CancellationToken ct = default)
@@ -1001,11 +1013,11 @@ public sealed class HelmDeploymentTarget : IDeploymentTarget, ISecretStoreProvid
     private static string NamespaceOf(EnvironmentConfig config, string service)
         => KubernetesManifestGenerator.NamespaceFor(KubernetesDeploymentTarget.GetConfig(config), service);
 
-    private async Task<string> GenerationAsync(EnvironmentConfig config, string ns, string service, CancellationToken ct)
+    private async Task<string> GenerationAsync(EnvironmentConfig config, string ns, string service, bool autoscaled, CancellationToken ct)
     {
         var json = await Kubectl(config).GetDeploymentJsonAsync(service, ns, ct)
                    ?? throw new InvalidOperationException($"Deployment {ns}/{service} is missing after the Helm release.");
-        return KubernetesDeploymentStatus.Parse(json).Generation.ToString(CultureInfo.InvariantCulture);
+        return KubernetesDeploymentStatus.Parse(json).Revision(autoscaled);
     }
 
     // ── Lifecycle (destroy / prune) ───────────────────────────────────────────

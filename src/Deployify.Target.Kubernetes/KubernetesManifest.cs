@@ -77,7 +77,11 @@ public sealed class KubernetesServiceManifest
     public string EnvironmentName { get; set; } = KubernetesSharedNamespace.DefaultEnvironment;
     public string? Image { get; set; }
     public string ImageTag { get; set; } = "latest";
+    /// <summary>The number of pods; with an <see cref="Autoscaler"/>, the least it runs.</summary>
     public int Replicas { get; set; } = 1;
+
+    /// <summary>Set for a service whose number of pods follows its load; its Deployment then has no <c>spec.replicas</c>.</summary>
+    public KubernetesAutoscaler? Autoscaler { get; set; }
     public Dictionary<string, string> Env { get; set; } = [];
 
     /// <summary>

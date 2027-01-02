@@ -19,6 +19,16 @@ public sealed record KubernetesDeploymentStatus(
     int AvailableReplicas,
     string? ProgressDeadlineMessage)
 {
+    /// <summary>A short hash of the pod template: the same one means the same version, whatever the number of pods.</summary>
+    public string TemplateHash { get; init; } = "";
+
+    /// <summary>
+    /// What the health gate watches for: the generation. An autoscaler can change the number of pods at any moment, which makes a
+    /// new generation too, so an autoscaled service's revision also holds the pod template's hash: "12@3f2a9c1d".
+    /// </summary>
+    internal string Revision(bool autoscaled)
+        => Generation.ToString(CultureInfo.InvariantCulture) + (autoscaled ? $"@{TemplateHash}" : "");
+
     public static KubernetesDeploymentStatus Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -55,7 +65,12 @@ public sealed record KubernetesDeploymentStatus(
             status is { } s2 ? (int)Long(s2, "replicas") : 0,
             status is { } s3 ? (int)Long(s3, "updatedReplicas") : 0,
             status is { } s4 ? (int)Long(s4, "availableReplicas") : 0,
-            deadline);
+            deadline)
+        {
+            TemplateHash = spec is { } s5 && Obj(s5, "template") is { } template
+                ? Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(template.GetRawText())))[..8]
+                : ""
+        };
     }
 
     private static JsonElement? Obj(JsonElement e, string name)
@@ -76,6 +91,15 @@ public sealed record KubernetesDeploymentStatus(
 /// </summary>
 internal static class KubernetesRolloutHealth
 {
+    /// <summary>For a revision from <see cref="KubernetesDeploymentStatus.Revision"/>.</summary>
+    public static HealthObservation Evaluate(KubernetesDeploymentStatus? status, string revision)
+    {
+        var parts = revision.Split('@');
+        var generation = long.Parse(parts[0], CultureInfo.InvariantCulture);
+        // The autoscaler changed the number of pods since, not the version: judge the rollout as it is now.
+        return Evaluate(status, parts.Length > 1 && status?.TemplateHash == parts[1] ? Math.Max(generation, status.Generation) : generation);
+    }
+
     public static HealthObservation Evaluate(KubernetesDeploymentStatus? status, long generation)
     {
         if (status is null)

@@ -381,6 +381,7 @@ public sealed partial class KubernetesDeploymentTarget(
                     // Secrets go to their backend first, so the pods find them when they start.
                     var secretsChanged = await SyncSecretsAsync(svc, config, kubectl, ct);
                     var inlineBefore = await InlineSecretVersionAsync(svc, kubectl, ct);
+                    var pods = await KubernetesAutoscaler.BeforeApplyAsync(kubectl, svc, ct);
                     var (ok, output) = await kubectl.ApplyDirectoryAsync(svcDir, ct, KubernetesOwnedSecret.InlineStep(svc, kubectl));
                     if (ok)
                     {
@@ -391,6 +392,7 @@ public sealed partial class KubernetesDeploymentTarget(
                             logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted: {Reason}", svc.ServiceName, reason);
                         }
 
+                        await KubernetesAutoscaler.KeepPodsAsync(kubectl, svc, pods, ct);
                         await PruneStaleAsync(kubectl, svc, files, kubernetesConfig, ct);
 
                         if (await CheckAdmissionAsync(kubectl, svc, ct) is { } refused)
@@ -453,6 +455,7 @@ public sealed partial class KubernetesDeploymentTarget(
                     : "no",
                 ["cpu"] = $"req:{OrNone(svc.CpuRequest)} limit:{OrNone(svc.CpuLimit)}",
                 ["memory"] = $"req:{OrNone(svc.MemoryRequest)} limit:{OrNone(svc.MemoryLimit)}",
+                ["autoscaling"] = svc.Autoscaler?.ToString() ?? "no",
                 ["configmap"] = svc.HasConfigMap ? "yes" : "no",
                 ["secret"] = !svc.HasSecret ? "no"
                     : svc.UsesVaultAgent ? $"vault: {svc.VaultKvApiPath}"
@@ -620,11 +623,12 @@ public sealed partial class KubernetesDeploymentTarget(
                 continue;
             }
 
-            string? secretChange;
+            string? secretChange, stopped;
             try
             {
                 // Secrets that aren't in the files at all: apply writes them, and restarts the pods.
                 secretChange = await DescribeSecretChangeAsync(svc, config, kubectl, ct);
+                stopped = await KubernetesAutoscaler.DescribeStoppedAsync(kubectl, svc, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -652,7 +656,7 @@ public sealed partial class KubernetesDeploymentTarget(
                 continue;
             }
 
-            if (diff.Kind == KubectlDiffKind.Same && stale.Count == 0 && secretChange is null)
+            if (diff.Kind == KubectlDiffKind.Same && stale.Count == 0 && secretChange is null && stopped is null)
             {
                 entries.Add(new DiffEntry { ServiceName = svc.ServiceName, Kind = DiffKind.Unchanged });
                 continue;
@@ -662,7 +666,7 @@ public sealed partial class KubernetesDeploymentTarget(
             entries.Add(new DiffEntry
             {
                 ServiceName = svc.ServiceName, Kind = DiffKind.Changed, Field = "manifest",
-                NewValue = string.Join("\n", new[] { diff.Text, secretChange ?? "", removals }.Where(t => t.Length > 0))
+                NewValue = string.Join("\n", new[] { diff.Text, secretChange ?? "", stopped ?? "", removals }.Where(t => t.Length > 0))
             });
         }
 
@@ -746,6 +750,7 @@ public sealed partial class KubernetesDeploymentTarget(
                         (cfg.Routes is { Enabled: true } ? ",routes" : "");
             await kubectl.DeleteBySelectorAsync(kinds, ns, KubectlRunner.ManagedBySelector, s_namespaceDeleteTimeout, ct);
             await KubernetesPruner.DeleteHttpRoutesAsync(kubectl, cfg, ns, KubectlRunner.ManagedBySelector, s_namespaceDeleteTimeout, ct);
+            await KubernetesPruner.DeleteAutoscalersAsync(kubectl, ns, KubectlRunner.ManagedBySelector, s_namespaceDeleteTimeout, ct);
             var labels = KubernetesNamespaces.Labels(service);
             labels[KubernetesNamespaces.DataOnlyLabel] = "true";
             await kubectl.ServerSideApplyAsync(KubernetesSecretManifest.Namespace(ns, labels), ct);
@@ -815,6 +820,7 @@ public sealed partial class KubernetesDeploymentTarget(
                     (await kubectl.ServesApiCachedAsync(KubernetesPruner.SecretProviderClassApi, ct) ? ",secretproviderclasses" : "");
         await kubectl.DeleteBySelectorAsync(kinds, ns, own, s_namespaceDeleteTimeout, ct);
         await KubernetesPruner.DeleteHttpRoutesAsync(kubectl, cfg, ns, own, s_namespaceDeleteTimeout, ct);
+        await KubernetesPruner.DeleteAutoscalersAsync(kubectl, ns, own, s_namespaceDeleteTimeout, ct);
         await kubectl.DeleteBySelectorAsync("configmaps,secrets", ns, $"{KubectlRunner.ManagedBySelector},app={service}",
             s_namespaceDeleteTimeout, ct);
         await kubectl.DeleteBySelectorAsync("configmaps,secrets", ns, $"{KubectlRunner.ManagedBySelector},{RollbackOfLabel}={service}",
@@ -966,6 +972,9 @@ public sealed partial class KubernetesDeploymentTarget(
     private const string RolloutRevisionKey = "rolloutRevision";
     private const string ReplicasKey = "replicas";
 
+    /// <summary>Set when this rollout's version of the service is autoscaled, so its number of pods can change at any moment.</summary>
+    private const string AutoscaledKey = "autoscaled";
+
     private async Task<KubectlRunner> RequireKubectlAsync(KubernetesTargetConfig cfg, CancellationToken ct)
         => await KubectlAvailableAsync(ct)
             ? Kubectl(cfg)
@@ -1024,6 +1033,11 @@ public sealed partial class KubernetesDeploymentTarget(
             [NamespaceKey] = svc.Namespace,
             [ReplicasKey] = status.SpecReplicas.ToString(System.Globalization.CultureInfo.InvariantCulture)
         };
+        if (svc.Autoscaler is not null)
+        {
+            data[AutoscaledKey] = "true";
+        }
+
         if (status.RolloutRevision is { } rev)
         {
             data[RolloutRevisionKey] = rev.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -1064,6 +1078,7 @@ public sealed partial class KubernetesDeploymentTarget(
             await EnsureNamespaceIsFreeAsync(svc, kubectl, ct);
             var secretsChanged = await SyncSecretsAsync(svc, config, kubectl, ct);
             var inlineBefore = await InlineSecretVersionAsync(svc, kubectl, ct);
+            var pods = await KubernetesAutoscaler.BeforeApplyAsync(kubectl, svc, ct);
             var (ok, output) = await kubectl.ApplyDirectoryAsync(svcDir, ct, KubernetesOwnedSecret.InlineStep(svc, kubectl));
             if (!ok)
             {
@@ -1077,6 +1092,7 @@ public sealed partial class KubernetesDeploymentTarget(
                 logger.LogWarning("Secrets of {Name} changed but its pods could not be restarted: {Reason}", service, reason);
             }
 
+            await KubernetesAutoscaler.KeepPodsAsync(kubectl, svc, pods, ct);
             await PruneStaleAsync(kubectl, svc, Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
 
             if (await CheckAdmissionAsync(kubectl, svc, ct) is { } refused)
@@ -1091,7 +1107,7 @@ public sealed partial class KubernetesDeploymentTarget(
             {
                 ServiceName = service,
                 Success = true,
-                Revision = KubernetesDeploymentStatus.Parse(json).Generation.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                Revision = KubernetesDeploymentStatus.Parse(json).Revision(svc.Autoscaler is not null)
             };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1107,8 +1123,7 @@ public sealed partial class KubernetesDeploymentTarget(
         var kubectl = await RequireKubectlAsync(cfg, ct);
         var json = await kubectl.GetDeploymentJsonAsync(service, KubernetesManifestGenerator.NamespaceFor(cfg, service), ct);
         return KubernetesRolloutHealth.Evaluate(
-            json is null ? null : KubernetesDeploymentStatus.Parse(json),
-            long.Parse(revision, System.Globalization.CultureInfo.InvariantCulture));
+            json is null ? null : KubernetesDeploymentStatus.Parse(json), revision);
     }
 
     /// <summary>
@@ -1148,6 +1163,7 @@ public sealed partial class KubernetesDeploymentTarget(
             throw new InvalidOperationException($"Deployment {ns}/{service} no longer exists, so it can't be rolled back.");
         }
 
+        var autoscaled = snapshot.Data.ContainsKey(AutoscaledKey);
         var current = KubernetesDeploymentStatus.Parse(json);
         if (current.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture) == revision)
         {
@@ -1164,8 +1180,9 @@ public sealed partial class KubernetesDeploymentTarget(
 
         if (snapshot.Data.TryGetValue(ReplicasKey, out var rawReplicas) &&
             int.TryParse(rawReplicas, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var replicas) &&
-            replicas != current.SpecReplicas)
+            (autoscaled ? replicas > current.SpecReplicas : replicas != current.SpecReplicas))
         {
+            // The autoscaler may have added pods since, which the load needs: those stay.
             await kubectl.ScaleDeploymentAsync(service, ns, replicas, ct);
         }
 
@@ -1177,9 +1194,9 @@ public sealed partial class KubernetesDeploymentTarget(
 
         var after = await kubectl.GetDeploymentJsonAsync(service, ns, ct)
                     ?? throw new InvalidOperationException($"Deployment {ns}/{service} disappeared during the rollback.");
-        var generation = KubernetesDeploymentStatus.Parse(after).Generation;
-        logger.LogInformation("Rolled {Namespace}/{Name} back (generation {Generation}).", ns, service, generation);
-        return generation.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var restored = KubernetesDeploymentStatus.Parse(after);
+        logger.LogInformation("Rolled {Namespace}/{Name} back (generation {Generation}).", ns, service, restored.Generation);
+        return restored.Revision(autoscaled);
     }
 
     private const string ConfigBackupKey = "configBackup";
@@ -1547,6 +1564,15 @@ public sealed partial class KubernetesDeploymentTarget(
         var secretsChanged = await SyncSecretsAsync(svc, config, kubectl, ct);
         var inlineBefore = await InlineSecretVersionAsync(svc, kubectl, ct);
 
+        // A preview takes all traffic until the switch back, while the autoscaler sees the service's own pods idle: they need to be
+        // as many as the preview's by then.
+        var pods = await KubernetesAutoscaler.BeforeApplyAsync(kubectl, svc, ct);
+        if (svc.Autoscaler is not null && KubernetesTrafficShifter.IsPreview(service, candidate) &&
+            await kubectl.GetDeploymentJsonAsync(candidate, ns, ct) is { } preview)
+        {
+            pods = Math.Max(pods, KubernetesDeploymentStatus.Parse(preview).SpecReplicas);
+        }
+
         var serviceFile = Path.Combine(svcDir, "service.yaml");
         var files = Directory.GetFiles(svcDir, "*.yaml", SearchOption.AllDirectories)
             .Where(f => !KubernetesTrafficShifter.IsPreview(service, candidate) || f != serviceFile)
@@ -1564,6 +1590,7 @@ public sealed partial class KubernetesDeploymentTarget(
             _serviceFileAfterSwitch[$"{ns}/{service}"] = serviceFile;
         }
 
+        await KubernetesAutoscaler.KeepPodsAsync(kubectl, svc, pods, ct);
         // Against every generated file, the held-back Service included; candidates keep their own label.
         await PruneStaleAsync(kubectl, svc, Directory.GetFiles(svcDir, "*.yaml"), cfg, ct);
 
@@ -1580,7 +1607,7 @@ public sealed partial class KubernetesDeploymentTarget(
 
         var json = await kubectl.GetDeploymentJsonAsync(service, ns, ct)
                    ?? throw new InvalidOperationException($"Deployment {ns}/{service} is missing after apply.");
-        return KubernetesDeploymentStatus.Parse(json).Generation.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return KubernetesDeploymentStatus.Parse(json).Revision(svc.Autoscaler is not null);
     }
 
     /// <summary>

@@ -252,6 +252,9 @@ environment; give one that needs fewer a `count`. `deployify explain` shows what
 
 - **Azure Container Apps and Cloud Run** scale by themselves. There, `WithReplicas` is the least that runs, so the service
   no longer scales to zero, and raises the most when that is lower. A `count` is the most that runs.
+- **Kubernetes**, and the targets that deploy to it, scale a service that has
+  [autoscaling](/Deployify/targets/kubernetes/#autoscaling). There, `WithReplicas` is the least that runs unless the
+  autoscaling setting has its own, and a `count` is a fixed number, which turns off autoscaling from the AppHost.
 - **Docker Compose** runs one container of a service that publishes a port on the host or has a Dapr sidecar, and
   **Kubernetes** one pod of a service with a writable volume. Each warns when the AppHost asks for more; a `count` above 1
   stops the run.

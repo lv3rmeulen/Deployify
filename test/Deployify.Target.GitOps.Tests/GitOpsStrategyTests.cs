@@ -179,4 +179,33 @@ public sealed class GitOpsStrategyTests
         (ProgressiveDelivery.FlaggerUnsupportedReason(svc, RolloutStrategies.For(config, "api"), new FlaggerConfig { Provider = provider }) is null)
             .ShouldBe(supported);
     }
+
+    [Fact]
+    public async Task ArgoCd_AnAutoscaledServicesAutoscaler_ScalesItsRollout()
+    {
+        using var dir = new TempDir();
+        var config = With(Fixtures.Config(DeploymentTargetType.ArgoCd, dir.File("checkout")), Canary).WithAutoscaling("api");
+
+        await Fixtures.Argo(new FakeProcessRunner()).GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        var rollout = dir.Read("gitops", "tree", "api", ProgressiveDelivery.ArgoRolloutsFile);
+        ((YamlMappingNode)Parse(rollout)["spec"]).Children.Keys.Select(k => k.ToString()).ShouldBe(["selector", "workloadRef", "strategy"]);
+        var target = Parse(dir.Read("gitops", "tree", "api", "hpa.yaml"))["spec"]["scaleTargetRef"];
+        (target["apiVersion"].ToString(), target["kind"].ToString(), target["name"].ToString()).ShouldBe(("argoproj.io/v1alpha1", "Rollout", "api"));
+        dir.Read("gitops", "tree", "api", "kustomization.yaml").ShouldContain("  - hpa.yaml");
+    }
+
+    [Fact]
+    public async Task Flux_AnAutoscaledServiceKeepsItsOwnAutoscaler()
+    {
+        using var dir = new TempDir();
+        var config = With(Fixtures.Config(DeploymentTargetType.Flux, dir.File("checkout")), BlueGreen).WithAutoscaling("api");
+
+        await Fixtures.Flux(new FakeProcessRunner()).GenerateAsync(Fixtures.Manifest(), config, dir.Path, Ct);
+
+        var hpa = Parse(dir.Read("gitops", "tree", "api", ProgressiveDelivery.FlaggerHpaFile))["spec"];
+        (hpa["minReplicas"].ToString(), hpa["maxReplicas"].ToString(), hpa["scaleTargetRef"]["kind"].ToString()).ShouldBe(("2", "10", "Deployment"));
+        dir.Read("gitops", "tree", "api", ProgressiveDelivery.FlaggerCanaryFile).ShouldContain("kind: HorizontalPodAutoscaler");
+        dir.Read("gitops", "tree", "api", "deployment.yaml").ShouldNotContain("replicas:");
+    }
 }
