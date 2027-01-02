@@ -438,3 +438,4 @@ docs/public/plugins/
 
 # Files Claude writes for you to read or download, not part of the repository.
 Claude outputs/
+/CLAUDE.md
