@@ -71,5 +71,9 @@ public sealed class EcsPortMapping
     public int ContainerPort { get; set; }
     public string Protocol { get; set; } = "tcp";
     public string Name { get; set; } = string.Empty;
-    public bool IsHttp => ContainerPort is 80 or 443 or 8080 or 8443;
+    /// <summary>Whether the AppHost's endpoint carries HTTP.</summary>
+    public bool IsHttp { get; set; }
+
+    /// <summary>Whether the AppHost's endpoint is external (<c>WithExternalHttpEndpoints</c>): reachable from outside the VPC.</summary>
+    public bool IsExternal { get; set; }
 }

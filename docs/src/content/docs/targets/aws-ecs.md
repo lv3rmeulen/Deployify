@@ -44,6 +44,18 @@ Generates ECS task definition JSON files and registers/updates services via the 
   `{service}-{endpoint}`. A service without ports joins as a client, so it can still call the others. UDP ports
   can't go through Service Connect.
   Without it, inter-service URLs can't be resolved on ECS.
+- `targetGroups` puts services behind a load balancer you made: service name → ARN of a target group of target type
+  `ip`. ECS registers the service's tasks in it on the port of its external HTTP endpoint (`WithExternalHttpEndpoints`),
+  or of its first HTTP endpoint. A target group serves one service. `targetGroupArn` is a shorthand for an app with
+  one external service. Deployify doesn't create load balancers (`createLoadBalancer` only warns), and a service with
+  an external HTTP endpoint but no target group gets a warning: it's only reachable inside the VPC, or at its tasks'
+  public IPs.
+
+  ```json
+  "targetGroups": {
+    "web": "arn:aws:elasticloadbalancing:eu-west-1:123456789:targetgroup/web/0123456789abcdef"
+  }
+  ```
 - `defaultDesiredCount` (default `1`) is the number of tasks a new service starts with. A deploy leaves an existing
   service's count alone, so Application Auto Scaling or a count set by hand stays; a service's own `count` (in
   `serviceOverrides`) or the AppHost's `WithReplicas` is set on every deploy instead.

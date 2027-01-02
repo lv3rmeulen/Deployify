@@ -57,16 +57,39 @@ public sealed partial class EcsDeploymentTarget(
         }
     }
 
-    private EcsCliClient ClientFor(EcsTargetConfig cfg, IEnumerable<EcsService>? services = null)
+    private EcsCliClient ClientFor(EcsTargetConfig cfg, IReadOnlyList<EcsService>? services = null)
     {
         var client = new EcsCliClient(cfg, logger, Runner);
-        foreach (var svc in services ?? Enumerable.Empty<EcsService>())
+        foreach (var svc in services ?? [])
         {
             client.ServicePorts[svc.Name] = [.. svc.PortMappings.Where(p => p.Protocol == "tcp").Select(p => (p.Name, p.ContainerPort))];
             client.ServiceStrategies[svc.Name] = svc.Rollout;
         }
 
+        if (services is not null)
+        {
+            foreach (var (name, lb) in EcsLoadBalancing.Resolve(services, cfg, WarnOnce))
+            {
+                client.ServiceLoadBalancers[name] = lb;
+            }
+        }
+
         return client;
+    }
+
+    private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
+
+    private void WarnOnce(string message)
+    {
+        lock (_warned)
+        {
+            if (!_warned.Add(message))
+            {
+                return;
+            }
+        }
+
+        logger.LogWarning("{Message}", message);
     }
 
     // ── Secrets ───────────────────────────────────────────────────────────────

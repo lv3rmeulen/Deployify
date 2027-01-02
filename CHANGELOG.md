@@ -1002,6 +1002,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - In `deployify dashboard`, a pod Kubernetes keeps after evicting it no longer makes a Deployment with every
   replica ready look unhealthy, or a stopped one look as if it's still stopping. The pod itself is still
   shown.
+- AWS ECS: `ecs.targetGroupArn` and the new `ecs.targetGroups` put services behind an existing load balancer
+  ([#129](https://github.com/lv3rmeulen/Deployify/issues/129)). Both settings, and `createLoadBalancer`, were ignored without a word,
+  so a service with an external HTTP endpoint could only be reached at its tasks' changing public IPs. `targetGroups` maps each
+  service to its target group; `targetGroupArn` goes to the app's one service with an external HTTP endpoint. ECS registers the tasks
+  on that endpoint's port. `createLoadBalancer` now warns that Deployify doesn't create load balancers, and a service with an
+  external HTTP endpoint but no target group gets a warning too.
 - In `deployify dashboard`, a canary's pods are shown under the canary (`<service>-canary`) rather than under
   the service, so a crashing canary no longer makes the service look unhealthy. The logs of each cover its
   own pods only; the canary's used to be empty.

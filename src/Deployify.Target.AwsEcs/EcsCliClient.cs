@@ -740,6 +740,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--launch-type", launchType,
             "--network-configuration", networkConfig,
             .. ServiceConnectArgs(serviceName),
+            .. LoadBalancerArgs(serviceName),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: false, ct),
             "--tags", .. OwnershipTagArgs(),
             "--output", "json"
@@ -766,6 +767,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--task-definition", taskDefinitionArn,
             .. (desiredCount is { } count ? ["--desired-count", count.ToString(CultureInfo.InvariantCulture)] : Array.Empty<string>()),
             .. ServiceConnectArgs(serviceName),
+            .. LoadBalancerArgs(serviceName),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: true, ct),
             "--output", "json"
         ]);
@@ -956,6 +958,13 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         await DeleteParametersAsync(names, ct);
         return names.Count;
     }
+
+    /// <summary>The existing target group of each service being deployed that has one (see <see cref="EcsLoadBalancing"/>).</summary>
+    public Dictionary<string, EcsLoadBalancer> ServiceLoadBalancers { get; } = [];
+
+    /// <summary><c>--load-balancers</c> for a service with a target group; nothing for the rest, which keep what they have.</summary>
+    private string[] LoadBalancerArgs(string serviceName)
+        => ServiceLoadBalancers.TryGetValue(serviceName, out var lb) ? ["--load-balancers", lb.Shorthand] : [];
 
     /// <inheritdoc />
     public async Task DeleteParametersAsync(IReadOnlyList<string> names, CancellationToken ct = default)
