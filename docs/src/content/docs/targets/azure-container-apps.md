@@ -89,7 +89,8 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   app as changed. A rollback doesn't turn ingress on again: run `apply` with the earlier AppHost for that.
 - An app's HTTP ingress serves one of its HTTP endpoints: a plain `http` endpoint before `https`
   (ingress terminates TLS, and Aspire gives a project both), and, with `ingressType` `External`, an
-  endpoint marked external before an internal one. Other apps reach that endpoint at `http://<app>`.
+  endpoint marked external before an internal one. Other apps reach that endpoint at `http://<app>`,
+  or a public one at its full address, `https://<app>.<default domain>`, as its ingress only takes HTTPS. Those calls stay inside the environment.
   The ingress transport is `auto`, which serves both HTTP/1.1 and HTTP/2. An endpoint with transport
   `http2` (gRPC) gets `http2`. Other HTTP endpoints on their own port,
   such as a management or health endpoint, become additional ports of the app, reached at
@@ -99,6 +100,10 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
   connection strings say. TCP endpoints next to an HTTP one become additional TCP ports of the same
   app. TCP ingress is always internal. UDP endpoints aren't exposed; Container Apps carries
   only TCP.
+- The default domain is Azure's, and only known once the Container Apps environment exists. So when a service calls a public one,
+  `apply` creates the environment first, and until then `plan` and `generate` leave the address open (`{api.bindings.http.url}`).
+  They also do that, with a warning, when they can't ask Azure. With `allowInsecure` set to `true` in the public app's
+  [ingress settings](#settings-per-service) it takes HTTP from anyone, and is called at `http://<app>`.
 - Only HTTP requests wake an app that has scaled to zero, so an app without HTTP ingress (a worker,
   a TCP service, or any app with `ingressType` `None`) keeps at least one replica even when
   `minReplicas` is `0`. A service whose `count` override is `0` stays at zero.

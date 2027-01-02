@@ -171,14 +171,28 @@ public sealed class AcaManifestGenerator
                                     ports[(res, binding)], ports[(res, ingress)]));
         }
 
+        // An app that only takes HTTPS is called at its full address (see AcaPublicAddress), if the binding is one its ingress serves.
+        string? Infix(string res, string binding) => ViaIngress(res, binding) ? AcaPublicAddress.Infix(manifest, res, acaConfig) : null;
+
+        string? FullHost(string res, string binding)
+            => Infix(res, binding) is not { } infix ? null
+                : azure.Domain is { Length: > 0 } domain ? AcaNames.App(acaConfig.AppPrefix, res) + infix + domain
+                : throw new ExpressionException(ExpressionDiagnosticKind.MissingValue,
+                    $"The address of '{res}' ends with the domain of the Container Apps environment, which isn't known yet; apply fills it in.");
+
         return new PlaceholderResolver(manifest, ports, new EndpointStrategy
         {
             Host = res => AcaNames.App(acaConfig.AppPrefix, res),
-            Port = (res, binding, containerPort) => ViaIngress(res, binding) ? 80 : containerPort,
+            BindingHost = FullHost,
+            Scheme = (res, binding) => Infix(res, binding) is null ? null : "https",
+            Port = (res, binding, containerPort) => !ViaIngress(res, binding) ? containerPort
+                : Infix(res, binding) is null ? 80 : 443,
             Url = (res, binding, scheme, containerPort) => scheme is "http" or "https"
-                ? ViaIngress(res, binding)
-                    ? $"http://{AcaNames.App(acaConfig.AppPrefix, res)}"
-                    : $"http://{AcaNames.App(acaConfig.AppPrefix, res)}:{containerPort}"
+                ? FullHost(res, binding) is { } host
+                    ? $"https://{host}"
+                    : ViaIngress(res, binding)
+                        ? $"http://{AcaNames.App(acaConfig.AppPrefix, res)}"
+                        : $"http://{AcaNames.App(acaConfig.AppPrefix, res)}:{containerPort}"
                 : null
         }, ParameterResolution.For(config), azure.Handlers);
     }

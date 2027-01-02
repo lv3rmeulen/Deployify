@@ -119,7 +119,7 @@ public sealed class AcaHttpBindingTests
         ingress.GetProperty("targetPort").GetInt32().ShouldBe(8080);
         ingress.GetProperty("external").GetBoolean().ShouldBeTrue();
         AdditionalPorts(specs["api"]).ShouldBe([9000]);
-        Env(specs["web"], "API").ShouldBe("http://api");
+        Env(specs["web"], "API").ShouldBe("{api.bindings.http.url}", "a public app is called at its full address, and nobody asked Azure for that here");
         Env(specs["web"], "API_MANAGEMENT").ShouldBe("http://api:9000");
     }
 
