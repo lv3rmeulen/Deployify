@@ -26,6 +26,7 @@ internal sealed class ComposeFileNetworks
 internal sealed class ComposeServiceDefinition
 {
     public required Quoted Image { get; init; }
+    public List<string>? Entrypoint { get; init; }
     public List<string>? Command { get; init; }
     public required string Restart { get; init; }
     public List<string>? Profiles { get; init; }

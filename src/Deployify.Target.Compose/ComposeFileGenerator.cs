@@ -137,6 +137,24 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
                 svc.DaprVersion = config.Dapr.DaprVersion;
             }
 
+            // The container's entrypoint and arguments from the AppHost (WithEntrypoint, WithArgs).
+            if (resource.ExtensionData is { } ext)
+            {
+                if (ext.TryGetValue("entrypoint", out var entrypoint) && entrypoint.ValueKind == System.Text.Json.JsonValueKind.String &&
+                    entrypoint.GetString() is { Length: > 0 } command)
+                {
+                    svc.Entrypoint = await resolver.Expressions.ResolveAsync(command, ct);
+                }
+
+                if (ext.TryGetValue("args", out var args) && args.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    foreach (var arg in args.EnumerateArray().Where(a => a.ValueKind == System.Text.Json.JsonValueKind.String))
+                    {
+                        svc.Args.Add(await resolver.Expressions.ResolveAsync(arg.GetString()!, ct));
+                    }
+                }
+            }
+
             // The AppHost's volumes and bind mounts. compose.volumes only declares volumes (and their
             // drivers); a service mounts one through compose.bindMounts ("data:/app/data").
             svc.Mounts.AddRange(ComposeVolumes.Read(name, resource));
@@ -178,17 +196,22 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         await File.WriteAllTextAsync(path, yaml, s_utf8NoBom, ct);
         svc.ComposeFilePath = path;
 
+        // Compose reads the .env file next to a compose file to fill in ${...}. Secret arguments always
+        // need theirs; secret env values only when env is inline.
+        var argumentVariables = ArgumentVariables([svc]);
         if (composeConfig.GenerateEnvFile && HasEnv(svc))
         {
+            // The service's env file is that same .env: its arguments' parameters go in it too.
             var envPath = Path.Combine(dir, ".env");
-            await WriteEnvFileAsync(svc, envPath, ct);
+            await WriteEnvFileAsync(svc, envPath, argumentVariables, ct);
             svc.EnvFilePath = envPath;
         }
-        else if (!composeConfig.GenerateEnvFile && svc.SecretEnv.Count > 0)
+        else if ((!composeConfig.GenerateEnvFile && svc.SecretEnv.Count > 0) || argumentVariables.Count > 0)
         {
-            // Inline env: secrets appear in compose.yml as ${Parameters__x}; Compose reads the
-            // values from the .env file next to the compose file.
-            await WriteInterpolationEnvFileAsync(Path.Combine(dir, ".env"), InterpolationVariables([svc]), ct);
+            // Secrets appear in compose.yml as ${Parameters__x}; Compose reads the values from the .env
+            // file next to the compose file.
+            var variables = composeConfig.GenerateEnvFile ? argumentVariables : Merge(InterpolationVariables([svc]), argumentVariables);
+            await WriteInterpolationEnvFileAsync(Path.Combine(dir, ".env"), variables, ct);
         }
         else
         {
@@ -209,8 +232,11 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         var path = Path.Combine(outputDirectory, "compose.yml");
         await File.WriteAllTextAsync(path, yaml, s_utf8NoBom, ct);
 
-        var variables = InterpolationVariables(services);
-        if (!composeConfig.GenerateEnvFile && variables.Count > 0)
+        // No service reads this .env as its env file: it only fills in compose.yml's ${...}.
+        var variables = composeConfig.GenerateEnvFile
+            ? ArgumentVariables(services)
+            : Merge(InterpolationVariables(services), ArgumentVariables(services));
+        if (variables.Count > 0)
         {
             await WriteInterpolationEnvFileAsync(Path.Combine(outputDirectory, ".env"), variables, ct);
         }
@@ -335,6 +361,8 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         services[svc.Name] = new ComposeServiceDefinition
         {
             Image = ImageReference.Format(svc.Image!, svc.ImageTag),
+            Entrypoint = svc.Entrypoint is { } entrypoint ? [Argument(entrypoint)] : null,
+            Command = svc.Args.Count > 0 ? [.. svc.Args.Select(Argument)] : null,
             Restart = svc.RestartPolicy,
             Profiles = svc.Profiles.Count > 0 ? [.. svc.Profiles] : null,
             Ports = svc.Ports.Select(p => PortMapping(p, cfg)).OfType<string>().Select(m => new Quoted(m)).ToList() is { Count: > 0 } published
@@ -387,8 +415,43 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         };
     }
 
+    /// <summary>
+    /// The variables that secret arguments and a secret entrypoint refer to as <c>${…}</c>, with their values.
+    /// An argument without a secret is written as it is.
+    /// </summary>
+    public static SortedDictionary<string, string> ArgumentVariables(IEnumerable<ComposeService> services)
+    {
+        var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var part in services
+                     .SelectMany(s => s.Args.Append(s.Entrypoint).OfType<ResolvedValue>())
+                     .Where(v => v.IsSecret)
+                     .SelectMany(v => v.Parameters))
+        {
+            result[ResolvedEnvironment.VariableName(part)] = part.Value;
+        }
+
+        return result;
+    }
+
+    private static SortedDictionary<string, string> Merge(SortedDictionary<string, string> a, SortedDictionary<string, string> b)
+    {
+        var merged = new SortedDictionary<string, string>(a, StringComparer.Ordinal);
+        foreach (var (k, v) in b)
+        {
+            merged[k] = v;
+        }
+
+        return merged;
+    }
+
+    /// <summary>An argument as the compose file has it: a secret one refers to its parameters as <c>${…}</c>.</summary>
+    private static string Argument(ResolvedValue value)
+        => value.IsSecret
+            ? value.Render(p => "${" + ResolvedEnvironment.VariableName(p) + "}", text: EscapeInterpolation)
+            : EscapeInterpolation(value.ToString());
+
     private static async Task WriteEnvFileAsync(
-        ComposeService svc, string path, CancellationToken ct)
+        ComposeService svc, string path, IReadOnlyDictionary<string, string> argumentVariables, CancellationToken ct)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"# .env for {svc.Name} — generated by deployify");
@@ -402,6 +465,17 @@ public sealed partial class ComposeFileGenerator(ILogger? logger = null)
         foreach (var (k, v) in svc.SecretEnv)
         {
             sb.AppendLine($"{k}={EscapeEnvValue(v.ToString())}");
+        }
+
+        if (argumentVariables.Count > 0)
+        {
+            // Compose reads this file to fill in the arguments' ${...} too.
+            sb.AppendLine();
+            sb.AppendLine("# Secret parameters the arguments refer to");
+            foreach (var (k, v) in argumentVariables)
+            {
+                sb.AppendLine($"{k}={EscapeEnvValue(v)}");
+            }
         }
 
         await WriteSecretFileAsync(path, sb.ToString(), ct);

@@ -59,6 +59,10 @@ Files of a service that's no longer in the AppHost are deleted. Don't commit any
 
 Init flags: `--compose-project`, `--compose-restart`
 
+A container's arguments (`WithArgs`) and entrypoint (`WithEntrypoint`) are its `command` and `entrypoint`. An argument
+with a secret parameter is a `${...}` reference, filled from the `.env` file next to the compose file; with
+`generateEnvFile`, that is the service's own `.env`, so the container also gets the parameter as `Parameters__<name>`.
+
 A service's `count` runs that many containers. A count above 1 isn't possible for a service that publishes a port
 on the host or has a Dapr sidecar.
 

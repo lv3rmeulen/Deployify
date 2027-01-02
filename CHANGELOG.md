@@ -588,6 +588,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Docker Compose: a container's arguments (`WithArgs`) and entrypoint (`WithEntrypoint`) from the AppHost are its
+  `command` and `entrypoint` ([#23](https://github.com/lv3rmeulen/Deployify/issues/23)). Before, they were dropped, and the
+  container started with the image's defaults. An argument with a secret parameter is a `${...}` reference, filled from
+  the `.env` file next to the compose file.
 - Docker Compose: a Compose too old for what Deployify needs now says so, once per run and in `deployify ping`
   ([#20](https://github.com/lv3rmeulen/Deployify/issues/20)): before 2.18, plan can't tell what changes; before 2.24.4, a
   rollback that restores a service's environment fails. Before, those failed with errors that didn't point at the cause.
