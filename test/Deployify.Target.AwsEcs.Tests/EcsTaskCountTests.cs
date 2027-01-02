@@ -24,6 +24,7 @@ public sealed class EcsTaskCountTests
     {
         using var dir = new EcsFixtures.TempDir();
         var fake = new FakeProcessRunner()
+            .When(["describe-clusters"], Ok("""{"clusters":[{"status":"ACTIVE"}]}"""))
             .When(["register-task-definition"], Ok("""{"taskDefinition":{"taskDefinitionArn":"arn:td/api:2"}}"""))
             .When(["list-services"], Ok(exists ? """{"serviceArns":["arn:aws:ecs:us-east-1:1:service/test-cluster/api"]}""" : """{"serviceArns":[]}"""))
             .When(["update-service"], Ok("""{"service":{"serviceArn":"arn:svc/api"}}"""))
