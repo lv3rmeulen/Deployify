@@ -136,7 +136,7 @@ public sealed class LinuxHostTests
         var fake = new FakeProcessRunner
         {
             Default = new ProcessResult(0, Answer(("os", "Linux"), ("user", "deploy"), ("systemd", "yes"), ("sudo", "no"), ("root", "no"),
-                ("tar", "yes"), ("curl", "yes"), ("dotnet", "no")), "")
+                ("tar", "yes"), ("sha256sum", "yes"), ("curl", "yes"), ("dotnet", "no")), "")
         };
 
         var problems = await Host(fake, c => c.SelfContained = false).CheckAsync(Ct);
@@ -219,7 +219,7 @@ public sealed class LinuxHostTests
     {
         var fake = new FakeProcessRunner()
             .When(s => s.FileName == "ssh", _ => new ProcessResult(0, Answer(("os", "Linux"), ("systemd", "yes"), ("sudo", "yes"), ("root", "yes"),
-                ("tar", "yes"), ("curl", "yes")), ""))
+                ("tar", "yes"), ("sha256sum", "yes"), ("curl", "yes")), ""))
             .When(s => s.FileName == "sftp", _ => new ProcessResult(1, "", "Couldn't stat remote file: No such file or directory"));
 
         var problems = await Host(fake, c => c.Files = new FileTransferConfig { Method = FileTransferMethod.Sftp, Root = "/srv/upload" })

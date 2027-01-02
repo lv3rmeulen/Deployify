@@ -282,7 +282,7 @@ public sealed class WindowsScriptTests : IDisposable
 
         removed.ShouldBe(["Windows service deployify-prod-api", $"folder {ServiceDir}"]);
         Directory.Exists(ServiceDir).ShouldBeFalse();
-        State()["services"]!.AsObject().ShouldNotContainKey("deployify-prod-api");
+        (File.Exists(StateFile) ? State()["services"]!.AsObject().ContainsKey("deployify-prod-api") : false).ShouldBeFalse(); // no service
         (await Host().DeleteAsync(ServiceRef.Of(Api), Ct)).ShouldBeEmpty(); // already gone
     }
 
@@ -304,6 +304,37 @@ public sealed class WindowsScriptTests : IDisposable
     }
 
     /// <summary>The real process runner, telling the stand-ins where their state is.</summary>
+    [Fact]
+    public async Task Apply_RefusesAnUploadThatWasChangedOnTheWay()
+    {
+        RequirePwsh();
+        var release = Release("aaaa");
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Host(transfer: new TamperingTransfer()).ApplyAsync(release, Ct));
+
+        ex.Message.ShouldContain("is not the one Deployify uploaded");
+        Directory.Exists(Path.Combine(ServiceDir, "releases", release.Release, "app")).ShouldBeTrue();
+        Directory.EnumerateFileSystemEntries(Path.Combine(ServiceDir, "releases", release.Release, "app")).ShouldBeEmpty();
+        Directory.EnumerateFileSystemEntries(Path.Combine(ServiceDir, "incoming")).ShouldBeEmpty(); // the bad upload is removed
+        File.Exists(StateFile).ShouldBeFalse(); // no service was created or changed
+    }
+
+    /// <summary>Copies the file, then appends a byte, as a man in the middle of a plain FTP upload could.</summary>
+    private sealed class TamperingTransfer : IFileTransfer
+    {
+        public string Describe => "tampering copy";
+
+        public Task<string?> UnavailableReasonAsync(CancellationToken ct) => Task.FromResult<string?>(null);
+
+        public Task<IReadOnlyList<string>> CheckAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
+
+        public async Task UploadAsync(string localFile, string remotePath, CancellationToken ct)
+        {
+            File.Copy(localFile, remotePath, overwrite: true);
+            await File.AppendAllTextAsync(remotePath, "x", ct);
+        }
+    }
+
     private sealed class MockedRunner(string stateFile) : IProcessRunner
     {
         private readonly Dictionary<string, string?> _env = new()

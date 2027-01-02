@@ -13,7 +13,7 @@
 #   {name}/releases/{release}/env          its environment, secrets included (mode 600)
 #   {name}/releases/{release}/run          symlink to the app's executable
 #
-# Needs bash, coreutils, tar and systemd; curl for http health checks. Unless it runs as root,
+# Needs bash, coreutils (sha256sum, base64), tar and systemd; curl for http health checks. Unless it runs as root,
 # the deploy user needs passwordless sudo for systemctl (and for journalctl when it is not in
 # the systemd-journal group).
 
@@ -90,9 +90,18 @@ prune() {
 
 # Unpacks a release from the uploaded archive, unless it is complete already.
 unpack() {
-    local d="$1" r="$2"
+    local d="$1" r="$2" actual
     [ -f "$r/.complete" ] && return 0
     [ -f "$arg_archive" ] || fail "The package for $arg_release is not on $HOSTNAME_ ($arg_archive); the upload failed."
+    # The hash of the archive Deployify made: an upload changed on the way (plain FTP) or while it
+    # waited in incoming is never unpacked.
+    if [ -n "${arg_archivehash:-}" ]; then
+        actual="$(sha256sum "$arg_archive" | cut -d" " -f1)"
+        if [ "$actual" != "$arg_archivehash" ]; then
+            case "$arg_archive" in "$d/incoming/"*) rm -f -- "$arg_archive" ;; esac
+            fail "The package for $arg_release on $HOSTNAME_ is not the one Deployify uploaded (SHA-256 $actual, expected $arg_archivehash); it was changed on the way or on the host."
+        fi
+    fi
     rm -rf -- "$r"
     mkdir -p "$r/app"
     tar -xzf "$arg_archive" -C "$r/app" --no-same-owner
@@ -121,6 +130,7 @@ ping)
         [ -w "$parent" ] && out root yes || out root no
     fi
     command -v tar >/dev/null 2>&1 && out tar yes || out tar no
+    command -v sha256sum >/dev/null 2>&1 && out sha256sum yes || out sha256sum no
     command -v curl >/dev/null 2>&1 && out curl yes || out curl no
     if command -v dotnet >/dev/null 2>&1 || [ -x "${arg_dotnetroot:-/nonexistent}/dotnet" ] ||
         [ -x /usr/share/dotnet/dotnet ] || [ -x /usr/lib/dotnet/dotnet ]; then out dotnet yes; else out dotnet no; fi

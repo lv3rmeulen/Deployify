@@ -66,7 +66,7 @@ Init flags: `--host-hosts`, `--host-os`, `--host-transport`, `--host-user` and `
 
 ## Linux hosts
 
-Each host needs systemd, `bash`, `tar` and `base64`, plus `curl` for http health checks. Deployify
+Each host needs systemd, `bash`, `tar`, `base64` and `sha256sum`, plus `curl` for http health checks. Deployify
 installs nothing else. Where Deployify runs, you need the OpenSSH client (`ssh` and `scp`), with the
 hosts' keys in your `known_hosts`: the connection is non-interactive, and Deployify never turns
 off host key checking.
@@ -155,7 +155,9 @@ copies. The commands still go over SSH or remoting; only the copy changes.
 With `files` set, `apply` asks the host to prepare the release, uploads the package as one archive
 (`.tar.gz` for Linux, `.zip` for Windows) to `{root}/{name}/incoming/{release}`, and then has the
 host unpack it into the release folder. The file is uploaded under a `.part` name and renamed once
-it's complete, so a broken upload is never unpacked. The upload account needs write access to the
+it's complete, so a broken upload is never unpacked. Before unpacking, the host checks the archive against
+the SHA-256 Deployify computed, so an archive changed on the way (plain FTP has no integrity
+protection) or while it waited in `incoming` is refused and removed. The upload account needs write access to the
 `incoming` folders; uploads left there for more than an hour are removed on the next deploy.
 
 `files` only applies to remote hosts: with an empty `hosts`, the package is copied directly.

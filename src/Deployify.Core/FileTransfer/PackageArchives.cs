@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Formats.Tar;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Deployify.Core.Services;
@@ -64,5 +65,15 @@ public static class PackageArchives
         }
 
         return archivePath;
+    }
+
+    /// <summary>
+    /// The archive's SHA-256 (lowercase hex), which the server checks before unpacking an upload,
+    /// so an archive changed on the way (a plain FTP upload) or where it waits is never run.
+    /// </summary>
+    public static async Task<string> HashAsync(string archivePath, CancellationToken ct)
+    {
+        await using var file = File.OpenRead(archivePath);
+        return Convert.ToHexStringLower(await SHA256.HashDataAsync(file, ct));
     }
 }
