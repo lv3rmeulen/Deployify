@@ -43,6 +43,12 @@ public sealed class EcsTargetConfig
     /// </summary>
     public string? LogGroupName { get; set; }
 
+    /// <summary>
+    /// Prefix of the task definition families: a service's family is <c>{prefix}-{service}</c>. Families belong to
+    /// the whole AWS account and region, so environments must not share a prefix. Null = <c>{ClusterName}-{environment}</c>.
+    /// </summary>
+    public string? TaskDefinitionFamilyPrefix { get; set; }
+
     /// <summary>Default CPU units for tasks (256 = 0.25 vCPU).</summary>
     public int DefaultCpu { get; set; } = 256;
 

@@ -748,6 +748,12 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - OVHcloud: Ctrl+C stops a run that waits for the cluster on behalf of the `KubernetesSecret` backend
   ([#80](https://github.com/lv3rmeulen/Deployify/issues/80)). The secret store now connects when it's first used, with the run's
   cancellation token. Before, it blocked on the connection without one, for up to `readyTimeoutSeconds`.
+- AWS ECS: task definition families are named after the cluster and the Deployify environment, `{cluster}-{environment}-{service}`
+  ([#119](https://github.com/lv3rmeulen/Deployify/issues/119)). Families belong to the whole AWS account and region, and were the
+  bare service name, so **`destroy` or `prune` of one environment deregistered the task definitions of every other environment in the
+  account**, and their rollbacks then failed. `ecs.taskDefinitionFamilyPrefix` sets the prefix. A service moves to its new family on its
+  next deploy; revisions of the old shared family are left alone, since other environments may still use them. Task definitions are
+  tagged like their service.
 - `deployify publish` shows what is wrong in one line, such as Docker not running, instead of a stack trace.
 - A user name or password in a connection URI is percent-encoded, as Aspire asks for (`annotated.string` with the filter
   `uri`), on every target. Before, a password with a character such as `@`, `/` or `+` broke variables like `DB_URI`;
