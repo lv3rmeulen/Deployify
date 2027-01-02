@@ -122,6 +122,7 @@ public sealed partial class AcaDeploymentTarget(
         CheckSettings(apps, manifest, cfg);
         CheckNetwork(cfg);
         CheckAzureModules(AcaAzureModules.Read(manifest, config.IgnoreResources));
+        WarnAboutExpress(manifest, config.IgnoreResources);
         var components = LoadDaprComponents(apps, config, cfg);
         var paths = new List<string>();
         foreach (var app in apps)
@@ -203,6 +204,7 @@ public sealed partial class AcaDeploymentTarget(
         CheckSettings(apps, manifest, cfg);
         CheckNetwork(cfg);
         CheckAzureModules(AcaAzureModules.Read(manifest, config.IgnoreResources));
+        WarnAboutExpress(manifest, config.IgnoreResources);
         LoadDaprComponents(apps, config, cfg);
 
         // Write specs to disk — apply reads these

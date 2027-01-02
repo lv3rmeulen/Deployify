@@ -42,6 +42,8 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
 - An environment Deployify creates only has the Consumption workload profile. It is in a virtual network when you give it
   one (see [virtual networks](#virtual-networks)). For dedicated workload profiles or logs sent elsewhere, create the environment yourself; Deployify
   then uses it as it is and doesn't need `logAnalyticsWorkspaceName`.
+  [Container Apps Express](https://learn.microsoft.com/azure/container-apps/express-overview) isn't supported: an AppHost with
+  `AsExpress()` gets a warning, and a regular environment.
 - `tenantId` isn't used: the tenant comes from `az login`.
 - `appPrefix` puts a prefix before the Container App names: with `"appPrefix": "pr-42"`, the service `api`
   runs as the app `pr-42-api`, and other apps reach it at `http://pr-42-api`. A name longer than Container
