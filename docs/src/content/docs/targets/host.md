@@ -50,8 +50,11 @@ workers on Windows, which the [IIS target](/Deployify/targets/iis/) can't host.
   Default `NT AUTHORITY\LocalService`. `NT AUTHORITY\NetworkService`, `LocalSystem` and group
   managed service accounts (ending in `$`) need no password; a user account needs
   `serviceAccountPassword`, which falls back to `HOST_SERVICE_PASSWORD`.
-- `listenAddress`: where services listen. `*` (default) is every interface, so services can be
-  reached from other machines; `localhost` keeps them on the host, behind a reverse proxy you run.
+- `listenAddress`: where external endpoints (`WithExternalHttpEndpoints()` in the AppHost) listen.
+  `*` (default) is every interface, so they can be reached from other machines; `localhost` keeps
+  them on the host, behind a reverse proxy you run.
+- `internalListenAddress`: where the other endpoints listen. Default `localhost`: services call each
+  other on the same host, so nothing else needs to reach them. Set `*` to open them up too.
 - `basePort`: first port given to http bindings without one in the manifest (default 8080).
 - `keepReleases`: release folders kept per service (default 3, at least 2). Rollback can only go
   back to a release that is still kept.
@@ -213,7 +216,8 @@ after an earlier rollback.
 ## Service-to-service calls and ports
 
 Every service runs on every host, so the services call each other at `http://localhost:{port}`.
-Deployify sets `ASPNETCORE_URLS` from each project's http bindings and `listenAddress`, and drops
+Deployify sets `ASPNETCORE_URLS` from each project's http bindings, with `listenAddress` for external
+endpoints and `internalListenAddress` (`localhost`) for the others, and drops
 the port settings Aspire adds (`HTTP_PORTS` and the like).
 
 Aspire's https bindings are left out: there's no certificate to give Kestrel. Terminate TLS in a

@@ -43,6 +43,30 @@ public sealed class HostServiceGeneratorTests
     }
 
     [Fact]
+    public async Task InternalEndpoints_ListenOnLocalhost_AndExternalOnesEverywhere()
+    {
+        var api = await Service("api");
+        var web = await Service("web");
+        var webEverywhere = await Service("web", h => h.InternalListenAddress = "*");
+
+        api.Env["ASPNETCORE_URLS"].ShouldBe("http://*:5100"); // external in the AppHost
+        api.ExternalPorts.ShouldBe([5100]);
+        web.Env["ASPNETCORE_URLS"].ShouldBe("http://localhost:5200"); // only called by other services, on localhost
+        web.ExternalPorts.ShouldBeEmpty();
+        webEverywhere.Env["ASPNETCORE_URLS"].ShouldBe("http://*:5200");
+    }
+
+    [Fact]
+    public void HealthHost_IsTheAddressTheProbedPortListensOn()
+    {
+        var config = new HostTargetConfig { ListenAddress = "10.0.0.5" };
+
+        LinuxHost.HealthHost(config, new HostService { Ports = [5100], ExternalPorts = [5100] }).ShouldBe("10.0.0.5");
+        LinuxHost.HealthHost(config, new HostService { Ports = [5200] }).ShouldBe("127.0.0.1");
+        LinuxHost.HealthHost(new HostTargetConfig { InternalListenAddress = "10.0.0.6" }, new HostService { Ports = [5200] }).ShouldBe("10.0.0.6");
+    }
+
+    [Fact]
     public async Task ListenAddress_IsUsedInTheUrls()
     {
         var api = await Service("api", h => h.ListenAddress = "localhost");

@@ -227,7 +227,7 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
             ["service"] = service.Service,
             ["release"] = release,
             ["port"] = service.Ports.Count > 0 ? (service.HealthPort ?? service.Ports[0]).ToString(CultureInfo.InvariantCulture) : "",
-            ["healthhost"] = HealthHost(config.ListenAddress),
+            ["healthhost"] = HealthHost(config, service),
             ["path"] = path.StartsWith('/') ? path : "/" + path,
             ["startup"] = Math.Max(0, config.StartupSeconds).ToString(CultureInfo.InvariantCulture)
         }, sensitive: false, ct);
@@ -240,6 +240,12 @@ internal sealed class LinuxHost(HostTargetConfig config, string? host, ILogger l
             _ => HealthObservation.Progressing(detail)
         };
     }
+
+    /// <summary>Where the health gate sends its request: the address the probed port listens on.</summary>
+    internal static string HealthHost(HostTargetConfig config, HostService service)
+        => service.Ports.Count > 0 && service.ExternalPorts.Contains(service.HealthPort ?? service.Ports[0])
+            ? HealthHost(config.ListenAddress)
+            : HealthHost(string.IsNullOrWhiteSpace(config.InternalListenAddress) ? "localhost" : config.InternalListenAddress);
 
     /// <summary>Where the health gate sends its request: the listen address, or loopback when it listens everywhere.</summary>
     internal static string HealthHost(string? listenAddress)

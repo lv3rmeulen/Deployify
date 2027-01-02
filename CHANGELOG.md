@@ -544,6 +544,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Changed
 
+- Host: only endpoints the AppHost makes external (`WithExternalHttpEndpoints`) listen on `host.listenAddress` (every interface by
+  default); the others listen on the new `host.internalListenAddress`, `localhost` by default
+  ([#99](https://github.com/lv3rmeulen/Deployify/issues/99)). Services call each other on localhost, so nothing else needs to reach
+  them. **A project that other machines reach without `WithExternalHttpEndpoints` is no longer reachable**: mark its endpoints
+  external, or set `internalListenAddress` to `*`. Services restart once at their next deploy.
 - Docker Compose: an environment with `containerRuntime` set to `Podman` is deployed with `podman compose`
   ([#56](https://github.com/lv3rmeulen/Deployify/issues/56)). Before, its images were built with Podman and then deployed with Docker. It
   needs Podman 5.4.0 or later and Docker Compose. **An environment with that setting that runs on Docker today moves to Podman on the next

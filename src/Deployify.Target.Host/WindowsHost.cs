@@ -221,7 +221,7 @@ internal sealed class WindowsHost(HostTargetConfig config, string? host, ILogger
             ["unitName"] = service.UnitName,
             ["release"] = release,
             ["port"] = service.Ports.Count > 0 ? service.HealthPort ?? service.Ports[0] : null,
-            ["healthHost"] = LinuxHost.HealthHost(config.ListenAddress),
+            ["healthHost"] = LinuxHost.HealthHost(config, service),
             ["path"] = path.StartsWith('/') ? path : "/" + path,
             ["startup"] = Math.Max(0, config.StartupSeconds)
         };

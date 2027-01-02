@@ -44,7 +44,7 @@ internal static class Fixtures
                 "DB_PASSWORD": "{db-password.value}"
               },
               "bindings": {
-                "http": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 5100 },
+                "http": { "scheme": "http", "protocol": "tcp", "transport": "http", "targetPort": 5100, "external": true },
                 "https": { "scheme": "https", "protocol": "tcp", "transport": "http", "targetPort": 5101 }
               }
             },
