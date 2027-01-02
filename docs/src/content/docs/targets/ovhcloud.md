@@ -37,8 +37,10 @@ Needs `kubectl` on `PATH`.
   `OVH_CLOUD_PROJECT_SERVICE`.
 - `clusterId`: the Managed Kubernetes cluster ID, shown on the cluster's page in the Control Panel
   or by `GET /cloud/project/{serviceName}/kube`.
-- `kubeconfigPath`: where the fetched kubeconfig is written. Default:
-  `{LocalApplicationData}/deployify/ovhcloud/{projectId}-{clusterId}.kubeconfig`, owner-only on
+- `kubeconfigPath`: where the fetched kubeconfig, which gives full admin access to the cluster, is
+  written. A file there is yours and is kept. By default each run writes its own file and deletes it
+  when it ends (files a killed run left are deleted by the next run):
+  `{LocalApplicationData}/deployify/ovhcloud/{projectId}-{clusterId}-{fingerprint}-{process id}.kubeconfig`, owner-only on
   Linux and macOS. It is fetched again on every run, so it never goes stale.
 - `waitForReady` / `readyTimeoutSeconds`: wait (up to 10 minutes by default) for a cluster that is
   `INSTALLING`, `RESETTING` or `REOPENING`. A cluster that is `UPDATING` or `REDEPLOYING` (OVHcloud
@@ -64,7 +66,7 @@ SDKs and Terraform provider read, or can be an `"env:NAME"` reference.
 
 | Setting | Environment variable | |
 |---|---|---|
-| `applicationKey` | `OVH_APPLICATION_KEY` | API application, created at `https://eu.api.ovh.com/createToken/` |
+| `applicationKey` | `OVH_APPLICATION_KEY` | API application, created at `https://eu.api.ovh.com/createToken/` (`ca.api.ovh.com`, `api.us.ovhcloud.com` for the other regions) |
 | `applicationSecret` | `OVH_APPLICATION_SECRET` | |
 | `consumerKey` | `OVH_CONSUMER_KEY` | |
 | `clientId` | `OVH_CLIENT_ID` | Service account (OAuth2 client credentials); used when both are set |
@@ -74,6 +76,10 @@ The application or service account needs these rights:
 
 - `GET /cloud/project/{serviceName}/kube/{kubeId}`
 - `POST /cloud/project/{serviceName}/kube/{kubeId}/kubeconfig`
+
+The kubeconfig the second one returns has **full admin access to the cluster**, so whoever holds
+these credentials can do anything in it. Give them to CI only, and for a service account use an IAM
+policy that allows just these two calls on that one cluster rather than the whole account.
 
 `generate`, `explain` and `graph` don't call the API, so they work without credentials.
 `validate` fails when the settings can never work (no credentials, no `projectId` and `clusterId`

@@ -25,7 +25,8 @@ namespace Deployify.Target.OvhCloud;
 /// fetched from the API, so neither the Control Panel nor a hand-copied kubeconfig is needed.
 /// Manifest settings come from targetConfig["kubernetes"], OVHcloud ones from targetConfig["ovhcloud"].
 /// </summary>
-public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource
+public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource,
+    IDisposable
 {
     private readonly ILogger _logger;
     private readonly HttpMessageHandler? _apiHandler;
@@ -33,6 +34,9 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
     /// <summary>Kubeconfig paths already fetched in this process, by project and cluster.</summary>
     private readonly Dictionary<string, string> _connected = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _connectLock = new(1, 1);
+
+    /// <summary>Kubeconfigs in Deployify's own folder that this target wrote, deleted when it's disposed.</summary>
+    private readonly HashSet<string> _owned = new(StringComparer.Ordinal);
 
     /// <summary>Does the cluster work once it has been reached.</summary>
     internal KubernetesDeploymentTarget Kubernetes { get; }
@@ -73,8 +77,8 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
 
     internal static string? ProjectId(OvhCloudTargetConfig cfg) => Secrets.Resolve(cfg.ProjectId, "OVH_CLOUD_PROJECT_SERVICE");
 
-    /// <summary>Where a cluster's kubeconfig is kept unless ovhcloud.kubeconfigPath says otherwise.</summary>
-    internal static string DefaultKubeconfigPath(string projectId, string clusterId)
+    /// <summary>The folder of the kubeconfigs Deployify fetches: <c>{LocalApplicationData}/deployify/ovhcloud</c>.</summary>
+    internal static string DefaultKubeconfigDirectory()
     {
         var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrEmpty(root))
@@ -82,7 +86,22 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
             root = Path.GetTempPath();
         }
 
-        return Path.Combine(root, "deployify", "ovhcloud", $"{Sanitize(projectId)}-{Sanitize(clusterId)}.kubeconfig");
+        return Path.Combine(root, "deployify", "ovhcloud");
+    }
+
+    /// <summary>
+    /// Where a cluster's kubeconfig is kept unless ovhcloud.kubeconfigPath says otherwise:
+    /// <c>{projectId}-{clusterId}-{fingerprint}-{process id}.kubeconfig</c>. It gives full admin
+    /// access to the cluster, so every run writes a file of its own and deletes it when it ends
+    /// (see <see cref="KubeconfigFiles"/>); the fingerprint of project and cluster lets the next run
+    /// tell the files that a killed run left apart from anyone else's.
+    /// </summary>
+    internal static string DefaultKubeconfigPath(string projectId, string clusterId)
+    {
+        var fingerprint = Convert.ToHexStringLower(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{projectId}/{clusterId}")), 0, 8);
+        return Path.Combine(DefaultKubeconfigDirectory(),
+            $"{Sanitize(projectId)}-{Sanitize(clusterId)}-{fingerprint}-{Environment.ProcessId}.kubeconfig");
 
         static string Sanitize(string s)
         {
@@ -129,6 +148,19 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
         var path = ovh.KubeconfigPath is { Length: > 0 } custom
             ? Path.GetFullPath(custom)
             : DefaultKubeconfigPath(projectId, ovh.ClusterId);
+        if (ovh.KubeconfigPath is not { Length: > 0 })
+        {
+            lock (_owned)
+            {
+                if (_owned.Add(path))
+                {
+                    // Clear out the admin kubeconfigs that killed or crashed runs left, then make this
+                    // run's file one that is deleted when the run ends.
+                    KubeconfigFiles.SweepOnce(DefaultKubeconfigDirectory());
+                    KubeconfigFiles.Acquire(path);
+                }
+            }
+        }
 
         await _connectLock.WaitAsync(ct);
         try
@@ -523,5 +555,36 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
             ? "the OVHcloud cluster and its node pools"
             : $"the OVHcloud cluster {ovh.ClusterId} and its node pools");
         return kept;
+    }
+
+    // ── Cleanup ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Deletes the kubeconfigs this target wrote to Deployify's own folder, which give full admin
+    /// access to the cluster. The CLI doesn't dispose its targets, so they are deleted when the process
+    /// exits too; aspire deploy disposes them when it is done. A target used again afterwards
+    /// fetches its kubeconfigs again.
+    /// </summary>
+    public void Dispose()
+    {
+        _connectLock.Wait();
+        try
+        {
+            lock (_owned)
+            {
+                foreach (var path in _owned)
+                {
+                    KubeconfigFiles.Release(path);
+                }
+
+                _owned.Clear();
+            }
+
+            _connected.Clear();
+        }
+        finally
+        {
+            _connectLock.Release();
+        }
     }
 }

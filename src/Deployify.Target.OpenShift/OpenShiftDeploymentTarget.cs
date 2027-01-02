@@ -203,8 +203,8 @@ public sealed class OpenShiftDeploymentTarget
                     if (own)
                     {
                         // Clear out the kubeconfigs, and their tokens, that killed or crashed runs left.
-                        OpenShiftKubeconfigFiles.SweepOnce(OpenShiftKubeconfig.DefaultDirectory());
-                        OpenShiftKubeconfigFiles.Acquire(path);
+                        KubeconfigFiles.SweepOnce(OpenShiftKubeconfig.DefaultDirectory());
+                        KubeconfigFiles.Acquire(path);
                         _owned.Add(path);
                     }
 
@@ -578,7 +578,7 @@ public sealed class OpenShiftDeploymentTarget
         {
             foreach (var path in _owned)
             {
-                OpenShiftKubeconfigFiles.Release(path);
+                KubeconfigFiles.Release(path);
                 _written.Remove(path);
                 _checked.RemoveWhere(key => key.StartsWith(path + "|", StringComparison.Ordinal));
             }

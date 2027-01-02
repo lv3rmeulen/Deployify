@@ -285,15 +285,6 @@ public sealed class OvhCloudDeploymentTargetTests
     }
 
     [Fact]
-    public void TheDefaultKubeconfigPath_IsPerCluster_AndSafeAsAFileName()
-    {
-        var path = OvhCloudDeploymentTarget.DefaultKubeconfigPath("proj/1", "kube 1");
-
-        Path.GetFileName(path).ShouldBe("proj_1-kube_1.kubeconfig");
-        path.ShouldContain(Path.Combine("deployify", "ovhcloud"));
-    }
-
-    [Fact]
     public async Task TheKubeconfig_IsReadableByItsOwnerOnly()
     {
         if (OperatingSystem.IsWindows())

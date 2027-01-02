@@ -35,7 +35,7 @@ internal static class OpenShiftKubeconfig
     /// <c>{server}-{fingerprint}-{process id}.kubeconfig</c>. The fingerprint of the content (server,
     /// token and TLS settings) keeps environments that log in to one server with different tokens in
     /// different files, so one can't run as the other. The process ID gives every run a file of its
-    /// own, which it deletes when it ends (see <see cref="OpenShiftKubeconfigFiles"/>) without pulling
+    /// own, which it deletes when it ends (see <see cref="Deployify.Target.Kubernetes.KubeconfigFiles"/>) without pulling
     /// it from under another run.
     /// </summary>
     public static string DefaultPath(string server, string content)

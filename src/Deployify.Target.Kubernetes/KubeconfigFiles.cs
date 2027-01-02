@@ -7,18 +7,20 @@ using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-namespace Deployify.Target.OpenShift;
+namespace Deployify.Target.Kubernetes;
 
 /// <summary>
-/// Keeps the kubeconfigs Deployify writes in its own folder (which hold a bearer token) only as
-/// long as the run that wrote them. A run deletes its files when the target is disposed (as
+/// Keeps the kubeconfigs Deployify writes in its own folders (which hold a bearer token or a
+/// client certificate) only as long as the run that wrote them. The OpenShift and OVHcloud targets
+/// name theirs <c>{…}-{16 hex digits}-{process id}.kubeconfig</c>. A run deletes its files when the target is disposed (as
 /// <c>aspire deploy</c> does) and, failing that, when the process exits. Files a run couldn't
 /// delete (it was killed, or crashed) are deleted by the next run that writes one.
 /// </summary>
 /// <remarks>
-/// A kubeconfig set with openshift.kubeconfigPath is the user's and is never deleted.
+/// A kubeconfig set with openshift.kubeconfigPath or ovhcloud.kubeconfigPath is the user's and is
+/// never deleted.
 /// </remarks>
-internal static partial class OpenShiftKubeconfigFiles
+internal static partial class KubeconfigFiles
 {
     /// <summary>How old a kubeconfig named without a process ID (an older Deployify's) must be to be deleted.</summary>
     internal static readonly TimeSpan UnownedMaxAge = TimeSpan.FromDays(1);
@@ -32,7 +34,8 @@ internal static partial class OpenShiftKubeconfigFiles
     private static readonly Dictionary<string, int> s_owned = new(PathComparer);
 
     private static bool s_exitHooked;
-    private static bool s_swept;
+    /// <summary>Folders already swept in this process.</summary>
+    private static readonly HashSet<string> s_swept = new(PathComparer);
 
     private static StringComparer PathComparer
         => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -41,19 +44,17 @@ internal static partial class OpenShiftKubeconfigFiles
     private static partial Regex OwnedName();
 
     /// <summary>
-    /// Deletes what earlier runs left in <paramref name="directory"/>, once per process, before
+    /// Deletes what earlier runs left in <paramref name="directory"/>, once per folder and process, before
     /// this one writes its first file there.
     /// </summary>
     public static void SweepOnce(string directory)
     {
         lock (s_lock)
         {
-            if (s_swept)
+            if (!s_swept.Add(Path.GetFullPath(directory)))
             {
                 return;
             }
-
-            s_swept = true;
         }
 
         Sweep(directory, DateTime.UtcNow, RunningSince);
