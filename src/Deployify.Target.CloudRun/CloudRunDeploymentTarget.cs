@@ -383,9 +383,14 @@ public sealed partial class CloudRunDeploymentTarget(
             File.Delete(temp);
         }
 
+        // Both ways on every deploy, so turning allowUnauthenticated off closes services that were opened.
         if (cfg.AllowUnauthenticated)
         {
             await client.AllowUnauthenticatedAsync(svc.Name, ct);
+        }
+        else
+        {
+            await client.DisallowUnauthenticatedAsync(svc.Name, ct);
         }
 
         logger.LogInformation("Deployed Cloud Run service {Name} (generation {Generation}).", svc.Name, status.Generation);

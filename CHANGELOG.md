@@ -635,17 +635,26 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   compared with `Production`, so every service looked like another environment's and nothing was deleted.
 <<<<<<< HEAD
 <<<<<<< HEAD
+- Google Cloud Run: `allowUnauthenticated: false` takes the Cloud Run Invoker role from `allUsers` again, so services that were open
+  close ([#130](https://github.com/lv3rmeulen/Deployify/issues/130)). Before, the role was only ever granted. A grant or removal
+  that fails now fails the service's deploy instead of logging a warning, since the service would turn every call away, or stay open.
+=======
+<<<<<<< HEAD
+=======
+<<<<<<< HEAD
 - Google Cloud Run: `validate` and `ci` stop when a service calls one with internal ingress and has no way to reach it, and `plan` and
   `generate` warn ([#128](https://github.com/lv3rmeulen/Deployify/issues/128)). With the default settings (`internalIngress: internal`
   and no VPC egress), the usual front end calling an API was deployed, and every call was turned away. See
   [Google Cloud Run](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/).
 =======
+>>>>>>> origin/main
 - Google Cloud Run: `apply` no longer writes a new version of every secret, and so a new revision of every service, each time it
   runs ([#126](https://github.com/lv3rmeulen/Deployify/issues/126)). The value read back for the comparison had a line break added,
   so it never matched. Values are now read exactly as stored, line breaks included, and the version comes with the value, which
   saves a call per secret.
 >>>>>>> origin/main
 =======
+>>>>>>> origin/main
 - Google Cloud Run: a PR environment no longer deploys over its base, and destroying it no longer deletes the base's services
   ([#125](https://github.com/lv3rmeulen/Deployify/issues/125)). Services and jobs are named `{servicePrefix}-{service}` with the new
   `cloudrun.servicePrefix`, which an environment added with `env add --extends` gets for itself, and `env set --cloudrun-service-prefix`
