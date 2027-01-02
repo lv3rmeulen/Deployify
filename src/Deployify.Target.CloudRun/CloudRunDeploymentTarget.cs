@@ -191,10 +191,11 @@ public sealed partial class CloudRunDeploymentTarget(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
         var (cfg, services) = await GenerateServicesAsync(manifest, config, ct);
+        var unreachable = CloudRunManifestGenerator.Unreachable(services, cfg);
         var results = new List<ValidationResult>();
         foreach (var svc in services)
         {
-            var errors = new List<string>();
+            var errors = unreachable.Where(u => u.Caller == svc.Name).Select(u => u.Message).ToList();
             if (svc.Image is null)
             {
                 errors.Add("no image: set containerRegistry so the project can be published");

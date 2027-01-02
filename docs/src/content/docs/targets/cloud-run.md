@@ -51,7 +51,10 @@ only has to send the traffic back to the revision that ran before.
   address, where the name is `<servicePrefix>-<service>`, or the service's name without a prefix. That's what Aspire's endpoint references (`{api.bindings.http.url}`) resolve to.
 - **Ingress.** An endpoint marked external in the AppHost gets ingress `all`. Everything else gets
   `internalIngress`. With `internal`, only traffic from the project's VPC networks gets in, so a
-  service that calls an internal one needs VPC egress with `vpcEgress: all-traffic`.
+  service that calls an internal one needs VPC egress (`vpcConnector`, or `network` and `subnet`) with
+  `vpcEgress: all-traffic`. Without it, its calls to the `run.app` address leave over the internet and
+  Cloud Run turns them away. `validate` and `ci` stop on such a service, and `plan` and `generate` warn.
+  A reference from one service to another in the AppHost counts as a call.
 - **Authentication.** Aspire apps call each other with plain HTTP requests, without Google identity
   tokens, so `allowUnauthenticated` is on by default, and ingress decides who can reach a service.
   An organization policy that forbids `allUsers` makes the grant fail with a warning; then set

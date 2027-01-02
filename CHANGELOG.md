@@ -631,10 +631,17 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 ### Fixed
 
 <<<<<<< HEAD
+<<<<<<< HEAD
+- Google Cloud Run: `validate` and `ci` stop when a service calls one with internal ingress and has no way to reach it, and `plan` and
+  `generate` warn ([#128](https://github.com/lv3rmeulen/Deployify/issues/128)). With the default settings (`internalIngress: internal`
+  and no VPC egress), the usual front end calling an API was deployed, and every call was turned away. See
+  [Google Cloud Run](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/).
+=======
 - Google Cloud Run: `apply` no longer writes a new version of every secret, and so a new revision of every service, each time it
   runs ([#126](https://github.com/lv3rmeulen/Deployify/issues/126)). The value read back for the comparison had a line break added,
   so it never matched. Values are now read exactly as stored, line breaks included, and the version comes with the value, which
   saves a call per secret.
+>>>>>>> origin/main
 =======
 - Google Cloud Run: a PR environment no longer deploys over its base, and destroying it no longer deletes the base's services
   ([#125](https://github.com/lv3rmeulen/Deployify/issues/125)). Services and jobs are named `{servicePrefix}-{service}` with the new
