@@ -116,7 +116,6 @@ public sealed class EcsLoadBalancerTests
             .When(["list-services"], new ProcessResult(0, """{"serviceArns":[]}""", ""))
             .When(["create-service"], new ProcessResult(0, """{"service":{"serviceArn":"arn:svc/web"}}""", ""));
         var target = new EcsDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<EcsDeploymentTarget>.Instance) { Runner = fake };
-        await target.PlanAsync(manifest, config, dir.Path, Ct);
 
         (await target.ApplyAsync(manifest, config, dir.Path, Ct)).Single().Success.ShouldBeTrue();
 

@@ -46,7 +46,7 @@ public sealed class CloudRunTargetConfig
     /// <summary>
     /// Grant <c>allUsers</c> the Cloud Run Invoker role, so callers need no Google identity token.
     /// Aspire apps call each other with plain HTTP requests, so this is on by default; ingress
-    /// still limits who can reach each service.
+    /// still limits who can reach each service. Set to false, each deploy takes the role from <c>allUsers</c> again.
     /// </summary>
     public bool AllowUnauthenticated { get; set; } = true;
 

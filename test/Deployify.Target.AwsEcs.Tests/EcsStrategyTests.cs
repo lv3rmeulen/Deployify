@@ -63,8 +63,13 @@ public sealed class EcsStrategyTests
         => EcsStrategies.UnsupportedReason(Canary([.. weights.Zip(pauses)]), serviceConnect: true)!.ShouldContain("LINEAR");
 
     [Fact]
-    public void Canary_NeedsServiceConnect()
-        => EcsStrategies.UnsupportedReason(Canary((10, "5m")), serviceConnect: false)!.ShouldContain("Service Connect");
+    public void Canary_NeedsServiceConnect_AndNamesTheSetting()
+    {
+        var reason = EcsStrategies.UnsupportedReason(Canary((10, "5m")), serviceConnect: false)!;
+
+        reason.ShouldContain("Service Connect");
+        reason.ShouldContain("Set ecs.serviceConnectNamespace");
+    }
 
     [Fact]
     public void BakeTimes_AreWholeMinutes()

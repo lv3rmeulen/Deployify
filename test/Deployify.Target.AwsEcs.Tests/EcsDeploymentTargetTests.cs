@@ -60,21 +60,22 @@ public sealed class EcsDeploymentTargetTests
     // ── ValidateAsync ─────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task ValidateAsync_ReturnsOneResultPerService()
+    public async Task ValidateAsync_ReturnsOneResultPerService_AndOneForTheSettings()
     {
         using var dir = new EcsFixtures.TempDir();
         var config = EcsFixtures.EcsConfig();
 
         var results = await Target().ValidateAsync(EcsFixtures.SimpleManifest(), config, dir.Path, TestContext.Current.CancellationToken);
 
-        results.Count.ShouldBe(3);
+        results.Count.ShouldBe(4);
+        results[0].ArtifactName.ShouldBe("targetConfig.ecs");
     }
 
     [Fact]
     public async Task ValidateAsync_ResultsAreValid_ForWellFormedManifest()
     {
         using var dir = new EcsFixtures.TempDir();
-        var config = EcsFixtures.EcsConfig();
+        var config = EcsFixtures.EcsConfigWithSubnets();
 
         var results = await Target().ValidateAsync(EcsFixtures.SimpleManifest(), config, dir.Path, TestContext.Current.CancellationToken);
 
@@ -131,6 +132,7 @@ public sealed class EcsDeploymentTargetTests
     {
         using var dir = new EcsFixtures.TempDir();
         var fake = new FakeProcessRunner()
+            .When(["describe-services"], new ProcessResult(0, """{"services":[],"failures":[]}""", ""))
             .When(["describe-clusters"], new ProcessResult(0, """{"clusters":[{"status":"ACTIVE"}]}""", ""))
             .When(spec => spec.Args.Contains("register-task-definition"), spec =>
             {

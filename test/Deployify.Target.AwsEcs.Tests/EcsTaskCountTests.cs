@@ -30,7 +30,6 @@ public sealed class EcsTaskCountTests
             .When(["update-service"], Ok("""{"service":{"serviceArn":"arn:svc/api"}}"""))
             .When(["create-service"], Ok("""{"service":{"serviceArn":"arn:svc/api"}}"""));
         var target = new EcsDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<EcsDeploymentTarget>.Instance) { Runner = fake };
-        await target.PlanAsync(manifest, config, dir.Path, Ct);
         (await target.ApplyServiceAsync(manifest, config, dir.Path, "api", Ct)).Success.ShouldBeTrue();
         return fake;
     }
