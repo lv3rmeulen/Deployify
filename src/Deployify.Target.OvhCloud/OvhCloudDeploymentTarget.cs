@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Runtime.CompilerServices;
@@ -244,15 +245,69 @@ public sealed class OvhCloudDeploymentTarget : IDeploymentTarget, ISecretStorePr
     public async Task<IReadOnlyList<ValidationResult>> ValidateAsync(
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
-        var (connected, error) = await TryConnectAsync(config, ct);
+        // A setup that can never deploy is an error here, not a cluster that happens to be away.
+        var mistake = ConfigurationError(config);
+        EnvironmentConfig? connected = null;
+        string? error = null;
+        if (mistake is null)
+        {
+            try
+            {
+                connected = await ConnectAsync(config, ct);
+            }
+            catch (OvhApiException ex) when (ex.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                mistake = ex.Message;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                error = ex.Message;
+            }
+        }
+
         if (connected is not null)
         {
             return await Kubernetes.ValidateAsync(manifest, connected, outputDirectory, ct);
         }
 
-        _logger.LogWarning("Skipping server-side validation: {Error}", error);
         var files = await Kubernetes.GenerateAsync(manifest, config, outputDirectory, ct);
+        if (mistake is not null)
+        {
+            return [new ValidationResult { ArtifactName = "targetConfig.ovhcloud", Errors = [mistake] },
+                .. files.Select(f => new ValidationResult { ArtifactName = f, Errors = [] })];
+        }
+
+        _logger.LogWarning("Skipping server-side validation: {Error}", error);
         return [.. files.Select(f => new ValidationResult { ArtifactName = f, Errors = [] })];
+    }
+
+    /// <summary>
+    /// What is wrong with the OVHcloud settings themselves, found without calling the API: no
+    /// project and cluster (and no kubeconfig instead), no complete credentials, an unknown
+    /// endpoint. Null when they can be used.
+    /// </summary>
+    internal string? ConfigurationError(EnvironmentConfig config)
+    {
+        var ovh = GetOvhConfig(config);
+        if (ProjectId(ovh) is null || string.IsNullOrWhiteSpace(ovh.ClusterId))
+        {
+            return KubernetesDeploymentTarget.GetConfig(config).KubeConfigPath is not null
+                ? null
+                : "The OVHcloud target needs targetConfig.ovhcloud.projectId (or OVH_CLOUD_PROJECT_SERVICE) and " +
+                  "targetConfig.ovhcloud.clusterId, or targetConfig.kubernetes.kubeConfigPath set to a kubeconfig " +
+                  "downloaded from the OVHcloud Control Panel.";
+        }
+
+        try
+        {
+            // Checks the credentials and the endpoint, and sends nothing.
+            using var api = Api(ovh);
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
     }
 
     public async Task<PlanResult> PlanAsync(
