@@ -316,7 +316,7 @@ public sealed partial class EcsDeploymentTarget(
             taskDefArn = await RegisterTaskDefinitionAsync(svc, config, cfg, client, taskDefPath, ct);
 
             var serviceArn = await client.UpsertServiceAsync(
-                svc.Name, taskDefArn, svc.DesiredCount, ct);
+                svc.Name, taskDefArn, svc.DesiredCount, ct, setCountOnUpdate: svc.CountIsSet);
 
             if (waitForStable)
             {

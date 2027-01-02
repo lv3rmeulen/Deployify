@@ -436,16 +436,21 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
     // ── Create or update service ──────────────────────────────────────────────
 
+    /// <summary>
+    /// Creates the service with <paramref name="desiredCount"/> tasks, or points an existing one at the task definition.
+    /// An existing service keeps its task count (set by autoscaling or by hand) unless <paramref name="setCountOnUpdate"/>.
+    /// </summary>
     public async Task<string> UpsertServiceAsync(
         string serviceName,
         string taskDefinitionArn,
         int desiredCount,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool setCountOnUpdate = true)
     {
         var running = await GetRunningServiceNamesAsync(ct);
         if (running.Contains(serviceName))
         {
-            return await UpdateServiceAsync(serviceName, taskDefinitionArn, desiredCount, ct);
+            return await UpdateServiceAsync(serviceName, taskDefinitionArn, setCountOnUpdate ? desiredCount : null, ct);
         }
 
         return await CreateServiceAsync(serviceName, taskDefinitionArn, desiredCount, ct);
@@ -751,7 +756,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
     }
 
     private async Task<string> UpdateServiceAsync(
-        string serviceName, string taskDefinitionArn, int desiredCount, CancellationToken ct)
+        string serviceName, string taskDefinitionArn, int? desiredCount, CancellationToken ct)
     {
         var args = BuildArgs(
         [
@@ -759,7 +764,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--cluster", config.ClusterName,
             "--service", serviceName,
             "--task-definition", taskDefinitionArn,
-            "--desired-count", desiredCount.ToString(CultureInfo.InvariantCulture),
+            .. (desiredCount is { } count ? ["--desired-count", count.ToString(CultureInfo.InvariantCulture)] : Array.Empty<string>()),
             .. await ServiceConnectArgsAsync(serviceName, ct),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: true, ct),
             "--output", "json"

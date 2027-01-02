@@ -987,6 +987,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   container is still being created: kubectl stopped at the first error, so the logs of the healthy pods
   went too. The same goes for a pod with a sidecar that is still waiting. Following a Deployment now
   works up to 50 containers rather than 20, as `deployify logs` does.
+- AWS ECS: a deploy no longer resets the task count of a service that autoscaling or somebody scaled
+  ([#124](https://github.com/lv3rmeulen/Deployify/issues/124)). `defaultDesiredCount` is now only the count a new service starts
+  with; a service's own `count` and the AppHost's `WithReplicas` are still set on every deploy.
 - OVHcloud: `deployify init` and `deployify env` no longer save `"endpoint": "ovh-eu"` when no endpoint was chosen
   ([#83](https://github.com/lv3rmeulen/Deployify/issues/83)), so `OVH_ENDPOINT` decides at run time as the docs say. Before, a
   Canadian or US account that only set `OVH_ENDPOINT` called the EU API and got an authentication error. `init` asks with

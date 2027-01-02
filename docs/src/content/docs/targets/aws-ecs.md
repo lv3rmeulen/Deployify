@@ -40,6 +40,9 @@ Generates ECS task definition JSON files and registers/updates services via the 
   writes `false`; an environment without the setting gets public IPs on Fargate, with a warning, as in earlier versions.
 - `serviceConnectNamespace` enables ECS Service Connect so services reach each other by name.
   Without it, inter-service URLs can't be resolved on ECS.
+- `defaultDesiredCount` (default `1`) is the number of tasks a new service starts with. A deploy leaves an existing
+  service's count alone, so Application Auto Scaling or a count set by hand stays; a service's own `count` (in
+  `serviceOverrides`) or the AppHost's `WithReplicas` is set on every deploy instead.
 - `taskDefinitionFamilyPrefix` names the task definition families: a service's family is `{prefix}-{service}`.
   Families belong to the whole AWS account and region, so the default prefix is the cluster and the Deployify
   environment (`{clusterName}-{environment}`), which keeps environments in one account apart. Environments must not
