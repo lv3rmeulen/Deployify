@@ -630,6 +630,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: two environments handled at the same time in one process (a drift check across environments, the control plane) no longer
+  see each other's skipped resources in warnings and validation ([#111](https://github.com/lv3rmeulen/Deployify/issues/111)).
 <<<<<<< HEAD
 - Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
   ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret

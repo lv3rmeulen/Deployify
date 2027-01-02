@@ -336,6 +336,24 @@ public sealed class HostDeploymentTargetTests
     }
 
     [Fact]
+    public async Task TwoEnvironmentsAtOnce_EachGetTheirOwnSkippedResources()
+    {
+        var target = Fixtures.Target([]);
+        var withCache = Fixtures.Config(env: "prod");
+        var withoutCache = Fixtures.Config(h => h.ExternalHosts.Clear(), env: "staging");
+
+        for (var i = 0; i < 20; i++)
+        {
+            var results = await Task.WhenAll(
+                target.ValidateAsync(Fixtures.Manifest(), withCache, Fixtures.TempDir(), Ct),
+                target.ValidateAsync(Fixtures.Manifest(), withoutCache, Fixtures.TempDir(), Ct));
+
+            results[0].ShouldNotContain(r => r.ArtifactName == "cache" && r.Errors.Count > 0);
+            results[1].Single(r => r.ArtifactName == "cache").Errors.Single().ShouldContain("host.externalHosts.cache");
+        }
+    }
+
+    [Fact]
     public async Task Validate_FlagsRepeatedHosts()
     {
         var config = Fixtures.Config(h => h.Hosts = ["web01", "WEB01"]);

@@ -47,8 +47,6 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
     private const string WindowsServicesAssembly = "Microsoft.Extensions.Hosting.WindowsServices.dll";
     private const string ReleaseKeyPrefix = "release@";
 
-    private readonly HostServiceGenerator _generator = new();
-
     /// <summary>The services each environment last generated, for the health gate, which only gets a service name.</summary>
     private readonly ConcurrentDictionary<(string?, string), HostService> _services = new();
 
@@ -130,9 +128,19 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
     /// <summary>The services, with a warning for each resource the host target won't run.</summary>
     private async Task<IReadOnlyList<HostService>> ServicesInAppHostAsync(
         AspireManifest manifest, EnvironmentConfig config, string? appHostDirectory, CancellationToken ct)
+        => (await GenerateInAppHostAsync(manifest, config, appHostDirectory, ct)).Services;
+
+    /// <summary>
+    /// The services and the resources left out, with a warning for each of those. A generator per
+    /// call: the target is shared, and one kept here would mix up the skipped resources of two
+    /// environments handled at the same time.
+    /// </summary>
+    private async Task<(IReadOnlyList<HostService> Services, IReadOnlyList<(string Name, string Reason)> Skipped)> GenerateInAppHostAsync(
+        AspireManifest manifest, EnvironmentConfig config, string? appHostDirectory, CancellationToken ct)
     {
-        var services = await _generator.GenerateAsync(manifest, config, GetConfig(config), appHostDirectory, ct);
-        foreach (var (name, reason) in _generator.Skipped)
+        var generator = new HostServiceGenerator();
+        var services = await generator.GenerateAsync(manifest, config, GetConfig(config), appHostDirectory, ct);
+        foreach (var (name, reason) in generator.Skipped)
         {
             logger.LogWarning("{Name} is not deployed to the hosts: {Reason}.", name, reason);
         }
@@ -148,7 +156,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
             _services[(config.Name, service.Service)] = service;
         }
 
-        return services;
+        return (services, generator.Skipped);
     }
 
     private static async Task<List<string>> WriteFilesAsync(
@@ -177,7 +185,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
         AspireManifest manifest, EnvironmentConfig config, string outputDirectory, CancellationToken ct = default)
     {
         var host = GetConfig(config);
-        var services = await ServicesAsync(manifest, config, outputDirectory, ct);
+        var (services, skipped) = await GenerateInAppHostAsync(manifest, config, AppHostDirectory(config, outputDirectory), ct);
         await WriteFilesAsync(services, host, outputDirectory, ct);
         var results = new List<ValidationResult>();
 
@@ -201,7 +209,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
             results.Add(new ValidationResult { ArtifactName = Path.Combine(outputDirectory, service.Service, "service.json"), Errors = errors });
         }
 
-        foreach (var (name, reason) in _generator.Skipped.Where(s => !host.ExternalHosts.ContainsKey(s.Name)))
+        foreach (var (name, reason) in skipped.Where(s => !host.ExternalHosts.ContainsKey(s.Name)))
         {
             results.Add(new ValidationResult { ArtifactName = name, Errors = [reason] });
         }
@@ -633,7 +641,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
     {
         var host = GetConfig(config);
         // Run-once jobs are built too: apply runs their package once on a host.
-        var services = await _generator.GenerateAsync(manifest.WithJobsAsWorkloads(), config, host, appHostDirectory, ct);
+        var services = await new HostServiceGenerator().GenerateAsync(manifest.WithJobsAsWorkloads(), config, host, appHostDirectory, ct);
         var outputDirectory = Path.Combine(appHostDirectory, config.OutputPath);
         foreach (var service in services)
         {
@@ -697,7 +705,7 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
     public async Task<IReadOnlyList<ServiceDependency>> GetDependenciesAsync(
         AspireManifest manifest, EnvironmentConfig config, CancellationToken ct = default)
     {
-        var services = await _generator.GenerateAsync(manifest, config, GetConfig(config), config.AppHostPath, ct);
+        var services = await new HostServiceGenerator().GenerateAsync(manifest, config, GetConfig(config), config.AppHostPath, ct);
         var names = services.Select(s => s.Service).ToHashSet(StringComparer.Ordinal);
         return [.. services.SelectMany(s => s.DependsOn.Where(names.Contains).Select(d => new ServiceDependency { From = d, To = s.Service }))];
     }
