@@ -73,7 +73,9 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
                     {
                         Name = label,
                         ContainerPort = ports[(name, label)],
-                        Protocol = binding.Protocol?.ToLowerInvariant() == "udp" ? "udp" : "tcp"
+                        Protocol = binding.Protocol?.ToLowerInvariant() == "udp" ? "udp" : "tcp",
+                        IsHttp = binding.IsHttp,
+                        IsExternal = binding.IsExternal
                     });
                 }
             }

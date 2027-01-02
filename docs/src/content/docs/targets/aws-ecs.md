@@ -29,6 +29,18 @@ Generates ECS task definition JSON files and registers/updates services via the 
 
 - `serviceConnectNamespace` enables ECS Service Connect so services reach each other by name.
   Without it, inter-service URLs can't be resolved on ECS.
+- `targetGroups` puts services behind a load balancer you made: service name → ARN of a target group of target type
+  `ip`. ECS registers the service's tasks in it on the port of its external HTTP endpoint (`WithExternalHttpEndpoints`),
+  or of its first HTTP endpoint. A target group serves one service. `targetGroupArn` is a shorthand for an app with
+  one external service. Deployify doesn't create load balancers (`createLoadBalancer` only warns), and a service with
+  an external HTTP endpoint but no target group gets a warning: it's only reachable inside the VPC, or at its tasks'
+  public IPs.
+
+  ```json
+  "targetGroups": {
+    "web": "arn:aws:elasticloadbalancing:eu-west-1:123456789:targetgroup/web/0123456789abcdef"
+  }
+  ```
 - `waitForStable` (default `true`) makes `apply` wait until each service reaches a steady
   state, so a task that crash-loops is reported as a failure instead of a success.
 - `generateHealthChecks` (default `false`) writes a container health check for each service with a

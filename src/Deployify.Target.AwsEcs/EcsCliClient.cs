@@ -654,6 +654,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--launch-type", launchType,
             "--network-configuration", networkConfig,
             .. await ServiceConnectArgsAsync(serviceName, ct),
+            .. LoadBalancerArgs(serviceName),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: false, ct),
             "--tags", .. OwnershipTagArgs(),
             "--output", "json"
@@ -680,6 +681,7 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
             "--task-definition", taskDefinitionArn,
             "--desired-count", desiredCount.ToString(CultureInfo.InvariantCulture),
             .. await ServiceConnectArgsAsync(serviceName, ct),
+            .. LoadBalancerArgs(serviceName),
             .. await DeploymentConfigurationArgsAsync(serviceName, exists: true, ct),
             "--output", "json"
         ]);
@@ -815,6 +817,13 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
 
         return names.Count;
     }
+
+    /// <summary>The existing target group of each service being deployed that has one (see <see cref="EcsLoadBalancing"/>).</summary>
+    public Dictionary<string, EcsLoadBalancer> ServiceLoadBalancers { get; } = [];
+
+    /// <summary><c>--load-balancers</c> for a service with a target group; nothing for the rest, which keep what they have.</summary>
+    private string[] LoadBalancerArgs(string serviceName)
+        => ServiceLoadBalancers.TryGetValue(serviceName, out var lb) ? ["--load-balancers", lb.Shorthand] : [];
 
     /// <summary>Port mappings (name → port) per service, used for Service Connect.</summary>
     public Dictionary<string, IReadOnlyList<(string Name, int Port)>> ServicePorts { get; } = [];
