@@ -103,11 +103,21 @@ public sealed class AcaServiceSettings
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    /// <summary>The settings the AppHost gave <paramref name="resource"/>, or null.</summary>
+    /// <summary>
+    /// The settings the AppHost gave <paramref name="resource"/>, or null: those of <c>WithDeployifyContainerApp</c>, over
+    /// those of Aspire's own <c>PublishAsAzureContainerApp</c>.
+    /// </summary>
     public static AcaServiceSettings? FromManifest(AspireResource resource)
-        => resource.Annotations is not null && resource.Annotations.TryGetValue(TargetSettings.Annotation(ManifestKey), out var json)
+    {
+        var own = resource.Annotations is not null && resource.Annotations.TryGetValue(TargetSettings.Annotation(ManifestKey), out var json)
             ? JsonSerializer.Deserialize<AcaServiceSettings>(json, s_manifest)
             : null;
+        return FromAspire(resource) is { } aspire ? Combine(aspire, own) : own;
+    }
+
+    /// <summary>What the AppHost set with Aspire's own <c>PublishAsAzureContainerApp</c>, or null.</summary>
+    internal static AcaServiceSettings? FromAspire(AspireResource resource)
+        => AspireContainerApp.Read(resource) is { } customization ? customization.Settings.Deserialize<AcaServiceSettings>(s_manifest)!.Normalized() : null;
 
     // ── Combining ─────────────────────────────────────────────────────────────
 

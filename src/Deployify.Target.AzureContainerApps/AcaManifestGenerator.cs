@@ -177,7 +177,7 @@ public sealed class AcaManifestGenerator
     }
 
     /// <summary>
-    /// The service's own settings: the AppHost's (<c>WithDeployifyContainerApp</c>), with the environment's
+    /// The service's own settings: the AppHost's (<c>WithDeployifyContainerApp</c>, and below those Aspire's own <c>PublishAsAzureContainerApp</c>), with the environment's
     /// (<c>aca.services</c>) over them. The replica override (<c>count</c>) belongs to the environment too, so it
     /// wins over the AppHost's maximum.
     /// </summary>
@@ -185,7 +185,13 @@ public sealed class AcaManifestGenerator
         AcaApp app, AspireResource resource, ServiceOverride? overrides, AcaTargetConfig acaConfig, PlaceholderResolver resolver, CancellationToken ct)
     {
         var environment = acaConfig.Services?.GetValueOrDefault(app.Name);
-        if (AcaServiceSettings.Combine(AcaServiceSettings.FromManifest(resource), environment) is not { } settings)
+        var appHost = AcaServiceSettings.FromManifest(resource);
+        if (appHost is { MinReplicas: { } least, MaxReplicas: null } && least > acaConfig.MaxReplicas && AcaServiceSettings.FromAspire(resource)?.MinReplicas == least)
+        {
+            appHost.MaxReplicas = least; // as with WithReplicas, the environment's default doesn't take replicas away
+        }
+
+        if (AcaServiceSettings.Combine(appHost, environment) is not { } settings)
         {
             return;
         }

@@ -625,6 +625,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   [telemetry](https://lv3rmeulen.github.io/Deployify/guides/dashboard/#telemetry-from-your-services).
 - Aspire Dashboard: `dashboard.port` and `dashboard.otlpPort` work with other values than the defaults
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). Before, the dashboard kept listening on 18888 and 18889.
+- Azure Container Apps: settings from Aspire's own `PublishAsAzureContainerApp`, such as CPU, replicas, scale rules and sticky
+  sessions, reach the app ([#43](https://github.com/lv3rmeulen/Deployify/issues/43)). Before, they were ignored without a
+  warning. Deployify names the ones it can't take over, such as custom domains. **An AppHost that already uses it gets those
+  settings on its next apply.** `WithDeployifyContainerApp` and `aca.services` go before them. It works without `AddDeployify()`. See
+  [settings per service](https://lv3rmeulen.github.io/Deployify/targets/azure-container-apps/#settings-from-aspires-own-callback).
 - `WithReplicas` in the AppHost counts on every target ([#36](https://github.com/lv3rmeulen/Deployify/issues/36)). Before, it was
   ignored without a warning, and each service got the target's default. **An AppHost that already calls `WithReplicas` runs
   that many on its next apply**; set `count` under `serviceOverrides` to keep an environment at fewer. On Azure Container Apps and

@@ -23,5 +23,6 @@
   <ItemGroup>
     <Compile Include="..\Shared\Replicas.cs" Link="Shared\Replicas.cs" />
     <Compile Include="..\Shared\FakeProcessRunner.cs" Link="Shared\FakeProcessRunner.cs" />
+    <Compile Include="..\Shared\WarningLoggers.cs" Link="Shared\WarningLoggers.cs" />
   </ItemGroup>
 </Project>

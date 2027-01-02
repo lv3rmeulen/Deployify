@@ -325,6 +325,30 @@ so production can be larger than staging:
 - A [job](/Deployify/guides/jobs/), run-once or [scheduled](/Deployify/guides/jobs/#scheduled-jobs), gets the settings a job can have: its container, CPU and memory, other
   containers, volumes, secrets, registries, identity, tags and workload profile.
 
+### Settings from Aspire's own callback
+
+An AppHost with a Container Apps environment may already customize its apps with Aspire's `PublishAsAzureContainerApp`:
+
+```csharp
+builder.AddAzureContainerAppEnvironment("aca");
+builder.AddDotnetProject("api", "../Api/Api.csproj")
+    .PublishAsAzureContainerApp((infrastructure, app) =>
+    {
+        app.Template.Scale.MaxReplicas = 20;
+        app.Template.Containers[0].Value!.Resources.Cpu = 1;
+    });
+```
+
+Deployify reads the outcome from the Bicep file that Aspire writes for the service, next to the manifest, and lays it over the
+app. This needs no `AddDeployify()`. `WithDeployifyContainerApp` and the environment's `services` go before it.
+
+- **What can't be taken over** gets a warning with the names of the properties. That goes for values that only Azure can work
+  out, such as those of `ConfigureCustomDomain` (use [`AddCustomDomain`](#custom-domains)), for probes of Aspire's `WithHttpProbe`
+  without `AddDeployify()`, and for what Deployify decides itself, such as the revision mode.
+- **A minimum of 1 replica** is what Aspire writes for every app, so it counts as not set, and `minReplicas` applies. Any other
+  minimum is used, `WithReplicas` included.
+- Changes to the secrets, registries, identities, target port and transport that Aspire generates are not seen, and get no warning.
+
 ## Custom domains
 
 A public service can have domains of your own, with a free certificate that Azure renews:
