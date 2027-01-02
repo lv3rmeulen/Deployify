@@ -1794,6 +1794,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- IIS and Host: the PowerShell script is written to a new folder that only the current user can open, for every run, and removed
+  afterward ([#95](https://github.com/lv3rmeulen/Deployify/issues/95)). It used to go to a shared `deployify` folder in the temp folder
+  under a name that was the same for everyone, and a file already there was run as is. On a shared Linux machine, another user could
+  put their own script there, and it got the WinRM password and every secret. A second user on the same machine also couldn't deploy.
 - Aspire Dashboard: the port that takes telemetry is no longer an external endpoint
   ([#53](https://github.com/lv3rmeulen/Deployify/issues/53)). It has no authentication, and Docker Compose published it on every
   address of the Docker host. **Anything outside the deployment that sends telemetry to it stops working**; on Compose,
