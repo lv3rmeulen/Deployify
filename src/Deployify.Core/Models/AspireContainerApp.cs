@@ -54,7 +54,7 @@ public static partial class AspireContainerApp
     /// <summary>What Deployify decides itself, so the AppHost can't.</summary>
     private static readonly string[] s_notTakenOver =
     [
-        "properties.configuration.activeRevisionsMode", "properties.configuration.runtime", "properties.template.revisionSuffix",
+        "properties.configuration.activeRevisionsMode", "properties.template.revisionSuffix",
         "properties.configuration.replicaTimeout", "properties.configuration.replicaRetryLimit"
     ];
 

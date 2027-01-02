@@ -175,6 +175,29 @@ endpoint, except gRPC ones (transport `http2`), and only for the types of probe 
 - Aspire turns down two probes with the same path on one service.
 - Jobs get no probes. `deployify explain` shows each service's.
 
+## Data protection
+
+ASP.NET Core protects sign-in cookies, antiforgery tokens and Blazor Server connections with keys that it keeps on the
+container's own disk by default. Two replicas then can't read each other's, and neither can a new revision. So Deployify has
+Container Apps keep the keys of every project for all its replicas and revisions (`autoConfigureDataProtection`), as Aspire does.
+
+- It needs .NET 8.0.4 or later. On older versions it does nothing.
+- **An app that stores its keys itself** (`PersistKeysTo...`) keeps doing that.
+- Containers don't get it, as Deployify can't tell what is in them. To turn it on for one that runs ASP.NET Core, or off for a
+  project, use the service's [settings](#settings-per-service):
+
+```json
+"aca": {
+  "services": {
+    "web": { "resource": { "properties": { "configuration": { "runtime": { "dotnet": { "autoConfigureDataProtection": false } } } } } }
+  }
+}
+```
+
+The Azure CLI's `containerapp` commands don't know this setting and leave it out. So `apply` sets it after the deploy, through the
+preview version of Azure's API that Aspire uses, and restarts the newest revision when it changed. When that fails, `apply` warns and
+goes on. `diff` doesn't see a change made in the portal, but the next `apply` corrects it.
+
 ## Azure resources from the AppHost
 
 Azure resources in the AppHost are created by `apply`, before the jobs and services that use them: a storage account,

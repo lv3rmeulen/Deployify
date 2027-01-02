@@ -643,6 +643,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   ([#44](https://github.com/lv3rmeulen/Deployify/issues/44)). Before, they got `http://<app>`, while a public app only takes HTTPS: a
   redirect would lead to `https://<app>`, which its certificate isn't for. **The next apply changes the environment of services that
   call a public one, so they restart.** Plan and generate leave the address open until the Container Apps environment exists.
+- Azure Container Apps: the replicas of a .NET project share their data protection keys, as with Aspire
+  ([#71](https://github.com/lv3rmeulen/Deployify/issues/71)). Before, each replica and each new revision had its own, so sign-in
+  cookies, antiforgery tokens and Blazor Server connections of one failed on another. An app that stores its keys itself isn't
+  affected. **The next apply updates every project and restarts it once**, after which users may have to sign in again. See
+  [data protection](https://lv3rmeulen.github.io/Deployify/targets/azure-container-apps/#data-protection).
 - Docker Compose: a container's arguments (`WithArgs`) and entrypoint (`WithEntrypoint`) from the AppHost are its
   `command` and `entrypoint` ([#23](https://github.com/lv3rmeulen/Deployify/issues/23)). Before, they were dropped, and the
   container started with the image's defaults. An argument with a secret parameter is a `${...}` reference, filled from

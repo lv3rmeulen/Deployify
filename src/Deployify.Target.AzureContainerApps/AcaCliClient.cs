@@ -813,6 +813,51 @@ public sealed class AcaCliClient(AcaTargetConfig config, ILogger logger, IProces
         return AcaAppStatus.Parse(output);
     }
 
+    // ── Data protection ───────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The API version that has <c>runtime.dotnet</c>; the stable ones, which the containerapp commands use, don't. Aspire uses this one.
+    /// </summary>
+    private const string RuntimeApiVersion = "api-version=2025-10-02-preview";
+
+    private string AppUrl(string appName)
+        => $"/subscriptions/{(string.IsNullOrWhiteSpace(config.SubscriptionId) ? "{subscriptionId}" : config.SubscriptionId)}" +
+           $"/resourceGroups/{config.ResourceGroup}/providers/Microsoft.App/containerApps/{App(appName)}";
+
+    /// <summary>Whether Container Apps keeps the app's data protection keys; null when Azure says nothing of the app.</summary>
+    internal async Task<AcaDataProtection?> GetDataProtectionAsync(string appName, CancellationToken ct = default)
+    {
+        var output = await RunOrThrowAsync($"read the data protection setting of '{appName}'", ct,
+            ["rest", "--method", "get", "--url", AppUrl(appName), "--url-parameters", RuntimeApiVersion, "--output", "json"]);
+        if (string.IsNullOrWhiteSpace(output) || System.Text.Json.Nodes.JsonNode.Parse(output)?["properties"] is not { } properties)
+        {
+            return null;
+        }
+
+        return new AcaDataProtection(
+            properties["configuration"]?["runtime"]?["dotnet"]?["autoConfigureDataProtection"]?.ToString() == "true",
+            properties["provisioningState"]?.ToString().ToLowerInvariant() is "inprogress" or "waiting",
+            properties["latestRevisionName"]?.ToString() is { Length: > 0 } revision ? revision : null);
+    }
+
+    /// <summary>Changes only this setting of the app. Azure goes on with it after this returns.</summary>
+    internal async Task SetDataProtectionAsync(string appName, bool enabled, CancellationToken ct = default)
+    {
+        // In a file: on Windows, az is a batch file, which takes the quotes out of JSON.
+        var path = Path.Combine(Path.GetTempPath(), $"deployify-{Guid.NewGuid():N}.json");
+        try
+        {
+            await File.WriteAllTextAsync(path,
+                "{\"properties\":{\"configuration\":{\"runtime\":{\"dotnet\":{\"autoConfigureDataProtection\":" + (enabled ? "true" : "false") + "}}}}}", ct);
+            await RunOrThrowAsync($"change the data protection setting of '{appName}'", ct,
+                ["rest", "--method", "patch", "--url", AppUrl(appName), "--url-parameters", RuntimeApiVersion, "--body", $"@{path}", "--output", "none"]);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     /// <summary>One revision's state, or null when it doesn't exist (yet).</summary>
     public async Task<AcaRevisionStatus?> GetRevisionAsync(string appName, string revision, CancellationToken ct = default)
     {
