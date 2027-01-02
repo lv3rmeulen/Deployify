@@ -134,6 +134,21 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
     /// <summary>Placeholders from the last <see cref="Generate"/> call that could not be resolved.</summary>
     public IReadOnlyList<string> Unresolved { get; private set; } = [];
 
+    /// <summary>The task definition file's contents for a service, as <see cref="WriteTaskDefinitionAsync"/> writes them.</summary>
+    public static string SerializeTaskDefinition(EcsService service, EnvironmentConfig config, EcsTargetConfig ecsConfig)
+        => JsonSerializer.Serialize(BuildTaskDefinition(service, config, ecsConfig), new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        });
+
+    /// <summary>
+    /// A short hash of a task definition file, which apply puts on the service as its <c>deployify-spec</c> tag and diff
+    /// compares with the file it would deploy now. Secret values aren't in the file, so they aren't in the hash.
+    /// </summary>
+    public static string SpecHash(string taskDefinitionJson)
+        => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(taskDefinitionJson.ReplaceLineEndings("\n"))))[..16];
+
     public async Task<string> WriteTaskDefinitionAsync(
         EcsService service,
         EnvironmentConfig config,
@@ -143,12 +158,7 @@ public sealed class EcsTaskDefinitionGenerator(ILogger? logger = null)
     {
         Directory.CreateDirectory(outputDirectory);
 
-        var taskDef = BuildTaskDefinition(service, config, ecsConfig);
-        var json = JsonSerializer.Serialize(taskDef, new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-        });
+        var json = SerializeTaskDefinition(service, config, ecsConfig);
 
         var path = Path.Combine(outputDirectory, $"{service.Name}.taskdef.json");
         // No BOM: the AWS CLI rejects JSON input that starts with one.

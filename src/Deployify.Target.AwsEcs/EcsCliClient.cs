@@ -711,6 +711,69 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         }
     }
 
+    /// <summary>
+    /// Puts the hash of the task definition file a service was deployed from on it, for diff. A failure is only a
+    /// warning: the deploy itself worked, and diff then shows the service as changed.
+    /// </summary>
+    public async Task TagSpecAsync(string serviceName, string serviceArn, string specHash, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "ecs", "tag-resource", "--resource-arn", serviceArn, "--tags", $"key={EcsOwnership.SpecTag},value={specHash}"), ct);
+        if (exit != 0)
+        {
+            logger.LogWarning("Could not tag ECS service {Service} with what was deployed ({Output}); diff will show it as changed.",
+                serviceName, output.Trim());
+        }
+    }
+
+    /// <summary>Takes the <c>deployify-spec</c> tag off a service, e.g. after it was rolled back. A failure is only a warning.</summary>
+    public async Task UntagSpecAsync(string serviceName, CancellationToken ct = default)
+    {
+        try
+        {
+            if ((await DescribeServicesAsync([serviceName], ct)).TryGetValue(serviceName, out var svc))
+            {
+                var (exit, output) = await RunAsync(BuildArgs(
+                    "ecs", "untag-resource", "--resource-arn", svc.Arn, "--tag-keys", EcsOwnership.SpecTag), ct);
+                if (exit != 0)
+                {
+                    throw new InvalidOperationException(output.Trim());
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Could not take the {Tag} tag off ECS service {Service} ({Message}); diff may show it as unchanged.",
+                EcsOwnership.SpecTag, serviceName, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// The task definition and tags of each of <paramref name="serviceNames"/> that exists and isn't deleted. Throws when
+    /// ECS can't be asked.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, EcsDescribedService>> DescribeServicesAsync(
+        IEnumerable<string> serviceNames, CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, EcsDescribedService>(StringComparer.Ordinal);
+        foreach (var batch in serviceNames.Distinct().Chunk(10))
+        {
+            var (exit, output) = await RunAsync(BuildArgs(
+                ["ecs", "describe-services", "--cluster", config.ClusterName, "--services", .. batch, "--include", "TAGS", "--output", "json"]), ct);
+            if (exit != 0)
+            {
+                throw new InvalidOperationException($"Failed to describe ECS services in {config.ClusterName}: {output.Trim()}");
+            }
+
+            foreach (var svc in EcsDescribedService.Parse(output))
+            {
+                result[svc.Name] = svc;
+            }
+        }
+
+        return result;
+    }
+
     /// <summary><c>key=…,value=…</c> items for <c>--tags</c>: the ownership marker and the environment.</summary>
     private string[] OwnershipTagArgs()
         => config.DeployifyEnvironment is { Length: > 0 } env
