@@ -653,6 +653,8 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - Kubernetes, Helm, OpenShift, OVHcloud, Argo CD and Flux: a service the AppHost customizes with Aspire's
   `PublishAsKubernetesService` gets a warning that Deployify leaves the customization out
   ([#38](https://github.com/lv3rmeulen/Deployify/issues/38)). Before, it was ignored silently. It needs `AddDeployify()`.
+- Azure Container Apps: `AsExpress()` in the AppHost gets a warning that Deployify deploys to a regular environment
+  ([#59](https://github.com/lv3rmeulen/Deployify/issues/59)). Before, it was ignored silently.
 - Helm, Argo CD and Flux show the warnings about the Kubernetes objects they generate, such as bind mounts that are left
   out. Before, only the Kubernetes target did.
 - Docker Compose: plan and diff see every container of the project, not only running ones

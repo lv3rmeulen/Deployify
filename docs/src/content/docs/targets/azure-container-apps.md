@@ -42,6 +42,8 @@ Generates Container App spec JSON files and deploys via the Azure CLI.
 - An environment Deployify creates only has the Consumption workload profile. It is in a virtual network when you give it
   one (see [virtual networks](#virtual-networks)). For dedicated workload profiles or logs sent elsewhere, create the environment yourself; Deployify
   then uses it as it is and doesn't need `logAnalyticsWorkspaceName`.
+  [Container Apps Express](https://learn.microsoft.com/azure/container-apps/express-overview) isn't supported: an AppHost with
+  `AsExpress()` gets a warning, and a regular environment.
 - `tenantId` isn't used: the tenant comes from `az login`.
 - **One environment**: all apps of a Deployify environment run in `environmentName`. An AppHost that places its services in
   several with `WithComputeEnvironment` stops `plan` and `apply`, since services it keeps apart would reach each other. If one is fine,
