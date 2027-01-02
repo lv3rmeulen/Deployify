@@ -996,6 +996,11 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - A Helm chart's `appVersion` names the image pinned by digest: the tag with the digest's first 12
   hex digits (`v1.2@sha256:0123456789ab`), or the digest alone. It was `latest` for any digest
   reference, so `helm history` and `helm list` showed every revision of a pinned image the same.
+- OVHcloud: the kubeconfig Deployify fetches, which gives full admin access to the cluster, no longer stays on disk after the run
+  ([#87](https://github.com/lv3rmeulen/Deployify/issues/87)). Each run writes its own file in Deployify's folder and deletes it
+  when it ends, like OpenShift's; files that killed runs left, and those of earlier versions once a day old, are deleted by the
+  next run. A kubeconfig at `ovhcloud.kubeconfigPath` is kept. The docs now say what the API rights give, and where the CA and
+  US regions create API applications.
 - The Helm charts Deployify writes put every object in the release's namespace
   (`{{ .Release.Namespace }}`) instead of naming `{namespacePrefix}-{service}`, so `helm install -n`
   puts a chart where it's asked. Deployify installs into that same namespace, so its deploys don't

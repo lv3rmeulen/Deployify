@@ -42,8 +42,8 @@ public sealed class OvhCloudTargetConfig
     public string? ClientSecret { get; set; }
 
     /// <summary>
-    /// Where the kubeconfig fetched from the API is written. Default:
-    /// <c>{LocalApplicationData}/deployify/ovhcloud/{projectId}-{clusterId}.kubeconfig</c>.
+    /// Where the kubeconfig fetched from the API is written, and kept. Default: a file of the run's
+    /// own in <c>{LocalApplicationData}/deployify/ovhcloud/</c>, deleted when the run ends.
     /// </summary>
     public string? KubeconfigPath { get; set; }
 

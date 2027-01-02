@@ -489,7 +489,7 @@ public sealed class OpenShiftDeploymentTargetTests
         var newTemp = Write(".api.a_6443.kubeconfig.1e1e.tmp", TimeSpan.FromMinutes(1));
         var other = Write("notes.txt", TimeSpan.FromDays(30));
 
-        var deleted = OpenShiftKubeconfigFiles.Sweep(dir.Path, now, pid => pid switch
+        var deleted = Deployify.Target.Kubernetes.KubeconfigFiles.Sweep(dir.Path, now, pid => pid switch
         {
             222 => now - TimeSpan.FromHours(1),
             333 => now - TimeSpan.FromMinutes(1),
