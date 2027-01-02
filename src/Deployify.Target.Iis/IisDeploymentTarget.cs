@@ -16,6 +16,7 @@ using Deployify.Core.Jobs;
 using Deployify.Core.ServiceLogs;
 using Deployify.Core.Models;
 using Deployify.Core.Processes;
+using Deployify.Core.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Deployify.Target.Iis;
@@ -515,7 +516,8 @@ public sealed partial class IisDeploymentTarget(ILogger<IisDeploymentTarget> log
             site.ImageTag,
             Bindings = site.Bindings.Select(b => $"{b.Protocol}:{b.Port}:{b.HostName}"),
             Env = site.Env.OrderBy(kv => kv.Key, StringComparer.Ordinal),
-            Secrets = site.SecretEnv.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"),
+            // A slow digest, never the values: the fingerprint is readable on the server and in release names.
+            Secrets = SecretDigest.Of(site.SecretEnv.Select(kv => KeyValuePair.Create(kv.Key, kv.Value.ToString())), $"{site.Environment}/{site.Service}"),
             site.AppPoolIdentity,
             site.AlwaysRunning,
             site.CertificateThumbprint,

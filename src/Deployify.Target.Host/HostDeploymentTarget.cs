@@ -456,7 +456,8 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
             service.ImageTag,
             service.Ports,
             Env = service.Env.OrderBy(kv => kv.Key, StringComparer.Ordinal),
-            Secrets = service.SecretEnv.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"),
+            // A slow digest, never the values: the fingerprint is readable on the hosts and in release names.
+            Secrets = SecretDigest.Of(service.SecretEnv.Select(kv => KeyValuePair.Create(kv.Key, kv.Value.ToString())), $"{service.Environment}/{service.Service}"),
             Os = host.EffectiveOs.ToString(),
             Root = host.EffectiveRoot,
             Account = host.EffectiveOs == HostOs.Windows ? host.EffectiveServiceAccount : null,

@@ -1773,6 +1773,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Security
 
+- IIS and Host: a release's fingerprint holds a slow, salted digest of the secret values (PBKDF2-SHA256, 600,000 rounds, salted with
+  the environment and service) instead of the values themselves ([#100](https://github.com/lv3rmeulen/Deployify/issues/100)). The
+  fingerprint is readable by every user on the server and part of release names, and with a fast hash anyone could test guesses for
+  a weak secret offline. Fingerprints change, so **every site and service is deployed again once**, as a new release.
 - IIS and Host: the PowerShell script is written to a new folder that only the current user can open, for every run, and removed
   afterward ([#95](https://github.com/lv3rmeulen/Deployify/issues/95)). It used to go to a shared `deployify` folder in the temp folder
   under a name that was the same for everyone, and a file already there was run as is. On a shared Linux machine, another user could
