@@ -197,6 +197,24 @@ public sealed class CloudRunGeneratorTests
     }
 
     [Fact]
+    public async Task AFailedProjectNumberLookup_IsTriedAgain_AndAFoundOneIsKept()
+    {
+        // In a long-running process (the control plane), one failed look-up mustn't stop every later plan.
+        var looks = 0;
+        var fake = new FakeProcessRunner()
+            .When(s => s.Args.Contains("projects") && s.Args.Contains("describe"), _ => ++looks == 1 ? new ProcessResult(1, "", "ERROR: network unreachable") : Fixtures.Ok("123456"));
+        var target = Fixtures.Target(fake);
+        var config = Fixtures.Config(projectNumber: null);
+        var dir = Directory.CreateTempSubdirectory("deployify-cloudrun-").FullName;
+
+        await Should.ThrowAsync<InvalidOperationException>(() => target.GenerateAsync(Fixtures.Manifest(), config, dir, Ct));
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir, Ct);
+        await target.GenerateAsync(Fixtures.Manifest(), config, dir, Ct);
+
+        looks.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task UnknownProjectNumber_IsAnErrorOnlyWhenAnAddressIsNeeded()
     {
         var ex = await Should.ThrowAsync<InvalidOperationException>(() => GenerateAsync(Fixtures.Config(projectNumber: null), projectNumber: null));
@@ -520,6 +538,44 @@ public sealed class CloudRunLogsTests
             {
             }
         });
+    }
+
+    private static string Entry(string id, string text, string time)
+        => $$"""{ "insertId": "{{id}}", "textPayload": "{{text}}", "timestamp": "{{time}}", "logName": "projects/p/logs/run.googleapis.com%2Fstdout" }""";
+
+    [Fact]
+    public async Task Follow_ShowsLinesThatArriveLate_OrShareATime_OnceEach()
+    {
+        // Cloud Logging doesn't take entries in in time order: "late" arrives after "b", with an older time, and "e"
+        // shares "d"'s time. Each look goes back a little, and what was shown is left out.
+        var reads = 0;
+        var fake = new FakeProcessRunner()
+            .When(["--version"], Fixtures.Ok("Google Cloud SDK 550.0.0"))
+            .When(["services", "describe"], Fixtures.Ok(Fixtures.Service(1, 1, "api-1", "api-1")))
+            .When(s => s.Args.Contains("logging"), _ => ++reads switch
+            {
+                1 => Fixtures.Ok($"[{Entry("b", "b", "2026-11-22T10:00:02Z")},{Entry("a", "a", "2026-11-22T10:00:01Z")}]"),
+                2 => Fixtures.Ok($"[{Entry("d", "d", "2026-11-22T10:00:03Z")},{Entry("b", "b", "2026-11-22T10:00:02Z")},{Entry("late", "late", "2026-11-22T10:00:01.5Z")}]"),
+                _ => Fixtures.Ok($"[{Entry("e", "e", "2026-11-22T10:00:03Z")},{Entry("d", "d", "2026-11-22T10:00:03Z")}]")
+            });
+        var target = new CloudRunDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<CloudRunDeploymentTarget>.Instance)
+        {
+            Runner = fake, LogPollInterval = TimeSpan.FromMilliseconds(1)
+        };
+
+        var lines = new List<string>();
+        await foreach (var line in target.ReadLogsAsync(Fixtures.Config(), new ServiceLogs.ServiceLogQuery { Service = "api", Tail = 50, Follow = true }, Ct))
+        {
+            lines.Add(line.Text);
+            if (lines.Count == 5)
+            {
+                break;
+            }
+        }
+
+        lines.ShouldBe(["a", "b", "late", "d", "e"]);
+        var second = fake.Calls.Where(c => c.Args.Contains("logging")).ElementAt(1).Args[2];
+        second.ShouldEndWith("timestamp>=\"2026-11-22T09:59:32.0000000Z\"");
     }
 
     [Fact]

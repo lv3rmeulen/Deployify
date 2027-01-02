@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Deployify.Core.Interfaces;
 
 namespace Deployify.Target.CloudRun;
@@ -13,7 +14,10 @@ public sealed record CloudRunTraffic(string? RevisionName, bool LatestRevision, 
 /// <summary>A <c>Ready</c>-style condition: <c>True</c>, <c>False</c> or <c>Unknown</c>.</summary>
 public sealed record CloudRunCondition(string Status, string? Reason, string? Message);
 
-/// <summary>The parts of <c>gcloud run services describe --format=json</c> Deployify reads.</summary>
+/// <summary>
+/// The parts of <c>gcloud run services describe --format=json</c> Deployify reads, and the whole service as
+/// <see cref="Resource"/>, whose settings diff compares with the generated spec.
+/// </summary>
 public sealed record CloudRunServiceStatus(
     string Name,
     long Generation,
@@ -23,8 +27,15 @@ public sealed record CloudRunServiceStatus(
     string? Url,
     CloudRunCondition? Ready,
     IReadOnlyList<CloudRunTraffic> Traffic,
-    IReadOnlyDictionary<string, string> Labels)
+    IReadOnlyDictionary<string, string> Labels,
+    JsonObject? Resource = null)
 {
+    /// <summary>
+    /// The share of the traffic that follows the latest revision. Less than 100 when it is pinned to revisions by name:
+    /// after a rollback, or during a canary.
+    /// </summary>
+    public int LatestPercent => Traffic.Where(t => t.LatestRevision).Sum(t => t.Percent);
+
     /// <summary>The percentage of the traffic <paramref name="revision"/> gets.</summary>
     public int PercentOf(string revision)
         => Traffic.Where(t => t.RevisionName == revision || (t.LatestRevision && t.RevisionName is null && LatestReadyRevision == revision))
@@ -87,7 +98,8 @@ public sealed record CloudRunServiceStatus(
             status is { } su ? Str(su, "url") : null,
             ReadyCondition(status),
             traffic,
-            labels);
+            labels,
+            JsonNode.Parse(json) as JsonObject);
     }
 
     internal static CloudRunCondition? ReadyCondition(JsonElement? status)

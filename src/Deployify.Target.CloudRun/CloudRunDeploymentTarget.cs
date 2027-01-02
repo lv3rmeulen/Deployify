@@ -34,7 +34,7 @@ public sealed partial class CloudRunDeploymentTarget(
     : IDeploymentTarget, ISecretStoreProvider, IRolloutTarget, ITrafficShiftingTarget, IResourceLifecycle, IServiceLogSource
 {
     private readonly CloudRunManifestGenerator _generator = new(logger);
-    private readonly ConcurrentDictionary<string, string?> _projectNumbers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _projectNumbers = new(StringComparer.Ordinal);
 
     /// <summary>The revision each running candidate shares the traffic with, from its snapshot.</summary>
     private readonly ConcurrentDictionary<string, string> _stableRevision = new(StringComparer.Ordinal);
@@ -118,7 +118,13 @@ public sealed partial class CloudRunDeploymentTarget(
             logger.LogDebug("Could not look up the number of project {Project}: {Message}", projectId, ex.Message);
         }
 
-        _projectNumbers[projectId] = number;
+        // Only a number that was found: a failed look-up (gcloud not signed in yet, a network error) is tried again
+        // next time, which matters in a long-running process such as the control plane.
+        if (number is not null)
+        {
+            _projectNumbers[projectId] = number;
+        }
+
         return number;
     }
 
@@ -224,11 +230,7 @@ public sealed partial class CloudRunDeploymentTarget(
                 errors.Add("cloudrun.projectId is not set");
             }
 
-            var name = CloudRunNames.Resource(cfg.ServicePrefix, svc.Name);
-            if (name.Length > 49 || !name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'))
-            {
-                errors.Add("Cloud Run service names are lowercase letters, digits and '-', at most 49 characters");
-            }
+            errors.AddRange(Problems(svc, cfg));
 
             var path = await _generator.WriteSpecAsync(svc, config, cfg, SecretPrefix(config), outputDirectory, ct);
             results.Add(new ValidationResult { ArtifactName = path, Errors = errors });
@@ -236,6 +238,55 @@ public sealed partial class CloudRunDeploymentTarget(
 
         return results;
     }
+
+    private static readonly string[] s_ingress = ["internal", "internal-and-cloud-load-balancing", "all"];
+    private static readonly string[] s_egress = ["private-ranges-only", "all-traffic"];
+
+    /// <summary>Settings of <paramref name="svc"/> that Cloud Run turns down, each with the setting to change.</summary>
+    internal static IEnumerable<string> Problems(CloudRunService svc, CloudRunTargetConfig cfg)
+    {
+        var name = CloudRunNames.Resource(cfg.ServicePrefix, svc.Name);
+        if (name.Length > CloudRunNames.MaxLength || name.Length == 0 || !char.IsAsciiLetterLower(name[0]) || name[^1] == '-' ||
+            !name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'))
+        {
+            yield return $"the Cloud Run name {name} isn't one Cloud Run takes: lowercase letters, digits and '-', starting with a letter, " +
+                         $"not ending with '-', at most {CloudRunNames.MaxLength} characters. Rename the resource in the AppHost, or set " +
+                         "cloudrun.servicePrefix, which makes a valid name.";
+        }
+
+        if (!s_ingress.Contains(cfg.InternalIngress, StringComparer.Ordinal))
+        {
+            yield return $"cloudrun.internalIngress is '{cfg.InternalIngress}': use {string.Join(", ", s_ingress)}.";
+        }
+
+        if ((!string.IsNullOrWhiteSpace(cfg.VpcConnector) || !string.IsNullOrWhiteSpace(cfg.Network)) &&
+            !s_egress.Contains(cfg.VpcEgress, StringComparer.Ordinal))
+        {
+            yield return $"cloudrun.vpcEgress is '{cfg.VpcEgress}': use {string.Join(" or ", s_egress)}.";
+        }
+
+        if (svc.MaxInstances < 1)
+        {
+            yield return $"at most {svc.MaxInstances} instances: cloudrun.maxInstances, or the service's count override, must be 1 or more.";
+        }
+        else if (svc.MinInstances > svc.MaxInstances)
+        {
+            yield return $"at least {svc.MinInstances} instances but at most {svc.MaxInstances}: lower cloudrun.minInstances, or raise " +
+                         "cloudrun.maxInstances or the service's count override.";
+        }
+
+        if (Cores(svc.Cpu) is { } cores && cores < 1 && cfg.Concurrency != 1)
+        {
+            yield return $"a CPU limit of {svc.Cpu} is less than one CPU, which Cloud Run only allows with one request at a time: set " +
+                         "cloudrun.concurrency to 1, or cloudrun.cpu to 1 or more.";
+        }
+    }
+
+    /// <summary><c>500m</c> → 0.5, <c>2</c> → 2; null when it isn't a CPU amount.</summary>
+    private static decimal? Cores(string cpu)
+        => cpu.EndsWith('m') && decimal.TryParse(cpu[..^1], NumberStyles.Number, CultureInfo.InvariantCulture, out var milli) ? milli / 1000m
+            : decimal.TryParse(cpu, NumberStyles.Number, CultureInfo.InvariantCulture, out var cores) ? cores
+            : null;
 
     // ── Plan / diff ───────────────────────────────────────────────────────────
 
@@ -269,8 +320,8 @@ public sealed partial class CloudRunDeploymentTarget(
         var entries = new List<DiffEntry>();
         foreach (var svc in services)
         {
-            var hash = CloudRunManifestGenerator.BuildSpec(svc, cfg, SecretPrefix(config))["metadata"]!["labels"]![CloudRunManifestGenerator.SpecLabel]!
-                .GetValue<string>();
+            var spec = CloudRunManifestGenerator.BuildSpec(svc, cfg, SecretPrefix(config));
+            var hash = spec["metadata"]!["labels"]![CloudRunManifestGenerator.SpecLabel]!.GetValue<string>();
             if (!byName.TryGetValue(svc.Name, out var current))
             {
                 entries.Add(new DiffEntry { ServiceName = svc.Name, Kind = DiffKind.Added });
@@ -278,9 +329,7 @@ public sealed partial class CloudRunDeploymentTarget(
             }
 
             current.Labels.TryGetValue(CloudRunManifestGenerator.SpecLabel, out var liveHash);
-            entries.Add(liveHash == hash
-                ? new DiffEntry { ServiceName = svc.Name, Kind = DiffKind.Unchanged }
-                : new DiffEntry { ServiceName = svc.Name, Kind = DiffKind.Changed, Field = "spec", OldValue = liveHash, NewValue = hash });
+            entries.Add(Compare(svc.Name, spec, hash, current, liveHash));
         }
 
         var desired = services.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
@@ -291,6 +340,41 @@ public sealed partial class CloudRunDeploymentTarget(
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// One service: changed when its spec label differs from the generated spec's hash; when the label matches, still
+    /// changed when its traffic is pinned to revisions by name (after a rollback, or during a canary), or when settings
+    /// Deployify sets were changed outside it, which leaves the label as it was.
+    /// </summary>
+    private static DiffEntry Compare(string service, JsonObject spec, string hash, CloudRunServiceStatus current, string? liveHash)
+    {
+        if (liveHash != hash)
+        {
+            return new DiffEntry { ServiceName = service, Kind = DiffKind.Changed, Field = "spec", OldValue = liveHash, NewValue = hash };
+        }
+
+        if (current.Traffic.Count > 0 && current.LatestPercent < 100)
+        {
+            var pinned = string.Join(", ", current.Traffic.Where(t => t.Percent > 0)
+                .Select(t => $"{t.RevisionName ?? "latest"} {t.Percent}%"));
+            return new DiffEntry
+            {
+                ServiceName = service, Kind = DiffKind.Changed, Field = "traffic", OldValue = pinned, NewValue = "latest revision 100%",
+                Reason = "the traffic is pinned to revisions by name, as after a rollback"
+            };
+        }
+
+        if (current.Resource is { } live && CloudRunManifestGenerator.LiveChanges(spec, live) is { Count: > 0 } changed)
+        {
+            return new DiffEntry
+            {
+                ServiceName = service, Kind = DiffKind.Changed, Field = string.Join(", ", changed),
+                Reason = "changed outside Deployify"
+            };
+        }
+
+        return new DiffEntry { ServiceName = service, Kind = DiffKind.Unchanged };
     }
 
     private static bool OurEnvironment(CloudRunServiceStatus service, string? env)
