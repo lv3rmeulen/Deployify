@@ -44,7 +44,8 @@ Namespaces, ingress, resources and probes are the Kubernetes target's settings
 context, which is its current one.
 
 Init flags: `--ovh-endpoint`, `--ovh-project`, `--ovh-cluster`, plus `--kubernetes-namespace-prefix`
-and `--kubernetes-ingress-domain`.
+and `--kubernetes-ingress-domain`. `deployify init` and `deployify env` save `endpoint` only when you
+choose one, so `OVH_ENDPOINT` decides at run time otherwise (and `ovh-eu` when it's unset too).
 
 ## Credentials
 

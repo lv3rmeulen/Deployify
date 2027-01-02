@@ -894,6 +894,10 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   container is still being created: kubectl stopped at the first error, so the logs of the healthy pods
   went too. The same goes for a pod with a sidecar that is still waiting. Following a Deployment now
   works up to 50 containers rather than 20, as `deployify logs` does.
+- OVHcloud: `deployify init` and `deployify env` no longer save `"endpoint": "ovh-eu"` when no endpoint was chosen
+  ([#83](https://github.com/lv3rmeulen/Deployify/issues/83)), so `OVH_ENDPOINT` decides at run time as the docs say. Before, a
+  Canadian or US account that only set `OVH_ENDPOINT` called the EU API and got an authentication error. `init` asks with
+  "OVH_ENDPOINT at run time" as the first choice. An environment that already has the setting keeps it.
 - In `deployify dashboard`, a pod Kubernetes keeps after evicting it no longer makes a Deployment with every
   replica ready look unhealthy, or a stopped one look as if it's still stopping. The pod itself is still
   shown.

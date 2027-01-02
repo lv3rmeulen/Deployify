@@ -59,7 +59,6 @@
           "ImagePullSecrets": []
         },
         "ovhcloud": {
-          "Endpoint": "ovh-eu",
           "ClusterId": "cluster-1",
           "WaitForReady": true,
           "ReadyTimeoutSeconds": 600

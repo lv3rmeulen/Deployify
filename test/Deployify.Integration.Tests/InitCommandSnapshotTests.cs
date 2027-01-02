@@ -212,7 +212,7 @@ public sealed class InitCommandSnapshotTests : IDisposable
                 break;
 
             case "OvhCloud":
-                Pick(1); // ovh-ca
+                Pick(2); // ovh-ca, after "OVH_ENDPOINT at run time" and ovh-eu
                 Text("proj-1");
                 Text("cluster-1");
                 Text("shop");
