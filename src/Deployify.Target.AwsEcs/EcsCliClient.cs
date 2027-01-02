@@ -751,6 +751,22 @@ public sealed class EcsCliClient(EcsTargetConfig config, ILogger logger, IProces
         return result;
     }
 
+    /// <summary>
+    /// Whether a service of this name is active, and Deployify's tags when it carries them. Throws when ECS can't be asked.
+    /// </summary>
+    public async Task<(bool Active, EcsManagedService? Managed)> DescribeOwnershipAsync(string serviceName, CancellationToken ct = default)
+    {
+        var (exit, output) = await RunAsync(BuildArgs(
+            "ecs", "describe-services", "--cluster", config.ClusterName, "--services", serviceName, "--include", "TAGS", "--output", "json"), ct);
+        if (exit != 0)
+        {
+            throw new InvalidOperationException($"Failed to describe ECS service '{serviceName}': {output.Trim()}");
+        }
+
+        var active = EcsServiceStatus.Parse(output) is { Status: "ACTIVE" };
+        return (active, EcsOwnership.ParseManaged(output).FirstOrDefault(m => m.Name == serviceName));
+    }
+
     /// <summary>Deletes the service (draining its tasks first: --force scales it down). An already deleted service is fine.</summary>
     public async Task DeleteServiceAsync(string serviceName, CancellationToken ct = default)
     {

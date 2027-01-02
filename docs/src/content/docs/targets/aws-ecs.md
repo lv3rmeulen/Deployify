@@ -38,6 +38,10 @@ Generates ECS task definition JSON files and registers/updates services via the 
   `"secrets": { "backend": "SecretsManager" }` they go to one Secrets Manager secret per service
   instead; `secretsKmsKeyId` picks the KMS key. See
   [secret backends](/Deployify/guides/parameters-and-secrets/#secret-backends-keeping-values-out-of-output-and-state).
+- Deployify tags the services it makes with `deployify-managed-by` and `deployify-env`. `prune` and `destroy` only
+  remove services with both tags, for their own environment; a service from before environments were tagged is left
+  alone, with a warning, until its next deploy tags it. A run-once job only removes a service of its name that
+  Deployify made for the same environment.
 - In CI, leave `awsProfile` empty and sign in with OIDC. See [signing in from CI](/Deployify/guides/ci-cloud-sign-in/).
 - The CloudWatch log group is created automatically (`awslogs-create-group`); the execution
   role needs `logs:CreateLogGroup`.
