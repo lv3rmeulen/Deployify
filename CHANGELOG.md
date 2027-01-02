@@ -630,18 +630,28 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+<<<<<<< HEAD
 - Google Cloud Run: secrets kept in another project (`secrets.gcpSecretManager.projectId`) work
   ([#131](https://github.com/lv3rmeulen/Deployify/issues/131)). The spec named them by their bare name, which Cloud Run looks up in the
   service's own project, so the deploy failed. A revision now reads them through an alias that its `run.googleapis.com/secrets`
   annotation maps to the secret's full name, with the project's number looked up or taken from the new
   `secrets.gcpSecretManager.projectNumber`. Run-once jobs do the same. See
   [secrets](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/#secrets).
+=======
+<<<<<<< HEAD
+- Google Cloud Run: `apply` no longer writes a new version of every secret, and so a new revision of every service, each time it
+  runs ([#126](https://github.com/lv3rmeulen/Deployify/issues/126)). The value read back for the comparison had a line break added,
+  so it never matched. Values are now read exactly as stored, line breaks included, and the version comes with the value, which
+  saves a call per secret.
+=======
+>>>>>>> origin/main
 - Google Cloud Run: a PR environment no longer deploys over its base, and destroying it no longer deletes the base's services
   ([#125](https://github.com/lv3rmeulen/Deployify/issues/125)). Services and jobs are named `{servicePrefix}-{service}` with the new
   `cloudrun.servicePrefix`, which an environment added with `env add --extends` gets for itself, and `env set --cloudrun-service-prefix`
   changes. `apply` stops before changing anything when a service of the same name belongs to another environment or isn't
   Deployify's. Services get a `deployify-service` label, so the first `plan` with this version shows each one as changed. See
   [sharing a project](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/#sharing-a-project).
+>>>>>>> origin/main
 - Docker Compose: a rollback restores a service's arguments, mounts, ports, files, health check and labels too
   ([#77](https://github.com/lv3rmeulen/Deployify/issues/77)). Before, only its image and environment came back, and the rest came from
   the new version, so a rollback failed when that was what broke the service. Each deploy now saves the service for this, so it works
@@ -961,15 +971,34 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `az account show`). `--subscription` came before the command, and `az` read the subscription ID
   as the command name; it now comes last. Plan no longer shows every app as new because of this,
   and run-once jobs on Container Apps no longer always fail.
+- AWS ECS: an environment without `ecs.executionRoleArn` can deploy
+  ([#122](https://github.com/lv3rmeulen/Deployify/issues/122)). `deployify init` said a blank role was auto-detected, but the task
+  definition just had none, which Fargate refuses with the `awslogs` log driver. Apply now uses the account's `ecsTaskExecutionRole`,
+  and stops with what to do when there is none. Apply also creates the cluster when it doesn't exist, tagged as Deployify's, as its
+  setting promised; `deployify ping` says so.
 - `deployify dashboard` nests pods and Nomad allocations under their service. The Aspire dashboard goes by
   the `resource.parentName` property, which Deployify didn't send, so each was a row of its own.
+- AWS ECS: with the `Ssm` secret backend, a task definition revision reads the secrets it was registered with
+  ([#150](https://github.com/lv3rmeulen/Deployify/issues/150)). Parameters were overwritten in place, and ECS can't pin a version, so
+  tasks ECS started later ran with the newest values: **when the circuit breaker rolled a deploy back, the old code started with the
+  new secrets**, and the rollback failed too if a secret was what broke it. Each set of values now gets a path of its own,
+  `{secretsPrefix}/{service}/r{n}/{VAR}`; the newest five are kept, plus any a running deployment reads. Parameters from earlier
+  versions are left as they are.
 - The page `deployify dashboard --launch` opens no longer now and then stays on a loading spinner. The
   resource server refused the dashboard's interactions call, which the dashboard could take for a lost
   connection, depending on timing; it now keeps that call open.
+- AWS ECS: `diff`, `plan` and drift checks see changes ([#123](https://github.com/lv3rmeulen/Deployify/issues/123)). `diff` only
+  compared a running service's task definition family with its name, which was always the same, so a new image, changed environment
+  variables or other CPU and memory never showed, and `plan` listed every running service as an update. Apply now tags each service
+  with a hash of the task definition file it deployed (`deployify-spec`), and diff compares that with the file it would deploy now; a
+  rollback takes the tag off. A service deployed by an earlier version shows as changed until its next deploy.
 - `deployify dashboard` shows a Deployment's logs while one of its pods can't give any yet, such as one whose
   container is still being created: kubectl stopped at the first error, so the logs of the healthy pods
   went too. The same goes for a pod with a sidecar that is still waiting. Following a Deployment now
   works up to 50 containers rather than 20, as `deployify logs` does.
+- AWS ECS: a deploy no longer resets the task count of a service that autoscaling or somebody scaled
+  ([#124](https://github.com/lv3rmeulen/Deployify/issues/124)). `defaultDesiredCount` is now only the count a new service starts
+  with; a service's own `count` and the AppHost's `WithReplicas` are still set on every deploy.
 - OVHcloud: `deployify init` and `deployify env` no longer save `"endpoint": "ovh-eu"` when no endpoint was chosen
   ([#83](https://github.com/lv3rmeulen/Deployify/issues/83)), so `OVH_ENDPOINT` decides at run time as the docs say. Before, a
   Canadian or US account that only set `OVH_ENDPOINT` called the EU API and got an authentication error. `init` asks with

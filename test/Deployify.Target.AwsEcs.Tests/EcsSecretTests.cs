@@ -64,7 +64,7 @@ public sealed class EcsSecretTests
         var container = JsonDocument.Parse(json).RootElement.GetProperty("containerDefinitions")[0];
         var secret = container.GetProperty("secrets").EnumerateArray().ShouldHaveSingleItem();
         secret.GetProperty("name").GetString().ShouldBe("ConnectionStrings__db");
-        secret.GetProperty("valueFrom").GetString().ShouldBe("/deployify/prod/api/ConnectionStrings__db");
+        secret.GetProperty("valueFrom").GetString().ShouldBe("/deployify/prod/api/@@deployify-secrets-rev@@/ConnectionStrings__db");
         container.GetProperty("environment").EnumerateArray()
             .Select(e => e.GetProperty("name").GetString()).ShouldBe(new[] { "PLAIN" });
         api.SecretEnv["ConnectionStrings__db"].ToString().ShouldBe($"Host=pg;Password={Secret};Opt=a$b");

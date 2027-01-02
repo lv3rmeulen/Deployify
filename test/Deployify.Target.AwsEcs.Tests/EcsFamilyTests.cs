@@ -83,7 +83,7 @@ public sealed class EcsFamilyTests
         using var dir = new EcsFixtures.TempDir();
         var fake = new FakeProcessRunner()
             .When(["list-services"], Ok("""{"serviceArns":["arn:aws:ecs:us-east-1:1:service/apps/myapp"]}"""))
-            .When(["describe-services"], Ok("""{"services":[{"serviceName":"myapp","status":"ACTIVE","taskDefinition":"arn:aws:ecs:us-east-1:1:task-definition/myapp:4"}],"failures":[]}"""));
+            .When(["describe-services"], Ok("""{"services":[{"serviceName":"myapp","serviceArn":"arn:aws:ecs:us-east-1:1:service/apps/myapp","status":"ACTIVE","taskDefinition":"arn:aws:ecs:us-east-1:1:task-definition/myapp:4"}],"failures":[]}"""));
         var target = new EcsDeploymentTarget(Substitute.For<IPublisher>(), NullLogger<EcsDeploymentTarget>.Instance) { Runner = fake };
 
         var diff = await target.DiffAsync(EcsFixtures.SingleService("myapp"), Env("prod", "apps"), dir.Path, Ct);

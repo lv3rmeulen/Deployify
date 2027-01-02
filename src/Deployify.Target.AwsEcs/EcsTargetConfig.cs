@@ -10,7 +10,7 @@ public sealed class EcsTargetConfig
     /// <summary>AWS region, e.g. "us-east-1".</summary>
     public string Region { get; set; } = "us-east-1";
 
-    /// <summary>ECS cluster name. Created if it does not exist.</summary>
+    /// <summary>ECS cluster name. Apply creates it (tagged as Deployify's) if it doesn't exist.</summary>
     public string ClusterName { get; set; } = "deployify";
 
     /// <summary>
@@ -38,7 +38,7 @@ public sealed class EcsTargetConfig
 
     /// <summary>
     /// IAM role ARN for task execution (pulling images, writing logs).
-    /// If null, deployify will look for ecsTaskExecutionRole in the account.
+    /// If null, apply uses the account's role named ecsTaskExecutionRole, and stops when there is none.
     /// </summary>
     public string? ExecutionRoleArn { get; set; }
 
@@ -63,7 +63,10 @@ public sealed class EcsTargetConfig
     /// <summary>Default memory in MiB for tasks.</summary>
     public int DefaultMemory { get; set; } = 512;
 
-    /// <summary>Default number of desired task instances per service.</summary>
+    /// <summary>
+    /// Number of tasks a new service starts with. An existing service keeps its count (from autoscaling or set by hand);
+    /// a service's own <c>count</c>, or the AppHost's <c>WithReplicas</c>, is set on every deploy instead.
+    /// </summary>
     public int DefaultDesiredCount { get; set; } = 1;
 
     /// <summary>

@@ -21,6 +21,9 @@ public interface ISsmParameterClient
 
     /// <summary>Creates or overwrites a SecureString parameter. Returns its new version.</summary>
     Task<long> PutSecureStringParameterAsync(string name, string value, CancellationToken ct = default);
+
+    /// <summary>Deletes the named parameters.</summary>
+    Task DeleteParametersAsync(IReadOnlyList<string> names, CancellationToken ct = default);
 }
 
 public static class SsmSecrets

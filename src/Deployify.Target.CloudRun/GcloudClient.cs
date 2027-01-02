@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -267,8 +268,18 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
 
     /// <summary>The latest value of a secret, or null when the secret doesn't exist. The value stays in memory.</summary>
     public async Task<string?> AccessLatestAsync(string project, string secret, CancellationToken ct = default)
+        => (await AccessLatestVersionAsync(project, secret, ct))?.Value;
+
+    /// <summary>
+    /// The latest version of a secret, with its number and value exactly as stored, or null when the secret (or any
+    /// version of it) doesn't exist. The value stays in memory. It is read as base64 from gcloud's JSON, not from
+    /// gcloud's plain output: the process runner reads output line by line, which would add a line break and change
+    /// the ones in the value.
+    /// </summary>
+    public async Task<SecretVersion?> AccessLatestVersionAsync(string project, string secret, CancellationToken ct = default)
     {
-        var result = await RunSecretAsync(null, ct, "secrets", "versions", "access", "latest", "--secret", secret, "--project", project);
+        var result = await RunSecretAsync(null, ct, "secrets", "versions", "access", "latest", "--secret", secret, "--project", project,
+            "--format", "json");
         if (!result.Ok)
         {
             return IsNotFound(result.Stderr)
@@ -276,17 +287,31 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
                 : throw new InvalidOperationException($"gcloud could not read secret {secret}: {result.Stderr.Trim()}");
         }
 
-        return result.Stdout;
+        try
+        {
+            using var doc = JsonDocument.Parse(result.Stdout);
+            var root = doc.RootElement;
+            var data = root.TryGetProperty("payload", out var payload) && payload.TryGetProperty("data", out var d) ? d.GetString() : null;
+            var name = root.TryGetProperty("name", out var n) ? n.GetString() : null;
+            if (data is null || string.IsNullOrEmpty(name))
+            {
+                throw new InvalidOperationException($"gcloud returned no value for secret {secret}.");
+            }
+
+            return new SecretVersion(VersionOf(name), Encoding.UTF8.GetString(FromBase64(data)));
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException)
+        {
+            // The message would not hold the value: gcloud's output isn't repeated.
+            throw new InvalidOperationException($"gcloud's answer for secret {secret} could not be read.");
+        }
     }
 
-    /// <summary>The number of the latest version of a secret.</summary>
-    public async Task<string> LatestVersionAsync(string project, string secret, CancellationToken ct = default)
+    /// <summary>Base64 in either alphabet (gcloud prints bytes URL-safe), with or without padding.</summary>
+    internal static byte[] FromBase64(string data)
     {
-        var result = await RunAsync(ct, "secrets", "versions", "describe", "latest", "--secret", secret, "--project", project,
-            "--format", "value(name)");
-        return result.Ok
-            ? VersionOf(result.Stdout)
-            : throw new InvalidOperationException($"gcloud could not read the versions of secret {secret}: {result.Stderr.Trim()}");
+        var text = data.Trim().Replace('-', '+').Replace('_', '/');
+        return Convert.FromBase64String(text.PadRight(text.Length + (4 - text.Length % 4) % 4, '='));
     }
 
     /// <summary>
@@ -381,4 +406,10 @@ public sealed class GcloudClient(CloudRunTargetConfig config, ILogger logger, IP
     /// <summary>For calls that read or write secret values: nothing is logged.</summary>
     private Task<ProcessResult> RunSecretAsync(string? stdin, CancellationToken ct, params string[] args)
         => _runner.RunAsync(new ProcessSpec("gcloud", [.. args, "--quiet"]) { Stdin = stdin, Sensitive = true }, ct);
+}
+
+/// <summary>A secret's version number and its value. <see cref="ToString"/> leaves the value out.</summary>
+public sealed record SecretVersion(string Version, string Value)
+{
+    public override string ToString() => $"version {Version}";
 }

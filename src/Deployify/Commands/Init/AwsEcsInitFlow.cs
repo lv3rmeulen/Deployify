@@ -41,7 +41,7 @@ internal sealed class AwsEcsInitFlow : ITargetInitFlow
 
     private readonly Option<string?> _executionRole = new("--ecs-execution-role")
     {
-        Description = "ECS task execution role ARN."
+        Description = "ECS task execution role ARN. Default: the account's ecsTaskExecutionRole."
     };
 
     private readonly Option<bool> _assignPublicIp = new("--ecs-assign-public-ip")
@@ -69,7 +69,7 @@ internal sealed class AwsEcsInitFlow : ITargetInitFlow
         var securityGroups = await ConsolePrompts.AskAsync("Security group IDs [dim](comma-separated)[/]:", string.Empty, ct);
         var assignPublicIp = await ConsolePrompts.ConfirmAsync(
             "Give tasks a public IP? [dim](only for public subnets without a NAT gateway)[/]", defaultValue: false, ct);
-        var executionRole = await ConsolePrompts.AskAsync("Execution role ARN [dim](blank = auto-detect)[/]:", string.Empty, ct);
+        var executionRole = await ConsolePrompts.AskAsync("Execution role ARN [dim](blank = the account's ecsTaskExecutionRole)[/]:", string.Empty, ct);
         return Config(region, cluster, profile, subnets, securityGroups, executionRole, assignPublicIp);
     }
 
