@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Deployify.Core.Models;
 using Deployify.Core.Processes;
 using Microsoft.Extensions.Logging;
 
@@ -15,8 +16,12 @@ namespace Deployify.Target.Compose;
 /// <summary>What <c>docker compose up --dry-run</c> said (<paramref name="Output"/>), or why it said nothing (<paramref name="Problem"/>).</summary>
 public sealed record ComposeDryRun(string? Output, string? Problem);
 
-public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IProcessRunner? runner = null)
+public sealed class ComposeRunner(
+    ComposeTargetConfig config, ILogger logger, IProcessRunner? runner = null, ContainerRuntime runtime = ContainerRuntime.Docker)
 {
+    /// <summary>The engine's own CLI, for what Compose has no command for.</summary>
+    private readonly string _tool = runtime == ContainerRuntime.Podman ? "podman" : "docker";
+
     private readonly IProcessRunner _runner = runner ?? ProcessRunner.Default;
     private string? _resolvedBinary;
     private bool? _usePlugin;
@@ -30,6 +35,42 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     /// <summary>Returns true if any compose CLI is available on PATH.</summary>
     public static async Task<bool> IsAvailableAsync(IProcessRunner runner, CancellationToken ct = default)
         => await DetectCliAsync(runner, ct) is not null;
+
+    /// <summary>
+    /// The Compose CLI for <paramref name="runtime"/>, or why there is none. Podman isn't used unless the environment asks for it: a
+    /// Docker that is only stopped must not get a second copy of the app in Podman.
+    /// </summary>
+    public static async Task<(ComposeCli? Cli, string? Problem)> FindCliAsync(
+        IProcessRunner runner, ContainerRuntime runtime, CancellationToken ct = default)
+    {
+        if (runtime != ContainerRuntime.Podman)
+        {
+            return await DetectCliAsync(runner, ct) is { } docker ? (docker, null)
+                : await ProbeAsync(runner, "podman", ["--version"], ct) is not null
+                    ? (null, "neither 'docker compose' nor 'docker-compose' is installed. Podman is: set containerRuntime to Podman on the " +
+                             "environment to deploy with it")
+                    : (null, "neither 'docker compose' nor 'docker-compose' is installed");
+        }
+
+        if (await ProbeAsync(runner, "podman", ["--version"], ct) is not { } podman)
+        {
+            return (null, "containerRuntime is Podman, but 'podman' is not installed");
+        }
+
+        if (await ProbeAsync(runner, "podman", ["compose", "version"], ct) is not { } compose)
+        {
+            return (null, $"'podman compose' needs Docker Compose, {ComposeCli.OverrideVersion} or later, which isn't installed");
+        }
+
+        // podman-compose, another project, answers with a version of its own.
+        return compose.Contains("podman-compose", StringComparison.OrdinalIgnoreCase)
+            ? (null, "'podman compose' runs podman-compose, which has no 'up --dry-run' and no '!override'. Install Docker Compose, " +
+                     $"{ComposeCli.OverrideVersion} or later; 'podman compose' uses it when it is there, or when PODMAN_COMPOSE_PROVIDER names it")
+            : (new ComposeCli("podman", IsPlugin: true, ComposeCli.ParseVersion(compose))
+            {
+                Runtime = ContainerRuntime.Podman, PodmanVersion = ComposeCli.ParseVersion(podman)
+            }, null);
+    }
 
     /// <summary>The Compose CLI that will be used, with its version, or null if none is found.</summary>
     public static Task<ComposeCli?> DetectCliAsync(CancellationToken ct = default)
@@ -59,7 +100,10 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     {
         try
         {
-            var result = await runner.RunAsync(new ProcessSpec(fileName, args) { Timeout = TimeSpan.FromSeconds(30) }, ct);
+            var result = await runner.RunAsync(new ProcessSpec(fileName, args)
+            {
+                Timeout = TimeSpan.FromSeconds(30), Env = fileName == "podman" ? s_podmanEnv : null
+            }, ct);
             return result.Ok ? result.Stdout : null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -72,6 +116,15 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         }
     }
 
+    /// <summary>
+    /// For <c>podman compose</c>: without the notice it prints on every call, and without a <c>DOCKER_HOST</c>, which would send Compose to another
+    /// engine than the one <c>podman</c> itself talks to.
+    /// </summary>
+    private static readonly Dictionary<string, string?> s_podmanEnv = new()
+    {
+        ["PODMAN_COMPOSE_WARNING_LOGS"] = "false", ["DOCKER_HOST"] = null
+    };
+
     /// <summary>Problems already logged in this process, so each shows once per run.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> s_warned = new();
 
@@ -83,6 +136,17 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     /// </summary>
     public async Task<(bool Ok, string? Error)> PingAsync(CancellationToken ct = default)
     {
+        if (runtime == ContainerRuntime.Podman)
+        {
+            // podman itself needs no service, but Docker Compose talks to its API.
+            var ls = await RunAsync(["ls", "-q"], ct);
+            return ls.Ok
+                ? (true, null)
+                : (false, $"Docker Compose can't reach Podman's API: {ls.ErrorOrOutput.Trim()}\n" +
+                          "On Linux, start it with 'systemctl --user enable --now podman.socket' (without --user for root); elsewhere, with " +
+                          "'podman machine start'.");
+        }
+
         var result = await RunDockerAsync(["info", "--format", "{{.ServerVersion}}"], ct);
         return result.ExitCode == 0
             ? (true, null)
@@ -121,7 +185,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         if (result.ExitCode != 0)
         {
             // Returning an empty list here would make every service look new.
-            throw new InvalidOperationException($"docker compose could not list running services: {result.ErrorOrOutput.Trim()}");
+            throw new InvalidOperationException($"{_tool} compose could not list running services: {result.ErrorOrOutput.Trim()}");
         }
 
         return
@@ -159,7 +223,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
 
         return new ComposeDryRun(null, result.Stderr.Contains("unknown flag", StringComparison.OrdinalIgnoreCase)
             ? "this docker compose has no 'up --dry-run' (needs Compose 2.18+)"
-            : $"docker compose up --dry-run failed: {result.ErrorOrOutput.Trim()}");
+            : $"{_tool} compose up --dry-run failed: {result.ErrorOrOutput.Trim()}");
     }
 
     /// <summary>
@@ -177,7 +241,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             if (!create.Ok && !(await RunDockerAsync(["network", "inspect", config.ProjectName], ct)).Ok)
             {
                 throw new InvalidOperationException(
-                    $"docker could not create network {config.ProjectName}: {create.Stderr.Trim()}");
+                    $"{_tool} could not create network {config.ProjectName}: {create.Stderr.Trim()}");
             }
         }
 
@@ -196,6 +260,11 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     /// </summary>
     public async Task<bool> HasLegacyNetworkAsync(CancellationToken ct = default)
     {
+        if (runtime == ContainerRuntime.Podman)
+        {
+            return false; // the versions that used it only ran Docker
+        }
+
         var inspect = await RunDockerAsync(
             ["network", "inspect", "--format", "{{index .Labels \"com.docker.compose.project\"}}", LegacyNetwork], ct);
         return inspect.Ok && inspect.Stdout.Trim() == config.ProjectName;
@@ -222,7 +291,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             if (!connect.Ok && !connect.Stderr.Contains("already exists", StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException(
-                    $"docker could not connect container {id} to network {config.ProjectName}: {connect.Stderr.Trim()}");
+                    $"{_tool} could not connect container {id} to network {config.ProjectName}: {connect.Stderr.Trim()}");
             }
         }
     }
@@ -234,7 +303,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             ["network", "inspect", "--format", "{{range $id, $c := .Containers}}{{$id}}\n{{end}}", LegacyNetwork], ct);
         if (!list.Ok)
         {
-            throw new InvalidOperationException($"docker could not inspect network {LegacyNetwork}: {list.Stderr.Trim()}");
+            throw new InvalidOperationException($"{_tool} could not inspect network {LegacyNetwork}: {list.Stderr.Trim()}");
         }
 
         var result = new List<(string, string)>();
@@ -267,14 +336,14 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             if (!disconnect.Ok)
             {
                 throw new InvalidOperationException(
-                    $"docker could not disconnect container {id} from network {LegacyNetwork}: {disconnect.Stderr.Trim()}");
+                    $"{_tool} could not disconnect container {id} from network {LegacyNetwork}: {disconnect.Stderr.Trim()}");
             }
         }
 
         var rm = await RunDockerAsync(["network", "rm", LegacyNetwork], ct);
         if (!rm.Ok)
         {
-            throw new InvalidOperationException($"docker could not remove network {LegacyNetwork}: {rm.Stderr.Trim()}");
+            throw new InvalidOperationException($"{_tool} could not remove network {LegacyNetwork}: {rm.Stderr.Trim()}");
         }
 
         return true;
@@ -294,7 +363,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
 
         return inspect.Stderr.Contains("no such volume", StringComparison.OrdinalIgnoreCase)
             ? false
-            : throw new InvalidOperationException($"docker could not inspect volume {name}: {inspect.Stderr.Trim()}");
+            : throw new InvalidOperationException($"{_tool} could not inspect volume {name}: {inspect.Stderr.Trim()}");
     }
 
     // ── Rollout ───────────────────────────────────────────────────────────────
@@ -314,7 +383,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         ], ct);
         if (!ps.Ok)
         {
-            throw new InvalidOperationException($"docker could not list the containers of '{service}': {ps.Stderr.Trim()}");
+            throw new InvalidOperationException($"{_tool} could not list the containers of '{service}': {ps.Stderr.Trim()}");
         }
 
         var ids = ps.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -326,7 +395,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         var inspect = await RunDockerAsync(["inspect", .. ids], ct);
         if (!inspect.Ok)
         {
-            throw new InvalidOperationException($"docker could not inspect the containers of '{service}': {inspect.Stderr.Trim()}");
+            throw new InvalidOperationException($"{_tool} could not inspect the containers of '{service}': {inspect.Stderr.Trim()}");
         }
 
         return ComposeContainerStatus.ParseInspect(inspect.Stdout);
@@ -348,7 +417,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         ], ct);
         if (!ps.Ok)
         {
-            throw new InvalidOperationException($"docker could not list the containers of '{service}': {ps.Stderr.Trim()}");
+            throw new InvalidOperationException($"{_tool} could not list the containers of '{service}': {ps.Stderr.Trim()}");
         }
 
         return
@@ -368,11 +437,16 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     public IAsyncEnumerable<ProcessOutputLine> StreamContainerLogsAsync(
         string containerId, int? tail, DateTimeOffset? since, bool follow, CancellationToken ct = default)
     {
-        var args = new List<string>
+        var args = new List<string> { "logs", "--timestamps" };
+        if (tail is { } n)
         {
-            "logs", "--timestamps",
-            "--tail", tail is { } n ? n.ToString(System.Globalization.CultureInfo.InvariantCulture) : "all"
-        };
+            args.AddRange(["--tail", n.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        }
+        else if (runtime != ContainerRuntime.Podman)
+        {
+            args.AddRange(["--tail", "all"]); // Podman's --tail takes only a number, and it shows all without one
+        }
+
         if (since is { } s)
         {
             args.AddRange(["--since", s.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", System.Globalization.CultureInfo.InvariantCulture)]);
@@ -386,7 +460,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         args.Add(containerId);
 
         // Logs can hold anything an app prints: never copy them into Deployify's own log.
-        return _runner.StreamAsync(new ProcessSpec("docker", args) { Sensitive = true }, ct);
+        return _runner.StreamAsync(new ProcessSpec(_tool, args) { Sensitive = true }, ct);
     }
 
     /// <summary>
@@ -425,7 +499,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         args.AddRange(["-f", composeFile, "run", "--rm", "--no-deps", "-T", "--name", containerName, service]);
         await ResolveCliAsync(ct);
         return _usePlugin == true
-            ? await _runner.RunAsync(new ProcessSpec("docker", ["compose", .. args]) { Sensitive = true }, ct)
+            ? await _runner.RunAsync(new ProcessSpec(_tool, ["compose", .. args]) { Sensitive = true, Env = ComposeEnv }, ct)
             : await _runner.RunAsync(new ProcessSpec("docker-compose", [.. args]) { Sensitive = true }, ct);
     }
 
@@ -441,7 +515,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         var result = await RunDockerAsync(["rm", "-f", .. list], ct);
         if (!result.Ok)
         {
-            throw new InvalidOperationException($"docker could not remove containers: {result.Stderr.Trim()}");
+            throw new InvalidOperationException($"{_tool} could not remove containers: {result.Stderr.Trim()}");
         }
     }
 
@@ -458,11 +532,13 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         var ps = await RunDockerAsync(
         [
             "ps", "-a", "--filter", $"label=com.docker.compose.project={config.ProjectName}", .. oneOff,
-            "--format", "{{.Label \"com.docker.compose.service\"}}"
+            "--format", runtime == ContainerRuntime.Podman
+                ? "{{index .Labels \"com.docker.compose.service\"}}"
+                : "{{.Label \"com.docker.compose.service\"}}"
         ], ct);
         if (!ps.Ok)
         {
-            throw new InvalidOperationException($"docker could not list the containers of project '{config.ProjectName}': {ps.Stderr.Trim()}");
+            throw new InvalidOperationException($"{_tool} could not list the containers of project '{config.ProjectName}': {ps.Stderr.Trim()}");
         }
 
         return
@@ -487,7 +563,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             var rm = await RunDockerAsync(["network", "rm", config.ProjectName], ct);
             if (!rm.Ok)
             {
-                throw new InvalidOperationException($"docker could not remove network {config.ProjectName}: {rm.Stderr.Trim()}");
+                throw new InvalidOperationException($"{_tool} could not remove network {config.ProjectName}: {rm.Stderr.Trim()}");
             }
 
             removed.Add($"network {config.ProjectName}");
@@ -506,7 +582,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
         var ls = await RunDockerAsync(["volume", "ls", "-q", "--filter", $"label=com.docker.compose.project={config.ProjectName}"], ct);
         if (!ls.Ok)
         {
-            throw new InvalidOperationException($"docker could not list volumes: {ls.Stderr.Trim()}");
+            throw new InvalidOperationException($"{_tool} could not list volumes: {ls.Stderr.Trim()}");
         }
 
         var volumes = ls.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -522,7 +598,7 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             var rm = await RunDockerAsync(["volume", "rm", volume], ct);
             if (!rm.Ok)
             {
-                throw new InvalidOperationException($"docker could not remove volume {volume}: {rm.Stderr.Trim()}");
+                throw new InvalidOperationException($"{_tool} could not remove volume {volume}: {rm.Stderr.Trim()}");
             }
 
             removed.Add($"volume {volume}");
@@ -537,12 +613,14 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
     {
         await ResolveCliAsync(ct);
         return _usePlugin == true
-            ? await _runner.RunAsync(new ProcessSpec("docker", ["compose", .. args]) { Log = logger, LogTag = "compose" }, ct)
+            ? await _runner.RunAsync(new ProcessSpec(_tool, ["compose", .. args]) { Log = logger, LogTag = "compose", Env = ComposeEnv }, ct)
             : await _runner.RunAsync(new ProcessSpec("docker-compose", [.. args]) { Log = logger, LogTag = "compose" }, ct);
     }
 
     private Task<ProcessResult> RunDockerAsync(IReadOnlyList<string> args, CancellationToken ct)
-        => _runner.RunAsync(new ProcessSpec("docker", args) { Log = logger }, ct);
+        => _runner.RunAsync(new ProcessSpec(_tool, args) { Log = logger }, ct);
+
+    private Dictionary<string, string?>? ComposeEnv => runtime == ContainerRuntime.Podman ? s_podmanEnv : null;
 
     private async Task ResolveCliAsync(CancellationToken ct)
     {
@@ -551,9 +629,12 @@ public sealed class ComposeRunner(ComposeTargetConfig config, ILogger logger, IP
             return;
         }
 
-        var cli = await DetectCliAsync(_runner, ct) ?? throw new InvalidOperationException(
-            "Neither 'docker compose' nor 'docker-compose' found on PATH. " +
-            "Install Docker Desktop or the Compose plugin.");
+        var (cli, problem) = await FindCliAsync(_runner, runtime, ct);
+        if (cli is null)
+        {
+            throw new InvalidOperationException($"Can't run Compose: {problem}.");
+        }
+
         _resolvedBinary = cli.FileName;
         _usePlugin = cli.IsPlugin;
         logger.LogDebug("Using {Cli}.", cli.Description);

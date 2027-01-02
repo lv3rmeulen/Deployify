@@ -1,15 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using Deployify.Core.Models;
 
 namespace Deployify.Target.Compose;
 
 /// <summary>
-/// The Docker Compose CLI Deployify runs: the <c>docker compose</c> plugin, or a standalone <c>docker-compose</c>,
-/// with its version when it could be read.
+/// The Docker Compose CLI Deployify runs: the <c>docker compose</c> plugin, a standalone <c>docker-compose</c>, or
+/// <c>podman compose</c>, which runs Docker Compose against Podman; with its version when it could be read.
 /// </summary>
-/// <param name="FileName"><c>docker</c> for the plugin, else <c>docker-compose</c>.</param>
-/// <param name="IsPlugin">True for <c>docker compose</c>.</param>
+/// <param name="FileName"><c>docker</c> for the plugin, <c>podman</c> with Podman, else <c>docker-compose</c>.</param>
+/// <param name="IsPlugin">True for <c>docker compose</c> and <c>podman compose</c>.</param>
 /// <param name="Version">From <c>version --short</c>; null when it couldn't be read.</param>
 public sealed partial record ComposeCli(string FileName, bool IsPlugin, Version? Version)
 {
@@ -19,11 +20,24 @@ public sealed partial record ComposeCli(string FileName, bool IsPlugin, Version?
     /// <summary><c>!override</c>, which a rollback's override file uses.</summary>
     public static readonly Version OverrideVersion = new(2, 24, 4);
 
+    /// <summary>
+    /// Before this version, Podman's API gives a network's name for its ID. Docker Compose then takes every container to
+    /// be on the wrong network.
+    /// </summary>
+    public static readonly Version PodmanNetworkIdVersion = new(5, 4, 0);
+
+    /// <summary>The container engine the CLI talks to.</summary>
+    public ContainerRuntime Runtime { get; init; } = ContainerRuntime.Docker;
+
+    /// <summary>Podman's own version, with <see cref="ContainerRuntime.Podman"/>; null when it couldn't be read.</summary>
+    public Version? PodmanVersion { get; init; }
+
     /// <summary>Compose v1, the Python <c>docker-compose</c>, end of life since 2023.</summary>
     public bool IsV1 => Version is { Major: 1 };
 
     public string Description
-        => (IsPlugin ? "docker compose (plugin)" : "docker-compose (standalone)") + (Version is null ? "" : $" {Version}");
+        => (Runtime == ContainerRuntime.Podman ? $"podman compose (Podman {PodmanVersion}, Docker Compose)"
+            : IsPlugin ? "docker compose (plugin)" : "docker-compose (standalone)") + (Version is null ? "" : $" {Version}");
 
     /// <summary>
     /// What this CLI can't do that Deployify relies on. Compose v1 is deprecated: it still runs for now,
@@ -31,6 +45,12 @@ public sealed partial record ComposeCli(string FileName, bool IsPlugin, Version?
     /// </summary>
     public IEnumerable<string> Warnings()
     {
+        if (PodmanVersion is { } podman && podman < PodmanNetworkIdVersion)
+        {
+            yield return $"With Podman {podman}, Docker Compose can recreate every container on each apply, and plan can show every service as changed. " +
+                         $"Update Podman to {PodmanNetworkIdVersion} or later.";
+        }
+
         if (IsV1)
         {
             yield return $"Docker Compose v1 ({Version}) is deprecated: it reached its end of life in 2023, and support for it goes " +

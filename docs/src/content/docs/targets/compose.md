@@ -241,3 +241,26 @@ by name, and its container is removed when it finishes.
 or the most recent one when none runs. `destroy` removes the project's containers and its network, and with
 `--volumes` the volumes Compose made for the project. Images stay in the local image store. `prune` removes the
 containers of services that are no longer in the AppHost.
+
+## Podman
+
+With `containerRuntime` set to `Podman` on the environment, the target deploys with `podman compose` instead of Docker:
+
+```json
+"prod": {
+  "target": "Compose",
+  "containerRuntime": "Podman"
+}
+```
+
+- It needs Podman 5.4.0 or later and Docker Compose 2.24.4 or later, which `podman compose` runs. With an older Podman,
+  Compose can recreate every container on each apply, and `plan` can show every service as changed; Deployify warns about it. The
+  separate `podman-compose` tool isn't supported, since it lacks what plan and rollback need.
+- Docker Compose talks to Podman's API. On Linux, start it with `systemctl --user enable --now podman.socket` (without
+  `--user` for root).
+- Podman starts containers again after a reboot only with its `podman-restart` service enabled, and older versions then
+  only start those whose restart policy is `always`. Set `restartPolicy` to `always` to be sure.
+- Deployify never switches to Podman by itself here, as it does when it builds images: when Docker is only stopped, that
+  would start a second copy of the app.
+- Files from `WithContainerFiles` belong to root in the container, whatever owner the AppHost gives them. Give them a mode that lets the
+  service read them.

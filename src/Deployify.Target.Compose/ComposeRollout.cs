@@ -55,13 +55,14 @@ public sealed record ComposeContainerStatus(
 
                 if (cfg.TryGetProperty("Env", out var envArray) && envArray.ValueKind == JsonValueKind.Array)
                 {
-                    env = [.. envArray.EnumerateArray().Select(e => e.GetString()).OfType<string>()];
+                    var id = Str(c, "Id") ?? "";
+                    env = [.. envArray.EnumerateArray().Select(e => e.GetString()).OfType<string>().Where(e => !IsPodmans(e, id))];
                 }
             }
 
             result.Add(new ComposeContainerStatus(
                 Str(c, "Id") ?? "",
-                Str(c, "Image") ?? "",
+                WithAlgorithm(Str(c, "Image") ?? ""),
                 Str(state, "Status") ?? "unknown",
                 health,
                 Int(c, "RestartCount"),
@@ -73,6 +74,17 @@ public sealed record ComposeContainerStatus(
 
         return result;
     }
+
+    /// <summary>Podman gives an image's ID without the <c>sha256:</c> that Docker and Compose write before it.</summary>
+    private static string WithAlgorithm(string id) => id.Length == 64 && !id.Contains(':') ? "sha256:" + id : id;
+
+    /// <summary>
+    /// Whether Podman added the variable itself: that this is a container, and the container's own short ID as its host name. A
+    /// rollback must not give them to another container, nor see a changed environment in them.
+    /// </summary>
+    private static bool IsPodmans(string variable, string containerId)
+        => variable == "container=podman" ||
+           (containerId.Length > 12 && variable == "HOSTNAME=" + containerId[..12]);
 
     private static string? Str(JsonElement e, string name)
         => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
