@@ -112,6 +112,7 @@ public sealed class EcsDeploymentTargetTests
     {
         using var dir = new EcsFixtures.TempDir();
         var fake = new FakeProcessRunner()
+            .When(["describe-clusters"], new ProcessResult(0, """{"clusters":[{"status":"ACTIVE"}]}""", ""))
             .When(["register-task-definition"], new ProcessResult(0, """{"taskDefinition":{"taskDefinitionArn":"arn:td/x:1"}}""", ""))
             .When(["list-services"], new ProcessResult(0, """{"serviceArns":[]}""", ""))
             .When(["create-service"], new ProcessResult(0, """{"service":{"serviceArn":"arn:svc/x"}}""", ""));
@@ -130,6 +131,7 @@ public sealed class EcsDeploymentTargetTests
     {
         using var dir = new EcsFixtures.TempDir();
         var fake = new FakeProcessRunner()
+            .When(["describe-clusters"], new ProcessResult(0, """{"clusters":[{"status":"ACTIVE"}]}""", ""))
             .When(spec => spec.Args.Contains("register-task-definition"), spec =>
             {
                 var file = spec.Args[spec.Args.ToList().IndexOf("--cli-input-json") + 1]["file://".Length..];

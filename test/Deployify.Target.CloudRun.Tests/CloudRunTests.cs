@@ -68,14 +68,27 @@ internal static class Fixtures
     public static CloudRunDeploymentTarget Target(FakeProcessRunner fake)
         => new(Substitute.For<IPublisher>(), NullLogger<CloudRunDeploymentTarget>.Instance) { Runner = fake };
 
-    public static ProcessResult Ok(string stdout = "") => new(0, stdout, "");
+    /// <summary>Output as the process runner returns it: line by line, so it ends with a line break.</summary>
+    public static ProcessResult Ok(string stdout = "") => new(0, stdout.Length == 0 || stdout.EndsWith('\n') ? stdout : stdout + "\n", "");
+
+    /// <summary>What <c>gcloud secrets versions access --format json</c> prints for <paramref name="value"/>: URL-safe base64.</summary>
+    public static ProcessResult Secret(string value, int version = 2)
+        => Ok(JsonSerializer.Serialize(new
+        {
+            name = $"projects/1/secrets/x/versions/{version}",
+            payload = new { data = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value)).Replace('+', '-').Replace('/', '_') }
+        }));
 
     public static string Service(
         long generation, long observed, string? created, string? ready, string readyStatus = "True",
         params (string? Revision, bool Latest, int Percent, string? Tag)[] traffic)
         => new JsonObject
         {
-            ["metadata"] = new JsonObject { ["name"] = "api", ["generation"] = generation },
+            ["metadata"] = new JsonObject
+            {
+                ["name"] = "api", ["generation"] = generation,
+                ["labels"] = new JsonObject { ["deployify-managed-by"] = "deployify", ["deployify-env"] = "prod" }
+            },
             ["status"] = new JsonObject
             {
                 ["observedGeneration"] = observed,
@@ -282,7 +295,7 @@ public sealed class CloudRunTargetTests
     {
         string? deployed = null;
         var fake = new FakeProcessRunner()
-            .When(["secrets", "versions", "access"], Fixtures.Ok("old-value"))
+            .When(["secrets", "versions", "access"], Fixtures.Secret("old-value"))
             .When(["secrets", "describe"], Fixtures.Ok("projects/1/secrets/x"))
             .When(["secrets", "versions", "add"], Fixtures.Ok("projects/1/secrets/deployify-prod-api-API_KEY/versions/3"))
             .When(s => s.Args.Contains("replace"), s =>
@@ -309,8 +322,7 @@ public sealed class CloudRunTargetTests
     public async Task UnchangedSecret_ReusesItsVersion()
     {
         var fake = new FakeProcessRunner()
-            .When(["secrets", "versions", "access"], Fixtures.Ok("s3cret-key"))
-            .When(["secrets", "versions", "describe"], Fixtures.Ok("projects/1/secrets/x/versions/2"))
+            .When(["secrets", "versions", "access"], Fixtures.Secret("s3cret-key", version: 2))
             .When(s => s.Args.Contains("replace"), _ => Fixtures.Ok(Fixtures.Service(9, 8, "api-8", "api-8")));
         var target = Fixtures.Target(fake);
         var config = Fixtures.Config();
@@ -319,6 +331,45 @@ public sealed class CloudRunTargetTests
 
         fake.Calls.ShouldNotContain(c => c.Args.Contains("add") && c.Args.Contains("versions"));
         config.Secrets.References["api/API_KEY"].Version.ShouldBe("2");
+        fake.Single("secrets", "versions", "access").Args.ShouldContain("json");
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("describe") && c.Args.Contains("versions")); // the version comes with the value
+    }
+
+    [Theory]
+    [InlineData("line one\nline two")]
+    [InlineData("line one\r\nline two\r\n")]
+    [InlineData("ends with a line break\n")]
+    [InlineData("+/= and \" and ü")]
+    public async Task UnchangedSecret_IsComparedByItsExactValue(string value)
+    {
+        // The runner reads output line by line: plain output would come back with a line break added,
+        // and "\r\n" turned into "\n", and every apply would write a new version.
+        var fake = new FakeProcessRunner()
+            .When(["secrets", "versions", "access"], Fixtures.Secret(value, version: 5))
+            .When(s => s.Args.Contains("replace"), _ => Fixtures.Ok(Fixtures.Service(9, 8, "api-8", "api-8")));
+        var target = Fixtures.Target(fake);
+        var config = Fixtures.Config();
+        config.Parameters["api-key"] = value;
+
+        await target.ApplyServiceAsync(Fixtures.Manifest(), config, await PlanAsync(target, config), "api", Ct);
+
+        fake.Calls.ShouldNotContain(c => c.Args.Contains("add") && c.Args.Contains("versions"));
+        config.Secrets.References["api/API_KEY"].Version.ShouldBe("5");
+    }
+
+    [Fact]
+    public void SecretVersion_LeavesTheValueOutOfItsText()
+        => new SecretVersion("3", "s3cret-key").ToString().ShouldNotContain("s3cret-key");
+
+    [Fact]
+    public async Task AnUnreadableAnswer_DoesntRepeatIt()
+    {
+        var fake = new FakeProcessRunner().When(["secrets", "versions", "access"], Fixtures.Ok("s3cret-key"));
+        var client = new GcloudClient(CloudRunDeploymentTarget.GetConfig(Fixtures.Config()), NullLogger.Instance, fake);
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => client.AccessLatestAsync("p", "s", Ct));
+
+        ex.Message.ShouldNotContain("s3cret-key");
     }
 
     [Fact]
@@ -326,7 +377,7 @@ public sealed class CloudRunTargetTests
     {
         string? deployed = null;
         var fake = new FakeProcessRunner()
-            .When(["secrets", "versions", "access"], Fixtures.Ok("s3cret-key"))
+            .When(["secrets", "versions", "access"], Fixtures.Secret("s3cret-key"))
             .When(["secrets", "versions", "describe"], Fixtures.Ok("projects/1/secrets/x/versions/2"))
             .When(s => s.Args.Contains("replace"), s =>
             {
