@@ -13,7 +13,7 @@
 #
 # Layout on the host, under the root (host.root, C:\deployify by default):
 #   {name}\deployify.json              ownership marker: service, environment, release, ...
-#   {name}\releases\{release}\app\     the published app; the Windows service runs its .exe
+#   {name}\releases\{release}\app\     the published app; the Windows service runs its .exe (changed by Administrators and SYSTEM only)
 #   {name}\settings\{release}.json     that release's variables, secrets included (Administrators only)
 #   {name}\incoming\{release}.zip       a package uploaded with host.files, until Apply unpacks it
 #
@@ -132,6 +132,30 @@ $server = {
             $acl.AddAccessRule($rule)
         }
         Set-Acl -Path $dir -AclObject $acl
+    }
+
+    # The releases folder holds the executables the service runs, so only Administrators and
+    # SYSTEM may change it; the service's account may read and run it. Without this it inherits
+    # the root's permissions, and C:\ lets every signed-in user modify what is created below it.
+    # Runs on every deploy, so folders from earlier versions and a changed account are fixed too.
+    function Protect-Releases([string]$dir, [string]$account) {
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+        $none = [System.Security.AccessControl.PropagationFlags]::None
+        foreach ($sid in 'S-1-5-32-544', 'S-1-5-18') {
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+                (New-Object System.Security.Principal.SecurityIdentifier($sid)), 'FullControl', $inherit, $none, 'Allow')))
+        }
+        if ($account -and $account -ne 'LocalSystem' -and $account -ne 'NT AUTHORITY\SYSTEM') {
+            $identity = New-Object System.Security.Principal.NTAccount($account)
+            try { $identity = $identity.Translate([System.Security.Principal.SecurityIdentifier]) }
+            catch { throw "The service account '$account' was not found on $env:COMPUTERNAME." }
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+                $identity, 'ReadAndExecute', $inherit, $none, 'Allow')))
+        }
+        Set-Acl -LiteralPath $dir -AclObject $acl
     }
 
     function Save-Settings([string]$serviceDir, $svc, $variables) {
@@ -307,6 +331,7 @@ $server = {
             if ($null -eq (Read-Marker $serviceDir) -and $null -ne (Get-Service -Name $svc.unitName -ErrorAction SilentlyContinue)) {
                 throw "Windows service '$($svc.unitName)' already exists on $env:COMPUTERNAME and was not installed by Deployify."
             }
+            Protect-Releases (Join-Path $serviceDir 'releases') $request.account
             $release = Get-ReleasePath $serviceDir $svc.release
             $app = Join-Path $release 'app'
             if (Test-Path (Join-Path $release '.complete')) {
@@ -323,6 +348,7 @@ $server = {
         'Apply' {
             $svc = $request.service
             $serviceDir = Join-Path $root $svc.name
+            Protect-Releases (Join-Path $serviceDir 'releases') $request.account
             $release = Get-ReleasePath $serviceDir $svc.release
             if ($request.externalCopy -and $request.uploaded) {
                 Expand-Package (Get-IncomingPath $serviceDir $svc.release) (Join-Path $release 'app')
@@ -398,6 +424,7 @@ $server = {
             if ($marker.release -eq $request.release -and $null -ne $running -and $running.Status -eq 'Running') {
                 return Out-Result ([pscustomobject]@{ changed = $false })
             }
+            Protect-Releases (Join-Path $serviceDir 'releases') $request.account
             $processId = Set-Service-Release $saved.service $saved.variables $release $request.account $request.accountPassword
             Write-Marker $serviceDir $saved.service $processId
             return Out-Result ([pscustomobject]@{ changed = $true })
