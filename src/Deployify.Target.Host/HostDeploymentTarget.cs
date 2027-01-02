@@ -463,6 +463,15 @@ public sealed partial class HostDeploymentTarget(ILogger<HostDeploymentTarget> l
             EntryPoint = entryPoint,
             Package = packageHash
         });
+
+        // On Linux the unit runs as the user Deployify connects as (User=), so a change of user changes
+        // every unit. Only when set, so environments that leave it to ssh keep their fingerprints; a user from
+        // ~/.ssh/config or a user@ in host.hosts isn't known here.
+        if (host.EffectiveOs == HostOs.Linux && !string.IsNullOrWhiteSpace(host.UserName))
+        {
+            settings += "\nuser=" + host.UserName.Trim();
+        }
+
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(settings)));
     }
 

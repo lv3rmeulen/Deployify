@@ -198,6 +198,20 @@ public sealed class HostDeploymentTargetTests
         results.ShouldAllBe(r => !r.Success && r.Error == "ssh was not found");
     }
 
+    [Fact]
+    public async Task OnLinux_ADifferentDeployUser_IsADifferentRelease()
+    {
+        var none = await FingerprintOf("api", Fixtures.Config(), "p1");
+        var deploy = await FingerprintOf("api", Fixtures.Config(h => h.UserName = "deploy"), "p1");
+        var other = await FingerprintOf("api", Fixtures.Config(h => h.UserName = "other"), "p1");
+        var windows = await FingerprintOf("api", Fixtures.Config(h => { h.Os = HostOs.Windows; h.UserName = "admin"; }), "p1");
+        var windowsOther = await FingerprintOf("api", Fixtures.Config(h => { h.Os = HostOs.Windows; h.UserName = "other"; }), "p1");
+
+        deploy.ShouldNotBe(other); // each unit's User= changes, so plan must show it
+        deploy.ShouldNotBe(none);
+        windows.ShouldBe(windowsOther); // on Windows, services run as host.serviceAccount
+    }
+
     // ── Rollouts ─────────────────────────────────────────────────────────────
 
     [Fact]

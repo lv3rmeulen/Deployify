@@ -630,6 +630,9 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 
 ### Fixed
 
+- Host: on Linux, changing `host.userName` shows up in `plan` as a new release of every service
+  ([#114](https://github.com/lv3rmeulen/Deployify/issues/114)). The units run as that user, so `apply` restarted every service while
+  `plan` said nothing had changed. A user that only `~/.ssh/config` or a `user@` in `host.hosts` names still isn't seen.
 <<<<<<< HEAD
 - Google Cloud Run: `init` and `env add` give a Cloud Run environment the `GcpSecretManager` secrets backend
   ([#145](https://github.com/lv3rmeulen/Deployify/issues/145)). They left it at `Inline`, which Cloud Run can't use, so the first secret
