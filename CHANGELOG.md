@@ -631,10 +631,17 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 ### Fixed
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 - Google Cloud Run: `validate` and `ci` stop when a service calls one with internal ingress and has no way to reach it, and `plan` and
   `generate` warn ([#128](https://github.com/lv3rmeulen/Deployify/issues/128)). With the default settings (`internalIngress: internal`
   and no VPC egress), the usual front end calling an API was deployed, and every call was turned away. See
   [Google Cloud Run](https://lv3rmeulen.github.io/Deployify/targets/cloud-run/).
+=======
+- Google Cloud Run: `apply` no longer writes a new version of every secret, and so a new revision of every service, each time it
+  runs ([#126](https://github.com/lv3rmeulen/Deployify/issues/126)). The value read back for the comparison had a line break added,
+  so it never matched. Values are now read exactly as stored, line breaks included, and the version comes with the value, which
+  saves a call per secret.
+>>>>>>> origin/main
 =======
 - Google Cloud Run: a PR environment no longer deploys over its base, and destroying it no longer deletes the base's services
   ([#125](https://github.com/lv3rmeulen/Deployify/issues/125)). Services and jobs are named `{servicePrefix}-{service}` with the new
@@ -764,14 +771,29 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
 - OVHcloud: Ctrl+C stops a run that waits for the cluster on behalf of the `KubernetesSecret` backend
   ([#80](https://github.com/lv3rmeulen/Deployify/issues/80)). The secret store now connects when it's first used, with the run's
   cancellation token. Before, it blocked on the connection without one, for up to `readyTimeoutSeconds`.
+- AWS ECS: task definition families are named after the cluster and the Deployify environment, `{cluster}-{environment}-{service}`
+  ([#119](https://github.com/lv3rmeulen/Deployify/issues/119)). Families belong to the whole AWS account and region, and were the
+  bare service name, so **`destroy` or `prune` of one environment deregistered the task definitions of every other environment in the
+  account**, and their rollbacks then failed. `ecs.taskDefinitionFamilyPrefix` sets the prefix. A service moves to its new family on its
+  next deploy; revisions of the old shared family are left alone, since other environments may still use them. Task definitions are
+  tagged like their service.
 - `deployify publish` shows what is wrong in one line, such as Docker not running, instead of a stack trace.
 - A user name or password in a connection URI is percent-encoded, as Aspire asks for (`annotated.string` with the filter
   `uri`), on every target. Before, a password with a character such as `@`, `/` or `+` broke variables like `DB_URI`;
   the passwords Aspire generates can have them. Connection strings without a URI weren't affected. The next apply
   corrects such a variable. On DigitalOcean and Railway, a password the platform fills in itself isn't encoded.
+- AWS ECS: `apply` no longer reports a deploy as a success after ECS rolled it back
+  ([#120](https://github.com/lv3rmeulen/Deployify/issues/120)). When the new tasks kept failing, the deployment circuit breaker went
+  back to the previous task definition, the service settled on it, and `waitForStable` passed. `apply`, `ci` and `aspire deploy` now
+  check which revision the service settled on, and fail with ECS's reason when it isn't the new one.
 - Railway: a `HealthCheckPath` now reaches the app. Railway sends the check to the port in `PORT`, which nothing set, so
   an app that listened on another port never passed it. Deployify sets `PORT` to the service's HTTP port when it has a
   health check, unless the AppHost already sets it.
+- AWS ECS: `ecs.assignPublicIp` decides whether tasks get a public IP
+  ([#121](https://github.com/lv3rmeulen/Deployify/issues/121)). Every task got one, databases and caches included, with only the
+  security group in front of it, and the `Ec2` launch type couldn't deploy at all, because ECS only gives Fargate tasks a public IP.
+  `deployify init` now writes `false` (`--ecs-assign-public-ip` or the prompt turns it on). An environment without the setting keeps
+  public IPs on Fargate, with a warning; with `Ec2` tasks get none, and `true` there stops the run.
 - Azure Container Apps: secrets a service no longer uses are removed from its app. When it stopped using
   secrets altogether, the old values stayed on the app for good. They now go once the active and the five
   newest revisions no longer use them. Until then they are kept with inline secrets too, as they already
@@ -947,11 +969,27 @@ Each release can have these sections: **Added**, **Changed**, **Deprecated**, **
   `az account show`). `--subscription` came before the command, and `az` read the subscription ID
   as the command name; it now comes last. Plan no longer shows every app as new because of this,
   and run-once jobs on Container Apps no longer always fail.
+- AWS ECS: an environment without `ecs.executionRoleArn` can deploy
+  ([#122](https://github.com/lv3rmeulen/Deployify/issues/122)). `deployify init` said a blank role was auto-detected, but the task
+  definition just had none, which Fargate refuses with the `awslogs` log driver. Apply now uses the account's `ecsTaskExecutionRole`,
+  and stops with what to do when there is none. Apply also creates the cluster when it doesn't exist, tagged as Deployify's, as its
+  setting promised; `deployify ping` says so.
 - `deployify dashboard` nests pods and Nomad allocations under their service. The Aspire dashboard goes by
   the `resource.parentName` property, which Deployify didn't send, so each was a row of its own.
+- AWS ECS: with the `Ssm` secret backend, a task definition revision reads the secrets it was registered with
+  ([#150](https://github.com/lv3rmeulen/Deployify/issues/150)). Parameters were overwritten in place, and ECS can't pin a version, so
+  tasks ECS started later ran with the newest values: **when the circuit breaker rolled a deploy back, the old code started with the
+  new secrets**, and the rollback failed too if a secret was what broke it. Each set of values now gets a path of its own,
+  `{secretsPrefix}/{service}/r{n}/{VAR}`; the newest five are kept, plus any a running deployment reads. Parameters from earlier
+  versions are left as they are.
 - The page `deployify dashboard --launch` opens no longer now and then stays on a loading spinner. The
   resource server refused the dashboard's interactions call, which the dashboard could take for a lost
   connection, depending on timing; it now keeps that call open.
+- AWS ECS: `diff`, `plan` and drift checks see changes ([#123](https://github.com/lv3rmeulen/Deployify/issues/123)). `diff` only
+  compared a running service's task definition family with its name, which was always the same, so a new image, changed environment
+  variables or other CPU and memory never showed, and `plan` listed every running service as an update. Apply now tags each service
+  with a hash of the task definition file it deployed (`deployify-spec`), and diff compares that with the file it would deploy now; a
+  rollback takes the tag off. A service deployed by an earlier version shows as changed until its next deploy.
 - `deployify dashboard` shows a Deployment's logs while one of its pods can't give any yet, such as one whose
   container is still being created: kubectl stopped at the first error, so the logs of the healthy pods
   went too. The same goes for a pod with a sidecar that is still waiting. Following a Deployment now
